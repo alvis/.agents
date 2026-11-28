@@ -44,7 +44,7 @@ Replace `pnpm` with the detected package manager. Do not install a different man
 ## Load the task recipe
 
 - For adoption, complete preset stacks, package scripts, `prepare`, or monorepo targeting, read [setup.md](directions/setup.md).
-- For variables, scripts, assets, `override`, `null`, `merge`, or a reusable custom preset package, read [customization.md](directions/customization.md).
+- For variables, scripts, assets, `override`, `null`, `merge`, `mergeByKey`, `mergeIfExists`, or a reusable custom preset package, read [customization.md](directions/customization.md).
 - For an existing-config migration, a legacy Presetter upgrade, generated-file ownership, or regeneration, read [migration.md](directions/migration.md).
 - For a failed or surprising bootstrap, wrong task, wrong target, or recurring diff, read [troubleshooting.md](directions/troubleshooting.md).
 
@@ -59,7 +59,7 @@ Never delete or untrack an existing tracked config until each intentional settin
 1. Change the smallest durable input that owns the requested behavior.
 2. Install or update dependencies with the detected package manager when needed.
 3. Bootstrap the narrowest target through the repository's lifecycle/delegate script or its resolved local Presetter binary. In a monorepo, use `--projects` or `--packages` when lifecycle scope and deployment scope differ.
-4. Inspect selected targets, debug output when needed, generated assets, status, and diff. Confirm no generated path is tracked.
+4. Inspect selected targets, debug output when needed, generated assets, status, and diff. Confirm no generated path is tracked, and that the changed config spreads no inherited value (`...(current ?? [])`, `...current!`) where a plain value, `merge`, or a keyed-list helper would do.
 5. Run the affected target's build, lint, typecheck, and tests plus workspace consumers affected by shared configuration. A custom preset also needs focused tests and a representative consumer bootstrap.
 
 <report>
