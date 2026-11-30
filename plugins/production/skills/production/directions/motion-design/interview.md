@@ -10,7 +10,7 @@ List which direction questions the request clearly answers. A clear statement sk
 
 Ask with the harness's standard question tool, one at a time, two to four options each, recommended option first, free text always allowed. Use plain chat only when the harness has no question tool. Do not open an HTML board for these.
 
-1. **Goal and message**: what the video should achieve and the one thing a viewer must be able to say when it ends, written as [directing](directions/motion-design/directing.md#aim-at-the-message) describes. Offer messages inferred from the request.
+1. **Goal and message**: what the video should achieve and the one thing a viewer must be able to say when it ends, written as `production:storytelling`'s promise step describes. Offer messages inferred from the request.
 2. **Platform**: where it will be watched. Map the answer to aspect, length, and sound behaviour with [platforms](references/platforms.md).
 3. **References and materials**: the user's photos, logos, footage, or brand files; assets to obtain by web search; videos, images, or styles to mimic. Collect paths and links; search for assets only after the user agrees, and record each found asset's source and licence.
 4. **Format**: suggest three or four formats from the [format catalogue](references/formats.md) that fit answers 1–3, each with a one-line reason.

@@ -10,7 +10,7 @@ Day-in-the-life, object, myth, and alternate-history forms (HIS5–HIS8). Apply 
 - Ingredients: a role, a task, the rules of the time, a composite character labelled as a reconstruction where used.
 - Method: the task and its rules, not a panorama → wake or arrive → a practical problem → institutions met by doing → a consequential choice → its result → step outside the character to say what was typical and what was exceptional. Follow a route through a few recurring spaces; reveal food, tools, and clothing only when the task needs them; narration marks evidence boundaries.
 - Timing: task 0–5 s, the day 5–50 s, typical-versus-exceptional coda 50–60 s.
-- Variations: the Day in the life device in [story devices](references/story-devices.md), with historical constraints in place of traits.
+- Variations: the Day in the life device in `production:references/story-devices.md`, with historical constraints in place of traits.
 - Fix: one person reads as everyone; show differences in status and access. Modern jokes stay in narration, never as documented ancient speech.
 - Finish test: Can the viewer imagine this life and say what about it was not typical?
 
