@@ -253,7 +253,7 @@ Bind `MERGE_METHOD` from the caller or repository policy; do not select a defaul
 
 On the jj route, moving between members is a revision choice, not a tree switch: add or reuse a workspace at the member's `<head-branch>@<remote>` as [Land the resolved surface](../directions/resolve.md#land-the-resolved-surface) directs, so one member's work never displaces another's.
 
-After a synchronous merge succeeds, read back every stack member's merge state, timestamp, and revision, then reconcile landing through [monitor.md](../directions/monitor.md). Queue acceptance is not a merge: keep the existing monitor active until members are confirmed merged. Return landing evidence to the main-agent lease holder; the monitor owns remaining listeners and thread settlement.
+After a synchronous merge succeeds, read back every stack member's merge state, timestamp, and revision, then reconcile landing through [monitor.md](../directions/monitor.md). Queue acceptance is not a merge: keep the existing watcher running until members are confirmed merged. Return landing evidence to the main-agent lease holder; [monitor.md](../directions/monitor.md) owns the remaining watchers and thread settlement.
 
 ## Verify and recover
 
