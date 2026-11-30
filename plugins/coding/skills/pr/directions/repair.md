@@ -1,6 +1,6 @@
 # Repair Red CI
 
-Load this reference only after the core Poll contract classifies a check red and the publication parent serializes repair under [monitor.md](monitor.md). Keep that monitor active for comments, reviews, and lifecycle events. Do not repeat initial publication, polling, green/pending classification, or the core poll report.
+Load this reference only after the core Poll contract classifies a check red and the publication parent serializes repair under [monitor.md](monitor.md). Keep its watcher running for comments, reviews, and lifecycle events unless a user decision pauses it. Do not repeat initial publication, polling, green/pending classification, or the core poll report.
 
 ## Gather evidence and repair
 
@@ -40,4 +40,4 @@ The parent deduplicates `generated_files` from every accepted repair and returns
 
 ## Check after repush
 
-Refresh the same [monitor](monitor.md) with the verified republished head/base map and expected checks. Do not create a replacement CI-only schedule, reset comment quiet windows, or cancel the lifecycle listener. Consume the core poll contract on the next CI event: green returns to review/readiness while monitoring continues; red repeats evidence-backed repair; pending waits; a concrete access/provider failure blocks only the affected action and is reported. If the user accepted a polling fallback, reuse its recorded cadence and ID rather than requesting a scheduler-unsupported interval.
+Refresh the same [monitored set](monitor.md) with the verified republished head/base map and expected checks, and [start or resume its watcher](monitor.md#start-or-resume-the-watcher). Do not start a second or CI-only watcher. Consume the core poll contract on the next CI event: green returns to review/readiness while monitoring continues; red repeats evidence-backed repair; pending waits; a concrete access/provider failure blocks only the affected action and is reported.
