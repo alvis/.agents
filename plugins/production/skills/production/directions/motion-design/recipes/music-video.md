@@ -63,7 +63,7 @@ Seven visual forms for animation built around a song or instrumental. The record
 
 - Use when: a song that gains depth from an added sequence of events.
 - Ingredients: one compact story; its emotional relation to the track; a few turns; room for performance or instrumental passages.
-- Method: state what the song expresses and what the story adds, related but not literal → build the causal chain separately, with a [story device](references/story-devices.md) where useful → place major turns on meaningful musical changes → move action that would compete with key lyrics into instrumental spans → decide whether story and song converge, complicate, or stay in tension.
+- Method: state what the song expresses and what the story adds, related but not literal → build the causal chain separately, with a story device from `production:references/story-devices.md` where useful → place major turns on meaningful musical changes → move action that would compete with key lyrics into instrumental spans → decide whether story and song converge, complicate, or stay in tension.
 - Timing: the fixed track length; simplify the story until it fits.
 - Variations: a remembered event, a contrasting outer life, an unexpected viewpoint, intercut performance.
 - Fix: if the song becomes wallpaper, rework the story's relation to it or choose another form.

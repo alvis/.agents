@@ -4,7 +4,10 @@
     "\\b(?:register|approve|review|record)\\b[^.!?\\n]*\\b(?:assets?|renders?|render feedback)\\b",
     "\\bproduction assets?\\b",
     "\\b(?:make|create|produce|craft|design|animate)\\b[^.!?\\n]*\\b(?:motion (?:videos?|graphics?|design)|(?:social|instagram) reels?|(?:fun|launch|brand|promo|birthday|greeting|explainer|animated|music|motion|lyric) videos?|video greetings?)\\b",
-    "\\b(?:hyperframes?|motion design)\\b"
+    "\\b(?:hyperframes?|motion design)\\b",
+    "(?<!data )\\bstorytelling\\b",
+    "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|carousel|player|playback|loader|pixel|dashboard|model|git|api|endpoint|upload|state|lists?|page ?load|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:hooks?|scripts?|stor(?:y|ies)|storyboards?|openings?|retention|viewers|shares?|sharing|viral|engaging|keep (?:people|viewers) watching)\\b[^.!?\\n]{0,80}\\b(?:videos?|reels?|tiktoks?|shorts?|ads?|explainers?|films?)\\b",
+    "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|carousel|player|playback|loader|pixel|dashboard|model|git|api|endpoint|upload|state|lists?|page ?load|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:videos?|reels?|tiktoks?|shorts?|ads?|explainers?|films?)\\b[^.!?\\n]{0,80}\\b(?:hooks?|scripts?|stor(?:y|ies)|storyboards?|openings?|retention|viewers|shares?|sharing|viral|engaging|keep (?:people|viewers) watching)\\b"
   ],
   "tool_patterns": [
     "\\bproduction:",

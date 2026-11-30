@@ -2,9 +2,9 @@
 
 Read from `directions/motion-design.md` step 2, after the direction questions. Turn the answers into five story concepts for the board, each built on a proven recipe or story device, and keep the chosen one honest through the storyboard.
 
-## Define the serving
+## Write the promise
 
-Before choosing anything, write one sentence: "For ⟨audience⟩, create ⟨one learning outcome, feeling, experience, or useful action⟩ through ⟨form⟩ in ⟨duration⟩." For an explainer, name what the viewer can do afterwards; for a music video, the relationship between track and image; for promotion, add the next action. Not every piece needs a plot or a sales ask.
+Before choosing anything, write the message, serving, and reward with the `production:storytelling` promise step. The serving's form and duration bound the drivers below; the reward decides which opening and payoff every concept must deliver.
 
 ## Choose what drives the piece
 
@@ -18,11 +18,11 @@ Separate purpose (teach, entertain, express, inform, promote), structure (story,
 | Testimony, evidence, or an interpretation | essay (X1–X2), mystery (DOC) | A voice, reasoning, or a perspective | A supported understanding, evidence kept apart from interpretation |
 | A poem, process, collection, or visual identity | essay (X3–X6), sensory (MUS) | Association, pattern, comparison, or sensory pleasure | The intended expression, satisfaction, or recognition |
 | A product, service, or event | promo (R) | A useful promise or a demonstration | Viewers understand the offer and the next action |
-| A person or an occasion | [story devices](references/story-devices.md), story (STO), comedy (COM) | Recognition and affection | The subject feels seen and the audience recognises them |
+| A person or an occasion | story devices (`production:references/story-devices.md`), story (STO), comedy (COM) | Recognition and affection | The subject feels seen and the audience recognises them |
 
 ## Keep format, structure, and technique apart
 
-Format is the experience viewers recognise (comic history, an investigation, a storytime, a performance). Structure is how it develops (cause and consequence, prediction and explanation, attempts and reversal, motif and return). Technique is how it looks and moves, chosen from the [style catalogue](references/styles.md). Changing the format needs a new hook, not just new rendering. Matches that usually work: limited 2D characters for dialogue and storytime; cut-out collage for archive-led history; maps and diagrams for causality; charts and simulations for comparisons; kinetic type for words; 3D cutaways for mechanisms; full-character 2D or 3D for performance; tactile or stop-motion looks for materials; mixed media for documentary; environmental loops for atmosphere.
+Format is the experience viewers recognise (comic history, an investigation, a storytime, a performance); prefer one this audience already watches, as storytelling's Stop step requires. Structure is how it develops (cause and consequence, prediction and explanation, attempts and reversal, motif and return). Technique is how it looks and moves, chosen from the [style catalogue](references/styles.md). Changing the format needs a new hook, not just new rendering. Matches that usually work: limited 2D characters for dialogue and storytime; cut-out collage for archive-led history; maps and diagrams for causality; charts and simulations for comparisons; kinetic type for words; 3D cutaways for mechanisms; full-character 2D or 3D for performance; tactile or stop-motion looks for materials; mixed media for documentary; environmental loops for atmosphere.
 
 ## Draft five concepts
 
@@ -31,11 +31,7 @@ Draft five concepts, each on a different recipe or device, so the user chooses b
 - Fill the recipe's slots with the user's facts. Name observable actions, explanatory relationships, musical behaviour, or image associations rather than themes: "wants acceptance" still needs an action, "explains fractions" still needs a comparison.
 - Borrow a recipe's order, never another work's characters, imagery, or ending.
 - Use only facts the user gave; a slot with no fact stays a question for the user, not an invention.
-- Give each concept a name, a one-line pitch, its recipe code, four to eight key moments, where the music hook lands, and its reward.
-
-## Define the reward
-
-State what the viewer should learn, feel, recognise, or enjoy, and build the opening around that promise with [hooks](directions/motion-design/hooks.md). A discovery builds to an answer, a narrative earns a consequence, a music video returns to its refrain, and an ambient loop sustains a state; do not force a climax onto a form whose value is continuity.
+- Give each concept a name, a one-line pitch, its recipe code, its familiar format and the one prediction it breaks, its hook code and the question it opens (storytelling's Stop and Stay steps), four to eight key moments, where the music hook lands, and its reward. A discovery builds to an answer, a narrative earns a consequence, a music video returns to its refrain, and an ambient loop sustains a state; do not force a climax onto a form whose value is continuity.
 
 ## Combine forms
 

@@ -1,6 +1,6 @@
 # Story devices
 
-The catalogue the `motion-design` action draws story concepts from. A device is the narrative shape that carries the facts; the same facts told through different devices make different videos.
+Familiar formats for personal and occasion pieces, drawn on by `production:storytelling`'s Stop step and `production:production`'s motion-design concepts. A device is the narrative shape that carries the facts; the same facts told through different devices make different videos.
 
 | Device | Shape | Suits |
 | --- | --- | --- |

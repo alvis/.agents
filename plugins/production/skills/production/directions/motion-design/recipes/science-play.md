@@ -40,6 +40,6 @@ Simulation, scale, riddle, and game-video forms (DIS5–DIS8). Apply the shelf r
 - Ingredients: one obvious input, visible feedback, short branches with complete outcomes, a non-interactive route when needed.
 - Method: one safe demonstration with the instruction beside the choice → teach one input → immediate feedback → a meaningful choice → its consequence → a harder decision → a finished branch, replay optional. Reserve stable screen zones for choices clear of captions, player controls, and mobile cropping.
 - Timing: demonstration 0–8 s, then branches short enough that each reaches an ending within the platform's interaction limits.
-- Variations: the Choose-your-path device in [story devices](references/story-devices.md) shows both paths in one linear film.
+- Variations: the Choose-your-path device in `production:references/story-devices.md` shows both paths in one linear film.
 - Fix: a HyperFrames render is linear, so promised branching the player cannot deliver breaks the piece; confirm the interaction on the target device and never hide the path to an ending.
 - Finish test: Does the viewer's choice change what they experience?
