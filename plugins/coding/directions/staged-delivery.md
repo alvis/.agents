@@ -40,6 +40,8 @@ Read the authority from the zone computed by `classify-pr-size.ts`, then applied
 | Yellow | The standing delegate approves. |
 | Red, black | A human approves. |
 
+This table names who approves a direction, never who approves readiness. Readiness for every PR other than the `direction-review` draft belongs to `coding:pr` [step 6](../skills/pr/directions/create-update.md#6-promote-verified-surfaces-and-add-human-tasks), which never waits for a direction approver.
+
 Find the standing delegate in the project's `CLAUDE.md` or `AGENTS.md` under a `Direction approval delegate:` line naming a GitHub account, or in agent memory recorded from the user's instruction. The human approver, for red and black and for yellow without a delegate, is the account on a `Direction approver:` line in the same files, else the requesting user. When no approver account resolves, ask the user to name one; an unanswered request is no approval, and the draft waits. Never treat AI approval as authority for yellow, red, or black.
 
 Accept a delegate or human approval only from the requesting user's own message in the session when they are the resolved approver, or from a PR review or comment by the named approver account when that account is not the identity the agent publishes as. The gate record cites that message or URL. The direction task on the draft is a request, not evidence: a checked box approves nothing, so the approver answers by PR review or comment. The agent never checks the direction task, and never posts or records an approval on the approver's behalf.
