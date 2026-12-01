@@ -28,6 +28,8 @@ describe("creative request patterns", () => {
     "why does nobody share my videos",
     "make my TikTok more engaging",
     "punch up the storyboard for our launch film",
+    "make a 30-second showreel as if you were a niche branding studio",
+    "create a product reel for our app",
   ])("should load the creative workflow for %j", (prompt) => {
     expect(matches(prompt)).toBe(true);
   });

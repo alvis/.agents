@@ -6,6 +6,8 @@ The catalogue the `motion-design` action suggests formats from. Formats marked *
 | --- | --- |
 | Short reel / social short | Attention, entertainment, virality |
 | Product demo | Show a product, feature, workflow |
+| Showreel / sizzle reel | Show a maker's, studio's, or product's range of craft |
+| UI morph / state film | One interface element morphs through a product's real states in a loop |
 | Explainer | Teach a concept or simplify something complex |
 | Music video | Visual interpretation of music |
 | Advertisement / commercial | Sell a product, brand, campaign |

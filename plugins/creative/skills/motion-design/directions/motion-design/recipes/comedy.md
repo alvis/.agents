@@ -18,7 +18,7 @@ Read from `directions/motion-design/concept.md` when the chosen recipe is on thi
 ## COM1 · Animated personal storytime
 <recipe>
 - Use when: a narrator recounts one specific lived experience with a recognisable frustration.
-- Ingredients: one incident; the narrator's flawed expectation; their attempted response; a revised opinion; a real narrator telling facts they gave, or an explicitly fictional one ([motion-design](directions/motion-design.md) step 2 owns the subject rule).
+- Ingredients: one incident; the narrator's flawed expectation; their attempted response; a revised opinion; a real narrator telling facts they gave, or an explicitly fictional one ([motion-design](directions/motion-design.md) step 3 owns the subject rule).
 - Method: open inside the awkward moment, before background → confession or opinion → the incident → attempted response → escalating misunderstanding → consequence → self-aware callback. Stage: alternate narrator-to-viewer with short reenactments; show the feeling exaggerated, then what actually happened; a pause beats a loud effect.
 - Timing: 60–90 s: hook under 5 s, incident and escalation 60%, consequence and callback the last 20%.
 - Variations: a chain of incidents escalating the same misunderstanding.

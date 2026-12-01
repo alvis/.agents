@@ -1,7 +1,7 @@
 # Music
 
 <purpose>
-Read from `directions/motion-design.md` step 2 when the sound may change what leads, step 4 to write the music plan, and step 6 to compose and lock the song. The [ElevenLabs `music` skill](https://github.com/elevenlabs/skills/blob/main/music/SKILL.md) owns call shapes, limits, and content rules, and [music tools](references/music-tools.md) owns provider facts; this direction owns the order, the locks, and the fitting.
+Read from `directions/motion-design.md` step 3 when the sound may change what leads, step 5 to write the music plan, and step 7 to compose and lock the song. The [ElevenLabs `music` skill](https://github.com/elevenlabs/skills/blob/main/music/SKILL.md) owns call shapes, limits, and content rules, and [music tools](references/music-tools.md) owns provider facts; this direction owns the order, the locks, and the fitting.
 </purpose>
 
 ## Decide what leads

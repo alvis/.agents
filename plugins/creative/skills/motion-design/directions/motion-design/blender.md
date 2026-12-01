@@ -1,7 +1,7 @@
 # Blender shots
 
 <purpose>
-Read from `directions/motion-design.md` step 7 for shots the storyboard marks `render: blender`. Use Blender only when a shot needs what HyperFrames' Three.js adapter cannot deliver well, such as physically based materials, simulation, heavy geometry, or path-traced light. A Three.js scene stays on the HyperFrames timeline and follows a timing change for free; a Blender plate must be re-rendered when its timing changes.
+Read from `directions/motion-design.md` step 8 for shots the storyboard marks `render: blender`. Use Blender only when a shot needs what HyperFrames' Three.js adapter cannot deliver well, such as physically based materials, simulation, heavy geometry, or path-traced light. A Three.js scene stays on the HyperFrames timeline and follows a timing change for free; a Blender plate must be re-rendered when its timing changes.
 </purpose>
 
 ## Timing

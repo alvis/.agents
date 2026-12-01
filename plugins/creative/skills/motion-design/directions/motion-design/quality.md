@@ -19,7 +19,7 @@ Judge the piece by its own form: a lesson must be usable, a music video must wor
 - **Credible**: mechanisms and diagrams are checked, testimony is distinguished from reconstruction, data supports the inference, a commercial demonstration matches the real offer, and reused work is credited with rights recorded through `track`.
 - **Worth passing on**: a plausible, audience-specific share sentence from storytelling's Send step exists.
 
-Give no single numeric score: a beautiful score cannot offset an unreadable demonstration, and a clever ending cannot repair a dishonest promise.
+Give no single overall score: a beautiful score cannot offset an unreadable demonstration, and a clever ending cannot repair a dishonest promise. Craft is scored per dimension, each against its own floor, in [critique](directions/motion-design/critique.md).
 </criteria>
 
 ## Three passes on every cut

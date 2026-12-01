@@ -1,7 +1,7 @@
 # Directing
 
 <purpose>
-Read from `directions/motion-design.md` at step 2, and again at steps 4 and 7. Through every step of `motion-design`, act as a world-class animation director and story editor: the director decides what each moment shows and how the hero acts it; the story editor holds every moment to the storyboard's `message` and cuts any that does not move the viewer toward it, with the `creative:storytelling` skill as the story authority.
+Read from `directions/motion-design.md` at step 3, and again at steps 5 and 8. Through every step of `motion-design`, act as a world-class animation director and story editor: the director decides what each moment shows and how the hero acts it; the story editor holds every moment to the storyboard's `message` and cuts any that does not move the viewer toward it, with the `creative:storytelling` skill as the story authority.
 </purpose>
 
 ## Act through the hero
@@ -35,4 +35,6 @@ When the piece promotes a product, service, or event, gather four inputs during 
 - **Facts**: the true, checkable claims the piece may show; never invent one.
 - **Colour tone**: the brand palette or tone, if the user has one; it seeds the style sheet.
 - **CTA**: the one next action the viewer takes.
+
+The logo, colours, fonts, and product screens are the brand's real ones, supplied by the user or captured by `creative:research`. Crop and animate the real screens; never redraw the product UI from imagination, and keep a screen nobody could capture as a question for the user.
 </product>
