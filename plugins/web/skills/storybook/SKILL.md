@@ -9,17 +9,22 @@ argument-hint: "[--port 6006] [--headed] [--no-spawn] [--story <id-glob>] [--max
 
 # Storybook audit
 
+<purpose>
 Set `WEB_STORYBOOK_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md` before invoking its scripts.
 
 Audit Storybook setup, stories, states, addon panels, and visual evidence. Product files are read-only. The bundled scripts own deterministic work; do not reproduce their logic or use an edit tool to fix findings.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: pre-release Storybook validation — setup smoke checks, per-story state capture, addon-a11y and addon-interactions panel scraping, visual grounding, and P0/P1/P2 aggregation.
 - Do not use for: fixing findings (components, stories, and configuration stay untouched), auditing rendered application pages (`audit`), or runtime debugging (`next`).
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a project directory containing `package.json` with a Storybook dependency or script.
 - **Optional**: port (default 6006), `--no-spawn`, a story ID glob, and a grounding cap. `--headed` affects how the model opens Chrome; it is not a script argument.
 - **Prerequisites**: `jq`, `curl`, `agent-browser`, and `magick`; `claude` only for visual grounding. Confirm the isolated Chrome DevTools session with `list_pages` before scripts that need CDP.
@@ -34,9 +39,11 @@ URL="http://localhost:${PORT}"
 ```
 
 Scripts share `${TMPDIR:-/tmp}/storybook-audit/.current-run-id`. After lifecycle-up, resolve `RUN_ID` from that file and set `RUN_DIR="${TMPDIR:-/tmp}/storybook-audit/$RUN_ID"`. Keep the lifecycle-up JSON, especially `spawned`; teardown only when it is true.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. Detect the project and capture the returned script name:
 
    ```bash
@@ -108,16 +115,21 @@ Scripts share `${TMPDIR:-/tmp}/storybook-audit/.current-run-id`. After lifecycle
     Never stop a reused Storybook process. Do not close a browser session owned by another skill.
 
 11. Run the verification below; when a check fails, fix the cause (re-run the owning script or repair the run state) and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - The report scope equals the selected story IDs.
 - Every story has `states.json` and `panels.json`, and retained screenshots exist.
 - Every claimed grounded state has valid grounding JSON.
 - Focus-visible absence remains a finding.
 - Smoke, addon availability, console, a11y, and interaction failures appear in the aggregate.
 - Teardown ownership was honored.
+</verification>
 
 ## Completion
 
+<completion>
 Return `success` only for complete selected-story coverage. Return `partial` when optional addons, ImageMagick, grounding, states, or panel evidence are unavailable but a useful report exists. Return `blocked` for detection, startup, browser, story-selection, or aggregation failures. Include run directory, report paths, selected story count, retained/deduped states, addon availability, and teardown status.
+</completion>

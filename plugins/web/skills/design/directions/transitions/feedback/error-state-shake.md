@@ -2,22 +2,29 @@
 
 ## Implement
 
+<implement>
 1. Keep native field constraints and disable native validation UI only when the owning runtime supplies complete submission feedback. Connect the input to persistent guidance and add the error ID to `aria-describedby` only while invalid; use `aria-invalid` and the visible alert as the authoritative invalid state.
 2. Put the finite shake on a field wrapper so the input, border, and focus ring move together. The message and red border must remain after the shake because displacement is only an attention cue.
 3. Synchronize invalid attributes and visible text before replaying motion. Reset `data-shaking`, let the browser render that reset, then set it true and clear it after the computed shared duration; replace any pending reset before replaying.
 4. Import the [shared motion asset](assets/transitions/motion.css) once and add the recipe keyframes beside it. If reduced motion becomes active during a shake, cancel the pending reset and displacement without clearing the error.
 5. Focus the first invalid input after submission and clear the error only when validity passes.
+</implement>
 
 ## Runtime requirements
 
+<runtime>
 The embedded HTML shows the valid baseline and state selectors; native constraints alone do not synchronize its custom alert or shake. On invalid submission, the owning runtime must prevent submission, set the wrapper's `data-invalid="true"`, set `aria-invalid="true"`, add the error ID to `aria-describedby`, expose the alert, then replay `data-shaking` and focus the input. On recovery, it must cancel a pending shake, restore the valid attributes, hide the alert, and keep the guidance description. A live reduced-motion change or teardown must cancel the pending reset and remove displacement without clearing an active error; teardown must also remove every form, input, and preference listener.
+</runtime>
 
 ## Verify
 
+<verification>
 Submit empty and partial addresses repeatedly, then enter a valid address. The alert, `aria-invalid`, descriptions, border, focus, and status must agree after every step. Toggle reduced motion during a shake and confirm displacement stops while recovery guidance remains. After teardown, pending resets and stale validation events must not update the view.
+</verification>
 
 ## State markup and Tailwind styling
 
+<markup>
 ```html
 <section class="flex min-h-72 items-center justify-center rounded-3xl border border-neutral-200 bg-white p-6 text-neutral-950">
   <form class="w-full max-w-sm space-y-5">
@@ -42,3 +49,4 @@ Submit empty and partial addresses repeatedly, then enter a valid address. The a
   75% { transform: translateX(0.25rem); }
 }
 ```
+</markup>

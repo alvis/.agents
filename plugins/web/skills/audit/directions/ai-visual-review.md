@@ -1,5 +1,6 @@
 # Phase 3 -- AI Visual Review (Detail)
 
+<purpose>
 Loaded by `SKILL.md` Step 3. Fills in AI verdicts for findings the CLI marked `needs_ai_review`, and resolves cross-origin expansion questions.
 
 **Step Configuration**:
@@ -10,14 +11,18 @@ Loaded by `SKILL.md` Step 3. Fills in AI verdicts for findings the CLI marked `n
 - **Parallel Execution**: No
 
 Claude does **not** re-run the crawl, does **not** re-audit code-shaped rules, and does **not** second-guess automated findings. Claude fills in `ai_verdict` only for items the CLI explicitly flagged.
+</purpose>
 
 ## 3.1 Read the Report
 
+<intake>
 1. Read `<audit-dir>/report.json` (path captured from the CLI stdout).
 2. Validate the contract version matches v3 (see `../../../scripts/audit-cli/audit_cli/types.ts`). If not, stop and surface the mismatch.
+</intake>
 
 ## 3.2 Resolve Cross-Origin Candidates
 
+<resolution>
 If `report.cross_origin_candidates` is non-empty:
 
 1. Use **the graphical or structured user-input tool once** with the list grouped by origin (social-media hosts are already excluded by the CLI).
@@ -25,9 +30,11 @@ If `report.cross_origin_candidates` is non-empty:
 3. Do not prompt again during this audit.
 
 If the list is empty, skip this step.
+</resolution>
 
 ## 3.3 Adjudicate `needs_ai_review` Findings
 
+<adjudication>
 The 11 AI-grounded rules are: **DES-CONS-01 (visual), DES-PRIM-01, DES-HIER-02, DES-FEED-01, DES-FEED-02, DES-NAV-01, DES-NAV-02, DES-COPY-01, DES-COPY-02, DES-ICON-01, DES-MOTI-01**.
 
 ### Pre-Adjudication Gate (Visual Grounding Contract)
@@ -63,7 +70,10 @@ For each finding where `needs_ai_review` is true **and** the gate above is satis
    - `passed` (bool | null): whether the rule passes based on what is visible in the section crop; `null` only when the pre-adjudication gate fails
    - `confidence` (float 0.0-1.0): your confidence in the verdict
    - `rationale` (str): concise explanation citing visible evidence in the section crop (or `"missing_section_crop"` when gated out)
+</adjudication>
 
 ## 3.4 Persist Merged Report
 
+<persist>
 Write the merged report to `<audit-dir>/report-final.json`. Canonical review rendering reads exclusively from this file when it exists.
+</persist>

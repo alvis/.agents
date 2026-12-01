@@ -2,15 +2,18 @@
 
 ## Implement and adapt
 
+<build>
 1. Complete [Transition design](directions/transition.md), then import [motion.css](assets/transitions/motion.css) once after Tailwind CSS 4.3 or newer, or map its tokens to project motion tokens. Keep `translate`, `opacity`, and `filter` explicit so no unrelated property interpolates.
 2. Place the panel after the primary workspace in source order, anchor it inside a `relative` bounded container, and keep the persistent trigger outside the panel. If the surface must trap focus or block the page, select an overlay recipe instead.
 3. In the closed style, disable pointer events, offset the panel, lower opacity, and apply the decorative blur. In the open style, restore pointer events and the final position. Preserve responsive insets so the panel does not escape its container.
 4. Treat one boolean open value as authoritative. Reflect it through `data-open`, `aria-hidden`, `inert`, `aria-expanded`, and the trigger label in one state update.
 5. Derive trigger reversals from the authoritative value and do not delay semantic state for animation. CSS can reverse `translate`, `opacity`, and `filter` from their rendered values.
 6. Keep the reduced-motion utilities that remove interpolation and force the final translate position. This recipe schedules no runtime motion, so CSS handles a live preference change while the semantic visibility remains authoritative.
+</build>
 
 ## Markup and state styling
 
+<markup>
 The markup below is the closed initial state. Static HTML does not open, close, or restore focus; implement the runtime requirements that follow.
 
 ```html
@@ -44,17 +47,21 @@ The markup below is the closed initial state. Static HTML does not open, close, 
   </div>
 </section>
 ```
+</markup>
 
 ## Runtime requirements
 
+<runtime>
 1. The persistent trigger toggles the authoritative open value. In one render or commit, update the panel's `data-open`, `aria-hidden`, and `inert`, plus the trigger's `aria-expanded` and “Show review panel” or “Hide review panel” label.
 2. Opening leaves focus on the persistent trigger. Activating the panel's close button sets the closed state first, then returns focus to the persistent trigger.
 3. Repeated trigger activation must apply the newest requested state immediately; do not queue transitions, use a timeout, or wait for `transitionend`.
 4. Bind the trigger and close actions only while the component is active. On teardown, remove both bindings or dispose their framework effect; do not force the panel open or closed and do not leave a stale focus-restoration callback.
 5. Do not schedule animation frames, observers, or a reduced-motion listener for this recipe. The CSS media variant and authoritative state already cover interruption and live preference changes.
+</runtime>
 
 ## Verify
 
+<verification>
 | State | Acceptance check |
 | --- | --- |
 | Initial | The panel is visually absent, `inert`, `aria-hidden`, and pointer-inactive while the workspace remains usable. |
@@ -64,3 +71,4 @@ The markup below is the closed initial state. Static HTML does not open, close, 
 | Reduced motion | Switching the preference immediately shows or hides the panel at its final position with no opacity, filter, or translate interpolation. |
 | Responsive containment | At narrow and wide widths, the panel stays inside the bounded workspace and does not cover required controls. |
 | Teardown | After teardown, stale handlers cannot change state; the current visible state and focus remain usable. |
+</verification>

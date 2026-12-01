@@ -1,14 +1,17 @@
 # Tooltip
 
+<purpose>
 1. Complete [Transition design](directions/transition.md), then merge [motion.css](assets/transitions/motion.css) after Tailwind CSS or map its tokens to equivalent project-owned tokens.
 2. Keep every trigger as its existing keyboard-focusable control with its own accessible name. Point each `aria-describedby` to one shared text-only `role="tooltip"`; move links, buttons, fields, or other interactive content into a menu or popover.
 3. Keep semantic and visual state separate. The active trigger determines the current text and placement, `aria-hidden` controls assistive exposure, and `data-state` on the group drives the Tailwind reveal variants.
 4. Measure the active trigger against the group, measure the rendered text width, clamp the centered offset within the group, and write only `--tooltip-width` and `--tooltip-x`. Explicit `translate` and `width` transitions move the shared outer bubble while the inner bubble animates `opacity` and `scale` after the intent delay.
 5. Show on pointer entry and focus. Hide after pointer leave only when focus is outside, after focus leaves the group, or on Escape; keep normal Tab order and never move focus into the tooltip.
 6. Use the runtime contract below for geometry, rapid target changes, live reduced motion, and teardown. The static markup supplies the initial closed state and styles; it does not select a trigger, copy tooltip text, measure placement, or subscribe to lifecycle events.
+</purpose>
 
 ## Markup and state styling
 
+<markup>
 ```html
 <section class="grid min-h-72 place-items-center rounded-3xl bg-slate-950 p-8 text-white">
   <div id="project-toolbar" data-state="closed" class="group/tooltip relative inline-flex gap-1 rounded-2xl border border-white/10 bg-white/10 p-1.5 shadow-xl">
@@ -33,9 +36,11 @@
   --motion-delay-tooltip: 80ms;
 }
 ```
+</markup>
 
 ## Runtime behavior contract
 
+<behavior>
 - Treat the buttons with `aria-describedby="toolbar-tooltip"` as triggers. On pointer entry or focus, synchronously make the newest trigger active, assign its `data-tooltip` value as plain text in `#toolbar-tooltip-text`, never parse or interpolate that value as HTML, and set `aria-hidden="false"` before measuring.
 - Measure the group box, active trigger box, and rendered text width. Use the smaller of the text width and group width for `--tooltip-width`; center it on the trigger, clamp `--tooltip-x` from zero through `group width − tooltip width`, write both properties, then set the group's `data-state="open"`.
 - A move to another trigger replaces the active trigger, text, and geometry synchronously; no delayed callback may restore an older target. CSS owns the 80ms reveal delay, so runtime does not need an intent timer.
@@ -43,12 +48,15 @@
 - Recompute placement for the active trigger whenever a `ResizeObserver` reports group or trigger geometry changes. If the consumer cannot provide `ResizeObserver`, recompute from its equivalent layout notification and document that substitution.
 - The `motion-reduce` classes remove the reveal delay and all tooltip transitions as soon as the media query changes; because runtime has no motion-dependent completion, no scripting branch is required for preference changes.
 - On framework unmount, replacement, remount, or hot reload, unsubscribe owned pointer, focus, and keyboard handlers, disconnect the geometry observer, clear the active trigger, restore `data-state="closed"` and `aria-hidden="true"`, and remove `--tooltip-width` and `--tooltip-x`.
+</behavior>
 
 ## Acceptance
 
+<acceptance>
 - Each icon control keeps a distinct usable accessible name and a 44px target while the shared tooltip stays text-only, pointer-transparent, and out of the Tab order.
 - Pointer and focus reveal the correct label; rapid movement across triggers updates one bubble to the newest text, bounded width, and clamped position.
 - A tooltip value that looks like markup renders literally as text and creates no element, attribute, event handler, or other interpreted HTML.
 - Pointer leave with no focused child, focus departure, and Escape hide the tooltip; moving the pointer away while a child retains focus does not.
 - Resize the group or active trigger while visible and confirm placement is recomputed. Enable reduced motion before and during reveal and confirm transition and delay disappear immediately.
 - Tear down while visible; the observer and listeners stop, `aria-hidden` is true, visual state is closed, and measurement properties are removed.
+</acceptance>

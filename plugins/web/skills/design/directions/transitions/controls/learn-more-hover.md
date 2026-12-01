@@ -2,14 +2,17 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep a native text link with a real destination and visible focus style. Treat the chevron as decorative with `aria-hidden`; its motion reinforces direction but never supplies the link's name or meaning.
 2. Translate the whole SVG by a small logical-direction distance on both group hover and group focus-visible. Rotate the two path arms around the same apex using view-box transform coordinates so they spread evenly instead of separating.
 3. Preserve the explicit `translate` and `rotate` transition lists and adapt the distance, angle, and duration together. Browser pseudo-states and native link semantics own the complete interaction, so do not add a hover flag, timer, replay state, or cleanup path.
 4. Keep the RTL overrides so inline movement reverses while the shared chevron geometry remains coherent. Enter activates the link, Tab owns focus, and touch activation does not depend on a hover phase.
 5. Keep every reduced-motion class. A live preference change returns translation and rotation to the stable chevron immediately while the focus ring, destination, and activation stay intact.
+</build>
 
 ## Verify
 
+<verification>
 Hover, Tab to the link, press Enter, and move focus away; both arm rotations must start and return together. Repeat in an RTL container and on a touch viewport. Change reduced motion while hovered and while focused, inspect the accessibility tree for one link with no exposed SVG, and confirm the layout does not shift.
 
 ```html
@@ -23,3 +26,4 @@ Hover, Tab to the link, press Enter, and move focus away; both arm rotations mus
   </a>
 </section>
 ```
+</verification>

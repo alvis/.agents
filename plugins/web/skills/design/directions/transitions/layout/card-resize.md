@@ -2,15 +2,18 @@
 
 ## Implement and adapt
 
+<build>
 1. Complete [Transition design](directions/transition.md), then import [motion.css](assets/transitions/motion.css) once after Tailwind CSS 4.3 or newer, or map its tokens to existing project motion tokens. Keep the `grid-template-rows` and chevron transitions explicit.
 2. Keep the native toggle outside the collapsing track so it remains visible and focused. Associate it with the details region through `aria-controls`, and keep the region after the card header in reading order.
 3. Wrap the details in a one-row grid whose closed state is `0fr` and open state is `1fr`; retain the inner `overflow-hidden` wrapper so unknown-height content interpolates without a measured pixel height.
 4. Treat one boolean open value as authoritative. Reflect it through the card and details `data-open` values, `aria-expanded`, `aria-hidden`, `inert`, and the visible button label in one state update.
 5. Derive every activation from the current authoritative value. Do not add a timer or `transitionend` dependency: CSS reverses from the rendered track size during rapid activation.
 6. Keep `motion-reduce:transition-none` on both animated elements. This interaction schedules no runtime motion, so a live preference change settles through CSS while the semantic open value stays unchanged.
+</build>
 
 ## Markup and state styling
 
+<markup>
 The markup below is the closed initial state. Static HTML does not toggle the disclosure; implement the runtime requirements that follow.
 
 ```html
@@ -37,16 +40,20 @@ The markup below is the closed initial state. Static HTML does not toggle the di
   </article>
 </section>
 ```
+</markup>
 
 ## Runtime requirements
 
+<runtime>
 1. On activation, invert the authoritative open value and update both `data-open` attributes, the button's `aria-expanded`, the region's `aria-hidden` and `inert`, and the visible “Show details” or “Hide details” label within the same render or commit.
 2. Leave focus on the toggle for opening, closing, reversal, and reduced-motion changes. Do not move focus into the region automatically.
 3. Bind only the native button activation while the component is active. On teardown, remove that binding or dispose the framework effect; do not rewrite the last coherent visible or semantic state.
 4. Do not schedule animation frames, timeouts, observers, or a reduced-motion listener for this recipe. The CSS media variant and authoritative state already cover interruption and live preference changes.
+</runtime>
 
 ## Verify
 
+<verification>
 | State | Acceptance check |
 | --- | --- |
 | Initial | Details occupy no visible track space, are `inert` and `aria-hidden`, and the button says “Show details.” |
@@ -55,3 +62,4 @@ The markup below is the closed initial state. Static HTML does not toggle the di
 | Reduced motion | Switching the preference in either state removes both transitions immediately while preserving the selected open or closed state. |
 | Responsive layout | Long details and labels fit without horizontal overflow; following content moves only as the disclosed card grows. |
 | Teardown | After teardown, stale handlers cannot change state and the final visible state remains readable. |
+</verification>

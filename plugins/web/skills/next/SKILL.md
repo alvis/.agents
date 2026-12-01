@@ -9,21 +9,28 @@ argument-hint: "[debug instruction or URL]"
 
 # Next.js debugging
 
+<purpose>
 Debug and inspect Next.js applications by combining Chrome DevTools MCP and the next-browser CLI. Chrome DevTools opens the browser page (foundation layer); next-browser connects via CDP port on top of it; each tool handles what it is best at. This skill owns runtime diagnosis; `design` owns visual creation, `audit` owns independent design assessment, `storybook` owns story-state auditing.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: inspecting DOM, computed styles, or the accessibility tree; debugging React component trees, props, and state; analyzing console messages and errors; profiling performance and memory; Lighthouse audits; network monitoring; device emulation; screenshots and visual comparisons; cookies and web storage; and Next.js routes, server actions, and SSR behavior.
 - Do not use for: creating or iterating UI visuals (`design`), independent design QA (`audit`), or Storybook story audits (`storybook`).
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a debug instruction or a target URL.
 - **Optional**: scope hints — routes, components, or files implicated by the issue.
 - **Prerequisites**: a Next.js project whose dev server is running or startable with `npm run dev`; Chrome DevTools MCP (configured via the plugin's `.mcp.json`, available automatically); the `next-browser` CLI installed globally or via `npx`.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. Set up the shared session: start the dev server if not running (or detect a running server on the expected port), open the target URL with Chrome DevTools `navigate_page` — this launches the controllable browser instance — then connect next-browser with `next-browser open <url>` via the CDP port. Verify both tools share the same browser session.
 2. Classify the instruction into a routing category and pick the primary tool:
 
@@ -54,15 +61,20 @@ Debug and inspect Next.js applications by combining Chrome DevTools MCP and the 
 6. If the issue is not resolved, try the fallback tool or a different approach and loop back to step 3.
 7. When done, optionally close skill-opened sessions with `next-browser close`; never close a browser session owned by another skill.
 8. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every diagnostic claim cites tool evidence (trace, snapshot, log, request, or screenshot), not inference alone.
 - Exclusive capabilities were routed to their owning tool per the table above.
 - For UI-creating or UI-modifying work: the design skill ran first and the audit subagent reported no outstanding P0/P1 findings under the canonical disposition rules.
 - Any dispatched implementation team was deleted and its reviewed slices accounted for.
 - Session teardown honored ownership.
+</verification>
 
 ## Completion
 
+<completion>
 Report the diagnosis with supporting evidence, the tools used per category, recommended or applied fixes with file paths and specific changes, audit results for UI work, and any unresolved issues or blocked prerequisites (dev server, browser, or next-browser CLI unavailable).
+</completion>

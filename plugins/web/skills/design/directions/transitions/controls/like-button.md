@@ -2,21 +2,26 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep one native toggle button and one authoritative favorite boolean. Derive `aria-pressed`, the visible label, heart fill, and burst decision from that state; keep the accessible name stable so assistive technology announces one toggle whose pressed state changes.
 2. Apply scale animation to the HTML wrapper around the SVG so the heart remains sharp. Keep the zero-sized particle field pointer-inert and `aria-hidden`; the recipe CSS defines deterministic vectors, delays, and sizes so runtime code does not generate geometry.
 3. Burst only on the transition from unpressed to pressed. Celebration remains visually subordinate to the durable pressed state, and unpressing updates the state and fill without emitting particles.
 4. The HTML below renders the unpressed state. It requires the runtime behavior that follows to update favorite state and replay the transient burst.
+</build>
 
 ## Runtime behavior
 
+<behavior>
 1. Route native activation into the application's existing favorite-state update, then render `aria-pressed` from that boolean. Do not keep a second local boolean or infer state from fill color.
 2. On an unpressed-to-pressed change, invalidate the prior burst deadline, render `data-burst="false"`, force one style recalculation after that reset is committed, then render `data-burst="true"`. Schedule its removal from the computed `--control-like-burst-duration`, whose 684ms value equals the longest 84ms particle delay plus the shared 600ms duration.
 3. On pressed-to-unpressed changes, invalidate the deadline and render `data-burst="false"`. Rapid toggles must invalidate older generations before starting a newer burst so no stale deadline clears current playback.
 4. Subscribe to live reduced-motion changes. While reduction is active, update the favorite state without setting `data-burst`; if it becomes active during a burst, invalidate the deadline and clear the transient state immediately.
 5. On teardown, remove owned activation and preference subscriptions, invalidate the burst deadline, and render `data-burst="false"` while leaving `aria-pressed` synchronized with the application's latest boolean.
+</behavior>
 
 ## Verify
 
+<verification>
 Favorite and unfavorite by pointer, Enter, and Space; confirm particles run once only when entering the pressed state. Toggle faster than 684ms and replay after settlement. Change reduced motion during a burst, tear down with its deadline pending, and inspect that the button remains stably named, pressed state remains correct, particles are hidden from assistive technology, and no transient state survives cleanup.
 
 ```html
@@ -83,3 +88,4 @@ Favorite and unfavorite by pointer, Enter, and Space; confirm particles run once
   }
 }
 ```
+</verification>

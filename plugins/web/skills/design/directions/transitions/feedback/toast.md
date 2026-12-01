@@ -2,22 +2,29 @@
 
 ## Implement
 
+<implement>
 1. Use this pattern only for a transient, non-blocking result. Put the complete result in a polite `role="status"` region, give the close button a specific label, and keep critical errors or required decisions in the page flow.
 2. Import the [shared motion asset](assets/transitions/motion.css) once. Preserve the `motion-reduce` utilities; reduced motion removes travel, scale, blur, and transition while the five-second window still gives readers time to find the dismissal control, so runtime preference branching is unnecessary.
 3. On every open, replace the prior dismissal, commit the closed state, let the browser render that reset, expose the toast, and start one fresh five-second display window. This makes replay deterministic instead of stacking dismissals.
 4. Pause dismissal on pointer or focus entry by storing the remaining time from a deadline. Resume only after both have left; ignore focus moves between descendants.
 5. On direct dismissal, return focus to the launch button before closing. Auto-dismissal must never move focus.
+</implement>
 
 ## Runtime requirements
 
+<runtime>
 The embedded HTML shows the closed state and Tailwind selectors; its buttons and timeout have no behavior until the owning runtime binds them. Opening must invalidate the previous display window, render a closed baseline, then atomically remove `inert`, set `aria-hidden="false"`, and set `data-open="true"` before replacing the nested status content and scheduling dismissal. Pointer entry and focus entry pause the same remaining-time budget; dismissal resumes only when neither remains inside. Direct dismissal restores focus to the launcher before setting `inert`, `aria-hidden="true"`, and `data-open="false"`; automatic dismissal closes without moving focus. Reopening during exit replaces the exit and starts a full window. Teardown must cancel dismissal, remove all bindings, reset pointer and focus tracking, and leave the toast closed and inert.
+</runtime>
 
 ## Verify
 
+<verification>
 Open repeatedly, then pause and resume with pointer and keyboard focus. Confirm each open replaces the dismissal window, descendant focus moves do not resume it, direct dismissal restores focus, and reduced motion removes movement without removing the result. After teardown, pending dismissal and stale interaction events must not change the closed toast.
+</verification>
 
 ## State markup and Tailwind styling
 
+<markup>
 ```html
 <section class="relative flex min-h-72 flex-col items-center justify-center overflow-hidden rounded-3xl border border-neutral-200 bg-neutral-50 p-6 text-neutral-950">
   <button type="button" class="min-h-11 rounded-full bg-neutral-950 px-5 text-sm font-medium text-white transition-[background-color,scale] duration-(--motion-duration-fast) ease-motion-enter hover:bg-neutral-800 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 motion-reduce:transition-none motion-reduce:active:scale-100">Show save confirmation</button>
@@ -35,3 +42,4 @@ Open repeatedly, then pause and resume with pointer and keyboard focus. Confirm 
   </div>
 </section>
 ```
+</markup>

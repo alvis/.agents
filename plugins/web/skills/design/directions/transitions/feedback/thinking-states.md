@@ -2,22 +2,29 @@
 
 ## Implement
 
+<implement>
 1. Change text only when each label maps to a real processing stage; otherwise render one static loading message. Keep `aria-busy="true"` on the process and put the changing label in an atomic polite status region.
 2. Import the [shared motion asset](assets/transitions/motion.css) once and add the shimmer keyframes beside it. Keep the line readable at every phase; the CSS reduced-motion state removes translation, blur, transition, and shimmer.
 3. Keep announced stage changes at least two seconds apart so the polite live region does not chatter. Coalesce faster progress events to the newest real stage; never fabricate progress by cycling labels on elapsed time.
 4. For an animated swap, mark exit, wait the computed fast duration, update both text content and `data-text`, mark enter, then settle at idle after the next rendered frame. A newer progress event, pause, or preference change must replace every pending phase.
 5. Expose a native pause checkbox because shimmer and animated stage swaps are automatic. Use Tailwind `peer-checked` state to settle the line and pause shimmer without a separate runtime-owned pause flag; the checkbox's checked state preserves the user's choice independently of reduced motion.
+</implement>
 
 ## Runtime requirements
 
+<runtime>
 The embedded HTML shows one active stage and a native CSS pause; it does not invent or advance stages. The owning runtime must subscribe to authoritative task progress, preserve event order, ignore stale events from replaced tasks, coalesce announcements to the newest stage within the two-second reading window, and drive `data-phase` through `exit`, `enter`, and `idle`. It must update visible text and `data-text` together. When the pause checkbox is checked or reduced motion is active, real stage changes still replace and announce the text but remain at `data-phase="idle"`; a change into either condition cancels any pending visual phase and settles the current line. Do not change the checkbox when the motion preference changes: when reduction clears, animation resumes only if the user's checkbox remains unchecked. Completion must replace the label and set `aria-busy="false"`. Teardown must unsubscribe and cancel pending work while leaving a static readable line.
+</runtime>
 
 ## Verify
 
+<verification>
 Send every real stage in order, check and uncheck pause during the reading window and an animated swap, then enable and disable reduced motion in both checkbox states. The live region must settle without chatter, paused or reduced-motion states must continue reporting progress without animation, and clearing reduced motion must preserve the user's checked choice. After teardown, pending phases and stale progress events must not update the static line.
+</verification>
 
 ## State markup and Tailwind styling
 
+<markup>
 ```html
 <section aria-busy="true" class="flex min-h-64 flex-col items-center justify-center gap-6 rounded-3xl border border-neutral-200 bg-white p-8 text-neutral-950">
   <input id="thinking-state-motion" type="checkbox" class="peer sr-only" />
@@ -37,3 +44,4 @@ Send every real stage in order, check and uncheck pause during the reading windo
   to { background-position: 0 0; }
 }
 ```
+</markup>

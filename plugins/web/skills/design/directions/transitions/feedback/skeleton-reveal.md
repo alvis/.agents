@@ -2,21 +2,28 @@
 
 ## Implement
 
+<implement>
 1. Place the shape-matched skeleton and real content in the same grid area so the reveal does not change layout. Keep the skeleton decorative and make real content `inert`, `aria-hidden="true"`, and pointer-inaccessible while loading.
 2. Treat `data-state`, `aria-busy`, `inert`, and `aria-hidden` as one transaction. A reveal must cancel an obsolete delay before exposing content; a replay must restore every loading attribute before starting another load.
 3. Import the [shared motion asset](assets/transitions/motion.css) once. Keep the skeleton pulse finite and retain the reduced-motion utilities that remove pulse and crossfade while preserving final content.
 4. Production must reveal from authoritative completion state, never from a cosmetic delay. A motion preference may remove animation, but it must not complete the underlying load.
+</implement>
 
 ## Runtime requirements
 
+<runtime>
 The embedded HTML shows the loading state and its Tailwind selectors; its controls do not reveal or replay content by themselves. When data becomes ready, the owning runtime must atomically set `data-state="revealed"` and `aria-busy="false"`, remove `inert`, and set content `aria-hidden="false"`. A replay must invalidate the previous load result before atomically restoring the loading attributes, and an older completion must never expose content for a newer request. A live reduced-motion change stops pulse and crossfade through CSS while busy and interaction semantics remain tied to real readiness. Teardown must cancel pending work, remove bindings and subscriptions, and leave existing content usable when it is safe to display; otherwise remove the entire loading region.
+</runtime>
 
 ## Verify
 
+<verification>
 Exercise initial loading, manual reveal, repeated replay, interrupted requests, and the final state. The link must be unavailable while loading and usable after reveal. Toggle reduced motion mid-load and confirm motion stops while busy, inert, and hidden state persists until real data is ready. After teardown or request replacement, obsolete completions must not expose content.
+</verification>
 
 ## State markup and Tailwind styling
 
+<markup>
 ```html
 <section data-state="loading" aria-busy="true" class="group mx-auto flex min-h-72 max-w-lg flex-col justify-center gap-6 rounded-3xl border border-neutral-200 bg-white p-6 text-neutral-950">
   <div class="grid rounded-2xl border border-neutral-200 p-5 shadow-sm [&>*]:[grid-area:1/1]">
@@ -41,3 +48,4 @@ Exercise initial loading, manual reveal, repeated replay, interrupted requests, 
   </div>
 </section>
 ```
+</markup>
