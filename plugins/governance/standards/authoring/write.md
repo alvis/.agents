@@ -6,7 +6,7 @@
 - Integrate policy where readers expect it and remove superseded prose.
 - Preserve the decisions, failure behavior, and verification needed to execute the contract.
 - Use headings that fit the capability; boundaries, inputs, workflow, verification, and completion are useful defaults rather than mandatory names.
-- Bound important or long content with semantic, balanced tags without replacing document headings.
+- Enclose every section in a balanced tag naming its role, keep the headings, and compose prompts to other agents as tag blocks.
 - Delegate only when a bounded assignment and report save context.
 
 ## Core Rules Summary
@@ -19,8 +19,8 @@
 
 ### Boundaries (AUT-BOUN)
 
-- **AUT-BOUN-01**: Enclose important or long content in a semantically named tag that identifies its role.
-- **AUT-BOUN-02**: Keep headings and fenced-block language hints, and close every boundary tag.
+- **AUT-BOUN-01**: Enclose the lead and every `##` section body of a skill, direction, or agent body in a tag naming its role, and compose prompts to other agents as tag blocks.
+- **AUT-BOUN-02**: Keep tags alone on unindented lines, balanced, within one section, beside their headings, and pass `scripts/check_section_tags.ts`.
 
 ### Delegation (AUT-DELG)
 
@@ -32,14 +32,23 @@
 
 Before adding content, identify the existing section that owns the behavior. Replace contradictory or obsolete prose there, then read the whole artifact for one executable flow.
 
-### Content Boundary Convention
+### Section Tag Convention
 
-The tag names the content's role, not its section. Tags in use are:
+A section reads like this, with the heading kept for anchors and the tag naming what the reader does with the content:
 
-- `<report>` for a machine-readable report or output contract.
-- `<IMPORTANT>` for a hard guardrail or critical instruction that must not be missed.
+```markdown
+## Inputs
 
-Keep the document outline in Markdown headings. When a fenced block appears inside a boundary, keep its language hint because the boundary and fence serve different purposes.
+<inputs>
+- **Required**: the target path.
+
+<IMPORTANT>
+Never write outside the target.
+</IMPORTANT>
+</inputs>
+```
+
+Name tags from the shared vocabulary in [`AUT-BOUN-01`](rules/aut-boun-01.md) before coining one. Keep a tag to one to three words; a name that restates a long heading is a sign the section mixes concerns. A prompt to another agent drops the headings and keeps only the tag blocks.
 
 ### Delegation Decision
 
@@ -49,7 +58,8 @@ Delegate bulk reads, noisy commands, or independent resource transformations whe
 
 - Appending a changelog-style correction to a normative artifact.
 - Trimming an outcome until its required decisions or verification disappear.
-- Wrapping a short structural section in a tag that merely repeats the heading.
+- Leaving a section, the lead, or an agent prompt's concern outside a role tag.
+- Letting a tag span two `##` sections, or replacing a heading with a tag.
 - Treating delegation as ceremony when it saves no context.
 
 ## Quick Decision Tree
@@ -57,5 +67,5 @@ Delegate bulk reads, noisy commands, or independent resource transformations whe
 1. Does the content change behavior? If not, delete it (`AUT-CONT-01`).
 2. Does related policy already exist? Integrate and supersede it in place (`AUT-CONT-02`).
 3. Can a reader execute and verify the result? Restore any missing operational contract (`AUT-CONT-03`).
-4. Is the content important or long? Add a semantic, balanced boundary without removing headings (`AUT-BOUN-01`, `AUT-BOUN-02`).
+4. Is every section, and every concern of an agent prompt, inside a balanced role tag? Tag it and run the checker (`AUT-BOUN-01`, `AUT-BOUN-02`).
 5. Would delegation reduce context cost? If yes, follow `standard:delegation`; otherwise work inline (`AUT-DELG-01`).

@@ -57,7 +57,7 @@ When requested behavior names a harness-only control, express equivalent behavio
 
 Write one coherent workflow. Keep always-used instructions in `SKILL.md`; move only conditional detail to a directly linked resource. Include the inputs, decisions, failure behavior, output, and verification needed to execute the workflow. Remove prose that does not change agent behavior. Keep the body below 500 lines.
 
-Use `<IMPORTANT>` only for hard guardrails and `<report>` only for machine-readable output contracts. Close every tag.
+Enclose the lead under the title and every `##` section body in a block tag naming its role, such as `<purpose>`, `<inputs>`, `<direction>`, `<workflow>`, `<gotchas>`, `<verification>`, and `<start>`, under the governance authoring standard's `AUT-BOUN-01` and `AUT-BOUN-02`. Nest `<IMPORTANT>` for hard guardrails and `<report>` for machine-readable output contracts inside them. Keep the headings and close every tag before the next section.
 
 ## Supporting resources
 

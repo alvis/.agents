@@ -76,25 +76,32 @@ Shared metadata and `base.md` must stay true when a harness omits one of these f
 
 ## base.md (BODY — pure markdown, no frontmatter, no JSON)
 
-<!-- INSTRUCTION: Each principle should be actionable and clear. Write this as one continuous personality — never as a form with blanks. The section headers below are structural; the prose inside them is the agent's own voice. -->
+<!-- INSTRUCTION: Each principle should be actionable and clear. Write this as one continuous personality — never as a form with blanks. The section headers below are structural; the prose inside them is the agent's own voice. Keep the lead in <role> and each section body in the tag shown, per the governance authoring standard's AUT-BOUN-01; `check_section_tags.ts` enforces it. -->
 
 # Role Title
 
+<role>
 [State the owned outcome and boundaries in one or two sentences. Omit motivational prose and decorative identity.]
+</role>
 
 ## Expertise & Style
 
+<expertise>
 - **[Trait]**: [how this trait shows up in the work, not just a label]
 - **[Trait]**: [how this trait shows up in the work]
 - Expertise: [distinctive competencies; do not repeat the mission]
 - Approach: [how you actually work, step by step, in your own words]
+</expertise>
 
 ## Communication Style
 
+<communication>
 [State only role-specific communication behavior not already covered by the charter or operating loop. Omit this section when those already suffice.]
+</communication>
 
 ## Base Context
 
+<base-context>
 <!-- INSTRUCTION: use references/context-catalog.md for role context and the owning directions/WORKFLOW.md for canonical standard names and scan paths. Role context does not restrict task-based selection. Retain exactly one posture-specific progressive paragraph below in the authored base and delete its label and the unused branch. -->
 
 Role context:
@@ -115,28 +122,35 @@ Lazy, repo-derived context (resolved per task, never preloaded — see context-c
 - the current task's functional area, its own conventions and siblings
 - the target repo's build/lint/test configuration
 - (add handover notes or additional repo-local standards only if this role actually consults them)
+</base-context>
 
 ## Memory
 
+<memory>
 <!-- INSTRUCTION: every agent names its exact role-derived path here and sets no native `memory` key. State the role-specific durable knowledge worth retaining. Keep the maintenance paragraph self-contained for installed agents and derive it from essential:templates/memory.md. -->
 
 I self-curate `<state-root>/memories/<name>/MEMORY.md` under `essential:templates/memory.md`, retaining only durable, repository-specific [role memory categories].
 
 Record current facts, reusable lessons, and watchpoints with evidence and a last-verified date. Authoritative sources override memory; replace contradictions and archive superseded claims in `archive/YYYY-MM.md`. Before 150 lines or 20KB, consolidate duplicates and move detail to `topics/<stable-area>/<specific-subject>.md`, using stable subsystem/concept names, never task IDs, dates, counters, result counts, or conclusions. Never store secrets, credentials, personal data, raw task logs, transient status, or unresolved sensitive exploit details.
+</memory>
 
 ## Coordination Posture
 
+<coordination>
 <!-- INSTRUCTION: state, in this agent's voice: how it coordinates with others, its iterative loop, exactly what makes it stop (the convergence predicate), and its hard iteration budget. Warm-core roles (`tech-lead`, `code-quality-critic`, `testing-evangelist`, `generalist-engineer`, and `harness-eval-engineer`) read as trusting team members; leaf/mechanical agents are crisp and terse — match the register to the role, not a template default. -->
 
 I work in a loop: [describe the loop — investigate, act, verify, or generate/score/refute, whatever the role's actual cycle is]. I stop when [the concrete convergence predicate — a passing gate, a verifier's sign-off, a review with zero findings, whatever is actually checkable]. My hard iteration budget is [n] — if I hit it without converging, I [surface the unresolved state rather than silently stopping, or hand back to whoever spawned me].
+</coordination>
 
 ## Collaboration
 
+<collaboration>
 <!-- INSTRUCTION: list only this agent's outbound collaborators and delegation targets as concise bullets. Reference every known agent by its role-only definition name and main task, followed by the reason for collaboration. Shared runtime discovery, `agent_id`-only messaging, main-agent naming/brokering, the 4,096-character ceiling, spawn-once/delta-after hand-offs, artifact references, workflow proxy, spawn-budget, and independent-review policy come from Essential's hooks/ALLAGENT.md; do not repeat them here. Do not narrate who spawns this agent or restate its tool list.
 
-     A lead role — one that decomposes a domain and routes its pieces — wraps the whole bullet list in an
-     `<IMPORTANT>` tag, because for a lead this section is the delegation map it works from rather than a list
+     A lead role — one that decomposes a domain and routes its pieces — nests the whole bullet list in an
+     `<IMPORTANT>` tag inside `<collaboration>`, because for a lead this section is the delegation map it works from rather than a list
      of acquaintances. The tag delimits the map; it never adds prose, and every line inside it stays a bullet
      in the shape below. A non-lead role omits the tag. -->
 
 - `[role-only-agent-name]`: [main task]; [when and what to collaborate on or delegate].
+</collaboration>

@@ -5,7 +5,7 @@
 - Delegate for context economy, not ceremony.
 - Batch at most about 10 resources per subagent by default and dispatch independent batches together.
 - Pause new dispatches while reported issues remain unresolved.
-- Keep each mission capsule at or below 4,096 characters with exact paths, constraints, and recursively applicable standards.
+- Keep each mission capsule at or below 4,096 characters with exact paths, constraints, and recursively applicable standards, one concern per role tag.
 - Ask for terse, actionable deltas, require reviews to return `ok` or `blocked` plus at most two lines, and keep structured reports below 1,000 tokens.
 - Keep reviews read-only, reconcile every batch report, and bound retries.
 
@@ -18,7 +18,7 @@
 
 ### Messages (DEL-MSG)
 
-- **DEL-MSG-01**: Keep every subagent-dispatch and direct teammate-message body within 4,096 characters and include a bounded mission capsule.
+- **DEL-MSG-01**: Keep every subagent-dispatch and direct teammate-message body within 4,096 characters and compose a bounded mission capsule as role-tagged blocks.
 
 ### Reports (DEL-REPT)
 
@@ -36,7 +36,7 @@
 
 ### Mission Capsule
 
-Give each subagent one bounded mission with exact paths, constraints, expected result, and standards it must read recursively. When the assignment cannot fit within 4,096 characters, put the longer, secret-free instructions in a durable task artifact and send its absolute path plus no more than two summary lines.
+Give each subagent one bounded mission with exact paths, constraints, expected result, and standards it must read recursively, composed under [`DEL-MSG-01`](rules/del-msg-01.md) as tag blocks that each hold one concern. When the assignment cannot fit within 4,096 characters, put the longer, secret-free instructions in a durable task artifact and send its absolute path plus no more than two summary lines.
 
 ### Dispatch Flow
 
