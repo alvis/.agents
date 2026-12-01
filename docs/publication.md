@@ -20,7 +20,7 @@ Mechanical gates are colocated `*.spec.ts`, so suites and gates cannot drift apa
 
 ## Native validators
 
-Run `bun run plugins/governance/skills/write-skill/scripts/quick_validate.ts .` before publishing a manifest change. It projects source agent templates into a temporary plugin, runs `claude plugin validate --strict` on that projection, and checks repository skill policies. Run `grok plugin validate plugins/<p>` for each affected plugin. The native CLI checks remain outside the repository suite and CI, so publication evidence records unavailable CLIs explicitly instead of implying they ran.
+Run `bun run plugins/governance/skills/write-skill/scripts/quick_validate.ts .` before publishing a manifest change. It projects source agent templates into a temporary plugin, runs `claude plugin validate --strict` on that projection, and checks repository skill policies. Run `grok plugin validate plugins/<p>` for each affected plugin. Run `bun run plugins/governance/scripts/check_section_tags.ts <changed paths>` before publishing a skill, direction, or agent body change; [Authoring plugin artifacts](authoring.md) owns the rule it checks. The checker reads checked-in content, which `TST-CORE-13` keeps out of the spec suite. These checks remain outside the repository suite and CI, so publication evidence records unavailable CLIs explicitly instead of implying they ran.
 
 ## Commits and pull requests
 

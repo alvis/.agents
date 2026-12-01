@@ -17,7 +17,7 @@ Relationships below explain the selection owned by [WORKFLOW.md](../../direction
 | Helpful context may be retained | **Every shipped line must change what someone does** |
 | Corrections may be appended | **New policy must replace superseded prose in one coherent document** |
 | Concision may omit execution detail | **Concision must preserve decisions, failure behavior, and verification** |
-| XML-like wrappers are stylistic | **Important or long content uses a semantic, balanced boundary tag** |
+| XML-like wrappers are stylistic | **Every section of a skill, direction, agent body, or agent prompt sits in a balanced tag naming its role** |
 
 ## Exception Policy
 
@@ -39,5 +39,5 @@ If exception note is missing, submission is rejected.
 ## Rule Groups
 
 - `AUT-CONT-*`: Load-bearing, coherent, operationally sufficient content.
-- `AUT-BOUN-*`: Semantic content-boundary tags and balanced structure.
+- `AUT-BOUN-*`: Role-named section tags, tagged agent prompts, and machine-checkable structure.
 - `AUT-DELG-*`: Context-economic delegation decisions.

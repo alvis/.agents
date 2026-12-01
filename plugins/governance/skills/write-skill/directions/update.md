@@ -1,23 +1,30 @@
 # Action: update
 
+<purpose>
 Loaded by `SKILL.md` when the requested action is `update`. Revise one or more existing skills; the shared policy, thought-experiment/blindspot test, and verification commands live in `SKILL.md`.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Update existing skill behavior and documentation; use the `create` action when no suitable owner exists.
 - Preserve established public behavior unless the requested change explicitly removes or reassigns it.
 - Do not modernize unrelated skills merely because they are nearby.
 
 The current skill and its real callers are authoritative; the template is a concise aid, not a migration target whose headings must be copied.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a path, plugin-qualified skill name, glob, or explicit `--all`.
 - **Optional**: requested behavior, trigger, wording, or policy changes.
 - Never interpret an empty selector as permission to update every skill.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. Resolve the selector and list exact targets. Reject ambiguity before edits.
 2. Read each target completely, including directly referenced files and real cross-skill invocations.
 3. Compare the prior and current exact bytes and decide whether operational meaning changes. Any change to trigger semantics, discovery or invocation behavior, ownership or exclusions, capability boundaries, mechanics, decisions, inputs, setup, commands, configuration, source boundaries, failure handling, outputs, or verification is operational. Treat uncertainty as operational; changed command or configuration values are operational even when the surrounding shape is unchanged. Classify an update as wording-only only when all those semantics remain unchanged.
@@ -29,7 +36,10 @@ The current skill and its real callers are authoritative; the template is a conc
 9. Run the `verify` action against the final diff: structural mode for wording-only changes and full mode for operational changes. Full mode applies the shared cold-start gate. When verification changes a target, rerun structural validation, the affected paper cases, and only the cold-start tasks invalidated by that change. Use the shared retry bound in `directions/functional-mode.md`; report remaining failures instead of starting a nested convergence loop.
 
 Independent targets may be delegated in bounded batches of at most 8 skills. Each assignment names exact paths and reports per-target results. Operational changes need their own cold-start evidence; a pass for one skill does not cover another. Review the combined diff afterward.
+</workflow>
 
 ## Completion
 
+<completion>
 Apply the root completion contract and list every updated target. Never claim a bulk update without listing its targets.
+</completion>

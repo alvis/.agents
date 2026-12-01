@@ -1,9 +1,12 @@
 # Transient Paper, Cold-Start, Functional, and Trigger Checks
 
+<purpose>
 Loaded by the `verify` action for transient functional and trigger checks, and by `create`, operational `update`, and `verify` for the mandatory cold-start check below. Cold-start proves product self-sufficiency; the optional harness exercise tests activation and runtime behavior. They are separate checks.
+</purpose>
 
 ## Contents
 
+<overview>
 - [Paper representative-case matrix](#build-the-paper-representative-case-matrix)
 - [Paper-only blindspot check](#run-the-paper-only-blindspot-check)
 - [Cold-start release gate](#run-the-cold-start-release-gate)
@@ -14,9 +17,11 @@ Loaded by the `verify` action for transient functional and trigger checks, and b
 - Keep cases in context. If written notes help, use a Markdown table in an OS temporary directory and delete it before staging or committing.
 - Label paper-only conclusions as `reasoned`. Reserve `observed` for commands that executed in an isolated runtime and outputs from a fresh-agent cold-start session. Every cold-start status must cite the evidence or blocking cause defined below.
 </IMPORTANT>
+</overview>
 
 ## Build the paper representative-case matrix
 
+<matrix>
 Use caller-supplied prompts first, then derive only the missing coverage from the skill's owned outcome, description, boundaries, workflow, and neighboring skills. Keep the matrix small and change-focused:
 
 - one direct positive request for the owned outcome;
@@ -25,9 +30,11 @@ Use caller-supplied prompts first, then derive only the missing coverage from th
 - one behavior, missing-input, failure, or verification-shortcut case relevant to the changed workflow.
 
 For each case record the prompt, expected owner, expected behavior, evidence to inspect, and whether the result is reasoned or observed. `mode=functional` may omit discovery-only cases; `mode=full` includes both trigger and behavior coverage. These rows are thought-experiment evidence; never title or report this matrix as cold-start evidence.
+</matrix>
 
 ## Run the paper-only blindspot check
 
+<blindspots>
 Compare every prompt with the target description, explicit boundaries, and the closest competing skill descriptions. Then trace the expected behavior through the target workflow and verification contract. A reasoned pass requires:
 
 - positive prompts clearly belong to the target;
@@ -37,9 +44,11 @@ Compare every prompt with the target description, explicit boundaries, and the c
 - the expected outcome is supported by instructions or deterministic scripts, not by an unstated assumption.
 
 Fix a discovered blindspot in the owning instruction, rerun the affected cases, and bound the loop to two iterations. Paper reasoning does not establish actual skill invocation or runtime output in any harness.
+</blindspots>
 
 ## Run the cold-start release gate
 
+<release-gate>
 <IMPORTANT>
 Cold-start is required for every create, operational update, and verification claiming behavioral self-sufficiency. Paper reasoning, structural validators, and optional harness activation checks cannot replace it.
 </IMPORTANT>
@@ -69,13 +78,18 @@ A digest proves identity, not correctness. Prefer deterministic or independent o
 Build a directory digest from a path-sorted manifest of every supplied file's relative path and SHA-256 digest over its exact bytes, then SHA-256 that manifest. Evidence may be reused when the task, expected outcome, oracle, prompt and fixture digests, evaluator contract, and every recorded dependency-path digest match. A changed directory digest triggers dependency comparison: invalidate a row when one of its recorded paths changed or when the agent cannot prove the change is irrelevant to that task. Keep evidence outside the target skill and repository; the caller may retain the compact manifest and referenced outputs for later verification under its own storage policy.
 
 Use read-only tasks or disposable fixtures unless the caller authorized side effects. Unless the caller prohibited the attempt, run the fresh-session mechanism or the skill's declared check for an external prerequisite before reporting `blocked`; report the observed constraint or failure with self-sufficiency as unverified. An unattempted or undeclared prerequisite claim is not blocking evidence. A paper-only pass cannot replace the check or be reported as `passed`. Revise the owning instruction or resource, rerun structural validation and affected paper cases, then rerun only the invalidated task. Allow at most two attempts per task; report the remaining gap instead of nesting another verification loop.
+</release-gate>
 
 ## Optionally exercise an available harness
 
+<harness>
 Run executable cases only when `runtime: true` and the target harness provides a documented isolated evaluation mechanism. Use one fresh session per prompt and a natural-language request that expresses the representative intent without naming or explicitly selecting the skill. Compare observed activation and output with the case expectation. If no such evaluator is available, report runtime as `blocked` with the missing prerequisite; do not translate another harness's command by analogy or weaken the expected result.
 
 This optional exercise does not produce or replace cold-start evidence. A harness runtime result may be `not requested` while required cold-start tasks still pass, and a cold-start task cannot pass merely because the harness exercise passed.
+</harness>
 
 ## Report and clean up
 
+<completion>
 Return one row per paper case with prompt, expected owner/behavior, evidence kind, outcome, and rationale. For cold-start, return the compact evidence rows, per-task status, and aggregate status; aggregate passes only when every task passes. Report optional harness runtime separately. Delete temporary scratch notes, but preserve any caller-owned reusable evidence bundle according to its storage policy.
+</completion>

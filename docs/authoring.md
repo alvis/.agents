@@ -10,7 +10,7 @@ Selecting and applying a standard has one home: `plugins/essential/directions/st
 
 The canonical authoring sources are:
 
-- `plugins/governance/standards/authoring/meta.md` for one coherent document, supersession instead of addenda, contract-preserving concision, and the Content Boundary Convention: `<IMPORTANT>` marks hard guardrails, `<report>` marks output contracts, and every tag closes. Headings are useful defaults, not a contract.
+- `plugins/governance/standards/authoring/meta.md` for one coherent document, supersession instead of addenda, contract-preserving concision, and the section-tag convention: every section of a skill, direction, or agent body sits in a tag naming its role, prompts to other agents are tag blocks, `<IMPORTANT>` marks hard guardrails, `<report>` marks output contracts, and every tag closes. Headings are useful defaults, not a contract.
 - `plugins/governance/references/context-catalog.md` for standards an agent may cite. Use canonical paths and never invent a standard.
 - `plugins/governance/standards/delegation/meta.md` for batching, reports, and the message ceiling in skills that dispatch subagents.
 - `plugins/governance/skills/{write-skill,create-agent,create-standard}/templates/` for seed artifacts. Remove every author-guide comment before shipping.
@@ -24,6 +24,7 @@ A named validator is the required check. Hook byte budgets have no test gate; me
 | `SKILL.md` body under 500 lines | `plugins/governance/skills/write-skill/scripts/quick_validate.ts` keeps skill entry points bounded |
 | Skill `description` 25–60 words | Same validator warning keeps discovery precise |
 | No placeholder text and no unresolved local links | Same validator prevents incomplete shipped instructions |
+| Every lead and `##` section body of a `SKILL.md`, a Markdown file under any `directions/` directory, or an agent `base.md` sits in one balanced role tag that closes before the next section | `plugins/governance/scripts/check_section_tags.ts` lets an agent locate each concern without parsing prose |
 | Agent metadata `description` at most 1,024 characters | `plugins/essential/skills/install/scripts/stitch_agent.ts` preserves harness metadata limits |
 | Agent metadata `name` matches `^[a-z0-9]+(?:-[a-z0-9]+)*$` and its directory | Same validator keeps portable identities |
 | Agent and skill `requirements.model` and `requirements.effort` use the independent minimums in [Model and effort profiles](../plugins/essential/references/models.md) | Stitch and skill validators reject obsolete intelligence fields and fixed native settings |
