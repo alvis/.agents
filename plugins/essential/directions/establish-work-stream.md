@@ -1,9 +1,12 @@
 # Establish a work stream
 
+<purpose>
 Use this direction before planning, delegation, or implementation when work needs durable state. The workspace selection contract also applies to version-controlled work without a work stream.
+</purpose>
 
 ## Select the work identity
 
+<identity>
 The main agent selects the identity from task context; the user is never asked merely to approve an identifier. Follow this order:
 
 1. When the user explicitly supplies a Work ID, validate it against [naming.md](../references/naming.md), preserve it as the selected base, and skip resolver-driven candidate reuse. If that identity exists, reuse it only when its charter owns the requested outcome; otherwise treat it as a collision in step 6.
@@ -15,9 +18,11 @@ The main agent selects the identity from task context; the user is never asked m
 7. Rerun the resolver with `--work-id <selected-id>`. Its filesystem gates remain authoritative.
 
 On `work_id_required`, a main-agent caller performs these steps and reruns; a subagent returns the complete resolver payload to the main agent. Resolver candidates are discovery evidence, not format examples or charter authority.
+</identity>
 
 ## Settle substantial work intent
 
+<intent>
 Before workspace bootstrap, settle three separately answerable items. Infer them from the request and repository context; ask only for an item whose meaning is genuinely ambiguous, never to reconfirm information the user already supplied.
 
 1. **Goal.** State one verifiable outcome and the evidence that will confirm it.
@@ -25,9 +30,11 @@ Before workspace bootstrap, settle three separately answerable items. Infer them
 3. **Direction.** When material alternatives remain, present at least two viable approaches with their trade-offs, mark one `Recommended`, and ask which approach or adjustment should guide the work. A direction becomes a requirement only when the user explicitly promotes it. When research planned before discovery could change the choice, as in `essential:plan`, leave this item to that discovery round instead of asking now.
 
 The questions may share one harness prompt, but each unsettled item needs its own answer. When an answer changes, revisit only the items it affects.
+</intent>
 
 ## Select the workspace
 
+<workspace>
 Before version-controlled work, perform only the read-only repository, tool, and current-location discovery needed to select its workspace. Honor a clear user instruction about where to conduct the work; do not relocate it or substitute another version-control arrangement. Continuing work may reuse its already selected isolated workspace. Otherwise use a separate jj workspace by default, including for small changes. Workspace selection does not require a durable work stream.
 
 When jj is absent or the repository is not functionally initialized, ask the user to choose before dependent planning, editing, or history work:
@@ -41,9 +48,12 @@ An explicit location or arrangement settles that choice. Never silently install 
 For a new isolated workspace, verify the intended base and preserve the current workspace's change before creation. By default, new workspaces live at `~/.workspaces/<project-root-folder-name>/<work-id>` for lifecycle work; bounded work uses a task-derived name without creating state. Apply [naming collisions](../references/naming.md) before creation, then edit only the new workspace's own working-copy change. Keep operational state centralized under [state resolution](../references/state.md). Retain the workspace after publication unless cleanup is separately authorized.
 
 When choosing a location, never select a provider-specific path such as `.claude/worktrees/`; honor an explicit user location.
+</workspace>
 
 ## Bootstrap state
 
+<bootstrap>
 Run the resolver with the selected ID. After it returns `resolved`, acquire the main-agent lease and invoke the resolver with `--bootstrap` before creating another work artifact. Replace the generated charter placeholders with the settled goal and behavioral requirements.
 
 [state.md](../references/state.md) owns resolution and lifecycle semantics; [lease.md](./lease.md) owns the lease-verified invocation and no-clobber mechanics.
+</bootstrap>

@@ -62,38 +62,52 @@ const results = await pipeline(
   args.files,
   f => agent(`${args.work_id}
 
-Goal: Identify actionable defects in the changed file with evidence sufficient for independent verification.
+<goal>
+Identify actionable defects in the changed file with evidence sufficient for independent verification.
+</goal>
 
-Requirements:
+<requirements>
 - Return findings that satisfy the FINDINGS schema.
+</requirements>
 
-Boundary:
+<boundary>
 - Review only; do not modify files.
+</boundary>
 
-Directions:
+<directions>
 - Prioritize semantic correctness and regressions.
+</directions>
 
-Context:
-Inputs:
-- Changed file — ${f}`, { phase: 'Review', schema: FINDINGS }),
+<context>
+<inputs>
+- Changed file — ${f}
+</inputs>
+</context>`, { phase: 'Review', schema: FINDINGS }),
   r => parallel(r.findings.map(x => () =>
     agent(`${args.work_id}
 
-Goal: Determine whether the reported defect is real, reproducible, and material.
+<goal>
+Determine whether the reported defect is real, reproducible, and material.
+</goal>
 
-Requirements:
+<requirements>
 - Return a verdict that satisfies the VERDICT schema.
+</requirements>
 
-Boundary:
+<boundary>
 - Verify only; do not modify files or broaden the finding.
+</boundary>
 
-Directions:
+<directions>
 - Try to falsify the finding before accepting it.
+</directions>
 
-Context:
-Inputs:
+<context>
+<inputs>
 - Reported defect evidence — ${x.path}
-Finding: ${x.title}`, { phase: 'Verify', schema: VERDICT })
+Finding: ${x.title}
+</inputs>
+</context>`, { phase: 'Verify', schema: VERDICT })
       .then(v => ({ ...x, verdict: v })))),
 )
 return { confirmed: results.flat().filter(Boolean).filter(x => x.verdict?.isReal) }

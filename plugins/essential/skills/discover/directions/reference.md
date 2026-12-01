@@ -1,5 +1,6 @@
 # Reference mode
 
+<purpose>
 Use this mode when an existing artifact communicates desired behavior more precisely than a prose description.
 
 1. Resolve the exact reference and the aspect the user wants copied: externally observable semantics, interaction, layout, API behavior, data transformation, failure handling, or another named property.
@@ -11,3 +12,4 @@ Use this mode when an existing artifact communicates desired behavior more preci
 Complete with reference identity, requested aspect, extracted semantics, incidental details rejected, target mismatches, and the conformance checklist.
 
 When mappings, vocabulary, or relationships are difficult to scan in prose, consider the **semantics map** direction in [presentation](presentation.md). Keep provenance in the evidence ledger rather than adding source branding or attribution framing to the HTML review surface.
+</purpose>

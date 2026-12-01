@@ -1,5 +1,6 @@
 # Interview mode
 
+<purpose>
 Use this mode to elicit intent, constraints, or preferences held by the user but not yet expressible as a complete specification.
 
 1. Convert ledger unknowns into questions ranked by how much the answer can change architecture, scope, data contracts, user-visible behavior, or the next probe.
@@ -11,3 +12,4 @@ Use this mode to elicit intent, constraints, or preferences held by the user but
 Complete with decisions captured, criteria inferred and confirmed, deferred or blocking questions, and the recommended next mode or owner.
 
 When several questions benefit from visible context, use the **guided interview** direction in [presentation](presentation.md). The page supplements the conversation; it does not replace asking the highest-impact question first.
+</purpose>

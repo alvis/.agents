@@ -1,14 +1,17 @@
 # Adaptive interview — question batteries
 
+<purpose>
 This reference holds the Step 2 question battery. The interview is **adaptive, not fixed**: skip any domain the arguments or a pre-filled brief already answer unambiguously, and ask only what the mandatory-field checklist (`templates/brief.md`) still needs. Mechanics:
 
 - **Batteries of <=4 questions** per use of the graphical or structured user-input tool, grouped by domain. Never ask all nine domains at once.
 - **Always offer a proposed default as an option.** The user should be able to accept a sensible default with one tap; free-text is the escape hatch, not the primary path.
 - **Loop until the exit-criteria pass.** Each failed criterion generates the next battery, targeted at exactly the gap that failed. Do not re-ask anything already answered.
 - **Answers land in the brief, nowhere else.** The interview's only output is frontmatter fields and body prose.
+</purpose>
 
 ## Domains
 
+<domains>
 ### 1. Goal & artifact type
 
 Establish: what is being optimized, and where the current version lives (or that there is none).
@@ -97,9 +100,11 @@ Establish: confirm defaults or switch strategy.
 - "Fanout?" — options: "adaptive 4-8, start 5" (default) / free-text bounds
 
 Probe: only dig deeper if the user picks non-defaults; this domain is one battery at most.
+</domains>
 
 ## Unambiguity exit-criteria
 
+<exit>
 All must pass before Step 3 renders the brief. Each failure names the next battery.
 
 - **(a) Third-party scoreable.** A stranger could score an arbitrary candidate from the brief alone: the programmatic command **dry-runs to a single parseable number**, OR the judge rubric has >=3 anchored scale points, OR the human scale + anchors are stated. → fails: re-enter domain 2 or 3.
@@ -110,3 +115,4 @@ All must pass before Step 3 renders the brief. Each failure names the next batte
 - **(f) Code mode grant.** Explicit `code_execution` answer plus declared `mutable_paths` / `immutable_paths`. → domain 8.
 
 **Programmatic dry-run rule.** Before criterion (a) passes for `backend: programmatic`, the orchestrator runs the eval command **read-only against the baseline artifact**. Output that is not a single parseable number — multiple lines, prose, an error, an empty string — fails criterion (a) and re-enters the interview with the captured output shown to the user, so the command is fixed before any fanout spend.
+</exit>

@@ -1,5 +1,6 @@
 # Prototype mode
 
+<purpose>
 Use this mode only when creating a disposable artifact is the cheapest way to resolve a material unknown.
 
 1. Confirm the question the prototype must answer and explicit authorization to create artifacts. If the requested output is production UI design, route to `web:design`; if it is production code, route to the implementing skill.
@@ -11,3 +12,4 @@ Use this mode only when creating a disposable artifact is the cheapest way to re
 Complete with the question tested, artifact paths, observations, confirmed criteria, rejected variants, and whether the artifact should be retained or removed after its decisions are transferred.
 
 For an interactive review surface, use the **interactive prototype** direction in [presentation](presentation.md). The presentation shell is disposable and must not be mistaken for production UI or application source.
+</purpose>

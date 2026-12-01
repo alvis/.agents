@@ -1,5 +1,6 @@
 # Plan mode
 
+<purpose>
 Use this mode when the user wants to be interviewed toward an implementation direction or architecture, or when `essential:directions/plan.md#confirm-the-direction-and-architecture` requires a review board. Follow that planning direction for the board's required content, diagrams, confirmation, and blocked-rendering behavior. Each round is one rendered HTML board before execution-plan finalization. When the direction is already understood, make the board concise and ask only for confirmation or material corrections.
 
 1. **Scan conventions before asking anything.** Read, without writing: the hits that a query of the local qmd index's `docs` and `history` collections returns for the request's terms under [local retrieval](../../../references/local-retrieval.md); root `README.md` and `AGENTS.md` or `CLAUDE.md`; `docs/` and its architecture decision record index; the state root through the injected state contract — open streams, their `goal.md` specification provenance, `decisions/`, and `state/journal.md`; and the external specification authority, such as a Notion page, when that provenance or the user names one. Record each finding as an `observed` ledger row; it either answers a question outright or becomes the evidence beside one. Never ask what the scan already settled.
@@ -15,3 +16,4 @@ Use this mode when the user wants to be interviewed toward an implementation dir
 Rounds span sessions, so the ledger always persists. This mode never writes `docs/`, the external specification, or the execution plan itself, and never approves one.
 
 Stop when the user explicitly confirms a ready round with no unresolved material direction, or when no remaining question can change architecture, scope, data contracts, or user-visible behavior — then render a final round whose only question is the readiness decision. Complete with the rounds run, confirmed direction and architecture, deferred or blocking questions with owners; then hand off to execution-plan formation in the same turn under step 5's Ready route.
+</purpose>

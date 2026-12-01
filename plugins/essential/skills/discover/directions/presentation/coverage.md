@@ -1,5 +1,6 @@
 # Presentation pattern coverage
 
+<purpose>
 The sixteen action examples form a coverage suite for the reusable components, compositions, and layouts distilled from the approved design reference. They do not reproduce that source or its branding. Each page uses only the patterns that fit its discovery job; the suite, not an individual page, is exhaustive.
 
 No board carries a `data-presentation-pattern` marker. The renderer emits none — `examples.spec.ts` asserts their absence — and the template test that once read them does not exist. The table below is therefore a record kept by hand of which board owns which pattern, read by people rather than by a script, and nothing fails when a row drifts. What does fail is `examples.spec.ts`, which renders the whole run and refuses a block type that reaches no board; that is the only coverage claim this suite makes mechanically.
@@ -37,9 +38,11 @@ Several of the new patterns overlap similarly, and the table records the primary
 The four stage-4 lifecycle and triage boards own only the IDs recorded in their table rows; everything else on them is reuse the table does not re-attribute. `plan-review.html` reuses `prompt-echo`, `source-manifest`, `source-ref-chip`, `tldr-block`, `syntax-tokens`, `milestone-timeline`, `owner-routing`, and `scope-cuts`; its `linked-diagram-choice` step drives a shared inline schema in lockstep with the choice. `build-journal.html` carries its `journal-badge` taxonomy on a reused `milestone-timeline` event chronology, anchors every `deviation-log` entry with `source-ref-chip`, and routes each `human-todo` with `owner-routing`. `change-walkthrough.html` renders each `file-tour` `data-file-card` as a reused `rich-diff` with `syntax-tokens`, hangs its `diff-comment` bubbles off specific rows, and gates comprehension through the reused `quiz-gate`. `triage-board.html` builds `kanban-lanes` on the stage-3 `drag-probe` runtime, so lane order rides the existing `## Interaction results` serialization while lane membership rides each card's lane `<select>` into the confirmed decisions.
 
 Five readability patterns have one owner each, the board whose content calls for it; their fields are defined in [components](components.md) and not restated here. `change-inventory` is `change-walkthrough.html`'s `tree` with statuses and section links. `decision-outline` is `plan-review.html`'s section `lede` with heading chips and drawer tallies; its `review` section opens with a `probe`, so it is the one that shows the chips. `across-flow` is the wrapped end-to-end pipeline on `plan-review.html`, and `variant-grid` its two-way approval comparison. `node-tie` is `architecture-board.html`'s diagram nodes sharing a `tie` key with prose runs and code lines.
+</purpose>
 
 ## Coverage rule for future changes
 
+<coverage>
 When adding or replacing a page:
 
 1. start with the discovery action's information need, not the catalog order;
@@ -51,3 +54,4 @@ When adding or replacing a page:
 7. run `bun test scripts/` before presenting the examples — `examples.spec.ts` renders the whole run and fails if a block type reaches no board — then inspect every page at desktop and narrow widths.
 
 The coverage suite is a demonstration library, not a requirement that generated user artifacts include every pattern. Executors should choose fewer or more components according to the actual discovery content.
+</coverage>

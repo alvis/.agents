@@ -1,5 +1,6 @@
 # Grok startup context
 
+<purpose>
 <IMPORTANT>
 Grok Build only. Before starting a task, responding, or asking a question, load the enabled plugins' instructions with the command below. The `@` reference in user `AGENTS.md` points to this file; it does not imply automatic import expansion.
 </IMPORTANT>
@@ -17,3 +18,4 @@ Grok Build only. Before starting a task, responding, or asking a question, load 
 5. If the command fails, report the error; do not claim startup instructions loaded. If output is truncated, read the full output from the tool's reported log before continuing. Follow conditional workflow reads at their stated decision points, including Essential's question guidance before a user question.
 
 After a fresh start or lost context, pass `--reset`; retain the receipt across resume or compact when its context remains available. Missing or malformed receipts safely re-emit applicable context. The transparent receipt binds the working directory, audience, enabled roots, policies, and delivered bytes; its checksum detects accidental edits, not adversarial forgery. Never reuse another session's receipt. Re-run `essential:install` after moving or updating Essential. Passive hooks do not acknowledge context delivery.
+</purpose>

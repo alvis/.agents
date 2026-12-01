@@ -1,5 +1,6 @@
 # Supersede an architecture decision record
 
+<purpose>
 Follow this when a later durable architecture decision record (ADR) changes an accepted choice, whether partially or completely. For wording-only clarification, use [authoring](adr-authoring.md#clarify-an-accepted-record).
 
 1. Create the new effective record through [authoring](adr-authoring.md). Every successor must exist as an effective ADR with a later numeric identity; its domain may differ from the old record's.
@@ -19,3 +20,4 @@ Follow this when a later durable architecture decision record (ADR) changes an a
 4. Reconcile the [effective-record index](adr-authoring.md#maintain-the-index), removing the moved record and adding its successors.
 
 Do not edit the old ADR into the new decision. The archive header is the only permitted addition to its historical body. Verify the result through [ADR review](adr-review.md).
+</purpose>

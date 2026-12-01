@@ -1,5 +1,6 @@
 # State mode
 
+<purpose>
 Use this mode when the unknown is where work already in flight actually stands. The local state tree is the honest source when one holds the work; otherwise the source is labelled evidence.
 
 1. Resolve the target repository's state root. The tree it must contain is `works/<id>/state.md`; a directory without one is not a state tree and the mode says so rather than rendering an empty board.
@@ -14,3 +15,4 @@ When no state tree holds the work, author the board's data from the evidence act
 Complete with the live streams, the blockers and their named unblock actions, the streams set aside with the reason for each, and the reading problems the tree presented.
 
 Use the **project state** direction in [presentation](presentation.md). Where a state tree exists, the board is generated from it rather than written by hand — `render-page/state/cli.ts` reads the state root and emits the board data, `scripts/render-page/cli.ts` renders it — so the work in this mode is reading the tree correctly and saying what it could not read, not authoring sections.
+</purpose>

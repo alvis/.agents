@@ -9,23 +9,30 @@ argument-hint: "<research-topic> [optional-focus-area]"
 
 # Deep Research
 
+<purpose>
 Systematic multi-source fact-finding: analyze sources in parallel, iteratively discover new ones from what they reveal, adversarially test each load-bearing claim before it can enter the report, and synthesize a cited report with explicit confidence ratings and knowledge gaps. Metric-driven candidate optimization belongs to `essential:autoresearch`.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: investigating complex or multi-domain topics, comparing evidence across sources, gathering current information, and producing a fact-finding deliverable with citations, confidence ratings, and uncertainty notes.
 - Do not use for: questions a single web search answers, optimizing candidates against a scoreable metric (`essential:autoresearch`), or any output without source attribution — every finding must trace to its sources.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a research topic (`$ARGUMENTS`).
 - **Optional**: a focus area narrowing the topic's scope.
 - **Prerequisites**: `internet search capability`/`page-retrieval capability` available for external topics; restricted or non-public topics are declined with a suggested public reframing.
 
 Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work directory from that contract.
+</inputs>
 
 ## Workflow
 
+<workflow>
 Steps 2, 3, and 4 dispatch subagents per `plugins/governance/standards/delegation/`; skill-specific bounds are stated at each step. Compose each first task handover from [delegate.md](../../directions/delegate.md), with source batches or claims in its task-specific Context.
 
 1. **Plan the run.** Parse the topic and optional focus from `$ARGUMENTS` and pick the source strategy by topic type — technical/scientific: academic papers, documentation, code repositories; historical: primary sources, archives, temporal progression; current events: recent news and real-time updates; theoretical: foundational texts balanced with recent work; product/market: industry reports, user feedback, competitive analysis. Create `artifacts/research/<topic-slug>/` under the active work directory, with `source-tracker.md` listing each source's URL/path, credibility class (Academic/Official/Industry/Community), discovery level, discovered-from source, and status (pending/analyzing/analyzed/failed). If the tracker already exists, resume instead: keep completed analyses and continue from every `pending` or `analyzing` source.
@@ -35,16 +42,21 @@ Steps 2, 3, and 4 dispatch subagents per `plugins/governance/standards/delegatio
 5. **Synthesize.** Merge and group **confirmed claims only**; refuted and unverified claims never enter findings. Resolve remaining conflicts by source priority (credibility class, then convergence). Apply the synthesis framework: convergent evidence (multiple sources supporting one conclusion), divergent perspectives (contrasting viewpoints kept with their context), confidence scoring per the rule in [./templates/deliverable.md](templates/deliverable.md) (which folds in the vote margin), and explicit knowledge gaps wherever evidence is insufficient.
 6. **Write the deliverable** as `report.md` in the research directory, following the section order and confidence rules in [./templates/deliverable.md](templates/deliverable.md), and remove temporary scratch files so only the tracker, findings, and deliverable remain.
 7. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every source marked `analyzed` in `source-tracker.md` has a summary, and every discovered source is tracked with its level and origin.
 - Discovery chains are valid: each level 2+ source traces back through source → insight → new source.
 - Every finding traces to a **confirmed** claim (≥2 valid votes, fewer than 2 refutes); no refuted or unverified claim is presented as a finding.
 - Each verified claim records its outcome and vote margin; unverified claims are attributed to panel failure, never conflated with refuted ones.
 - Every finding cites its sources; contradictions are documented rather than silently resolved; gaps are stated explicitly.
 - The deliverable contains every section required by [./templates/deliverable.md](templates/deliverable.md), including the refuted- and unverified-claim sections.
+</verification>
 
 ## Completion
 
+<completion>
 Deliver the report and state: total sources analyzed (initial vs discovered, and depth reached), claims verified with confirmed/refuted/unverified counts, overall confidence with its basis, the key findings in one line each, and the open research gaps. If every claim was refuted, report the research as inconclusive; if every panel failed (all unverified), report the infrastructure failure and advise a retry rather than "nothing found." A partial or blocked run still reports the tracker state, what was analyzed, and the blocker — the tracker makes the run resumable later. Return explicit final paths generated or materially rewritten as `generated_files`; follow [output-manifest.md](../../references/output-manifest.md) for the manifest and writer-owned work-Markdown size obligations.
+</completion>

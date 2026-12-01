@@ -10,15 +10,20 @@ argument-hint: "<research-goal-or-brief-path> [--brief=<path>] [--resume=<run-di
 
 # Autoresearch
 
+<purpose>
 Turn a fuzzy optimization goal into a user-approved `research-brief.md`, then run an automated evolve-score-verify loop until the target is met, the round budget is spent, or progress plateaus — delivering the best artifact plus a research dossier with a leaderboard and per-round logs. Fact-finding and literature research belong to `essential:deep-research`.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: optimizing anything with a scoreable outcome against a number — "optimize this prompt until accuracy reaches 0.90", "get p95 latency under 200ms", "evolve taglines until the judge panel scores 8.5", candidate breeding over code, prompts, configs, models, or creative text, and resuming a prior run via `--resume=<run-dir>`.
 - Do not use for: literature or web research and fact-finding reports (`essential:deep-research`), or goals with no nameable metric the interview cannot convert into one.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a plain-language optimization goal, a pre-filled brief path, or a run directory — exactly one of the positional argument, `--brief=<path>`, or `--resume=<run-dir>` identifies the run.
 - **Optional**: `--max-rounds=<n>` overrides `budget.max_rounds` before validation (default 6); `--backend=programmatic|judges|human` overrides `eval.backend` before validation.
 - **Prerequisites**: `backend: programmatic` needs an eval command that prints exactly one number on stdout; `backend: judges` needs a rubric the interview can anchor; `backend: human` needs the user present each round. Code mode (`artifact_type: code`) needs a git repository and an explicit user execution grant — never assumed. A deterministic scripted-execution capability and `coding:commit` are both optional; the workflow states the fallback for each.
@@ -32,9 +37,11 @@ Before creating or materially rewriting a project artifact, read the absolute `s
 - No silent caps: every bound that trips — refute-pass limit, fanout clamp, `budget.max_rounds`, `plateau` — is logged with its trigger and surfaced.
 - A score exists only once written to `scores.yaml` on disk; a candidate is exactly as good as its verified consensus score.
 </IMPORTANT>
+</inputs>
 
 ## Workflow
 
+<workflow>
 Subagent dispatch in steps 4, 5, and 7 follows `plugins/governance/standards/delegation/`, tightened by the brief's own bounds (fanout, judge count, refute passes) named below. Every first task handover follows [delegate.md](../../directions/delegate.md); blind roles leave Context empty when additional history would violate their isolation contract.
 
 1. **Classify the invocation.** `--resume` wins; else `--brief` or a positional path resolving to a brief file means a pre-filled brief; else the positional is goal text. Record the flag overrides and apply them onto `budget.max_rounds` / `eval.backend` before any validation.
@@ -61,16 +68,20 @@ Subagent dispatch in steps 4, 5, and 7 follows `plugins/governance/standards/del
 7. **Synthesize and land.** Confirm every round directory carries its `scores.yaml`, `verify.yaml`, and `round-log.md`. Dispatch one synthesis agent to write `dossier.md` (seven sections in order per [references/dossier.md](references/dossier.md), synthesized from the `rounds/` files only — never from memory of the run), fully rewrite `leaderboard.md` from final state, and copy the winner verbatim into `best/`. Then dispatch one read-only provenance reviewer: every leaderboard row must trace to a `scores.yaml` entry with matching candidate id, round, and consensus value, `best/` must hold the rank-1 artifact, and the dossier headline numbers must match disk. On failure, re-dispatch synthesis with the fatals attached; at most 2 retries, then report the unresolved rows — a row without provenance never ships.
    - Code mode landing (guarded): ask "Apply the winning diff onto HEAD?" with the diff stat and verified score. On yes, apply only the winning candidate's diff onto HEAD — worktrees are ephemeral sandboxes, never committed from — then save it through `coding:commit` when available, otherwise leave the diff applied but uncommitted and report that landing state. On no, the diff stays in `best/`. Remove `worktrees/` either way.
 8. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - The run directory contains the approved brief, `leaderboard.md`, `dossier.md`, `best/`, and a complete `rounds/round-NN/` set (`candidates/`, `scores.yaml`, `verify.yaml`, `round-log.md`) for every completed round.
 - The provenance review passed: every leaderboard score traces to a `scores.yaml` entry and `best/` holds the rank-1 artifact.
 - The brief's frontmatter and prose body are byte-identical to the approved version; only `## Amendments` grew, one dated entry per user ruling.
 - Every tripped bound (refute passes, fanout clamps, budget, plateau) appears in the round logs with its trigger; `worktrees/` is removed in code mode.
+</verification>
 
 ## Completion
 
+<completion>
 <report>
 
 ```yaml
@@ -89,3 +100,4 @@ generated_files: [<absolute final paths generated or materially rewritten>]
 </report>
 
 A partial or blocked run still reports this block with `status: aborted`, the last completed round, and the blocker in place of `best_artifact` commentary. Follow [output-manifest.md](../../references/output-manifest.md) for the manifest and writer-owned work-Markdown size obligations.
+</completion>

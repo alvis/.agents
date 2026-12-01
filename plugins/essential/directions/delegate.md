@@ -1,9 +1,12 @@
 # Delegating work
 
+<purpose>
 Read this before dispatching a subagent or composing a first task handover. Whether to delegate, which substrate, scope, uncertainty, teammate retirement, and review responsibility stay in [orchestration.md](orchestration.md).
+</purpose>
 
 ## Delegate well
 
+<delegation>
 - **Route to the best runtime specialist.** Inspect every available agent's description immediately before each spawn. Classify the requested action and deliverable from its verbs and acceptance criteria before matching subject area, tools, independence, and context: shared nouns do not establish ownership — implementing a component and designing it have different owners. Add no unrequested prerequisite stage because a specialist's workflow mentions one. Routing rows and collaboration edges are defaults, not limits; never invent an unavailable agent, and honor each description's "Must use" and "Use proactively" triggers.
 - **Give full context once.** Compose the first task handover from "First handover" below, naming the standards and paths the worker needs — never ask it to find them.
 - **One bounded task per subagent.** Give each worker one task with explicit scope and a stopping condition. Return discoveries outside that scope as findings; do not turn them into additional work. Estimate its context load before launching — base, files, tool output, generated output — and never hand a worker more than its measured remaining context can safely hold.
@@ -13,69 +16,87 @@ Read this before dispatching a subagent or composing a first task handover. Whet
 - **Synthesize.** Collect what returns, identify patterns, and consolidate it into actionable results.
 
 For lifecycle work, apply [complete-plan reads](../references/state.md#complete-plan-reads) before dispatch and give the worker the resolved canonical paths plus applicable linked detail.
+</delegation>
 
 ## First handover
 
-This section owns the prompt interface; task-specific instructions add detail without restating or renaming its fields. Put the stable reference alone on the first line — the Work ID, else the runtime Task ID, or a PR ID or commit SHA for Git history; an ordinal or semantic task label is never a substitute. [naming.md](../references/naming.md) owns the identifier shapes, read only when you must mint a new name.
+<handoff>
+This section owns the prompt interface; task-specific instructions add detail without restating or renaming its blocks. Put the stable reference alone on the first line — the Work ID, else the runtime Task ID, or a PR ID or commit SHA for Git history; an ordinal or semantic task label is never a substitute. [naming.md](../references/naming.md) owns the identifier shapes, read only when you must mint a new name. Then write one tag block per concern under the governance authoring standard's `AUT-BOUN-01`, each tag alone on its line and closed, with no Markdown headings:
 
 ```text
-<stable-reference>
+[stable-reference]
 
-Goal: <verifiable outcome, expected quality bar, and why it matters>
+<goal>
+[verifiable outcome, expected quality bar, and why it matters]
+</goal>
 
-Requirements:
-- <mandatory deliverable, behavior, acceptance criterion, or required reference>
+<requirements>
+- [mandatory deliverable, behavior, acceptance criterion, or required reference]
+</requirements>
 
-Boundary:
-- <files, actions, permissions, or responsibilities the agent must not cross>
+<boundary>
+- [files, actions, permissions, or responsibilities the agent must not cross]
+</boundary>
 
-Directions:
-- <non-binding hints that may help achieve the goal>
+<directions>
+- [non-binding hints that may help achieve the goal]
+</directions>
 
-Context:
+<context>
 Path: /absolute/path/to/work
 
-Decisions:
+<decisions>
 - Adopt indexed event replay — decisions/event-model.md
+</decisions>
 
-Recent work:
+<recent-work>
 - Parser migration landed; conversion remains — state/journal.md
+</recent-work>
+</context>
 ```
 
-Put mandatory behavior, acceptance criteria, and required standards in `Requirements`; keep `Directions` advisory. `Context` extends the interface to fit the task: `Decisions` and `Recent work` are standard subsections, and authors may add others such as `Inputs`, `Risks`, `Dependencies`, or `References` without changing or duplicating the top-level fields.
+Put mandatory behavior, acceptance criteria, and required standards in `<requirements>`; keep `<directions>` advisory. Add a top-level block only for a concern the five do not hold, such as `<inputs>`, `<gotchas>` for known traps, or `<start>` for the first action. `<context>` extends the interface to fit the task: `<decisions>` and `<recent-work>` are standard nested blocks, and authors may add others such as `<inputs>`, `<risks>`, `<dependencies>`, or `<references>` without changing or duplicating the top-level blocks.
 
-- `Decisions` and `Recent work` may each hold several items, and `Recent work` excludes decisions.
+- `<decisions>` and `<recent-work>` may each hold several items, and `<recent-work>` excludes decisions.
 - Each item summary contains 1–19 words; its label and path do not count.
-- Omit an empty Context subsection rather than writing a placeholder.
-- Where two or more items share a container, put an absolute `Path:` before them and give those items relative paths; use the deepest useful shared container. Subsections with different containers each take their own; an item with no shared container carries an absolute path.
+- Omit an empty nested block rather than writing a placeholder.
+- Where two or more items share a container, put an absolute `Path:` before them and give those items relative paths; use the deepest useful shared container. Nested blocks with different containers each take their own; an item with no shared container carries an absolute path.
+</handoff>
 
 ## Keep messages disciplined
 
+<messages>
 - **4,096 characters is a hard ceiling.** Inspect the body of every dispatch and direct message, the first handover included; externalize detail before sending if it would exceed 4,096 characters. A lead or reviewer receiving an overlong inline body returns `blocked: externalize message` rather than adjudicating it.
 - **Reference durable artifacts.** Put long evidence, decisions, and state in a task-owned file at a known-readable absolute path rather than pasting it inline; send the path plus at most two lines on what it holds and why it matters; the recipient chooses whether to read it. Never persist secrets or transient credentials.
 - **Use terse deltas after dispatch.** Prefix every delta with the same stable reference the handover carried — never an ordinal such as `slice 1` — then prefer `ok`, `blocked: <one line>` with optional `need: <one line>`, `decision: <one line>`, `artifact: <absolute path>` plus one line, `hold: <one line>`, or `cancel: <one line>`. Do not restate rails, paths, or evidence already delivered.
 - **Do not narrate lifecycle events.** Record idle, completion, and availability changes silently unless they alter the task; an idle-only notice gets no reply.
 - **Minimize round trips.** Batch related decisions, keep at most one unresolved request on a task edge, and send again only for changed state, a blocker, a decision, or a requested result. Reconcile crossed messages once; ignore stale updates.
+</messages>
 
 ## Name teammates
 
+<naming>
 Only the main agent assigns a configurable teammate `name` or label. Use `<short-name>-<role>-<task>` in lowercase kebab-case:
 
 - Take the short name from the three preferences ending the role's description: `tech-lead` preferring Raj gives `raj-tech-lead-fix-auth`.
 - Keep the role equal to the role-only definition name and the task an ultra-short verb-object. Give parallel tasks distinct semantic qualifiers (`…-audit-auth-api`, `…-audit-auth-ui`).
 - Where a living teammate already uses the chosen short name, take another preference; add a numeric suffix only once all three collide.
 - Configured names are human-readable labels, not addresses: capture the returned `agent_id`.
+</naming>
 
 ## Nest only one-off
 
+<nesting>
 - Nesting is exceptional and one-off: consider it only where a subagent-dispatch capability exists and the helper's single returned artifact or summary ends the delegation. A leaf-by-charter never spawns, whatever the runtime supports.
 - The nested call supplies its `subagent_type` (for example, `test-reporter`), task, context, and the supported model and effort launch settings selected below — never a configured name or standing nested teammate. If the runtime cannot set or expose the required pair, do not launch it as eligible.
 - **Bound exceptional fan-out.** Declare a task-wide child-spawn budget before the first one-off nested spawn; default to three. Hand-offs to known `agent_id`s don't spend it.
 - Continuing or collaborative work is not nesting: route it by `agent_id` under "Delegate well".
 - Rely on the native nesting ceiling: keep no second depth counter, never delegate to an ancestor, and never reuse a sibling edge.
+</nesting>
 
 ## Select model and effort
 
+<staffing>
 Apply this procedure to named roles, generic agents, nested launches, and reused teammates. [Model tiers and effort](../references/models.md) defines the axes and is the sole provider mapping.
 
 1. Assess the anticipated lifetime task, including verification, likely repairs, and expected follow-ups. Choose Model Tier for framing and judgment, and Effort for investigation, dependent steps, and checking. Ordinary mixed work is Capable + Deliberate; focused recognition may be Capable or Expert + Instinctive.
@@ -92,3 +113,4 @@ Every independent reviewer runs one step above the work it reviews. Derive the r
 - **Baseline.** Take the implementor's observed Model Tier and Effort, or the planned pair when observed settings are not exposed. With several implementors, take the highest tier and the highest effort among them independently. A human implementor gives no baseline; assess the review's own needs as step 1 does.
 - **Step up.** Raise the tier one level at the same effort: Routine becomes Capable, Capable becomes Expert. An Expert implementor below Exhaustive keeps Expert and raises effort one level.
 - **Ceiling.** For an Expert + Exhaustive implementor, use an Expert model at Exhaustive from another configured provider that can launch that profile, because a different model family has different blind spots. When no other provider can, use the same profile in a fresh agent carrying none of the implementor's context.
+</staffing>

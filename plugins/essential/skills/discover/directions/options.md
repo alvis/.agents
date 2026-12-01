@@ -1,5 +1,6 @@
 # Options mode
 
+<purpose>
 Use this mode when the problem is understood but the solution space needs to be opened before a decision.
 
 1. Restate the invariant outcome and constraints without embedding a favored implementation.
@@ -11,3 +12,4 @@ Use this mode when the problem is understood but the solution space needs to be 
 Complete with the option comparison, eliminated options and reasons, remaining material unknowns, and whether another probe or a decision is next.
 
 When users need to inspect tradeoffs or react to the breadth of the solution space, consider a **ranked options** or **brainstorm spectrum** presentation from [presentation](presentation.md). Recommendations remain suggestions until the user explicitly touches or confirms a choice.
+</purpose>
