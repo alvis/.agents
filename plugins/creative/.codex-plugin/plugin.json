@@ -1,0 +1,18 @@
+{
+  "name": "creative",
+  "version": "1.0.0",
+  "description": "Media and creative production lifecycle: motion-video creation, video storytelling, asset provenance, render manifests, and revision-bound review",
+  "author": {
+    "name": "Alvis"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Creative",
+    "shortDescription": "Motion-video creation, video storytelling, media asset provenance, and review workflows.",
+    "longDescription": "Craft motion videos from a blank idea, shape stories viewers finish and share, and manage creative-production assets, render manifests, provenance, and revision-bound review.",
+    "developerName": "Alvis",
+    "category": "productivity",
+    "capabilities": ["Skills", "Hooks"],
+    "defaultPrompt": "Help me manage this production deliverable."
+  }
+}

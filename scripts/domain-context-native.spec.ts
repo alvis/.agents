@@ -32,7 +32,7 @@ describe("native domain context delivery", () => {
   it.each([
     "coding",
     "governance",
-    "production",
+    "creative",
     "react",
     "web",
     "client",

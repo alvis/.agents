@@ -22,7 +22,7 @@ const repository = resolve(import.meta.dirname, "../../..");
 const domains = [
   "coding",
   "governance",
-  "production",
+  "creative",
   "react",
   "web",
   "client",
