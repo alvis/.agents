@@ -1,9 +1,12 @@
 # Production workflow
 
+<purpose>
 Read this before making a motion video, recording production assets or renders, or recording feedback or approval.
+</purpose>
 
 ## Actions
 
+<actions>
 Select by the requested action, not the subject noun. Story craft belongs to `production:storytelling`; every other action belongs to `production:production`.
 
 | Action | Additional required instructions |
@@ -16,7 +19,10 @@ Select by the requested action, not the subject noun. Story craft belongs to `pr
 `track` and `review` write versioned manifests and review records. They never edit media bytes, invent provenance or rights facts, or carry approval across a revision without explicit preserved scope. `motion-design` takes every story decision from `production:storytelling` and records every asset and render it produces through `track`.
 
 When establishing a production work stream, declare a `media-project` or `asset-store` anchor per `essential:references/anchors.md`. Essential owns state, decisions, journal, and handover through its state lifecycle contract.
+</actions>
 
 ## Standards
 
+<standards>
 Production owns no standards. Follow the selected action and the named Essential lifecycle contracts; do not import standards from an undeclared plugin.
+</standards>

@@ -1,11 +1,14 @@
 # Quality review
 
+<purpose>
 Read from `directions/motion-design.md` when reviewing a storyboard, an animatic or a render.
 
 Judge the piece by its own form: a lesson must be usable, a music video must work with its track, a poem may stay ambiguous, a loop may sustain a state. None needs a plot conflict to qualify. Fix the cause, not the decoration. Render faults (jumps, drift, nondeterminism) belong to the failure signals in [build](directions/motion-design/build.md); this file covers whether the film works.
+</purpose>
 
 ## Quality gate
 
+<criteria>
 - **Message lands**: a viewer new to the piece can say the storyboard's `message` in their own words when it ends, without being told it; if they cannot, find the scene whose beat fails to carry it with `production:storytelling`'s diagnosis.
 - **Clear for its purpose**: the intended viewer follows what must be understood. A tutorial's required action is legible; a poem may keep its ambiguity; a music video is judged with its music.
 - **Specific**: the characters, observations, objects or benefit could not be swapped for a generic example.
@@ -17,15 +20,19 @@ Judge the piece by its own form: a lesson must be usable, a music video must wor
 - **Worth passing on**: a plausible, audience-specific share sentence from storytelling's Send step exists.
 
 Give no single numeric score: a beautiful score cannot offset an unreadable demonstration, and a clever ending cannot repair a dishonest promise.
+</criteria>
 
 ## Three passes on every cut
 
+<passes>
 - **First read**: a new viewer identifies the important action without being told where to look.
 - **Mode**: watch a reel muted to expose clutter or missing information (an explainer may still need its words); judge a music video or visual score with its audio, since it need not work silent.
 - **Structure**: for a story or explanation, compare the opening and closing relationship or understanding; for music, compare each recurring section with its sound; for a loop, watch several cycles across the return.
+</passes>
 
 ## Form finish tests
 
+<finish-tests>
 Ask a viewer who has not seen the piece, without first explaining what it means.
 
 | Form | Question | Weak answer means |
@@ -37,9 +44,11 @@ Ask a viewer who has not seen the piece, without first explaining what it means.
 | Poem or visual essay | Which images or relationships stayed with you? | The images share a style but no relation |
 | Loop or ambient | Does the repeated experience stay coherent and pleasurable? | The return jars or the state does not hold |
 | Promo | What is the offer, and what would you do next? | The product has no necessary role in the payoff |
+</finish-tests>
 
 ## Troubleshooting
 
+<troubleshooting>
 Story symptoms and audience numbers after release belong to `production:storytelling`'s diagnosis. The rows below are form-specific; one symptom can have several causes, so treat each row as a hypothesis to test, not a verdict.
 
 | Symptom | Likely cause | First fix |
@@ -52,9 +61,12 @@ Story symptoms and audience numbers after release belong to `production:storytel
 | The music video feels generic | No specific musical property controls the visuals | Build around a recurring phrase, gesture or relationship ([C10](directions/motion-design/composition-forms.md)) |
 | The visualiser feels too busy | It is being held to a story's escalation rule | Reduce salient changes; strengthen atmosphere and continuity |
 | The poem feels arbitrary | The images share a style, not a relation | Develop a coherent image family without forcing one reading |
+</troubleshooting>
 
 ## Audience feedback
 
+<feedback>
 Method: rehearse cheaply before the full build: play the boards or animatic in order with dialogue read and lyrics sung at the planned pace → show it to a few people new to it, ideally from the intended audience → ask the form question above, plus what the piece is about, what they expect next and which detail made them care → check they can read the first image on the intended screen → turn answers into a short list of specific fixes.
 
 Move on when essential comprehension works and the remaining disagreements are creative choices. A handful of viewers gives qualitative fixes, not proof of wide appeal. Record each round on a render through the `review` action.
+</feedback>

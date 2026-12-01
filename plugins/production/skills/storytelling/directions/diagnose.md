@@ -1,9 +1,12 @@
 # Diagnose
 
+<purpose>
 Read from `SKILL.md` step 1 when the user brings an existing script, storyboard, cut, or its audience numbers. Find the first of the five steps that fails, fix it, and recheck from there; a later step cannot rescue an earlier one, because a viewer who never stopped never reaches the payoff.
+</purpose>
 
 ## Locate the failing step
 
+<locate>
 Watch or read the piece once as a viewer new to it, then answer in order; when two steps fail on the same moment, report the earlier one as the failing step and list the other with it:
 
 | Step | Question | A failure looks like |
@@ -13,9 +16,11 @@ Watch or read the piece once as a viewer new to it, then answer in order; when t
 | Feel | Does each line make a picture, and is the story about the viewer's life? | Feature lists, abstractions, a product-centred story |
 | Finish | Does every beat join with "but" or "therefore", and does every setup pay off? | "And then" chains, repeated information, dead space, an orphaned setup |
 | Send | Can it be retold in one sentence, and what does the sharer get to say about themselves? | A muddled retelling, a mild emotion, no recipient in mind |
+</locate>
 
 ## Symptoms
 
+<symptoms>
 One symptom can have several causes; treat each row as a hypothesis to test, not a verdict.
 
 | Symptom | Step | Likely cause | First fix |
@@ -34,9 +39,11 @@ One symptom can have several causes; treat each row as a hypothesis to test, not
 | The joke is remembered, the product is not | Finish | The offer has no necessary role in the payoff | Tie its real action to the turn; make attribution readable earlier |
 | Liked but rarely shared | Send | No specific recipient or reason to send it | Sharpen recognition, usefulness, or a retellable payoff; more share requests do not fix it |
 | Little reach despite good feedback | Send | The intended audience never met an honest, appealing promise | Inspect distribution, packaging, and audience fit before discarding the story |
+</symptoms>
 
 ## Read the numbers
 
+<numbers>
 Separate the questions, since one metric cannot answer all of them:
 
 - **Reach**: did people have the chance to see it?
@@ -46,7 +53,10 @@ Separate the questions, since one metric cannot answer all of them:
 - **Outcome for the form**: a lesson's viewers can apply the idea to an unfamiliar case; an expressive piece supports listening, interpretation, or repeat viewing; a promo's viewers understood the offer and took the next action.
 
 Compare against the channel's own pieces of similar format, length, objective, and audience, noting differences in distribution, paid promotion, and audience size; never against a viral outlier. Next time change the single largest plausible weakness; one upload is too small a sample to rebuild a style around. Keep the mechanism that worked (a recurring format, behaviour, reward, or structure) and vary the subject, obstacle, setting, and ending.
+</numbers>
 
 ## Output
 
+<output>
 Report the failing step, the evidence for it (the moment, the line, or the metric), the hypothesis, and the first fix; then rerun that step of the workflow and every later step it affects. When the user asked for a rewrite, deliver it as a story sheet with timed beats; a result that only filming can reveal, such as a participant's reaction or real number, stays a ⟨placeholder⟩ naming what to capture.
+</output>
