@@ -9,25 +9,32 @@ argument-hint: "<spec-path-or-ref> [--work-id=<id>] [--source-direction=<directi
 
 # Implement Specification
 
+<purpose>
 Orchestrate one specification work item. Coding skills own source/test edits; commit/push skills own history and publication; Specification skills own contract materialization, selected body-author routing, alignment, and completion sync.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Do not author the contract directly, perform generic unticketed feature work, issue history/publication mutations directly, or hand-edit `.mdc`; after all semantic gates, Step 11 delegates those mutations to their Coding owners.
 - Consume root `state.md` as the sole canonical plan definition and require its `plan_source` to be exactly `state.md`. An explicitly linked `state/plan.md` supplies non-authoritative ID-keyed execution detail only; never let it define or override task identity or graph fields. Do not guess a plan from directory contents.
 - Material departures are work-local `changes/<slug>.md` children and main-agent state updates. Contract drift also appears in `reviews/alignment.md`.
 - Only the main agent writes root `README.md`, `docs/**`, `<state-root>/**`, or an external specification authority. Subagents may write assigned production source and tests outside those systems and return proposed state deltas.
   <implement-code-protected-ownership owner="main-agent" delegated="return-proposals-and-refresh-requests" documentation="pause-for-main-agent-apply" protected="README.md,docs/**,~/.agents/states/**,external-specification" />
 - A mid-execution surprise — a new restriction, a design or specification issue, a failed premise — follows the Essential state-file format's change-control procedure: journal it, classify it task-local, plan-level, or spec-level, and route it; a spec-level change flows through the canonical source (`sync-spec`) before any plan revision.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: authoritative specification path/ref.
 - **Optional**: work id, source direction, transport root, target repo, absolute destination-local transport profile file, explicit external `--body-author=<plugin:skill>` for any Notion body mutation, `--dry-run`, `--skip-approval`, `--defer-publication`, and `--use-cache`.
 - **Prerequisites**: resolved active work state and target repository. Notion tooling is required only when the selected source/direction uses it.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. Follow the injected `essential:references/state.md` resolver and artifact-write gate. Use only its resolved repository and active work; on `work_id_required` or `remote_required`, follow its main-agent/worker disposition exactly. Read the charter `goal.md` when present for the goal, `SC-n` success criteria, and specification provenance, then read root `state.md` (and any `state/*.md` children) directly; from the task table, determine which tasks are runnable, which are blocked, the current owner, and the next action, and proceed on that reading — there is no separate validation step. Confirm `plan_source: state.md` and retain its exact `plan_source`, parent graph, subtask graphs, runnable leaf IDs, blocked IDs, and invalidated downstream closure. A malformed graph or contradictory lifecycle/task roll-up blocks execution; never guess past it.
 2. Resolve the authoritative source/location/direction from the explicit request first, then active work state. A raw inline prompt is requirements evidence, not an implementation contract. For inline-origin work, require the active work's `spec/README.md` and `spec/provenance.json` produced by `spec-code`; compare its current content directly against provenance to confirm it matches the approved specification content, and return `ready_for_specification` if it is absent or mismatched. For an explicit local source, preserve its exact path and load the corresponding work-local specification/provenance recorded by `spec-code`; never infer a path from its title. A reachable `repo:` locator remains authoritative: compare source and work-local copy directly against provenance, require both to match the approved specification content, and use the content-derived Git blob oid computed from exact bytes even before commit, rather than an unrelated commit oid or index state, as optional revision evidence. A missing/moved source, source drift, stale provenance, or work-local drift returns `ready_for_specification` even when the passed copy itself is unchanged. For a non-reachable `local-approved:` locator, the verified work-local specification is the active-work authority and the origin content is historical evidence; do not require the origin. Only for a selected Notion ref requiring work-local materialization, resolve the transport profile from explicit `--transport-profile` or an active-state mapping containing one destination-local absolute file, logical name, and last verified exact-byte SHA-256. Never infer its location from the logical name/root or accept an origin path. A direct main-agent run invokes `Skill(sync-spec)` with the exact transport root and passes the profile explicitly; the child revalidates its current bytes and executable. A delegated run verifies a matching caller-supplied materialization result and receipt read-only; absent, mismatched, or stale evidence returns a bounded main-agent refresh request without partial protected writes. `--use-cache` may reuse the work spec only when its receipt matches both the requested root `ref:` and the accepted revision/base in `goal.md`, all files exist, and the recorded content still matches; otherwise refresh. Filename shape is never an identity gate. If materialization reports remote change against an existing plan/review/implementation, stop with `needs_revalidation` rather than continuing from stale intent, and hand the main agent the revalidation sweep: affected non-done task rows become `! blocked` with `unblock: revalidate against <base-id>`, affected `✓ done` rows keep their status and gain `validity: stale (revalidate against <base-id>)` plus remediation tasks for invalidated closure, charter `SC-n` criteria are re-checked against the new base, and the sweep is journaled before execution resumes.
 3. Read root `state.md` as the canonical plan. Follow an explicit implementation-detail link from it only for the assigned task IDs; reject detail that duplicates or contradicts root IDs, edges, requiredness, targets, or acceptance mappings. Then read the materialization receipt, relevant spec sections, and current code required by this ticket. Select exactly one mode and load its branch from [./directions/modes.md](directions/modes.md): planned execution, iteration, draft-required, audit/complete, verify-only, mismatch, or refusal.
@@ -43,9 +50,11 @@ Orchestrate one specification work item. Coding skills own source/test edits; co
     - `ready_for_finalization` only when the worktree is clean and saved unpushed commits/changes exist, with final commit QA and publication as next actions; or
     - `no_change` when neither relevant dirty changes nor saved unpushed commits/changes exist. Without `--defer-publication`, return `no_change` for the same empty case; otherwise load [./directions/stack-aware-sizing.md](directions/stack-aware-sizing.md), passing the same manifest path/hash so it saves only the selected dirty scope before final commit QA, then delegates publication to its Coding owner. Any project artifact writer after manifest sealing invalidates that save manifest; classify semantic-review invalidation under `coding:directions/review-evidence.md`, excluding status, owner, and journal churn; return through the owning Step 8 writer and Steps 9–10, then seal a new immutable manifest.
 12. Read root `state.md` (and any `state/*.md` children) directly to derive the terminal lifecycle from the task table; there is no separate validation step. Lifecycle `completed` holds only when every required executable leaf is `done`; otherwise return `active` when work is runnable or `blocked` when unfinished required work has no runnable leaf. Collect every child `generated_files` manifest, deduplicate it, and return it to the main agent with ID-keyed task deltas and state/overview/review reconciliation payloads. Each writer follows `essential:references/output-manifest.md` for work Markdown it creates or rewrites.
+</workflow>
 
 ## Verification
 
+<verification>
 - Materialization identity/content held before coding and every acceptance item has implementation/test evidence or a named gap.
 - `base_rev` predates all children; history/publication stayed with Coding.
 - No remote publication occurred before content-bound review, usage tracing, and the applicable completion/revalidation loop finished.
@@ -54,7 +63,10 @@ Orchestrate one specification work item. Coding skills own source/test edits; co
 - Every material departure has evidence, disposition, and remaining-plan revalidation in a work-local change child. A definition-changing departure invalidated the affected downstream closure and obtained renewed plan approval; a status-only update retained approval.
 - Alignment, correctness/general, and security evidence exist. Contract changes completed the selected source owner's verification and derivation path; Notion-backed sources completed a verified round trip, while local/inline sources did not claim one.
 - No child wrote main-agent-owned files or an opaque Notion transport body; collected `generated_files` is complete.
+</verification>
 
 ## Completion
 
+<completion>
 Report deterministic operational status plus sync `classification` and `next_action` (including `specification_reconciliation` when applicable), ticket/stage/mode, work and spec receipt paths, validated transport profile path/exact-byte SHA when applicable, the selected body-author capability and selection source when applicable, the reviewed specification content reference and observed revision, repo/base rev, `plan_source: state.md`, parent/per-parent graphs, runnable/blocked/invalidated task IDs, acceptance coverage, decisions, dispatched task IDs/children/commits, attempt results and task-status deltas, departures, review/usage verdicts, completion-sync/derivation/revalidation result, main-agent reconciliation payload, the `needs_save`/`ready_for_finalization`/`no_change` history terminal or publication result, explicit `history_state`, scoped-save manifest path/hash/invocation and preservation receipt when applicable, next actions, and `generated_files`.
+</completion>

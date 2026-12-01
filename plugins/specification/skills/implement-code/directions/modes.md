@@ -1,9 +1,12 @@
 # Implementation mode bodies
 
+<purpose>
 Load only the selected mode. All code-writing children receive exact work/spec pointers and return `generated_files`.
+</purpose>
 
 ## Child chains
 
+<chains>
 - **COMMIT_PLAN**: per runnable leaf task ID read from `state.md`, `coding:write-code` → `coding:commit`. Pass the parent-owned review capsule; the child returns self-checks, focused validation, and risks. The named owner reviews the integrated delivery.
 - **PI_ITERATE**: `coding:complete-code` → `coding:test` `for-maintenance` → `coding:fix` → self-checks and focused validation under the parent-owned review capsule → `coding:commit`. Return implementation evidence and outstanding risks to the named review owner. Unmarked missing work routes to `coding:write-code`.
 - **DRAFT_THEN_ASK**: no coding; point to `specification:plan-code`. If the user requests a lightweight draft, route to `coding:draft-code` then hand over.
@@ -13,9 +16,11 @@ Load only the selected mode. All code-writing children receive exact work/spec p
 - **REFUSE**: report the matched stage rule; dispatch nothing.
 
 These chains return to the single delivery owner established through `coding:directions/review-evidence.md`. After integration and documentation, that owner uses `specification:review-implementation` for alignment and Coding coverage in one session; nested parents forward the obligation. Specification freshness and completion gates remain required. Pass current evidence to publication rather than adding another source-analysis pass.
+</chains>
 
 ## Deviation policy block
 
+<deviations>
 Embed this policy in every coding dispatch:
 
 ```markdown
@@ -41,3 +46,4 @@ changes, stop as `pending_decision` before dependent work.
 ```
 
 No trailing deviations commit exists: the state root is outside the repository.
+</deviations>

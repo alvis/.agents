@@ -8,23 +8,32 @@ requirements:
 
 # React Standards Router
 
+<purpose>
 Load only the React standards relevant to the current work and route the work itself to its owning skill. This skill supplies context; it does not create implementation teams or duplicate another skill's workflow.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: selecting and loading React standards when React work happens — editing `.tsx`/`.jsx` files, building components, authoring `use*` hooks, or writing Storybook stories — and routing enforcement, implementation, and review to their owning skills.
 - Do not use for: mechanical lint execution (`react:lint`), implementation (`coding:write-code`), semantic review (`coding:review-code`), or work with no React surface such as backend, CLI, or build configuration.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: the files or task at hand, enough to identify which React surfaces are touched (components, hooks, stories, structure, theming).
+</inputs>
 
 ## Standards
 
+<standards>
 Select every applicable scan from `react:directions/WORKFLOW.md`, then apply the selection under `essential:directions/standards.md`. These are the sole selection and application contracts for this router.
+</standards>
 
 ## Workflow
 
+<workflow>
 1. Identify the surfaces the task touches and follow the linked workflow and protocol to select and apply their standards.
 2. Route the work itself:
    - Mechanical enforcement across one or more eligible files: `react:lint` — never route React linting through generic lint first.
@@ -37,13 +46,18 @@ Select every applicable scan from `react:directions/WORKFLOW.md`, then apply the
    - Execute every row on the selected story, route, or harness. A missing route/tool, failed required interaction, or unavailable required screenshot is `blocked`. A web-owner `partial` result is acceptable only when every required row and screenshot passes and only optional coverage is absent; record that limitation. Otherwise `partial` and `blocked` are incomplete: report the next action and do not report the component build complete.
    - Capture and inspect one screenshot for each changed component and each applicable visual state, including states exercised by the matrix. Record the matrix, executed interactions, expected/observed results, screenshot paths, selected surface, exact revision, and `success`/`partial`/`blocked` result in the implementation or review report. Preserve web-owner raw artifacts at their canonical paths and link to the selected web owner's canonical report/artifact paths instead of copying them.
 4. When a scan or review flags a violation code, apply or route the fix under `essential:directions/standards.md`. Repeat until every flagged code is resolved or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every touched surface has every standard selected for it by the React workflow.
 - Every flagged violation code was either re-scanned clean, routed to its owning skill, or reported as blocked.
 - Optional Web work is recommended and handed to its owner when the task includes visual design, theming, or runtime diagnosis.
+</verification>
 
 ## Completion
 
+<completion>
 Report the standards loaded, violation codes flagged and their resolution (fixed, routed, or blocked), routing decisions made, and any optional Web recommendation or handoff.
+</completion>

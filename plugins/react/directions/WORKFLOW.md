@@ -1,18 +1,23 @@
 # React workflow
 
+<purpose>
 Read this before React, JSX, hooks, component, accessibility, project-structure, test, or Storybook work.
+</purpose>
 
 ## Actions
 
+<actions>
 | Action | Instruction |
 | --- | --- |
 | Select standards for React work | `react:react` |
 | Mechanically enforce React standards | `react:lint` |
 | Write, fix, test, review, document, save, or publish React code | Read `coding:directions/WORKFLOW.md`, then use its action owner with the React standards below |
 | Create or materially rewrite project artifacts | Follow the injected `essential:references/state.md` contract |
+</actions>
 
 ## Standards
 
+<standards>
 Select every row matching the artifact, read its scans before editing, and apply them under `essential:directions/standards.md`. React declares no other framework or design plugin as a dependency; do not select standards from one.
 
 | Applies to | Scans |
@@ -28,3 +33,4 @@ Select every row matching the artifact, read its scans before editing, and apply
 | Rendered PR messages and implementation-diff size or composition | `coding:standards/git/scan.md` |
 
 Selecting a `coding:` scan requires the Coding plugin to be enabled.
+</standards>
