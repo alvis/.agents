@@ -1,9 +1,12 @@
 # Web workflow
 
+<purpose>
 Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, Storybook audit, rendered-interface audit, or frontend implementation work.
+</purpose>
 
 ## Actions
 
+<actions>
 | Action | Instruction |
 | --- | --- |
 | Design, redesign, or refine an interface and orchestrate its implementation | `web:design` |
@@ -19,9 +22,11 @@ Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, Storybo
 | Create or materially rewrite project artifacts | Follow the injected `essential:references/state.md` contract |
 
 Before work delegation, read `web:references/ROUTING.md`.
+</actions>
 
 ## Standards
 
+<standards>
 Select every row matching the artifact, read its scans before editing, and apply them under `essential:directions/standards.md`.
 
 | Applies to | Scans |
@@ -39,3 +44,4 @@ Select every row matching the artifact, read its scans before editing, and apply
 Selecting a `coding:` scan requires the Coding plugin to be enabled.
 
 Web does not declare another framework plugin as a dependency; do not load its standards or skills.
+</standards>

@@ -1,5 +1,6 @@
 # Plus-menu morph
 
+<purpose>
 1. Complete [Transition design](directions/transition.md), then merge [motion.css](assets/transitions/motion.css) after Tailwind CSS or map its tokens to equivalent project-owned tokens.
 2. Reserve the expanded footprint in the surrounding layout, pin the morph and trigger to the bottom-right growth corner, and retain `contain: layout paint` so width and height animation does not reflow nearby content.
 3. Preserve the existing accessible menu primitive: a trigger with `aria-haspopup="menu"`, `aria-controls`, `aria-expanded`, and a state-dependent accessible label; a named `role="menu"`; and roving `menuitem` tabindex values.
@@ -7,9 +8,11 @@
 5. Grow width, height, and border radius from the fixed corner while content reveals through `opacity`, `translate`, and `scale` and the plus rotates. Keep each property list explicit, use shared tokens, and retain the non-animated reduced-motion end states.
 6. Preserve menu keyboard and dismissal behavior: trigger Arrow keys open to an endpoint; menu Arrow keys wrap; Home and End jump; Escape and item activation close and restore focus; Tab and outside pointer dismissal close without trapping focus.
 7. Use the runtime contract below for state ordering, interrupted exits, live reduced motion, and teardown. The static markup supplies the initial compact state and its styles; it does not open, dismiss, move focus, change the trigger label, or clean itself up.
+</purpose>
 
 ## Markup and state styling
 
+<markup>
 ```html
 <section class="grid min-h-96 place-items-center rounded-3xl bg-gradient-to-br from-blue-50 to-violet-100 p-6 text-slate-950">
   <div class="relative h-64 w-full max-w-xs">
@@ -27,9 +30,11 @@
   </div>
 </section>
 ```
+</markup>
 
 ## Runtime behavior contract
 
+<behavior>
 - On the first open from `hidden`, invalidate pending close work, remove `hidden` and `inert`, set `aria-hidden="false"` and `aria-expanded="true"`, change the trigger label to “Close create menu,” and keep the morph at `data-state="closed"` until its compact shape and hidden-content styles are computed and committed. After a rendering opportunity or the framework's equivalent style-commit boundary, set `data-state="open"`. Move focus to the requested endpoint only after exposure; pointer activation may leave focus on the trigger.
 - When reopening during `closing`, invalidate the pending close completion and set `data-state="open"` directly so size, radius, content, and icon transitions reverse from their current interpolated values. A monotonically increasing operation token, framework transition identity, or equivalent guard must prevent an older completion from hiding a reopened menu or restoring the wrong label.
 - On close, move focus out of the menu before applying `aria-hidden="true"` or `inert`: Escape and item activation restore the connected trigger first; Tab keeps its native default and closes from the resulting focus departure; outside pointer dismissal lets the pointer destination receive focus and, when focus would otherwise remain in the menu, blurs the active item instead of restoring the trigger. Then set `aria-expanded="false"`, restore the “Open create menu” label, set `aria-hidden="true"`, `inert`, and `data-state="closing"`.
@@ -37,12 +42,15 @@
 - Maintain exactly one `tabindex="0"` menu item while open. Trigger Arrow Down and Arrow Up open to the first and last items; menu Arrow Down and Arrow Up wrap; Home and End select endpoints; Escape and activation close and restore the connected trigger; Tab and outside pointer dismissal close without trapping or redirecting focus.
 - Observe `prefers-reduced-motion` while mounted. If it becomes `reduce` during entry, settle at `open` and perform pending focus; if it becomes `reduce` during exit, finish the guarded close immediately. CSS removes every visual transition, while runtime still completes visibility, labeling, and focus state.
 - On framework unmount, replacement, remount, or hot reload, unsubscribe owned handlers and the media-query observer, cancel scheduled renders and completion deadlines, invalidate prior operation tokens, restore the trigger's closed label and ARIA state plus the initial roving tabindex, and leave the morph `data-state="closed"` with the menu `aria-hidden="true"`, `hidden`, and `inert`.
+</behavior>
 
 ## Acceptance
 
+<acceptance>
 - Profile the width and height transition in the delivered consumer against its performance budget. If layout work misses that budget, simplify the morph to transform and opacity or another measured alternative before approval.
 - Opening grows up and left inside the reserved footprint, rotates the plus to a close mark, exposes the menu, updates the trigger label, and causes no surrounding layout shift.
 - Trigger and menu keyboard commands, item activation, Escape, Tab, and outside pointer dismissal produce the stated focus and dismissal behavior.
 - Reopen during exit and close during entry; only the newest request may determine visibility, shape, labels, ARIA state, and focus.
 - Enable reduced motion during a transition and confirm the expanded or compact final state appears immediately without residual transform.
 - Tear down while open and while closing; no listener, observer, scheduled render, completion deadline, focusable hidden item, stale label, or expanded surface remains.
+</acceptance>

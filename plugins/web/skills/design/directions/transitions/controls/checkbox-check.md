@@ -2,14 +2,17 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep the native checkbox inside its text label. Its `checked` state remains the only state owner, so form submission, reset, validation, accessible naming, label clicks, and Space activation work without scripting.
 2. Place the custom box and check SVG after the visually hidden input. Drive border, fill, focus-ring, and stroke styles from the input's peer state; keep the visual box and SVG `aria-hidden` so they do not duplicate the control.
 3. Normalize the check path with `pathLength="1"`, set dash array and offset to `1`, and transition the offset to `0` after checked state changes. The shorter box-color duration establishes the state before the longer stroke draw. Adapt the path freely while preserving the normalized length contract.
 4. Preserve native keyboard focus on the input and render focus through the surrounding visual box. Do not add click or key handlers, positive tabindex, or ARIA checked state; those would split ownership from the native control.
 5. Keep explicit transition-property lists and every reduced-motion class. A live preference change removes interpolation while the checked fill and complete path still reflect the current native state. This recipe has no runtime state, scheduled work, or cleanup.
+</build>
 
 ## Verify
 
+<verification>
 Toggle by clicking the label and by focusing the checkbox and pressing Space; uncheck during the stroke draw and confirm it reverses from the current offset. Submit and reset a containing form, inspect the accessibility tree for one named checkbox, change reduced motion during the draw, and confirm checked state remains visible without animation.
 
 ```html
@@ -25,3 +28,4 @@ Toggle by clicking the label and by focusing the checkbox and pressing Space; un
   </label>
 </section>
 ```
+</verification>

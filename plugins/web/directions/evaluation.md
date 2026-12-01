@@ -1,9 +1,12 @@
 # Evaluate a web interface
 
+<purpose>
 This direction is the canonical six-dimension rubric for web design and build evaluation. Designers use it to set targets, implementers and evaluators use it to judge evidence, and leads use it to decide the next action. Enforceable rules stay in their standards; this rubric says how to judge, rate, and report against them.
+</purpose>
 
 ## The six dimensions
 
+<dimensions>
 Report under these exact names, in this order. They are complementary, never averaged into one score.
 
 | Dimension | Core question | Evaluation form |
@@ -18,9 +21,11 @@ Report under these exact names, in this order. They are complementary, never ave
 An attractive interface with a broken journey remains incomplete. Fast execution does not excuse missing the brief. A faithfully implemented weak concept can be coherent and still fail Product fit. Efficiency means the efficiency of the design and delivery process; runtime speed belongs to Task completion, and how easily people use the interface informs Product fit and Task completion.
 
 Set ambitious, context-sensitive targets. A campaign may demand Exceptional Distinctiveness and Craft. A dense operational tool may be exceptional through Product fit, Coherence, and Task completion. Familiar controls, repeated rhythm, and deliberate stillness can all be excellent. Neither minimalism nor maximalism earns an automatic bonus or penalty.
+</dimensions>
 
 ## Criteria
 
+<criteria>
 ### Product fit
 
 Examine task priorities, information architecture, terminology, real content, data interpretation, density, tone, platform conventions, and environmental constraints. Ask whether the interface supports the user's mental model and makes the next useful action understandable.
@@ -98,9 +103,11 @@ Use available evidence: elapsed time, model and tool usage, exploration artifact
 - **Weak:** full builds for rejected concepts; variants for every region; review repeated without new evidence; questions substituted for inspection; premature shortcuts caused expensive correction.
 
 Do not optimise for the smallest initial tool count; compare effort against the agreed quality and readiness bar. Never invent exact costs or require a ledger for a minor edit.
+</criteria>
 
 ## Stages
 
+<stages>
 | Stage | What evaluation can establish |
 | --- | --- |
 | **Exploration** | Product fit, concept differences, coherence, and the craft a cheap artifact shows; feasibility and readiness risks; likely effort. Proposed runtime behaviour stays unverified |
@@ -108,9 +115,11 @@ Do not optimise for the smallest initial tool count; compare effort against the 
 | **Delivery** | The complete authorised scope, agreed targets, and every applicable readiness check, with remaining limitations stated |
 
 Never build rejected concepts to populate checks, and never mark a future production requirement N/A because exploration has not built it. A design-only assignment can be complete at its agreed level; its report separates the verified design artifact, demonstrated prototype behaviour, and unimplemented production integration. A local refinement assesses the affected scope, checks relevant regressions, and records which decisions were inherited.
+</stages>
 
 ## Ratings and statuses
 
+<ratings>
 Product fit, Distinctiveness, Coherence, and Craft use anchored levels:
 
 | Level | Meaning |
@@ -131,9 +140,11 @@ Task completion reports each readiness check as:
 - **N/A:** the requirement genuinely does not apply to the agreed scope, with the reason.
 
 Efficiency reports cost and correction evidence and whether effort was proportionate; it is not a taste rating.
+</ratings>
 
 ## Evidence and findings
 
+<evidence>
 Keep one compact chain per observation:
 
 `dimension → criterion/scope → target → observation → evidence → confidence → canonical finding and next action`
@@ -143,15 +154,19 @@ Bind evidence to the artifact or revision, route, viewport, mode, state, and con
 Give each finding one primary dimension, with cross-references when useful; never duplicate it to inflate several scores. An unsuitable navigation concept is Product fit, inconsistent labels are Coherence, a broken destination is Task completion. A distinctive type choice supports Distinctiveness, poor line breaks are Craft, insufficient contrast fails the accessibility check. Purposeful motion can strengthen Craft; losing keyboard focus during it fails Task completion. Keep confidence apart from severity, preference apart from a standards violation, and inferred usability apart from observed user evidence.
 
 Current findings live in the canonical review flow at `web:templates/review.md`, which keeps finding IDs, priorities, dispositions, and verdicts. Map each finding to its review area there (Product fit and Coherence divergences from an agreed design are usually `alignment`; broken journeys `correctness`; Craft `quality`; missing evidence `testing`; token drift `style`). Agent memory stores only durable lessons. A fix requires recheck; open and deferred findings stay outstanding; a risk-accepted finding (`acknowledged` or `skipped` under that contract), N/A, and unverified are different states, and an accepted defect never becomes verified conformance.
+</evidence>
 
 ## Reviewer context and independence
 
+<independence>
 Give a reviewer the neutral brief, intended tasks, agreed constraints and direction, this rubric, references, the exact artifact, and its evidence. Exclude builder rationale and self-scores. Use a genuinely separate bounded context when independent judgment improves the result; a fresh message to the same agent is not independent, so label solo review as solo. Small changes do not need a reviewer panel.
 
 Reviewers cite evidence for strengths as well as defects, and calibrate against [the calibration examples](../examples/evaluation.md). A critic need not invent a divergence from an exemplar or count decorative effects. Route concept problems to design and implementation failures to the owning implementer.
+</independence>
 
 ## Rework budget
 
+<rework>
 One coordinated budget of at most three evaluated revisions per screen or journey covers every role together; never multiply it across designer, implementer, evaluator, regions, modes, or nested loops. Three passes are enough to apply one round of concrete findings, recheck it, and correct what that recheck exposes; further passes without new evidence usually substitute preference for progress. Before each revision, name the problem or hypothesis and the evidence that will resolve it, and keep the best checkpoint.
 
 | Observation | Next action |
@@ -164,7 +179,10 @@ One coordinated budget of at most three evaluated revisions per screen or journe
 | The existing surface already meets the request | Give an evidence-backed no-change recommendation |
 
 These transitions create no new approval gates. Existing authorisation and canonical risk dispositions stay authoritative, and exhausting the budget never turns a failure into a pass.
+</rework>
 
 ## Summary
 
+<summary>
 Summarise with [the evaluation template](../templates/evaluation.md): the six headings, then delivery status, remaining gaps, and the next useful action, linking canonical evidence instead of duplicating it.
+</summary>

@@ -2,14 +2,17 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep the native checkbox with `role="switch"` as the authoritative on/off state. Its label owns the accessible name, and descendant-state selectors own the track, thumb, and visible status.
 2. Use the spring easing on the thumb's explicit translate transition. Because the browser reverses a transition from its current interpolated value, rapid changes preserve continuity and the easing overshoots toward either destination without transient classes or timers.
 3. Keep the resting translations synchronized with track width, thumb size, and inset. The example's 48px track, 20px thumb, and 4px inset leave a 20px checked translation; adapt those four values as one geometry contract.
 4. Preserve label click, Tab, Space, form, focus, disabled, and reset behavior from the native checkbox. Do not add click or key handlers, duplicate checked state, or a scripted status mirror.
 5. Keep the track and thumb reduced-motion branches. A live preference change snaps the thumb to the native checked destination while track color, focus ring, visible status, and switch semantics remain available. This recipe has no runtime state, scheduled work, or cleanup.
+</build>
 
 ## Verify
 
+<verification>
 Confirm the initial state does not animate, then toggle by label click and Space in both directions. Reverse before settlement, change reduced motion mid-transition, and reset a containing form. Check that the final thumb position and visible status always match checked state, focus remains visible, and the accessibility tree exposes one named switch.
 
 ```html
@@ -30,3 +33,4 @@ Confirm the initial state does not animate, then toggle by label click and Space
   </label>
 </section>
 ```
+</verification>

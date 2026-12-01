@@ -2,22 +2,27 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep the labeled native search input as the value and focus owner. Before clearing, snapshot its exact current value into an `aria-hidden` mirror, then route the empty value through the consumer's existing value owner and keep focus on the input without scrolling.
 2. Preserve three independent visual layers: the text mirror falls, blurs, and fades; the placeholder enters from above; and an `aria-hidden` glow layer follows measured word positions. Do not replace the mirror with the already-cleared input or expose any clone to assistive technology.
 3. Build glow geometry from the input's computed font, inline padding, and field width. Measure whitespace-preserving text segments with an offscreen canvas context, place one radial gradient at each non-whitespace segment's center, and keep this dynamic background inline while Tailwind and the recipe CSS own static layout and state styles.
 4. The HTML below renders a populated field with inactive transient layers. It requires the runtime behavior that follows; the clear button is not functional from static markup alone.
+</build>
 
 ## Runtime behavior
 
+<behavior>
 1. Derive clear-button disabled state and `data-empty` from the authoritative value after every value change. Route a clear through the existing controlled-state setter; for a plain uncontrolled input, assign the empty value and dispatch one bubbling `input` event. Never keep a second durable value.
 2. Reject a clear while one is already active or when the value is empty. Otherwise snapshot the value into the mirror, compute the glow background, update the authoritative value to empty, focus the input with scroll prevention, set `data-clearing="true"`, disable the button, and schedule one completion deadline from the computed `--motion-duration-slow` value.
 3. Treat a user value change during playback as an interruption: invalidate the deadline, clear mirror text and the glow background, set `data-clearing="false"`, recompute `data-empty` and button availability, and preserve the new value. Use an operation generation so an older deadline cannot finalize a newer clear.
 4. Prevent a primary pointer press on the clear button from transferring focus away from the input; do not suppress keyboard activation. If the consumer's button primitive already preserves focus, reuse its behavior.
 5. When reduced motion is already active, perform the same semantic clear and focus update without setting `data-clearing` or scheduling a deadline. Subscribe to preference changes; if reduction becomes active during playback, invalidate the deadline and finalize the empty state immediately.
 6. Finalization, interruption, and teardown share one reset operation: cancel the deadline, clear transient content and inline glow geometry, set `data-clearing="false"`, and derive `data-empty` and disabled state from the current authoritative value. Teardown also removes owned listeners and the preference subscription; it never changes the current input value.
+</behavior>
 
 ## Verify
 
+<verification>
 Edit the initial value, clear by pointer and keyboard, and confirm the authoritative value becomes empty while focus remains in the input. Type during playback, clear several new multiword values, resize the field before another clear, switch reduced motion mid-run, and tear down mid-run. Confirm no deadline survives, each glow follows its word, the placeholder is readable, and the input remains editable and correctly named.
 
 ```html
@@ -67,3 +72,4 @@ Edit the initial value, clear by pointer and keyboard, and confirm the authorita
   }
 }
 ```
+</verification>

@@ -2,6 +2,7 @@
 
 ## Implement and adapt
 
+<build>
 1. Complete [Transition design](directions/transition.md), then import [motion.css](assets/transitions/motion.css) once after Tailwind CSS 4.3 or newer and merge the embedded component layer after it. Keep the banner transition limited to `transform`, `opacity`, and `filter`.
 2. Preserve the list and polite live-region semantics. Give every dismiss control a notice-specific accessible name, keep “Show all” as the persistent keyboard path, and treat pointer expansion as an enhancement of the same expanded state.
 3. Keep the queue newest-first and expose at most three notices because the supplied collapsed geometry provides three distinct readable depth levels. If the product needs more, retune and verify the scale, opacity, blur, z-index, and stage height together.
@@ -10,9 +11,11 @@
 6. Remove a banner from the logical queue before starting its visual exit. Restore focus to the next available dismiss control or Add button when the removed banner contained focus, then remove the exiting node after cancellable completion based on the computed slow duration. Do not depend exclusively on `transitionend`.
 7. Keep `motion-reduce:transition-none` on every banner. A live reduced-motion change must also cancel pending entry frames and removal waits, remove exiting nodes, set survivors to their settled state, and recompute final geometry immediately.
 8. On teardown, unregister actions and pointer/focus handlers, remove the media-query subscription, cancel scheduled layout and removal work, disconnect size observation, and settle pending nodes so no callback can mutate an inactive component.
+</build>
 
 ## Markup and state styling
 
+<markup>
 The markup below shows one settled notice in the collapsed initial state. Static HTML does not add, dismiss, expand, measure, announce, or clean up notices; the consumer must render the queue and implement the runtime requirements that follow.
 
 ```html
@@ -73,9 +76,11 @@ The markup below shows one settled notice in the collapsed initial state. Static
   }
 }
 ```
+</markup>
 
 ## Runtime requirements
 
+<runtime>
 1. Render every notice from application data with a stable identity and the article structure above; set visible text as text rather than HTML. Initialize new notices with `data-state="entering"`, then change only that notice to `idle` on the next rendered frame so the entry can interpolate. Under reduced motion, render it directly as `idle`.
 2. After rendering, compute each notice's cumulative expanded offset using the preceding rendered heights plus an 8px gap from the spacing grid. For collapsed depth, use 12px vertical steps, scale steps of 0.06, opacity steps of 0.28, blur steps of 1px, and descending z-index; these values keep all three permitted levels distinguishable without making the oldest level dominant. Write the results to the shown custom properties and set `--stack-height` to the active expanded or collapsed extent.
 3. While collapsed, set `aria-hidden="true"` and `inert` on every notice except depth zero. While expanded, remove those restrictions from every settled notice in DOM queue order; an exiting notice remains hidden and inert.
@@ -85,9 +90,11 @@ The markup below shows one settled notice in the collapsed initial state. Static
 7. Coalesce geometry work to at most one rendering frame. A size observer or framework equivalent invalidates geometry when the stack or any notice resizes; stop observing a notice when its physical node is removed.
 8. Subscribe to live `prefers-reduced-motion` changes only because this recipe has scheduled entry and removal work. When reduction becomes active, cancel that work, physically remove exiting nodes, settle survivors, and run one final geometry pass.
 9. On teardown, cancel the coalesced frame and removal waits before disconnecting observation and handlers. Physically remove pending exit nodes or hand them back to the framework's normal unmount, and prevent every retained callback from writing later.
+</runtime>
 
 ## Verify
 
+<verification>
 | State | Acceptance check |
 | --- | --- |
 | Initial | One readable banner is exposed, older depths are absent, and the live region is quiet. |
@@ -97,3 +104,4 @@ The markup below shows one settled notice in the collapsed initial state. Static
 | Reduced motion | Enabling reduced motion during entry or exit removes interpolation, completes every pending removal, and settles final measured positions immediately. |
 | Resize and content change | Wrapped or resized banners recompute spread offsets and stage height through one scheduled frame without stale geometry. |
 | Teardown | Teardown removes handlers, cancels scheduled layout, disconnects observation, clears removal work, settles pending nodes, and prevents later mutation. |
+</verification>

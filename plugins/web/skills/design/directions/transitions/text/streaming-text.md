@@ -1,17 +1,22 @@
 # Streaming text
 
+<purpose>
 Implement this when a complete response should resolve word by word while preserving normal wrapping. Do not imitate keystrokes or announce each token.
+</purpose>
 
 ## Implement and adapt
 
+<build>
 1. Keep the complete response in one polite live node and the animated paragraph in one `aria-hidden` clone. Update the live node once before visual sequencing. For a real network stream, buffer content and announce meaningful complete updates instead of every token.
 2. Preserve whitespace as text nodes between word wrappers so spaces and line breaks wrap naturally. Use a tested language-aware segmenter when the product requires linguistic word boundaries; a whitespace split is only a visual grouping rule.
 3. Copy the Tailwind CSS 4.3 utility after [the shared motion tokens](assets/transitions/motion.css). Bound production wrapper count from `--stream-gap` and the acceptable total delay; the 240-character input cap bounds this demonstration but does not define a safe wrapper count for every language.
 4. Before each stream, invalidate the old sequence, cancel its scheduled gap and start frame, rebuild the clone with `data-visible="false"`, and begin after the new nodes have painted. “Show complete response” cancels queued work before marking every wrapper visible.
 5. When reduced motion becomes active, reveal the complete current response immediately; later responses render complete. On cleanup, cancel scheduled work, unsubscribe from preference changes, and leave complete text visible.
+</build>
 
 ## Markup and Tailwind CSS
 
+<markup>
 ```html
 <section class="grid max-w-xl gap-6 rounded-2xl border border-zinc-200 bg-white p-6 text-zinc-950 shadow-sm [--stream-gap:60ms] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50">
   <div class="grid gap-2">
@@ -57,11 +62,16 @@ The runtime preserves whitespace outside wrappers and uses this state on each wo
   }
 }
 ```
+</markup>
 
 ## Runtime behavior
 
+<behavior>
 The application must create wrappers with text operations, retain whitespace as sibling text nodes, and keep one current sequence identity. Starting a response first cancels the prior start frame and gap, updates the hidden live node once with the complete response, rebuilds the ignored visual clone, and then reveals one wrapper per computed `--stream-gap`. Every scheduled reveal checks the current identity. The completion control is enabled only while hidden wrappers remain and must cancel the sequence before revealing all of them. Reduced motion, replacement, and teardown must settle the current response synchronously and prevent stale wrappers from changing later.
+</behavior>
 
 ## Verify
 
+<verification>
 Test spaces, newlines, non-Latin text, empty fallback, 320px wrapping, one live announcement, configured timing, completion during a sequence, rapid replay, reduced motion mid-stream, and cleanup/remount without stale reveals.
+</verification>

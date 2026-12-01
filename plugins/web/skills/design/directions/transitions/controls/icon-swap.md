@@ -2,20 +2,25 @@
 
 ## Implement and adapt
 
+<build>
 1. Keep one native toggle button and one authoritative playback boolean. Derive `aria-pressed` and both icon states from that boolean; keep the accessible name stable so assistive technology announces one toggle whose pressed state changes.
 2. Stack both SVGs in the same grid cell so the slot never changes size. Keep each SVG `aria-hidden`, cross opacity, blur, and scale with explicit property lists, and leave the button's stable label as the only announced name.
 3. Preserve native click, Enter, Space, and focus behavior. Let CSS interpolate rapid reversals from the browser's current values; do not schedule timers or wait for `transitionend`.
 4. The HTML below renders the stopped state. It requires the runtime behavior that follows to update the durable playback state.
+</build>
 
 ## Runtime behavior
 
+<behavior>
 1. Route native button activation into the application's existing playback-state update. Render `aria-pressed="true"` exactly when playback is active; do not keep a second local flag or infer state from icon opacity.
 2. External playback changes must enter the same render path so the pressed state and visible icon cannot diverge. Repeated updates to the current boolean do nothing.
 3. The icon transitions require no scheduled completion work. On teardown, remove the owned activation subscription and leave `aria-pressed` reflecting the application's latest boolean.
 4. CSS handles live reduced-motion changes. Exactly one sharp, full-size icon must remain visible immediately without changing playback or focus.
+</behavior>
 
 ## Verify
 
+<verification>
 Activate by pointer, Enter, and Space, reverse repeatedly before settlement, and confirm the slot never shifts and exactly one icon is visible. Change playback externally, inspect the accessibility tree for one stably named toggle button and no exposed SVGs, change reduced motion mid-swap, then tear down and confirm later activation no longer invokes the removed integration.
 
 ```html
@@ -26,3 +31,4 @@ Activate by pointer, Enter, and Space, reverse repeatedly before settlement, and
   </button>
 </section>
 ```
+</verification>

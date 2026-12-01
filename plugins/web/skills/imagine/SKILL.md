@@ -9,21 +9,26 @@ argument-hint: "[prompt, instruction, or reference image for style analysis]"
 
 # Image generation
 
+<purpose>
 Set `WEB_IMAGINE_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md` before invoking its script.
 
 Generate or edit images for the current project — website assets, game assets, UI mockups, product mockups, wireframes, logos, photorealistic images, infographics. Defaults to **Google Gemini** (`gemini-3.1-flash-image-preview`), with **OpenAI** (`gpt-image-1.5`) via `--provider openai` and **Recraft** (`recraftv4`) via `--provider recraft`. Prefer the bundled CLI for deterministic, reproducible runs. `design` owns web design decisions; `audit` owns visual audits.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: generating new images (concept art, product shots, covers, website heroes); editing existing images (inpainting, masked edits, lighting or weather transformations, background replacement, object removal, compositing, transparent background); style-guided generation or editing from a reference image (`--reference`); batch runs; crafting or refining a structured image prompt without producing an image; analyzing or extracting a reusable visual style from a reference image.
 - Do not use for: web design direction or page layout decisions (`design`) and visual quality audits (`audit`).
 
 <IMPORTANT>
 Never modify `scripts/image-gen.ts` or files under `scripts/providers/`. If something is missing, ask the user before doing anything else. Never ask the user to paste an API key in chat — ask them to set it locally and confirm when ready.
 </IMPORTANT>
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: a prompt, an edit instruction with an input image, or a reference image for style analysis.
 - **Optional**: reference image(s) for style matching, mask for inpainting, provider/model flags, batch prompt list. All image inputs (`--image`, `--mask`, `--reference`) accept local file paths and `https://` URLs.
 - **Prerequisites**: Bun with package auto-install enabled and network access for inline latest-major imports. Google resolves `@google/genai@1`; OpenAI and Recraft resolve `openai@6`; format conversion and downscaling resolve `sharp@0.34` when needed.
@@ -40,9 +45,11 @@ export IMAGINE="${WEB_IMAGINE_SKILL_DIR}/scripts/image-gen.ts"
 ```
 
 Run `bun "$IMAGINE" generate --help` to see all available params for the current provider.
+</inputs>
 
 ## Provider and command selection
 
+<providers>
 Provider — first match wins:
 
 - Mask-based editing → `--provider openai`
@@ -63,9 +70,11 @@ Command:
 - Else → `generate`
 
 Assume the user wants a new image unless they explicitly ask for an edit. Provider parameter tables live in [google.md](references/providers/google.md), [openai.md](references/providers/openai.md), and [recraft.md](references/providers/recraft.md); CLI commands, flags, and recipes in [cli.md](references/cli.md).
+</providers>
 
 ## Workflow
 
+<workflow>
 1. **Ask for a reference image** — before anything else, ask whether the user has a reference image or style to match. Do not skip this step.
 2. **Extract style** — if a reference is provided, determine the intended provider and model first, then follow [style-extraction.md](directions/style-extraction.md): Recraft V3 models use `mcp__recraft__create_style` to obtain a `styleID`; all other models get a visually analyzed style prompt (medium, palette, texture, lighting, composition, mood, line quality, detail level) confirmed by the user. Describe the extracted style back to the user before proceeding.
 3. **Decide provider + command** — use the selection rules above.
@@ -76,9 +85,11 @@ Assume the user wants a new image unless they explicitly ask for an edit. Provid
 8. **Inspect & iterate** — for complex edits/generations, inspect outputs and validate subject, style, composition, text accuracy, and invariants/avoid items. Make a single targeted change per iteration; only ask a question if a missing detail blocks success.
 9. **Deliver** — save/return final outputs and note the final prompt + flags used.
 10. Run the verification below; when a check fails, fix the cause (usually one targeted prompt or flag change) and re-run that check. Repeat until every check passes or a concrete blocker remains (missing key, unavailable dependency, provider rejection), then report the blocker instead of looping.
+</workflow>
 
 ## Structured prompt spec
 
+<prompt-spec>
 Classify each request into one of these use-case slugs and keep the slug consistent across prompts and references.
 
 Generate:
@@ -142,14 +153,19 @@ Prompting practices (all providers):
 - If results feel "tacky", add a brief `Avoid:` line (stock-photo vibe; cheesy lens flare; oversaturated neon; harsh bloom; oversharpening; clutter) and specify restraint ("editorial", "premium", "subtle").
 - Use short prompts (2-3 elements) for exploration; structured prompts (all 7 elements: Subject, Composition, Context, Medium, Style, Vibe, Attributes) for production. If a result feels random, add spatial anchors, lighting direction, or mood — not more detail.
 - Format-specific cheat sheets (photorealism, illustration, vector/logo, graphic design, 3D) and further principles: [prompting.md](references/prompting.md). Copy/paste specs and asset-type templates (website assets, game assets, wireframes, logo): [prompts.md](examples/prompts.md).
+</prompt-spec>
 
 ## Verification
 
+<verification>
 - Output files exist at the expected `--out`/`--out-dir` paths and open as valid images (or SVG for vector models).
 - Each output satisfies the approved spec: subject, style, composition, verbatim text, and every constraint/avoid item; edit invariants held.
 - The final prompt and flags used are recorded alongside the deliverables.
 - Temporary batch JSONL and intermediates under the temp directory are deleted.
+</verification>
 
 ## Completion
 
+<completion>
 Return the final output paths, the provider/model and command used, the final structured prompt and flags, and any iterations performed. For prompt-only requests, deliver the approved structured prompt. Report `partial` or `blocked` with the concrete missing prerequisite (API key, dependency, provider capability) instead of claiming success.
+</completion>

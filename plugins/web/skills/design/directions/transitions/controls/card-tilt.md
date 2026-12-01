@@ -2,21 +2,26 @@
 
 ## Implement and adapt
 
+<build>
 1. Preserve the native anchor as the flat hit target and focus owner. Transform only its inner card; keep text, destination, DOM order, and link activation usable when the enhancement, hover, or motion is absent.
 2. Measure `getBoundingClientRect()` on the untransformed anchor, normalize each pointer axis to `0..1`, clamp it, and map distance from center to the supplied ±7-degree rotation. Never measure the rotating child because its changing bounds cause edge flicker.
 3. Write rotation through `--tilt-x` and `--tilt-y`, and map the same normalized coordinates to `--glare-x` and `--glare-y`. Keep perspective and three-dimensional depth on the card, make glare pointer-inert and `aria-hidden`, and adapt the angle, perspective, and translated depth as one restrained system.
 4. The HTML below renders a flat, fully usable destination. It requires the runtime behavior that follows for pointer-relative depth.
+</build>
 
 ## Runtime behavior
 
+<behavior>
 1. On mouse `pointermove`, store the latest client coordinates and queue at most one render callback for the next paint. Repeated pointer events replace the stored coordinates rather than queueing parallel work.
 2. In that callback, stop if reduced motion is active; otherwise measure the anchor, clamp each normalized axis, set `--tilt-x` to `(0.5 − vertical) × 14deg`, set `--tilt-y` to `(horizontal − 0.5) × 14deg`, set the glare coordinates to the corresponding percentages, and render `data-tilted="true"`.
 3. Ignore touch and pen movement. Reset on pointer leave and blur by invalidating the queued callback, setting `data-tilted="false"`, and removing all four custom properties; keyboard focus must never require or preserve a tilt.
 4. Subscribe to live reduced-motion changes and reset immediately while leaving the link focused and actionable.
 5. On teardown, remove owned listeners and the preference subscription, invalidate the queued callback, and perform the same flat-state reset. No render callback may write after teardown.
+</behavior>
 
 ## Verify
 
+<verification>
 Move a mouse through the center, corners, and every boundary; confirm rotation and glare remain continuous and return flat on leave. Tab to and activate the link, test touch without tilt, change reduced motion during tracking, and tear down with a callback queued. Profile the rendered card for stable outer geometry and confirm no pointer flicker, focus loss, layout shift, or console error.
 
 ```html
@@ -41,3 +46,4 @@ Move a mouse through the center, corners, and every boundary; confirm rotation a
   mix-blend-mode: screen;
 }
 ```
+</verification>
