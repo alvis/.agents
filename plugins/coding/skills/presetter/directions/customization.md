@@ -7,7 +7,8 @@ Use this reference to adapt an existing stack or package reusable Presetter beha
 - [Choose the owning field](#choose-the-owning-field)
 - [Compose variables, scripts, and assets](#compose-variables-scripts-and-assets)
 - [Apply late overrides](#apply-late-overrides)
-- [Preserve, merge, or remove assets](#preserve-merge-or-remove-assets)
+- [Extend, merge, or remove assets](#extend-merge-or-remove-assets)
+- [Merge list items by key](#merge-list-items-by-key)
 - [Author a reusable preset package](#author-a-reusable-preset-package)
 - [Validate a custom preset](#validate-a-custom-preset)
 
@@ -27,8 +28,10 @@ Keep ordinary reusable behavior in the preset stack. Keep only genuine project d
 ## Compose variables, scripts, and assets
 
 ```typescript
-import { preset } from 'presetter';
+import { resolve } from 'node:path';
+
 import esm from '@presetter/preset-esm';
+import { preset } from 'presetter';
 
 export default preset('@scope/service', {
   extends: [esm],
@@ -43,15 +46,18 @@ export default preset('@scope/service', {
   },
   assets: {
     '.gitignore': ['/dist', '/coverage'],
-    'service.config.json': {
-      source: '{source}',
-      output: '{output}',
-    },
+    'service.config.json': resolve(import.meta.dirname, 'templates', 'service.config.json'),
   },
 });
 ```
 
-Definitions merge after earlier `extends` entries. Use this initial pass for new capability. Use `override` when the change must see and amend the final inherited value.
+`templates/service.config.json` holds the placeholders:
+
+```json
+{ "source": "{source}", "output": "{output}" }
+```
+
+Definitions merge after earlier `extends` entries. Presetter substitutes `{variable}` placeholders, using the final variables, only in scripts and in template files referenced by path; it then merges the loaded template like any plain value. An object or array literal in the config is merged as written, so `{ source: '{source}' }` would emit a literal `{source}`. Put variable-dependent asset content in a template file. Use this initial pass for new capability. Use `override` when the change must see and amend the final inherited value.
 
 ## Apply late overrides
 
@@ -91,35 +97,66 @@ Use a local package script instead when the difference is intentionally private 
 
 `presetter run build` uses `vite build`; `presetter run build --template` bypasses the local shadow and exposes the preset task for comparison.
 
-## Preserve, merge, or remove assets
+## Extend, merge, or remove assets
 
-Use a current-value function for arrays or executable configuration whose upstream content must be retained:
+Presetter merges every plain value into the inherited one using the table in [mechanics.md](../references/mechanics.md#preset-graph-and-two-pass-resolution): arrays extend, objects deep-merge, and a primitive or `null` replaces. Write only the addition:
 
 ```typescript
-import { asset, merge, preset } from 'presetter';
+import { preset } from 'presetter';
 
 export default preset('@scope/service', {
   extends: [base],
   override: {
     assets: {
-      '.gitignore': asset<string[]>((current) => [
-        ...(current ?? []),
-        '/local-cache',
-      ]),
-      'vitest.config.ts': asset((current) =>
-        merge(current, {
-          default: {
-            test: { passWithNoTests: true },
-          },
-        }),
-      ),
+      '.gitignore': ['/local-cache'],
+      '.prettierignore': ['**/prisma/migrations/**'],
+      'vitest.config.ts': {
+        default: {
+          test: { passWithNoTests: true },
+        },
+      },
       '.prettierrc.json': null,
     },
   },
 });
 ```
 
-Return `undefined` from a function for no change and `null` to suppress the asset. `merge(current, patch)` preserves inherited object structure while applying the patch. When returning an array or object directly from a function, include every inherited part that must survive because the function owns its returned value.
+Never write `asset((current) => [...(current ?? []), item])` or spread `...current!`; a plain array already extends the inherited list. Reach for a content function only when the value needs `context` beyond placeholder substitution, such as `packageJson`, `relativeRepoRoot`, or logic over `variables`, or must remove or replace inherited items, and build its return with `merge(current, patch)`. A function's return value replaces `current` unmerged, so return `current` for no change; filtering `current` is the way to remove inherited list items. Use `null` to suppress the asset.
+
+## Merge list items by key
+
+An array of objects, such as Vitest `test.projects` or ESLint flat-config entries, appends under plain merging. To change an inherited object in place, wrap the override list:
+
+| Need | Use |
+| --- | --- |
+| Amend the inherited item with the same key, and add the item when none matches | `mergeByKey(key, items)` |
+| Amend the inherited item only when one with that key already exists; never add one | `mergeIfExists(key, items)` |
+
+```typescript
+import { asset, mergeByKey, preset } from 'presetter';
+
+import type { ViteUserConfig } from 'vitest/config';
+
+export default preset('@scope/service', {
+  extends: [base],
+  override: {
+    assets: {
+      'vitest.config.ts': asset<{ default: ViteUserConfig }>({
+        default: {
+          test: {
+            // raises the UNIT timeout, or adds a UNIT project when none is registered
+            projects: mergeByKey('test.name', [
+              { test: { name: 'UNIT', testTimeout: 10_000 } },
+            ]),
+          },
+        },
+      }),
+    },
+  },
+});
+```
+
+Replace `mergeByKey` with `mergeIfExists` to extend a project such as `INT` only when an inherited preset registers it, so a package without integration tests gains no empty project. When a preset already wraps the list with a key, a plain override array merges by that key without a wrapper. [Keyed lists](../references/mechanics.md#keyed-lists) owns the matching rules and the first release that ships `mergeIfExists`.
 
 ## Author a reusable preset package
 
@@ -182,4 +219,4 @@ Set `root` to the preset package root so binaries supplied by that package resol
 
 ## Validate a custom preset
 
-Test the definition's default, conditional, function, merge, and null paths. Build the package, install/link it into a disposable representative consumer, run bootstrap, and assert generated files and runnable tasks. A generator-unit test alone does not prove serialization, binary resolution, or consumer package integration.
+Test the definition's default, conditional, function, merge, keyed-list, and null paths. Build the package, install/link it into a disposable representative consumer, run bootstrap, and assert generated files and runnable tasks. A generator-unit test alone does not prove serialization, binary resolution, or consumer package integration.

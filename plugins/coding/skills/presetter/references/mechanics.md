@@ -39,23 +39,38 @@ Without the `root` import and `extends` entry, this package stands alone. This i
 1. The initial pass walks extended presets from left to right, merges each child graph, then applies the current definition.
 2. The final pass starts with the complete initial value and walks the same graph in the same order, applying every `override`; the owning definition's override is last.
 
-For ordinary content, plain objects deep-merge, arrays extend according to Presetter's merge rules, and a defined primitive or `null` replaces the current value. A content function receives `(current, context)` and owns the returned value, so preserve upstream content explicitly when that is intended.
+Each definition's content for a name is applied to the value inherited so far:
+
+- an array, object, number, or boolean goes through Presetter's `merge(current, content)`;
+- a string is a template file path that is loaded, with `{variable}` placeholders substituted, and then merged the same way;
+- `null` replaces the value and suppresses the asset;
+- a content function receives `(current, context)` and its return value replaces `current` without any merge.
+
+`merge(source, target)` combines values as follows:
+
+| Inherited value | Supplied array | Supplied object | Supplied primitive or `null` |
+| --- | --- | --- | --- |
+| Array | extend, keeping unique items in order | numeric keys amend items by index; other keys replace | replace |
+| Object | replace | deep-merge | replace |
+| Primitive | replace | replace | replace |
+
+An `undefined` target keeps the inherited value. Because plain content already merges, a plain array or object that adds items or keys needs no function and must not spread `current`. Placeholders are substituted only in loaded template files and in scripts, never in an object or array literal written in a config, where `'{output}'` stays literal; load variable-dependent content from a template file instead.
+
+Use a content function only when the value needs `context` beyond placeholder substitution (`packageJson`, `relativeRepoRoot`, or logic over `variables`) or must remove or replace inherited items. Inside it, return `merge(current, patch)` rather than spreading `current`, return `current` for no change, and return `null` to suppress the asset.
 
 ```typescript
-import { asset, merge, preset } from 'presetter';
+import { asset, preset } from 'presetter';
 
 export default preset('consumer', {
   extends: [foundation, capability],
   override: {
     assets: {
-      '.gitignore': asset<string[]>((current) => [
-        ...(current ?? []),
-        '/generated-client',
-      ]),
-      'tsconfig.json': asset((current) =>
-        merge(current, {
-          compilerOptions: { noEmit: true },
-        }),
+      '.gitignore': ['/generated-client'],
+      'tsconfig.json': {
+        compilerOptions: { noEmit: true },
+      },
+      '.prettierignore': asset<string[]>((current) =>
+        (current ?? []).filter((pattern) => pattern !== '/generated'),
       ),
       'vitest.config.ts': null,
     },
@@ -64,6 +79,15 @@ export default preset('consumer', {
 ```
 
 Use `override` for changes that must see the fully composed initial value. Use `null` to remove an inherited asset from the output set; bootstrap logs it as skipped.
+
+### Keyed lists
+
+Plain array merging only appends, so an object in an override list lands beside the inherited objects rather than inside the one it means to change. Annotate the list with a key path, using dot or bracket notation, to match objects instead:
+
+- `mergeByKey(key, items)` deep-merges each item into the inherited object whose value at `key` is equal, and appends items that match none.
+- `mergeIfExists(key, items)` merges the same way but drops items that match none, and adds nothing where the inherited value has no such list. Presetter first ships it in `v10.0.0-next-2026-11-23-d482ae6`; confirm the installed version exports it before use.
+
+The key annotation survives merging: once a preset wraps a list with `mergeByKey`, a later plain array for that list also merges by the same key and appends items that match none.
 
 ## Bootstrap writes assets
 
