@@ -1,9 +1,12 @@
 # Draft and render
 
+<purpose>
 Read from `directions/motion-design.md` steps 8 and 9. The user confirms a 1 fps draft before the full render runs once. The `hyperframes-cli` skill and installed command's `--help` own supported flags; this direction owns renderer selection, production defaults, and verification.
+</purpose>
 
 ## Choose the renderer
 
+<renderer>
 <IMPORTANT>
 
 Before any video render, ask through the question tool: "Would you like to render the final video in the cloud to speed up rendering, or locally?" Link [cloud rendering](https://hyperframes.heygen.com/deploy/cloud) and offer HeyGen managed cloud, AWS Lambda, Google Cloud Run, and local rendering. Explain that cloud uploads the project and may incur provider charges; speed depends on the project and available resources. Wait for the answer. A supplied `--cloud <name>` or an explicit choice already made in this work answers the question; do not ask again. If the user chooses cloud without a provider, ask which one, recommending HeyGen when they do not need to own infrastructure.
@@ -34,18 +37,22 @@ For AWS or GCP, ask for the missing provider credentials or profile/service-acco
 </IMPORTANT>
 
 Reuse existing infrastructure. When new deployment or a missing dependency installation is needed, present its concrete setup command and obtain approval before running it unless already authorized. Hosted [Vercel, Cloudflare, and Modal templates](https://hyperframes.heygen.com/guides/deploy) provide application endpoints rather than these CLI render backends; a requested template requires its own deployment workflow, not an invented `--cloud` CLI option.
+</renderer>
 
 ## Draft
 
+<draft>
 1. Run `npx hyperframes check --snapshots` and fix every finding.
 2. Snapshot every sync point and every moment a title, lyric, or caption leaves the screen, with the times read from the timing data object: `npx hyperframes snapshot --at <t1>,<t2>,...`. Text that lingers past its exit can fall between draft frames, and it is the fault most likely to force a second full render.
 3. Render the draft: `npx hyperframes render --fps 1 --quality draft --workers <n> -o <slug>-draft-r<N>.mp4`, with `<n>` as [full render](#full-render) sets it. Observed in October 2026 on a 4-core container: 107 frames for a 107-second piece captured in 24 seconds with 3 workers.
 4. Review the draft yourself as a contact sheet, one frame per second, before the user sees it.
 5. Shrink it for the page (`ffmpeg -i <draft> -vf scale=540:-2 -c:v libx264 -crf 30 -c:a aac -b:a 96k -movflags +faststart <small>.mp4`; 22 MB became 4 MB in that run) and write one standalone HTML page that plays it with the song: the video inlined as a data URI, play and pause, a scrubber, and a readout of the time and music section, so the page opens anywhere with no other file. Publish it where the user can open it, such as the harness's shareable page.
 6. Ask the user to confirm it through the question tool. This is the animatic lock in [music](directions/motion-design/music.md#approval-locks): feedback goes back to the build or the music, and a revision redrafts before any full render.
+</draft>
 
 ## Full render
 
+<final>
 Render once after the draft is confirmed and the chosen backend is ready. Final exports explicitly use `--fps 24 --quality standard` unless the user or delivery platform requires a different setting; record any override and confirm that the backend supports it. Run the selected command from the project directory, replacing placeholders with the approved project settings:
 
 ```bash
@@ -73,3 +80,4 @@ npx hyperframes cloudrun render . --fps 24 --quality standard \
 - HeyGen cloud archives have a 200 MB limit; use `npx hyperframes cloud render . --dry-run` before submission and exclude only unnecessary files through `.hyperframesignore`, preserving all required media.
 - Download AWS's returned S3 URI with `aws s3 cp <s3-uri> <local-master-path>` or GCP's returned GCS URI with `gcloud storage cp <gs-uri> <local-master-path>`. Verify the local master exists, then inspect its frame rate, dimensions, duration, and audio with `ffprobe` and watch it with sound. Record provider, job ID when available, settings, exact input revisions, storage URI when applicable, and output hash through `track`, excluding secrets.
 - Make a share copy within the platform's limit with `-movflags +faststart`, and check the encoded file as [pipeline](directions/motion-design/music/pipeline.md#hand-off-a-timing-locked-version) describes before delivery.
+</final>

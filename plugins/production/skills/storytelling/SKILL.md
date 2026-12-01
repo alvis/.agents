@@ -8,10 +8,13 @@ requirements:
 
 # Storytelling
 
+<purpose>
 Give a time-based piece a story viewers cannot stop watching. A video that holds attention has little to do with how good it looks and a lot to do with what the story does in the viewer's head, so this skill walks every piece through five jobs, each owed to a predictable reflex: **Stop** the scroll, give a reason to **Stay**, make them **Feel** it, **Finish** by paying off everything set up, and make it worth **Send**ing. It produces a story sheet; building the picture, sound, or edit belongs to whoever called it.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: the story of a video, reel, short, ad, animation, explainer, music video treatment, or narrated script, whether drafting it from facts or diagnosing an existing script, storyboard, cut, or its audience numbers.
 - `production:production` `motion-design` loads this skill for its message, concepts, storyboard arc, catchphrases, and packaging, then builds the animation itself.
 - Do not use for: producing media, rendering, or editing footage (`production:production`); recording assets, renders, feedback, or approval (`production:production` `track` and `review`); long-form written prose, documentation, or UI copy.
@@ -21,15 +24,19 @@ Give a time-based piece a story viewers cannot stop watching. A video that holds
 - Borrow a format's structure, never another work's characters, footage, audio, jokes, or ending.
 - Reach and sharing predictions are hypotheses, not promises; never claim a format is trending without evidence the user supplied or you inspected.
 </IMPORTANT>
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: the subject (product, person, idea, event, or existing piece) and what the user wants the viewer to come away with, however vague.
 - **Optional**: audience, platform, length, brand constraints, reference videos the user admires, the existing script, storyboard, or cut, and audience numbers (views, retention curve, shares).
 - When the audience or platform is unknown and the answer would change the hook or length, ask before drafting and wait for the answer; otherwise state the assumption with its reason and continue.
+</inputs>
 
 ## Workflow
 
+<workflow>
 Copy [the story sheet](templates/story.md) into the reply, or into a file the user names, and fill it as you go. Read each step's file when the step begins.
 
 1. **Choose the path.** Drafting from facts follows steps 2–7. Diagnosing an existing piece or its numbers follows [diagnose](directions/diagnose.md), then returns to the step that failed.
@@ -45,9 +52,11 @@ Copy [the story sheet](templates/story.md) into the reply, or into a file the us
 8. **Verify** the sheet against the checks below; fix the step that fails and recheck it before reporting.
 
 When a caller such as `motion-design` owns the artifact, write the sheet's fields into that artifact (its storyboard keys, catchphrases, and packaging) rather than a separate file.
+</workflow>
 
 ## Verification
 
+<verification>
 Read the finished sheet, or the piece, as a viewer new to it would:
 
 - **Stop**: the format is named with the evidence it is familiar to this audience, and exactly one element breaks the prediction it sets.
@@ -59,7 +68,10 @@ Read the finished sheet, or the piece, as a viewer new to it would:
 - **Honesty**: every fact, credential, and result traces to the user or a checked source.
 
 A check that cannot be decided from the material, such as a missing credential or audience, is reported as an open question, not passed.
+</verification>
 
 ## Completion
 
+<completion>
 Report the story sheet (message, serving, reward, format and break, hook, orientation, viewer ladder, beat chain, setups and payoffs, arc, share sentence, packaging), which checks passed, the open questions with the step they block, and for a diagnosis the failing step and the first fix to try.
+</completion>
