@@ -1,7 +1,7 @@
 # Draft and render
 
 <purpose>
-Read from `directions/motion-design.md` steps 8 and 9. The user confirms a 1 fps draft before the full render runs once. The `hyperframes-cli` skill and installed command's `--help` own supported flags; this direction owns renderer selection, production defaults, and verification.
+Read from `directions/motion-design.md` steps 9 and 11. The user confirms a 1 fps draft, the animatic, before polish; the full render runs after the polish gate clears. The `hyperframes-cli` skill and installed command's `--help` own supported flags; this direction owns renderer selection, production defaults, and verification.
 </purpose>
 
 ## Choose the renderer
@@ -45,34 +45,34 @@ Reuse existing infrastructure. When new deployment or a missing dependency insta
 1. Run `npx hyperframes check --snapshots` and fix every finding.
 2. Snapshot every sync point and every moment a title, lyric, or caption leaves the screen, with the times read from the timing data object: `npx hyperframes snapshot --at <t1>,<t2>,...`. Text that lingers past its exit can fall between draft frames, and it is the fault most likely to force a second full render.
 3. Render the draft: `npx hyperframes render --fps 1 --quality draft --workers <n> -o <slug>-draft-r<N>.mp4`, with `<n>` as [full render](#full-render) sets it. Observed in October 2026 on a 4-core container: 107 frames for a 107-second piece captured in 24 seconds with 3 workers.
-4. Review the draft yourself as a contact sheet, one frame per second, before the user sees it.
+4. Run the [critique](directions/motion-design/critique.md) loop for the animatic gate on the draft's contact and phone sheets before the user sees it.
 5. Shrink it for the page (`ffmpeg -i <draft> -vf scale=540:-2 -c:v libx264 -crf 30 -c:a aac -b:a 96k -movflags +faststart <small>.mp4`; 22 MB became 4 MB in that run) and write one standalone HTML page that plays it with the song: the video inlined as a data URI, play and pause, a scrubber, and a readout of the time and music section, so the page opens anywhere with no other file. Publish it where the user can open it, such as the harness's shareable page.
-6. Ask the user to confirm it through the question tool. This is the animatic lock in [music](directions/motion-design/music.md#approval-locks): feedback goes back to the build or the music, and a revision redrafts before any full render.
+6. Ask the user to confirm it through the question tool. This is the animatic lock in [music](directions/motion-design/music.md#approval-locks): feedback goes back to the build or the music, and a revision redrafts before polish. Once confirmed, run [polish and sound](directions/motion-design/build.md#polish-and-sound).
 </draft>
 
 ## Full render
 
 <final>
-Render once after the draft is confirmed and the chosen backend is ready. Final exports explicitly use `--fps 24 --quality standard` unless the user or delivery platform requires a different setting; record any override and confirm that the backend supports it. Run the selected command from the project directory, replacing placeholders with the approved project settings:
+Render after the polish gate clears and the chosen backend is ready. Final exports explicitly use `--fps 24 --quality standard` unless the user or delivery platform requires a different setting; record any override and confirm that the backend supports it. Run the selected command from the project directory, replacing placeholders with the approved project settings:
 
 ```bash
 # --cloud local
 npx hyperframes render . --fps 24 --quality standard \
-  --workers <n> --output <slug>-r<N>-master.mp4
+  --workers <n> --output out/<slug>-r<N>-<format>.mp4
 
 # --cloud heygen
 npx hyperframes cloud render . --fps 24 --quality standard \
-  --output <slug>-r<N>-master.mp4
+  --output out/<slug>-r<N>-<format>.mp4
 
 # --cloud aws
 npx hyperframes lambda render . --fps 24 --quality standard \
   --width <width> --height <height> --stack-name <stack> --region <region> \
-  --output-key renders/<slug>-r<N>-master.mp4 --wait
+  --output-key renders/<slug>-r<N>-<format>.mp4 --wait
 
 # --cloud gcp
 npx hyperframes cloudrun render . --fps 24 --quality standard \
   --width <width> --height <height> --project <project> --region <region> \
-  --output-key renders/<slug>-r<N>-master.mp4 --wait
+  --output-key renders/<slug>-r<N>-<format>.mp4 --wait
 ```
 
 - For local renders, set `<n>` to the core count minus one, clamped to the installed CLI's supported range, and read `workerCount` in the render trace to confirm it. Do not pass local `--workers` or `--output` flags to distributed renders; their deployment controls concurrency and `--output-key` selects cloud storage.
@@ -80,4 +80,26 @@ npx hyperframes cloudrun render . --fps 24 --quality standard \
 - HeyGen cloud archives have a 200 MB limit; use `npx hyperframes cloud render . --dry-run` before submission and exclude only unnecessary files through `.hyperframesignore`, preserving all required media.
 - Download AWS's returned S3 URI with `aws s3 cp <s3-uri> <local-master-path>` or GCP's returned GCS URI with `gcloud storage cp <gs-uri> <local-master-path>`. Verify the local master exists, then inspect its frame rate, dimensions, duration, and audio with `ffprobe` and watch it with sound. Record provider, job ID when available, settings, exact input revisions, storage URI when applicable, and output hash through `track`, excluding secrets.
 - Make a share copy within the platform's limit with `-movflags +faststart`, and check the encoded file as [pipeline](directions/motion-design/music/pipeline.md#hand-off-a-timing-locked-version) describes before delivery.
+- Run the [critique](directions/motion-design/critique.md) loop for the final gate on each format's master. Fix a failing dimension, re-check the affected seconds on snapshots, and render a new revision only once they pass.
 </final>
+
+## Formats
+
+<formats>
+Render the storyboard's first format first, then each alternate format from the same timeline. A HyperFrames render needs the composition's own aspect, so each alternate format is its own composition that imports the same timing data object and shared components and re-lays out each scene for its frame; every format then cuts on the same measured times. Build alternate formats after the animatic is confirmed, and clear each through the stills and polish critique on its own sheets before rendering it, because a layout that reads at 9:16 can crop at 1:1; it reuses the approved timing, so the user confirms its stills rather than a second animatic. Render independent formats in parallel when the renderer's capacity allows.
+</formats>
+
+## Deliverables
+
+<deliverables>
+Deliver into the project's `out/` and root:
+
+- `out/<slug>-r<N>-<format>.mp4`: one master per format, recorded through `track`.
+- `out/loop_check.mp4`: for a looping piece, the master played twice back to back.
+- `out/phone.png`: the final phone sheet.
+- `out/poster.png`: the frame that sells the piece, used as the platform cover or first frame.
+- `out/contact.png`: the final contact sheet.
+- `docs/review_log.md`: every critique round.
+- `REVIEW.md`: the delivery note in HyperFrames' [review reference](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/review.md), including the weakest shot and what you would improve next.
+- `README.md`: how to re-render, and where the timing data, assets, and rights records live.
+</deliverables>

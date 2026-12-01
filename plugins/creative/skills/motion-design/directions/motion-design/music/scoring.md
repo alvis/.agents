@@ -62,7 +62,7 @@ A 15 s sung cue as a starting allocation: 0–5 s one setup thought; 5–7.5 s n
 
 <narration-room>
 - Make space by arrangement first: fewer layers and no lead melody under dense sentences. Then shape level automation and frequency balance.
-- Treat ducking (the `hyperframes-audio` skill) as a starting envelope: prevent surges in short speech pauses and judge entrances and releases with the full scene.
+- Treat ducking (the [`media-use` mixing reference](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/references/mixing.md)) as a starting envelope: prevent surges in short speech pauses and judge entrances and releases with the full scene.
 - Audition any time-stretch for smeared transients, groove, and vocal quality; no stretch percentage is safe in general. Automatic rearrangement targets a duration and ignores lyric meaning, so inspect every join.
 </narration-room>
 

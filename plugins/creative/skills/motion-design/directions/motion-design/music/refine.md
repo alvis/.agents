@@ -59,7 +59,7 @@ Fine-tuning a model addresses a sonic identity that many pieces miss repeatedly;
 ## Mix and master for video
 
 <mix-master>
-- Mix against the picture, not alone. For fades, ducking under narration, and the music-bed level, use the HyperFrames `hyperframes-audio` skill.
+- Mix against the picture, not alone. For fades, ducking under narration, and the music-bed level, use the [`media-use` mixing reference](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/references/mixing.md).
 - Check on headphones, small speakers, and summed to mono; words must be intelligible, with no clipping, no unintended silence, and an ending that decays with the last frame.
 - Measure loudness on the final encoded video, because encoding changes peaks: `ffmpeg -i <render>.mp4 -af ebur128=peak=true -f null -` reports integrated loudness (LUFS) and true peak (dBTP).
 - Starting targets, which the platform's current delivery specification overrides ([platforms](references/platforms.md)):

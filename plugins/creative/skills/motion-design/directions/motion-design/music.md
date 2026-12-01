@@ -1,7 +1,7 @@
 # Music
 
 <purpose>
-Read from `directions/motion-design.md` step 2 when the sound may change what leads, step 4 to write the music plan, and step 6 to compose and lock the song. The [ElevenLabs `music` skill](https://github.com/elevenlabs/skills/blob/main/music/SKILL.md) owns call shapes, limits, and content rules, and [music tools](references/music-tools.md) owns provider facts; this direction owns the order, the locks, and the fitting.
+Read from `directions/motion-design.md` step 3 when the sound may change what leads, step 5 to write the music plan, and step 7 to compose and lock the song. The [ElevenLabs `music` skill](https://github.com/elevenlabs/skills/blob/main/music/SKILL.md) owns call shapes, limits, and content rules, and [music tools](references/music-tools.md) owns provider facts; this direction owns the order, the locks, and the fitting.
 </purpose>
 
 ## Decide what leads
@@ -15,7 +15,7 @@ The timing authority is the one artifact every later time comes from; name it in
 | Finished cut | The cut's bar grid | Spot with [scoring](directions/motion-design/music/scoring.md), then steps 1–6, repairing the take rather than the cut where they disagree. |
 | Final narration | That narration version | Spot its windows with [scoring](directions/motion-design/music/scoring.md), write with M8 in [song recipes](directions/motion-design/music/song-recipes.md), then steps 1–6. |
 | Exact words or facts to sing | Approved words, then the accepted take | Sing a hook-sized lyric and rewrite words and melody together ([songwriting](directions/motion-design/music/songwriting.md)); never freeze a whole poem unsung. |
-| A supplied song | The recording | HyperFrames' `music-to-video`: its `audiomap.json` owns the beat grid, so take sync times from it, not `hyperframes beats`. Direct the picture with [music video recipes](directions/motion-design/recipes/music-video.md). |
+| A supplied song | The recording | HyperFrames' [music film type](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/types/music.md): the recording's measured sections (`npx hyperframes audio`) and beats (`npx hyperframes beats`) own the grid, so take sync times from them. Direct the picture with [music video recipes](directions/motion-design/recipes/music-video.md). |
 
 With only an emotional idea, test one thought in a few melodic readings and arrangements before a full track. When music and picture develop together, rough both, test the pair, then lock in order. Never shorten an essential explanation to keep a tidy grid, or force a plot onto a track whose promise is performance or atmosphere.
 </lead>
@@ -58,6 +58,6 @@ When a needed control may be missing, check [music tools](references/music-tools
 ## Finish
 
 <finish>
-- Trim or extend the tail so the music resolves on the last frame; fades and narration ducking follow the `hyperframes-audio` skill, and mastering targets follow [refine](directions/motion-design/music/refine.md).
+- Trim or extend the tail so the music resolves on the last frame; fades and narration ducking follow the [`media-use` mixing reference](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/references/mixing.md), and mastering targets follow [refine](directions/motion-design/music/refine.md).
 - Record the track through `track` as a generated asset: provider, model, seed, saved plan, output hash. A regenerated take is a new revision, and every render built on the old one is stale.
 </finish>

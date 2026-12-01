@@ -168,6 +168,19 @@ R1–R3, R5, and R7 in [promo-proof](directions/motion-design/recipes/promo-proo
 | R9 | Invitation Completes the Pattern | event or community offer, 20 s |
 | R10 | Mini-Song with a Visual Payoff | sung repeatable proposition, 15 or 30 s |
 
+## Showreel and product film (SR), 10–60 seconds
+
+In [showreel](directions/motion-design/recipes/showreel.md).
+
+| Code | Recipe | Fits |
+| --- | --- | --- |
+| SR1 | Technique Reel | a maker's range is the message, every shot a different technique |
+| SR2 | Story Reel | showreel energy telling a subject's history from start to today |
+| SR3 | Persona Reel | a studio's point of view for a named audience |
+| SR4 | Identity Intro | a 10 s introduction of who the maker is |
+| SR5 | Product Showreel | a product shown with its real UI, three features, one metric, and a lockup |
+| SR6 | State Film (UI morph) | one interface element morphing through 8–12 real product states, looping |
+
 ## Song recipes (M)
 
 In [song-recipes](directions/motion-design/music/song-recipes.md).

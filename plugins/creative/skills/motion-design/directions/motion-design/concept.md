@@ -1,7 +1,7 @@
 # Concept
 
 <purpose>
-Read from `directions/motion-design.md` step 2, after the direction questions. Turn the answers into five story concepts for the board, each built on a proven recipe or story device, and keep the chosen one honest through the storyboard.
+Read from `directions/motion-design.md` step 3, after the direction questions and any research. Turn the answers into five story concepts for the board, each built on a proven recipe or story device, and keep the chosen one honest through the storyboard.
 </purpose>
 
 ## Write the promise
@@ -22,7 +22,8 @@ Separate purpose (teach, entertain, express, inform, promote), structure (story,
 | A song, performance, or track | music video (V), sensory (MUS) | Musical form, expression, and recurrence | This music becomes a distinct experience through these images |
 | Testimony, evidence, or an interpretation | essay (X1–X2), mystery (DOC) | A voice, reasoning, or a perspective | A supported understanding, evidence kept apart from interpretation |
 | A poem, process, collection, or visual identity | essay (X3–X6), sensory (MUS) | Association, pattern, comparison, or sensory pleasure | The intended expression, satisfaction, or recognition |
-| A product, service, or event | promo (R) | A useful promise or a demonstration | Viewers understand the offer and the next action |
+| A product, service, or event | promo (R), showreel (SR5–SR6) | A useful promise or a demonstration | Viewers understand the offer and the next action |
+| A maker's, studio's, or model's craft | showreel (SR1–SR4) | Visible range and control, synced to the music | Viewers can say what the maker can do and what they stand for |
 | A person or an occasion | story devices (`creative:references/story-devices.md`), story (STO), comedy (COM) | Recognition and affection | The subject feels seen and the audience recognises them |
 </driver>
 
@@ -40,6 +41,7 @@ Draft five concepts, each on a different recipe or device, so the user chooses b
 - Fill the recipe's slots with the user's facts. Name observable actions, explanatory relationships, musical behaviour, or image associations rather than themes: "wants acceptance" still needs an action, "explains fractions" still needs a comparison.
 - Borrow a recipe's order, never another work's characters, imagery, or ending.
 - Use only facts the user gave; a slot with no fact stays a question for the user, not an invention.
+- For a showreel or product reel, write each pitch as the expanded request the [showreel shelf](directions/motion-design/recipes/showreel.md#shelf-rules) describes. A one-line "go all out" request becomes five such pitches, never five variations of one.
 - Give each concept a name, a one-line pitch, its recipe code, its familiar format and the one prediction it breaks, its hook code and the question it opens (storytelling's Stop and Stay steps), four to eight key moments, where the music hook lands, and its reward. A discovery builds to an answer, a narrative earns a consequence, a music video returns to its refrain, and an ambient loop sustains a state; do not force a climax onto a form whose value is continuity.
 </drafts>
 

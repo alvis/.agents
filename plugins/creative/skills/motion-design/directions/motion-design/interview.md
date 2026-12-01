@@ -1,7 +1,7 @@
 # Interview
 
 <purpose>
-Read from `directions/motion-design.md` steps 1, 3, and 4. Settle the brief with direction questions, confirm the look, concept, sound, and cast on a board, and show every story as a slideshow.
+Read from `directions/motion-design.md` steps 1, 4, and 5. Settle the brief with direction questions, confirm the look, concept, sound, and cast on a board, and show every story as a slideshow.
 </purpose>
 
 ## Read what is already decided
@@ -16,12 +16,12 @@ List which direction questions the request clearly answers. A clear statement sk
 Ask with the harness's standard question tool, one at a time, two to four options each, recommended option first, free text always allowed. Use plain chat only when the harness has no question tool. Do not open an HTML board for these.
 
 1. **Goal and message**: what the video should achieve and the one thing a viewer must be able to say when it ends, written as `creative:storytelling`'s promise step describes. Offer messages inferred from the request.
-2. **Platform**: where it will be watched. Map the answer to aspect, length, and sound behaviour with [platforms](references/platforms.md).
-3. **References and materials**: the user's photos, logos, footage, or brand files; assets to obtain by web search; videos, images, or styles to mimic. Collect paths and links; search for assets only after the user agrees, and record each found asset's source and licence.
+2. **Platform, length, and formats**: where it will be watched, how long it runs, and every aspect it must ship in (9:16, 1:1, 16:9), with the first one to build. Map the answer to aspect, length, and sound behaviour with [platforms](references/platforms.md).
+3. **References and materials**: the user's photos, logos, footage, or brand files; assets to obtain by web search; videos, images, or styles to mimic. Collect paths and links, and for each reference ask what to keep and what to push past. `creative:research` searches for and captures what is missing, recording each asset's source and rights, and the user confirms the captures after it returns.
 4. **Format**: suggest three or four formats from the [format catalogue](references/formats.md) that fit answers 1–3, each with a one-line reason.
 5. **Mood**: suggest three or four moods that fit the format and platform, each named with a tempo range and a colour temperature so the choice carries into music and palette.
 6. **Subject**: when a real person, pet, or brand figure is on screen, ask about them before designing anything: appearance and signature features, with photos; personality and catchphrases; places and eras of their life; the people around them; real anecdotes and in-jokes. Ask follow-ups until each story can be told from facts the user gave; never invent an anecdote and present it as real.
-7. **Product**: when the piece promotes a product, service, or event, ask for its tagline, facts, colour tone, and call to action as [directing](directions/motion-design/directing.md#product-pieces) defines them; a missing fact stays a question, never an invention.
+7. **Product**: when the piece promotes a product, service, or event, ask for its name and URL, its tagline, facts and one proof metric, colour tone, and call to action as [directing](directions/motion-design/directing.md#product-pieces) defines them. When the logo, colours, fonts, or product screens were not supplied, `creative:research` captures them from the product's site, finding the site by web search when no URL is given, and the user confirms them after it returns; a missing fact stays a question, never an invention.
 </questions>
 
 ## Board
