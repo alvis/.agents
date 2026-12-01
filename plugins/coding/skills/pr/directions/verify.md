@@ -1,21 +1,28 @@
 # Verify Exact Local CI Parity
 
+<purpose>
 Run the test and lint commands defined by applicable `pull_request` workflows once, in the current local environment, for one exact revision surface, so failures surface before hosted CI reports them. The local run stands in for one CI environment, not all of them: hosted CI owns operating-system and toolchain-version coverage. This action never publishes or mutates a remote.
+</purpose>
 
 ## Inputs
 
+<inputs>
 - `TARGET_SHA`: immutable revision ID for the standalone head or selected stack tip.
 - `TARGET_BASE`: immutable revision ID for the standalone PR base or selected stack root base.
 - `TARGET_KIND`: `standalone` or `stack-tip` for the receipt; defaults to `standalone` only for the public `coding:pr verify` action.
 
 Reject unresolved refs, an unknown kind, or an empty input. A changed target, base, or applicable workflow input invalidates all evidence and restarts the gate. These inputs intentionally provide neither the pull request's base ref nor its create/update event type.
+</inputs>
 
 ## Documentation-only classification
 
+<classification>
 Before requiring JJ, opening a disposable worktree, discovering setup, or dispatching a tester, inspect the complete immutable `TARGET_BASE..TARGET_SHA` diff under the [documentation-only policy](../../../directions/validation.md#classify-documentation-only-changes). When it qualifies, return `local_verification: not_applicable_documentation_only` with the exact target/base/kind, changed paths, and classification basis; run no local mechanical command and create no CI parity receipt. This is neither a test pass nor a user waiver. Mixed or executable changes continue below. Current hosted check discovery and CI remain the publication caller's obligation.
+</classification>
 
 ## Workflow
 
+<workflow>
 Resolve the target repository's main source checkout first:
 
 ```bash
@@ -169,7 +176,10 @@ For an approved receipt, a nonzero attempted result replaces `null` with the exa
 After consuming the report, the parent closes the retained lease and records the exact lease, tree, close status, and proof that both the lease file and VCS registration are gone. A tester result cannot claim parent cleanup. Close the lease before stopping on cancellation or terminal failure.
 
 On local failure, diagnose captured output without editing and return the root cause, likely owning change, affected files, exact commands and statuses, and unresolved blockers under 1000 tokens. The public verifier remains read-only. Its create/update caller owns tip-first failure localization, selects the earliest failing bookmark/PR, dispatches the relevant fixer only after that ownership is known, and restarts the complete gate at new exact revision IDs. Any ordinary or unapproved nonzero applicable command, or unresolved diagnosis, blocks publication; a confirmed missing-variable failure follows the exact approval contract above. Any separate review is read-only.
+</workflow>
 
 ## Verification
 
+<verification>
 For a documentation-only surface return the classification record above without a parity receipt. Otherwise return `pass` only when every test and lint command from every included `pull_request` workflow, run once in the local environment, exits zero at the exact target/base surface and the complete receipt records the exact target revision ID, base revision ID, kind, `conservative_pull_request` applicability, the `jj-run` execution engine, and canonical workflow command/result set. A pass additionally proves `--clean --ignore-changes --root -r "$TARGET_SHA"` was used for every task and that `JJ_COMMIT_ID` matched the target. The sole alternative is a complete `approved_without_local_run` receipt with those same fields plus the exact target revision ID and lexically sorted names in `missing_secret_approval`. Always close the retained lease before returning.
+</verification>

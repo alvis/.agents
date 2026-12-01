@@ -1,9 +1,12 @@
 # Publishing review communication
 
+<purpose>
 Load this from the publication step of `coding:pr review` and for any PR review supplement, review status, or discussion reply. Read and follow [inline-review.md](../templates/inline-review.md) and [overall-review.md](../templates/overall-review.md) before preparing a review assessment. Those templates own presentation; [review-publication.ts](../scripts/review-publication.ts) consumes them and owns assessment fields, semantic-evidence bindings, receipts, live validation, and transport. Never bypass approval by hand-rendering a publication payload.
+</purpose>
 
 ## Roles and artifacts
 
+<roles>
 The independent reviewer writes a structured assessment and runs `approve`; the publication owner receives only the resulting approval artifact and runs `publish`. The publisher never receives loose notes as authority to summarize the review. Each records a distinct logical `agent_id` and its capability; both may use the same authenticated GitHub login. Both files are secret-free temporary artifacts and remain outside the reviewed tree.
 
 Use exactly one discriminated message class:
@@ -40,9 +43,11 @@ minimality:
 </report>
 
 Verified scope requires a resolved contract and nonempty inventory; `within_scope` requires a governing basis for every unit, and `minimal` requires every removal impact. `extra_scope` or `removable` requires a blocking finding under the code-review evidence threshold. An unresolved contract requires `scope.result: unverified`. Either unverified verdict requires `partial-review`, incomplete limitations, and a named missing authority or coverage gap; it cannot publish an uncapped passing review. The executable enforces these structural relationships and renders the evidence. It cannot prove that a stated basis is approved, a removal impact is true, or the inventory is complete; those remain the independent reviewer's responsibility. Versioned receipts from the prior free-text contract must be replaced, never relabeled.
+</roles>
 
 ## Approve
 
+<approve>
 Set `REVIEW_PUBLICATION` to the absolute path of `scripts/review-publication.ts` only while preparing artifacts. Materialize the complete assessment shape declared by that executable, filling every field from the pinned review evidence. The templates map their presentation to these assessment inputs:
 
 | Input under `assessment` | Evidence to supply |
@@ -65,9 +70,11 @@ bun run "$REVIEW_PUBLICATION" approve \
 A supplement additionally passes `--parent-approval "$PARENT_REVIEW_APPROVAL"`. Approval performs structural validation and deterministic template rendering, then binds the contract version, template content digests, repository and PR, reviewer and publisher identities, head and base revisions, semantic-evidence digest, normalized assessment digest, exact rendered UTF-8 payload bytes and digest, inline anchors, substantive verdict, submitted event, trust caps, and any parent review receipt. It does not infer semantic adequacy from nonempty strings; running `approve` is the independent reviewer's explicit semantic approval of the assessment and rendered result. Inspect the decoded `payload_utf8_base64` against the templates before handing off the artifact.
 
 Run `validate --approval "$REVIEW_APPROVAL"` to inspect an artifact without GitHub access. Validation regenerates the receipt and fails on missing, malformed, altered, or internally inconsistent content. Any assessment, template, body, anchor, event, identity, revision, parent, or receipt change requires the independent reviewer to issue a new artifact. Pre-template contract approvals are stale; prepare and approve a current assessment instead of relabeling an old receipt.
+</approve>
 
 ## Publish
 
+<publish>
 The publication owner invokes the resolved script path literally; shell variables, aliases, compound commands, and extra flags are not the supported hook form:
 
 ```bash
@@ -85,15 +92,20 @@ bun run /absolute/path/to/plugins/coding/skills/pr/scripts/review-publication.ts
 The update route rereads the PR, publisher, review ID, review author, review commit, and current body, polls CI again, then rereads the review body immediately before writing only the preapproved `body` for the new CI state to GitHub's review update endpoint. It leaves the submitted event and inline comments intact. A not-run review moves to pending once CI starts, so the PR shows CI running, and a pending or not-run review moves to green or red once CI finishes; green and red bodies are final. An unchanged state returns that `ci_state` without a write; a write returns its revalidated `ci_state`, review ID, and GitHub response. The parent acts on that returned state under [the poll contract](create-update.md#poll-contract): confirmed red routes the owning create/update parent to serialized repair, green finishes that review's CI update, and pending or not run waits for the next CI wake. A changed head/base, author, or review body blocks the update and requires a new exact-revision review; inaccessible CI requires a concrete access fix. The publication owner uses the existing [watcher](monitor.md) when one runs and keeps it after terminal CI. For a standalone `coding:pr review`, start or reuse one watcher with the same read-only CI contract, saved receipt, review ID, and pinned revision; report red without taking ownership of code repair. The [review artifact lifecycle](review.md#locate-or-create-the-review-tree) retains the approval receipt through any monitored update. The independent reviewer does not schedule or update its own review.
 
 `publish --dry-run` is available to the reviewer outside the guarded publication form: it performs live metadata reads and returns the exact outgoing payload without the final write. A publication failure or GitHub 422 never authorizes editing or retrying a receipt. Re-anchor or reclassify the finding in the structured assessment, have the independent reviewer approve the new exact payload, and publish that new artifact.
+</publish>
 
 ## Guarded routes and limits
 
+<limits>
 The global PreToolUse gate stops direct review and review-comment writes; it is not a sandbox. It denies raw `gh pr review` and `gh pr comment`, `gh api` writes to the protected pull-request review REST routes, and the protected review GraphQL mutations, including body-file or stdin forms in a standalone command and global `-R`/`--repo`/`--hostname` options. The protected REST routes are `pulls/{n}/reviews`, `pulls/{n}/reviews/{id}`, `pulls/{n}/reviews/{id}/events`, `pulls/{n}/reviews/{id}/dismissals`, `pulls/{n}/comments`, `pulls/{n}/comments/{id}/replies`, `pulls/{n}/ccr/comments/{id}/resolve` and `/unresolve`, `pulls/comments/{id}`, and `pulls/reviews/{id}`, under `repos/{owner}/{repo}` or the `repositories/{id}` alias, as relative paths or full URLs. Each numeric slot matches literal digits or a shell variable standing in for them, quoted or not: `$NAME`, `${NAME}`, or a single-level `${NAME…}` parameter form; a nested expansion such as `${N:-${M}}` is not matched. The `{owner}/{repo}` slot also accepts a single variable standing for both, such as `$GITHUB_REPOSITORY`, in those same forms. The route words stay literal, so a variable never stands in for `pulls`, and `repos/$REPOSITORY/issues/$N/comments` stays an issue route. The protected mutations are `addPullRequestReview`, `addPullRequestReviewComment`, `addPullRequestReviewThread`, `addPullRequestReviewThreadReply`, `deletePullRequestReview`, `deletePullRequestReviewComment`, `dismissPullRequestReview`, `resolveReviewThread`, `submitPullRequestReview`, `unresolveReviewThread`, `updatePullRequestReview`, and `updatePullRequestReviewComment`. Issue comments are outside the gate: `gh issue comment`, the coding `gh-issue-comment.ts` drop-in, REST `issues/{n}/comments` and `issues/comments/{id}`, and the `addComment`, `updateIssueComment`, and `deleteIssueComment` mutations are left to issue triage, whose wrapper behaviour is in [GitHub issue directions](../../issue/directions/github.md). None of these routes checks whether a number names an issue or a pull request: a pull-request number is accepted and writes that pull request's conversation comments. The coding [`gh-pr-comment.ts`](../../../scripts/gh-pr-comment.ts) drop-in posts plain, non-review comments: the gate denies it only for an inline `--body`/`-b` that reads as a review verdict, and the script itself refuses any such body, inline or from a file, on both routes. It recognizes direct commands plus only the fixed literal prefixes `rtk`, `rtk proxy`, `env`, `command`, and a single literal `bash`, `sh`, or `zsh -c` wrapper in the native Claude, Codex, Grok, and authenticated OpenCode V1 projections. Read-only `gh` operations remain available as standalone commands, but the gate refuses a protected `pulls/...` read inside a command substitution, pipeline, or output redirection, because such a compound could assemble a write it cannot classify; read pull-request discussion through [`fetch-review-loop-discussion.sh`](../scripts/fetch-review-loop-discussion.sh), which keeps those reads out of the shell command. The gate treats every word whose basename is `gh`, in any letter case, as a possible `gh` command, so it also refuses a command where such a word is only an argument followed by words it cannot read as `gh` options, such as a repository named `gh` in `gh issue list --repo acme/gh --state open`, and any command with more than eight such words; it fails closed, so reorder the options or run the read another way.
 
 Only those direct forms are enforced. Other shell indirection is out of scope: a command name produced by substitution or a variable, `bash -c` and any other wrapper beyond that fixed list, quoting or escape tricks, nested parameter expansion, heredocs, brace expansion, `eval`, `curl`, `gh alias`, and a GraphQL query read from a file or stdin inside a compound command, whose mutation name the gate cannot see, as are generated scripts, nested language runtimes, SDK or MCP clients, and OpenCode V2. Issue-comment routes can post, edit, or delete pull-request conversation comments, including publisher receipt comments, without a receipt; the maintainer accepts this so issue triage can publish. The receipt provides exact-content and revision consistency, not cryptographic proof against a malicious process with the same filesystem and command authority. The publisher's final metadata read and GitHub's write are not atomic, so a remote revision change after that read remains a race; `commit_id` prevents silent inline relocation, but GitHub supplies no compare-and-publish primitive.
 
 Agent instructions require the independent reviewer to own semantic approval and the publisher to relay only its receipt. Executable checks enforce receipt structure, exact bytes, supported shell routes, live bindings, event derivation, and transport; they cannot independently judge prose quality or authenticate a logical agent beyond the exposed GitHub identity and recorded capability.
+</limits>
 
 ## Re-review hygiene
 
+<hygiene>
 The PR re-review ledger uses `still_applies`, `fixed`, and `does_not_apply`; local review-code finding statuses remain owned by that skill's report template. Reopen a settled finding only when new evidence invalidates its prior disposition. Do not repost an existing finding. For a changed disposition, record it in the next independently approved assessment or exact-body discussion reply, and let the contract render and publish it.
+</hygiene>

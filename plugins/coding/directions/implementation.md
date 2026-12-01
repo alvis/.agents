@@ -1,13 +1,18 @@
 # Implementation workflow
 
+<purpose>
 Read this for implementation, setup, completion, refactoring, modernization, and source-backed documentation after the Coding workflow selects the action owner.
+</purpose>
 
 ## Choose the workspace
 
+<workspace>
 Follow `essential:directions/establish-work-stream.md#select-the-workspace` for all version-controlled work. Substantial work also follows that direction's identity and bootstrap contract; reuse a suitable open stream before creating an ID. `essential:references/naming.md` owns work-ID, state-path, and branch shapes.
+</workspace>
 
 ## Establish the change
 
+<change>
 Before editing, understand the affected project once through `get_project_overview`, `ide__getDiagnostics`, or its build or type-check command.
 
 Before writing code, apply the lean-work ladder, minimum-change rules, and non-negotiable exceptions in `essential:references/working-attitude.md`.
@@ -20,3 +25,4 @@ Before writing code, apply the lean-work ladder, minimum-change rules, and non-n
 - Explore runtime behavior through a test case, not an ad hoc `node -e` or `npx ts-node -e` probe. Tests are repeatable living documentation.
 
 After editing, follow [validation](validation.md). If the user did not explicitly request a commit, ask whether to save the work through `coding:commit`; otherwise route the requested history or publication work through the Coding workflow.
+</change>

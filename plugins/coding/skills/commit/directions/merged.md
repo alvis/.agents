@@ -1,9 +1,12 @@
 # Auto-detected: target of edit/absorb is already merged on origin
 
+<purpose>
 Triggered any time the skill would rewrite a change whose bookmark is associated with a `MERGED` PR. Default = the corrective PR on top required by the [commit and branch directions](../SKILL.md#commit-and-branch-directions). Rewrite-with-consent is opt-in. See [SKILL.md](../SKILL.md).
+</purpose>
 
 ## When triggered
 
+<trigger>
 Any of:
 
 - [edit.md](./edit.md) Step 2 detects a merged ancestor
@@ -18,9 +21,11 @@ Detection:
 bun "${CODING_COMMIT_SKILL_DIR}/../../scripts/gh-pr-view.ts" <bookmark> --json state -q .state
 # MERGED → this workflow
 ```
+</trigger>
 
 ## Procedure
 
+<procedure>
 ### 1. Ask the user (unless `--allow-rewrite-merged`)
 
 If the user did NOT pass `--allow-rewrite-merged`, use the graphical or structured user-input tool:
@@ -136,24 +141,31 @@ Rewrote merged-on-origin history at <bookmark>.
 Notify reviewers and downstream consumers:
   - <list of open PRs / branches built on top>
 ```
+</procedure>
 
 ## Hard rules
 
+<rules>
 - Default route is ALWAYS the corrective PR. Only deviate on explicit user choice or `--allow-rewrite-merged`.
 - `--allow-rewrite-merged` skips the graphical or structured user-input tool prompt but does NOT skip the integrity or exact-revision publication gate.
 - Conventional regex enforced on any new change introduced.
 - A rewrite that touches main@origin's tip itself is forbidden — surface and abort regardless of consent.
+</rules>
 
 ## Mandatory follow-ups
 
+<follow-ups>
 - Option 1: normal save follow-ups ([save.md](./save.md)).
 - Option 2: integrity check, ordinary project scripts unless `--no-verify`, mandatory exact-revision publication gate, direct force-with-lease sync of the affected bookmark only, then read-only `bun "${CODING_COMMIT_SKILL_DIR}/../../scripts/gh-pr-checks.ts"` for relevant downstream PRs. Updating or restacking them needs separate explicit consent.
 - Always: report the chosen route per [SKILL.md](../SKILL.md) Completion.
+</follow-ups>
 
 ## Error / edge cases
 
+<edge-cases>
 | Symptom | Action |
 |---|---|
 | Force-push rejected by branch protection | Branch is protected against rewriting (correct posture for merged main). Route back to Option 1 (corrective PR). |
 | User picks Option 2 then changes mind mid-flow | Before the push, `jj op restore <op_id>` rewinds locally. After the push, restoring the remote again requires fresh explicit consent and another lease-protected sync. |
 | Multiple merged targets in one rewrite | Run the prompt ONCE listing all targets; user's choice applies to the whole batch. |
+</edge-cases>

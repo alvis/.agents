@@ -1,5 +1,6 @@
 # State context discovery
 
+<purpose>
 Use this bounded order during diagnosis; do not scan all Markdown by recency:
 
 1. Apply the fix skill's State gate to the resolved work item.
@@ -11,3 +12,4 @@ Use this bounded order during diagnosis; do not scan all Markdown by recency:
 3. Treat source, test, and runtime evidence as authoritative over stale state; report contradictions to the main agent for `state.md` reconciliation.
 
 Extract exact issue IDs/locations, expected behavior, contract constraints, blocked decisions, accepted assumptions/recheck triggers, and validation needed. Review findings identify the defect; state/specification establish intended behavior. Never auto-adopt root continuation, draft, plan, or design files.
+</purpose>

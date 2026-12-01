@@ -1,9 +1,12 @@
 # Coding workflow
 
+<purpose>
 Read this before writing, modifying, reviewing, saving, uploading, or publishing code. Classify semantic risk, select one operation, then read only its linked direction and owning skill.
+</purpose>
 
 ## Select topology
 
+<topology>
 Use the smallest topology that preserves correctness: handle one bounded, low-risk change directly, or delegate it once to the best implementing specialist. Never wrap one executable slice in a coordinator layer. File count informs the tier but never decides it.
 
 | Tier (risk class) | Typical change | Agent topology | Validation |
@@ -23,9 +26,11 @@ The tier is also the PR's risk class R0–R3 in its change inventory. [`GIT-PR-S
 Use `tech-lead` for multiple dependent milestones, multiple implementers, or Tier 3 work. A public-API change is Tier 2 unless a Tier 3 condition also applies. Consequential work and every publication-bound change require independent review even when one agent implements them; that owner follows [artifact-appropriate validation](validation.md#classify-documentation-only-changes).
 
 Before delegating, read `essential:directions/delegate.md`; before orchestrating or reviewing across a team, read `essential:directions/orchestration.md`. Select specialists through `coding:references/ROUTING.md` and give them full paths to every required skill, direction, template, and standard.
+</topology>
 
 ## Select the operation
 
+<operation>
 Skills own actions; never delegate work “to” a skill or pass a skill name as an agent type.
 
 | Operation | Direction | Owner |
@@ -71,3 +76,4 @@ Select every row matching the artifact, read its scan before editing, and apply 
 | Errors, logging, and operational behavior | [Observability](../standards/observability/scan.md) |
 | New, moved, or renamed files and directories, and project setup | [File structure](../standards/file-structure/scan.md) |
 | Semantic review | [Code review](../standards/code-review/scan.md) plus the implementation scans above |
+</operation>

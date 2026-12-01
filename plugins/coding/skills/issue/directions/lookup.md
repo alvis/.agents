@@ -1,5 +1,6 @@
 # Lookup
 
+<purpose>
 Standalone lookup and nested duplicate lookup search the bound repository's open and closed issues. Only triage queue retrieval adds `is:open`; remove that qualifier before searching for duplicates. GitHub retrieval is lexical; semantic judgment ranks the resulting subset, not an imaginary exhaustive vector search.
 
 1. Extract behavior, expected behavior, component, distinctive errors, and likely synonyms. Build several focused queries, progressively relaxing wording; do not join every symptom into one restrictive query.
@@ -15,3 +16,4 @@ gh api --hostname "$HOST" --method GET search/issues -f q="$QUERY" -f sort=updat
 6. Stop when the subset supports the decision or a budget is reached. Report queries, pages, unique candidates, detail reads, truncation, and inaccessible threads. Search/auth/rate-limit errors are failures, never an empty successful result. Preserve partial results without using failed coverage as proof for creating or closing an issue.
 
 Return ranked candidates with URL, matching behavior and circumstances, material differences, and confidence. A duplicate requires evidence of the same underlying issue; related terminology alone supports only a related match. If discussion needed to distinguish a duplicate is unread, leave the relationship uncertain. State when no match was found within the searched subset.
+</purpose>

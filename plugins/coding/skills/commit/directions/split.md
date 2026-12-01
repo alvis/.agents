@@ -1,15 +1,20 @@
 # Auto-detected split (multi-concern `@`)
 
+<purpose>
 The skill detects that `@` contains changes spanning more than one logical concern and splits it into N atomic commits. **LLM-driven, no script** — the LLM does the domain reasoning the old `propose-splits.py` couldn't. See [SKILL.md](../SKILL.md) for the overall pipeline.
+</purpose>
 
 ## When triggered
 
+<trigger>
 - `jj diff --name-only` returns files across multiple domains/scopes
 - Default save ([save.md](./save.md)) detected a multi-concern `@`
 - User explicitly asks "split this"
+</trigger>
 
 ## Procedure
 
+<procedure>
 ### 1. Read the diff
 
 ```bash
@@ -103,9 +108,11 @@ Or rely on the colocated repo's auto-sync (jj writes git objects for each descri
 ```bash
 jj new
 ```
+</procedure>
 
 ## Verification
 
+<verification>
 Apply the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes) before local project checks.
 
 After EACH split + describe pair, run:
@@ -127,24 +134,31 @@ For each executable change requiring a configured build in isolation (recommende
 ```bash
 jj edit <change_id> && npm run build
 ```
+</verification>
 
 ## Hard rules
 
+<rules>
 - Cluster by domain, not path. Re-check against [plan.md](./plan.md).
 - Each cluster MUST compile/typecheck + lint + run applicable tests and affected-consumer builds standalone: runtime tests for runtime behavior, and focused compile-time tests only for allowed compiler-semantic promises under `TST-CORE-10`. A declaration-only cluster with neither test kind still runs its configured typecheck or equivalent diagnostics and affected-consumer builds; it must not receive a static-shape test.
 - Conventional regex enforced PER cluster before any `jj split` runs.
 - No forward references between clusters (a later cluster may depend on an earlier one; never the reverse).
+</rules>
 
 ## Mandatory follow-ups
 
+<follow-ups>
 - If any downstream bookmark exists on the affected chain, follow the [SKILL.md](../SKILL.md) publication handoff with the resolved stack metadata; it owns remote restacking and republication.
 - Final report per [SKILL.md](../SKILL.md) Completion.
+</follow-ups>
 
 ## Error / edge cases
 
+<edge-cases>
 | Symptom | Action |
 |---|---|
 | User declines proposed clusters | Re-cluster with their feedback; do not silently proceed. |
 | One file genuinely belongs to two clusters | Use `jj split` (no args) for hunk-level interactive split. |
 | Cluster fails to build standalone | Plan was wrong: merge with adjacent cluster or re-order; redo planning. |
 | `jj describe` rejected (immutable target) | Target is on a protected revset; abort and surface — user must move work onto a mutable revision first. |
+</edge-cases>

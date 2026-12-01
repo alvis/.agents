@@ -1,18 +1,23 @@
 # Default save (no flag)
 
+<purpose>
 The default route when the user invokes `/coding:commit` with no flag and `@` contains a single coherent concern. See [SKILL.md](../SKILL.md) for the overall pipeline.
+</purpose>
 
 ## When triggered
 
+<trigger>
 - No flag passed
 - `jj diff --stat` shows changes that map to ONE conventional-commit scope
 - `@` is not empty
 - `@` is not already described with a final message (else this is a no-op)
 
 If `@` mixes concerns → [split.md](./split.md). If `@` is empty → [empty.md](./empty.md).
+</trigger>
 
 ## Procedure
 
+<procedure>
 ### 1. Confirm jj snapshot of `@`
 
 ```bash
@@ -71,9 +76,11 @@ jj new
 ```
 
 This creates an empty `@` on top of the just-described change so subsequent edits don't accidentally amend it.
+</procedure>
 
 ## Verification
 
+<verification>
 Ordinary saves create no rewrite backup and do not run `verify.sh`. Apply [SKILL.md](../SKILL.md#verification) before project checks.
 
 Apply the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes) before project checks.
@@ -87,24 +94,31 @@ npm run build
 ```
 
 Failure → STOP, surface to user. Do not report completion until clean.
+</verification>
 
 ## Hard rules
 
+<rules>
 - Conventional Commits subject regex MUST match before `jj describe`. See [commit-message standard](../../../standards/commit/write.md).
 - No emoji in subject.
 - Subject ≤72 chars (target 50).
 - Body explains WHY, not WHAT.
+</rules>
 
 ## Mandatory follow-ups
 
+<follow-ups>
 - None. Default save touches no downstream bookmarks, so the publication-impact handoff in [SKILL.md](../SKILL.md) is skipped.
 - Report per [SKILL.md](../SKILL.md) Completion.
+</follow-ups>
 
 ## Error / edge cases
 
+<edge-cases>
 | Symptom | Action |
 |---|---|
 | `git commit` fails (pre-commit hook) | Surface output; fix; re-run from Step 5. Do NOT `--amend` — create a new attempt by re-describing if needed. |
 | `jj describe` rejected (immutable) | Target is on a protected revset. Run `jj new` first, then describe the new `@`. |
 | Conventional regex fails | Fix subject; re-run. Do not bypass. |
 | User wants to skip project-script checks | Pass `--no-verify`. Skip applicable project scripts; ordinary saves have no rewrite integrity hook. |
+</edge-cases>

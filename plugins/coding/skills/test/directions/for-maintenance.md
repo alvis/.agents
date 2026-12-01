@@ -1,17 +1,24 @@
 # Action: for-maintenance
 
+<purpose>
 Loaded by `SKILL.md` for pending test markers (`it.todo`, `describe.todo`, test TODOs), coverage gaps, fixture restructuring, redundancy cleanup, and compile-time targets. Single-phase: run [procedure.md](procedure.md) steps 1–6 in one pass.
+</purpose>
 
 ## Pending markers and coverage gaps
 
+<pending>
 Inventory owned pending markers in the baseline (procedure step 1), complete each through the test → measure → prove → keep loop (procedure step 3) and coverage loop (step 4), and require no remaining owned pending markers at the end. Compile-time targets use the compiler batches in procedure step 2.
+</pending>
 
 ## Fix existing test issues
 
+<fixes>
 List all applicable test files with the resolved runtime and compiler-test patterns. The Tier 0/1 owner handles the bounded scope directly; a qualifying coordinated run may split more than 25 files into batches of 10, max 8 concurrent. Each batch owner identifies standards violations and logic errors in existing tests; fixes type errors (no `any`), applies the AAA pattern where relevant, corrects naming, and adds missing documentation; then verifies with the applicable project test, lint, and type-check commands and, when runtime sources exist, confirms coverage is unchanged. After any material rewrite of an initially passing runtime or compiler oracle, renew its `TST-CORE-02` sensitivity proof per procedure step 3. Retry any batch that leaves issues open.
+</fixes>
 
 ## Redundancy cleanup (plan, then bounded removal)
 
+<redundancy>
 Test redundancy cleanup is remove → measure → restore: remove one candidate, rerun focused tests and coverage, keep it removed only if signal and coverage are unchanged; otherwise restore it. Never infer redundancy from similar prose alone; remove least-risky candidates first.
 
 **Source-file-scoped runtime coverage**: each runtime test file mirrors one eligible runtime source file (`src/auth/service.ts` → `spec/auth/service.spec.ts`), and coverage is verified per mirrored source file. A test that contributes to its own source file's coverage stays even when globally redundant, and a test verifying a distinct behavior stays even when it covers the same lines as another. A test is redundant only if it contributes neither coverage nor distinct behavior. Declaration shape and checked-in repository content are carved out: exact type/interface members, signatures, exports, schema fields, barrel layout, existence, content, inventory, parity, and systematic-property assertions are removed under `TST-CORE-10`, `TST-CORE-12`, and `TST-CORE-13` regardless of coverage. Focused compile-time cases permitted by `TST-CORE-10` remain semantic evidence. Properties of freshly generated output remain behavioral evidence.
@@ -37,9 +44,11 @@ The plan groups candidates by file, marks each `safe_to_remove` | `uncertain` | 
 Aggregate removal reports, verify 100% is maintained per mirrored source file, and compute redundancy metrics (removed, kept-as-essential, redundancy %).
 
 For a compile-time candidate, prove redundancy while the candidate oracle remains present: remove it only when both the candidate and an identified retained oracle fail under the same temporary implementation mutation that represents the same named compiler-semantic regression, then restore the implementation and rerun green before deletion. From that mutation through every observing focused or project-wide type command, restoration, and green rerun, quiesce all other writes in the same project or run the proof in an isolated workspace; non-mutating removal batching outside the critical section may remain parallel. Unrelated retained-oracle sensitivity and a passing command after deleting the only oracle are not proof. Remove declaration/signature-shape inventories under `TST-CORE-10` regardless; keep unique compiler-semantic evidence permitted by that rule unless the paired proof succeeds.
+</redundancy>
 
 ## Fixture and test-double restructuring (plan, then execute)
 
+<fixtures>
 Plan fixtures before changing them: identify consumers, lifecycle, mutation, and migration order. For a fixture rewrite, migrate every consumer, run focused suites, then the full suite. Do not leave old and new fixture systems in parallel.
 
 **Phase A — plan**: the Tier 0/1 owner inventories all test support files (`spec/fixtures/**`, `spec/mocks/**`, inline fixtures/mocks), identifies duplication (similar fixture data, repeated mock configurations, inline fixtures that could be shared), assesses organization and naming, finds unused files (fixtures never imported, mocks never used, factories without references), and emits a restructuring plan: consolidations, organization moves, deletion candidates, and the migration order. A qualifying coordinated run may assign one planner.
@@ -53,3 +62,4 @@ Plan fixtures before changing them: identify consumers, lifecycle, mutation, and
 5. Verify after each major change: run the tests, fix broken imports, then type-check and lint.
 
 Report created/deleted files, consolidation counts, and verification results.
+</fixtures>

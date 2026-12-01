@@ -8,19 +8,24 @@ requirements:
 
 # Linting
 
+<purpose>
 Set `CODING_LINT_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md` before invoking its scripts.
 
 Apply generic coding standards mechanically. This skill owns file discovery, scope handling, batching, the generic scanner, verification, aggregation, and the final report. It does not select or dispatch framework skills; a framework plugin extends it by passing a portable profile.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: mechanical standards enforcement, lint-error correction, and consistent formatting on eligible source files, with an optional pre-flight unused-code prune.
 - Do not use for: modifying configuration files, installing or updating lint tooling, authoring lint rules, or processing binary, gitignored, generated, or vendor files. Behavior-changing repairs belong to `coding:fix`; structural cleanup belongs to `coding:refactor`, except the narrowly confirmed shared-type extraction owned by step 7.
 - Eligible source files are `.ts/.tsx/.js/.jsx/.py/.go/.rs/.rb/.java/.kt/.swift/.c/.cpp/.h/.hpp/.cs/.php/.sh/.vue/.svelte/.astro` and similar. Skip text and content files (`.md/.mdx/.json/.yaml/.toml/.html/.svg/.csv`) and throwaway scripts that won't be committed.
 - This skill runs its own scan-and-aggregate cycle internally; never lint by hand in its place.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: none — defaults to the repository root with `--scope=uncommitted`.
 - **Optional**:
   - `specifier`: file, directory, or glob.
@@ -30,9 +35,11 @@ Apply generic coding standards mechanically. This skill owns file discovery, sco
   - `--test-root=<project-root>` plus repeatable `--test-pattern=<compiler-test-glob>`: internal scanner classification contract. Resolve and pass these together when selected files include configured compiler tests whose paths do not follow built-in conventions.
 
 The caller forwards its original arguments unchanged and may append one profile. Propagate any internal `review_ownership` capsule under `coding:directions/review-evidence.md`; it assigns independent review, never mechanical checks, to the delivery owner. Direct calls without a profile apply generic checks to every eligible source file, regardless of framework.
+</inputs>
 
 ## Profile contract
 
+<profile>
 Read the profile before discovery. A profile may narrow eligible files, add standards, add scanners, define exclusions, and supply a report label. It cannot replace generic standards, the generic scanner, verification, status semantics, or report shape.
 
 Profile headings are declarative:
@@ -44,9 +51,11 @@ Profile headings are declarative:
 - `Report label`: label shown in the unchanged report shape.
 
 Fail before editing if the profile is invalid, references a missing standard/scanner, or attempts to redefine orchestration or reporting.
+</profile>
 
 ## Workflow
 
+<workflow>
 <IMPORTANT>
 The implementing owner remains responsible for discovery, standards loading, the scanner, mechanical edits, focused checks, and self-review. Classify the scope through the Coding workflow before choosing topology. Tier 0/1 stays with that one owner. With valid parent review ownership, return check evidence and risks for integrated review; do not dispatch a batch reviewer. An explicit child review request or independently published slice establishes its own review boundary. Otherwise use the Coding workflow's risk and `coding:directions/validation.md` review timing, including PR-stage independence when publication alone triggers review. Tier 3, multiple dependent milestones, or multiple implementers may use governed coordination, but each assigned implementing owner keeps those mechanical responsibilities for its disjoint batch. Load [cycle.md](directions/cycle.md) only when this invocation owns an independent-review boundary.
 </IMPORTANT>
@@ -72,18 +81,22 @@ The implementing owner remains responsible for discovery, standards loading, the
 8. When this invocation owns the independent-review boundary, run the changed batches through [cycle.md](directions/cycle.md). The reviewer remains read-only; the same implementing owner fixes findings and reruns affected scans and project checks. Otherwise return the self-review, exact check evidence, changed paths, and outstanding risks to the named delivery owner or publication caller.
 9. Aggregate batch counts and use the worst status: `failure > partial > success > compliant`.
 10. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every target was eligible and inside the repository.
 - The generic scanner ran once per batch; every profile scanner ran once per batch.
 - Every edit is justified by a loaded rule, project tool failure, or confirmed extraction proposal.
 - Package analysis completed before type fixes; every truncated summary was resolved through its retained full envelope, and proposals were aggregated and asked only after the full scan. Unknown candidates and pending decisions are reported explicitly.
 - Relevant project checks pass, or their exact failure is reported.
 - Every changed batch received implementing-owner self-review. Every batch selected by the independent-review predicate also received read-only independent review; any governed team is shut down.
+</verification>
 
 ## Completion
 
+<completion>
 Begin with these keys (a `/goal` evaluator reads convergence directly from them):
 
 <report>
@@ -96,3 +109,4 @@ status: compliant # compliant | success | partial | failure
 </report>
 
 Then report the command, retained full-output paths and preservation status, the unused-code pre-flight (ran/skipped, findings/removed/kept), profile report label when present, scope, files scanned and modified, standards and scanners applied, verification commands, selected topology, self-review and applicable independent-review coverage, any governed agent lifecycle counts, remaining issues, and separate extraction decisions (accepted/declined/pending). Unresolved candidates or pending extraction decisions report `partial`; a declined advisory proposal alone does not block compliance. Use `compliant` only for a clean pass with no edits and `success` when violations were fixed. A caller using a profile receives this same report shape.
+</completion>

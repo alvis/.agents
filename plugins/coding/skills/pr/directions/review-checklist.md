@@ -1,11 +1,14 @@
 # Review checklist and finding schema
 
+<purpose>
 Load this from the *Review* step of `coding:pr review`. `coding:standards/code-review/` owns evidence eligibility, settled dispositions, and stopping rules; `coding:directions/review.md` applies them across areas. This file adds what is specific to reviewing a PR diff.
 
 Qualify blockers under the standard's evidence-based feedback rule (`CRV-FDBK-01`) before recording them or assigning blocking priority. Work beyond the minimum sufficient solution and unexplained differences from comparable existing work remain reviewable standard violations: identify the removable work or comparable artifacts, establish applicability, and explain the concrete cost. Parser acceptance alone does not establish supported input. Encourage abstraction; do not flag abstraction alone or count callers as proof of unnecessary complexity.
+</purpose>
 
 ## Depth
 
+<depth>
 Scale reading depth to the size zone: green reviews line by line, yellow leads with the key areas then goes line by line, and red leads with architecture and goes line-level only where it matters. A black PR first proves that it is one genuinely self-contained unit, such as a large-area edit or rename, then receives a full review whose depth is not capped solely by size. Human verification tasks do not control review depth or the AI review event. Depth controls investigation; the shared evidence threshold controls findings.
 
 Before approving a black-zone PR, require specific Risk, Test plan, and Why this size evidence in its canonical body. The later human verification task belongs only in the ready PR description; it does not cap the AI verdict.
@@ -13,9 +16,11 @@ Before approving a black-zone PR, require specific Risk, Test plan, and Why this
 Publish every qualified P0 through P3 finding; ranking decides their order, not their eligibility. P4 is the sole capped level — [review-tone.md](review-tone.md) publishes the five highest-ranked and counts the rest in the overall body. Specific speculation may be a non-blocking `thought`: label the uncertainty and state that it is not a request. Questions, notes, praise, and optional suggestions remain available with context appropriate to their claims. Unsupported hypotheticals never become blocking priorities, chores, required tests, or approval caps.
 
 One finding per problem, at the highest priority that applies. The same mistake in eight places is one finding on the clearest instance, noting that it applies throughout.
+</depth>
 
 ## Checks worth reading outside the diff for
 
+<context-checks>
 These are the findings a diff-only reader cannot make, and they are usually the most valuable ones in the review:
 
 - **Does it really work as intended?** Trace every stated goal and behavioral requirement through the implementation, callers, failure paths and edge cases realistic under `coding:standards/universal/rules/gen-safe-04.md`, and tests. Exercise or otherwise prove the relevant runtime path when static reading cannot establish behavior. Report behavior that only appears to work on the happy path when the missing path is realistic; finding none is a valid result.
@@ -34,9 +39,11 @@ These are the findings a diff-only reader cannot make, and they are usually the 
 `style` reports only what the candidate scan surfaced plus naming-policy gaps, each with its rule id. Never run project lint — `coding:lint` owns that.
 
 Record the delivery audit under [Minimality evidence](review-publishing.md#minimality-evidence). Reuse task-delivery evidence only when its bindings still match.
+</context-checks>
 
 ## Finding schema
 
+<schema>
 Record each finding as:
 
 <report>
@@ -84,7 +91,10 @@ not_reviewed:
 - `goal_spec_alignment` is `skipped_unknown` when no goal or spec can be resolved. Never infer a goal from the diff and then grade the diff against it.
 - `spec_deviations` is `captured` when every deviation observed against the linked specification is recorded under Additional Notes, `missing` when one is not — each missing deviation is published as an unanchored chore — and `skipped` only when the PR links no resolvable specification.
 - The other verdict fields summarize the corresponding mandatory checks; use `skipped` only when the concern could not be completed and name that blocker in `not_reviewed`.
+</schema>
 
 ## When a concern cannot be finished
 
+<unfinished>
 Name it in the completion report and cap the verdict at `COMMENT` per [review-publishing.md](review-publishing.md). Never present a partial review as complete, and never fill the gap by dispatching another reviewer.
+</unfinished>

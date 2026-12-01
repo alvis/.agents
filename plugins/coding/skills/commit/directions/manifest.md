@@ -1,9 +1,12 @@
 # Manifest-scoped lifecycle save
 
+<purpose>
 Save a lifecycle-owned closed set without capturing or disturbing unrelated developer work in the same checkout. This route is forced only by a paired `--paths-from=<manifest> --manifest-sha256=<sha256>` invocation. It performs local history mutation only; final commit QA and remote publication remain with their normal owners.
+</purpose>
 
 ## Producer contract
 
+<producer>
 The lifecycle parent writes immutable JSON under `<work-root>/artifacts/history/save-manifests/<manifest-sha256>.json`. The hash is SHA-256 of the exact file bytes and is passed separately on invocation; the manifest cannot authenticate itself. The artifacts directory and manifest must lie in the resolver-selected state root, and neither may be reached through a symlink. Work artifacts live centrally; publication files belong to the active source workspace.
 
 Before every helper action, bind `STATE_RESOLVER` to the absolute `essential:scripts/resolve-state-workspace` executable selected by `essential:references/state.md`. Pass it as `--state-resolver`; never take an executable path from a scope request or receipt. The helper invokes it read-only with the work ID, requires `resolved`, and verifies the active workspace and exact work directory. A missing resolver or changed state identity blocks the save.
@@ -106,9 +109,11 @@ For `jj-colocated`, `build_state.jj` is an exact object containing the sealed op
 `publication_paths` is the full, exact set of lifecycle-created, modified, or deleted project artifacts intended for eventual publication, including source, tests, project documentation, active-work specification materializations, and provenance receipts. `selected_paths` is its exact subset that is currently dirty and must enter this save. `excluded_dirty_paths` is every other dirty or untracked path in the repository. Expand untracked directories to individual files. A dirty path must occur in exactly one of `selected_paths` or `excluded_dirty_paths`.
 
 The producer reconciles all child `generated_files` receipts with the diff from `base_rev`; the save helper independently performs the strict union and content reconciliation above. The producer must block rather than attest `complete: true` when a lifecycle-owned publishable path is omitted, a selected file also contains unrelated user-owned edits, or ownership cannot be determined. Paths under the active `<state-root>/works/` root, `<state-root>/works/<work-id>/state/working.md`, the scoped-save manifest/receipt, and any other work state are never publication or selected paths.
+</producer>
 
 ## Validate before mutation
 
+<validation>
 Perform all checks again immediately before the first history or index mutation:
 
 ```bash
@@ -131,9 +136,11 @@ Capture a tool-native rollback handle and old HEAD/change ID before mutation. Gi
 <IMPORTANT>
 Treat the selected set as closed. Never interpolate manifest text into a shell command, use a glob or directory operand, run `git add .`, stage all changes, stash, clean, reset a non-selected path, or accept an interactive selection. Pass each validated path as a literal argv operand or through a NUL-delimited literal pathspec file.
 </IMPORTANT>
+</validation>
 
 ## Save through the repository owner
 
+<save>
 ### jj-colocated repository
 
 Do not infer colocation from prose printed by `jj`. The helper requires the jj workspace root to equal the canonical Git worktree root, `jj git root` to equal both Git's canonical `--git-dir` and `--git-common-dir`, and the repository to be non-bare and not a linked Git worktree. It dynamically probes the required commands, revsets, templates, `--ignore-working-copy`, and `--at-operation` syntax; do not rely on a nominal jj version floor. An unsupported capability returns `blocked_scope`.
@@ -157,9 +164,11 @@ Save the exact selected paths with the same whole-file `jj split` or local-save 
 Use Git's path-limited commit mechanism with `--only` and a NUL-delimited file containing literal pathspecs for exactly `selected_paths`; never rely on the ambient index. If a selected untracked file requires intent-to-add, apply that state only to the selected literal path. Preserve any pre-existing unrelated staged entries. If the installed Git cannot path-limit every selected state (including new files and deletions) while preserving the captured index, return `blocked_scope` without committing.
 
 Validate the conventional message before the commit. No amend, reset, branch, bookmark, or remote operation belongs to this route.
+</save>
 
 ## Prove isolation
 
+<isolation>
 After the save and before reporting success:
 
 ```bash
@@ -193,3 +202,4 @@ Recovery first requires every selected and excluded physical byte, link, deletio
 After either route, report `blocked_scope`. Never report a successful scoped save after a partial proof or silently keep a commit that captured extra paths.
 
 Write an immutable result receipt beside the manifest containing the manifest path/hash, old and new revision/change ids, selected path set and saved-tree hashes, pre/post excluded-inventory digest, rollback handle, verification results, current Git HEAD or jj operation/working-copy-parent proof, and `non_selected_preserved: true`. Finalization and publication owners must require this PASS receipt before consuming the saved change.
+</isolation>

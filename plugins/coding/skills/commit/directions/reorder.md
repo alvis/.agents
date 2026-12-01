@@ -1,15 +1,20 @@
 # `--reorder [--up-to <rev>]` — re-linearise history with content-equivalence guard
 
+<purpose>
 Deliver a clean linear chain up to a target rev, preserving the merged tree exactly. The user's hard requirement: **"ensure the content remain the same at the end"** — verified through JJ's native tree comparison. See [SKILL.md](../SKILL.md).
+</purpose>
 
 ## When triggered
 
+<trigger>
 - User passes `--reorder`
 - Optionally `--up-to <rev>` (default: `main@origin`; accepts `root` or any specific commit)
 - Range to reorder is `(target..@)::`
+</trigger>
 
 ## Procedure
 
+<procedure>
 ### 1. Snapshot rollback handle
 
 ```bash
@@ -101,23 +106,29 @@ git log --oneline "${UPTO}..HEAD"
 ```
 
 The git log should reflect the new order with the same descriptions.
+</procedure>
 
 ## Hard rules
 
+<rules>
 - Content-equivalence guard MUST pass before reporting success.
 - ANY merged-on-origin change in the range → STOP, route to [merged.md](./merged.md) before continuing.
 - Conventional regex unchanged (descriptions are preserved during reorder).
 - Never use `git rebase -i` for reorder — jj owns the rewrite; git is downstream-of-jj here.
+</rules>
 
 ## Mandatory follow-ups
 
+<follow-ups>
 - If any unmerged bookmark sits inside the reordered range, follow the [SKILL.md](../SKILL.md) publication handoff with the resolved stack metadata after local integrity passes. Discover open PRs for the selected heads and report their states without mutating them. The caller separately authorizes any publication or restacking through the [publication workflow](../../pr/directions/create-update.md#3-publish-bottom-up) that owns pushing and PR-base repair.
 
 - Classify each change through the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes). Run applicable configured project gates for executable changes in their new positions; documentation-only changes receive no local mechanical checks.
 - Final integrity + project scripts.
+</follow-ups>
 
 ## Error / edge cases
 
+<edge-cases>
 | Symptom | Action |
 |---|---|
 | Rebase produces conflicts | Resolve with `jj resolve` or working-copy edits; `jj squash` resolutions into the conflicting change; re-verify. |
@@ -125,3 +136,4 @@ The git log should reflect the new order with the same descriptions.
 | Content guard fails | DO NOT proceed. Recover via `jj op restore <op_id>`; replan the reorder. |
 | Range contains merge commits | `jj rebase -r` instead of `-s`, or surface to user — merges complicate linearity and may need to be flattened first. |
 | Target of `--up-to` is downstream of `@` | Error: range is empty or inverted. Re-check `jj log -r "${UPTO}..@"`. |
+</edge-cases>

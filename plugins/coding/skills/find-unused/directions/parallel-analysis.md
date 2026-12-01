@@ -1,9 +1,12 @@
 # Three-Agent Parallel Analysis Architecture
 
+<purpose>
 `find-unused` decomposes its workload into three independent agents launched in parallel via the Task tool. Each agent owns a distinct detection domain so the analysis scales on large codebases and findings can be merged at the end.
+</purpose>
 
 ## Decomposition
 
+<decomposition>
 1. **Commented Code Agent** — pattern-based scan of source files.
 2. **Unused Symbol Detector (Hierarchical LSP-Based)** — file-level reachability, then symbol-level analysis on reachable files, then test-helper analysis.
 3. **Test-Only Production Code Detector** — production symbols whose every reference lives in a test file.
@@ -11,9 +14,11 @@
 All three agents work independently and report findings to the parent, which merges, deduplicates, and prioritises.
 
 ---
+</decomposition>
 
 ## Agent 1: Commented Code Finder
 
+<commented-code>
 Non-goal: this agent is read-only. Report candidates with `file:line` evidence; never delete, edit, or refactor what you find — `coding:lint` owns confirmed removal.
 
 Search for common comment patterns:
@@ -32,9 +37,11 @@ Identify patterns that look like code (not documentation):
 Distinguish from JSDoc, license headers, and intentional code examples.
 
 ---
+</commented-code>
 
 ## Agent 2: Unused Symbol Detector (Hierarchical LSP-Based)
 
+<unused-symbols>
 Non-goal: this agent is read-only. Report candidates with `file:line` evidence; never delete, edit, or refactor what you find — `coding:lint` owns confirmed removal.
 
 ### Phase 1: File-Level Analysis (Unreachable Production Files)
@@ -78,9 +85,11 @@ Non-goal: this agent is read-only. Report candidates with `file:line` evidence; 
    - Report under: "Unused Test Helpers".
 
 ---
+</unused-symbols>
 
 ## Agent 3: Test-Only Production Code Detector
 
+<test-only>
 Non-goal: this agent is read-only. Report candidates with `file:line` evidence, including any recommended move; never delete, edit, or refactor what you find — `coding:lint` owns confirmed removal.
 
 ### Detection Algorithm
@@ -108,9 +117,12 @@ Non-goal: this agent is read-only. Report candidates with `file:line` evidence, 
    - Examples: features tested but never integrated, classes never instantiated in prod.
 
 ---
+</test-only>
 
 ## Why Parallel
 
+<rationale>
 - Each agent reads disjoint signals (text patterns vs. LSP symbol graph vs. reference-location classification), so they have no shared mutable state.
 - The hierarchical file-level → symbol-level → test-helper structure inside Agent 2 keeps LSP work bounded on large codebases — Phase 1 prunes the symbol set before Phase 2 begins.
 - Findings are merged by the parent: dedupe across agents, drop false positives, then group by file and category for the final report.
+</rationale>

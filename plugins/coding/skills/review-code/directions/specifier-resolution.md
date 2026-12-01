@@ -1,5 +1,6 @@
 # Specifier Resolution
 
+<purpose>
 Use this reference during Phase 1 (Planning) when a `<specifier>` argument is provided. Each specifier type has its own resolution path — only the matching branch runs for any given invocation.
 
 The `<specifier>` argument identifies which files to review through one of the following methods:
@@ -12,9 +13,11 @@ The `<specifier>` argument identifies which files to review through one of the f
 6. **Git ranges**: Review commits — `HEAD~3..HEAD`
 7. **Command output**: Dynamic file lists — `$(git diff --cached --name-only)`
 8. **Omitted**: Review entire codebase or auto-detect from current context
+</purpose>
 
 ## File Discovery
 
+<discovery>
 Use Glob/Grep to discover files matching the resolved specifier. Categorize by type:
 
 - Source: `*.ts`, `*.tsx`
@@ -23,9 +26,11 @@ Use Glob/Grep to discover files matching the resolved specifier. Categorize by t
 - Config: `*.json`, `*.yaml`
 
 Filter files by selected scopes (pass file paths to subagents, **not** file contents).
+</discovery>
 
 ## Default Scope Determination
 
+<default-scope>
 Apply this decision ladder after file discovery:
 
 1. If `--area` parameter provided → Use specified scope(s)
@@ -35,9 +40,11 @@ Apply this decision ladder after file discovery:
    - Options: alignment, correctness, security, quality, testing, docs, style, all
    - Default: all
 5. If in CI mode and no scope specified → Default to `all`
+</default-scope>
 
 ## File Filtering by Scope
 
+<filtering>
 When dispatching subagent tasks, filter the discovered file list per scope:
 
 - **alignment**: changed files + state-linked contract files
@@ -51,3 +58,4 @@ When dispatching subagent tasks, filter the discovered file list per scope:
 For compatibility, normalize the old selectors `test`, `documentation`, and `code-quality` to `testing`, `docs`, and `quality,correctness` respectively; report the normalization. Path output still follows the canonical work-local contract.
 
 Prepare a separate file list per selected scope before dispatch.
+</filtering>

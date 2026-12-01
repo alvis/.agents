@@ -2,6 +2,7 @@
 
 ## Eligibility and ordering
 
+<eligibility>
 Read repository priority conventions and label names/descriptions. Retrieve the triage queue with `directions/lookup.md` retrieval mechanics and an explicit `is:open` qualifier, using priority-specific queries before lower-priority queries. This queue filter does not apply to the subsequent duplicate lookup, which searches all states; both operations share the same budgets. Explicit numbers use direct reads, not discovery searches; duplicate checking still searches unless forbidden. Automatic selection cannot operate when search is forbidden: report that constraint and request explicit identifiers.
 
 Apply exclusions to explicit and automatic candidates unless force was requested: closed issues, native Feature/Task types, and labels strongly indicating investigation, confirmation, waiting for information, or rejection. Interpret repository semantics, including equivalents of `investigating`, `confirmed`, `need-info`, and `wontfix`; do not maintain a universal exact-name denylist.
@@ -9,9 +10,11 @@ Apply exclusions to explicit and automatic candidates unless force was requested
 For a waiting issue, compare the last request/analysis with subsequent human comments and report edits. Substantive reproduction details, environment, logs, or changed symptoms restore eligibility despite the waiting label; thanks, bumps, bot activity, and unchanged reports do not. New information does not bypass other exclusions. If available history cannot establish whether an edit is substantive, treat eligibility as unresolved and report it. Force bypasses eligibility only; it never supplies missing evidence or authorizes reopening a closed issue.
 
 Rank eligible candidates by documented priority, then newest substantive evidence, then ascending issue number for deterministic ties. Without a priority convention, all priorities tie. `updated_at` is only a retrieval hint, never proof of substantive recency. Inspect discussion within the shared budgets; disclose that ordering covers the retrieved subset. Unchanged prior analysis awaiting follow-up receives no write and does not count toward picks. Count only issues reaching a substantive disposition; keep selecting until the requested count or shared retrieval budget is reached.
+</eligibility>
 
 ## One issue at a time
 
+<sequence>
 1. Read the complete available report and relevant thread; identify whether any new action is justified. Skip redundant analysis. Incomplete discussion cannot justify a duplicate disposition or a claim that no follow-up exists.
 2. Run duplicate lookup. Prove matching behavior, circumstances, and underlying issue; a closed target needs a regression check against fix/version evidence. For a proven duplicate, post the reference comment and verify it; leave closure to a maintainer. If already closed under force, leave it closed. Complete steps 8 and 9 before finishing the duplicate disposition. Related or uncertain matches remain open and appear in the substantive response.
 3. Classify as Bug, Feature, or Task under [Issue type](github.md#issue-type). Apply the supported existing type, or repository-established equivalent label. Publish and verify the classification comment, complete steps 8 and 9, then end Feature/Task processing. If intent is unknown, publish and verify a request for the missing contract, apply the existing waiting label, complete steps 8 and 9, then stop instead of forcing a type.
@@ -21,9 +24,11 @@ Rank eligible candidates by documented priority, then newest substantive evidenc
 7. Publish and verify one substantive response using `templates/triage.md`. Its canonical triage-comment layout remains authoritative; incorporate applicable repository-specific required content without replacing that layout. Start with `📌` as the only content on its line, then a blank line; keep every heading, paragraph, and subsection separated by blank lines. State whether the cause is validated by existing evidence, likely from static inspection, or inconclusive. Report existing symptom-reproduction evidence separately: reproducing a symptom does not validate its proposed cause. State that reproduction was not run only when true; distinguish this invocation's read-only inspection from any existing reproduction evidence. A supported cause names concrete code evidence; code inspection alone cannot claim reproduction or causal validation. An inconclusive investigation requests a minimal repository with versions, sample input, one reproduction command, expected/actual result, and dummy credentials.
 8. Apply only existing repository metadata. Before removing the repository's triage-label equivalent, record the disposition with the applicable existing mechanism: the verified duplicate reference comment; native Feature/Task type or repository equivalent; the repository's confirmed label equivalent for an established Bug outcome; or its waiting-for-information equivalent for missing-information and inconclusive outcomes. Do not add an unrelated outcome label when the native relationship or type already records the disposition, and do not invent a missing equivalent. Preserve other accurate outcome labels. Add `issue/ready` only when its live description's approval, scope, and no-blocker conditions are established. Do not create a triaged/done label or treat `issue/ready` as a generic completion marker. Run this reconciliation for every substantive disposition, including the duplicate, classification, and missing-information branches above, before returning or stopping.
 9. Read back each comment, metadata change, and relationship immediately after its mutation and verify those fields separately. On partial failure, report completed actions and remaining changes; reread before retry so existing comments are not repeated.
+</sequence>
 
 ## Code evidence
 
+<evidence>
 Bind `SHA` to the full inspected commit (`git rev-parse HEAD` in the bound checkout). Verify it remotely with `gh api --hostname "$HOST" "repos/$REPOSITORY/commits/$SHA"`. Read the exact source at that revision using `git show "$SHA:$PATH_IN_REPO"` and validate the cited line numbers. URL-encode path segments. Publish an actual standalone URL in this form, outside fences:
 
 ```text
@@ -31,3 +36,4 @@ https://HOST/OWNER/REPO/blob/FULL_COMMIT_SHA/path/to/file.ts#L42-L58
 ```
 
 Explain what each location proves in a separate paragraph immediately before or after its URL. Each URL must be the only content on its own line, with a blank line before and after it; do not put prose, punctuation, Markdown link text, or a code fence on that line. Use `#L42` for a single line. Do not substitute a moving branch. If the revision is absent remotely, identify the limitation and withhold a cause-identified publication until evidence can be bound to a verified remote revision; never fabricate a permalink. GitHub renders snippets only where supported and accessible, so verify the link rather than promising a particular renderer.
+</evidence>

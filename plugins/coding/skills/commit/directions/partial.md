@@ -1,17 +1,22 @@
 # Partial hunks → chosen branch
 
+<purpose>
 Save a subset of `@`'s hunks directly onto a user-chosen existing or new bookmark without first carving `@` into two jj changes. Sibling to [split.md](./split.md), but the target is an explicitly named branch rather than a numbered PR-stack bookmark. See [SKILL.md](../SKILL.md) for the overall pipeline.
+</purpose>
 
 ## When triggered
 
+<trigger>
 - User names a target branch AND asks to save part of `@` (e.g. "land just the typo on master", "commit the doc fix to master and keep the rest on the feature branch").
 - One concern in `@` logically belongs to a different existing or new branch.
 - Not for numbered stacked-PR bookmark generation. If the user also requests a PR, synchronize the chosen target first, then return the exact bookmark and any open-PR metadata. A separately authorized `coding:pr create` or `coding:pr update` action owns every later PR mutation.
 
 If `@` mixes concerns but they all belong on the same new change → [split.md](./split.md).
+</trigger>
 
 ## Pre-flight
 
+<preflight>
 This route can move an existing bookmark backward. Apply [backup and recovery](../SKILL.md#backup-and-recovery) to the actual VCS operation; JJ bookmark movement uses its operation log and needs no filesystem backup.
 
 ```bash
@@ -83,9 +88,11 @@ printf 'TARGET_ROUTE=%s\nTARGET_BASE=%s\n' "$TARGET_ROUTE" "$TARGET_BASE"
 ```
 
 If the target is already merged on origin → defer to [merged.md](./merged.md).
+</preflight>
 
 ## Procedure
 
+<procedure>
 ### 1. Surface the hunk plan
 
 List the files / hunks intended for the target branch. Get user confirmation before staging.
@@ -208,9 +215,11 @@ jj diff --stat
 ```
 
 The unstaged hunks remain on `@` untouched — verify they match the user's expectation.
+</procedure>
 
 ## Verification
 
+<verification>
 Inspect the saved target commit, selected diff, remainder, and bookmark against the bound pre-state under [SKILL.md](../SKILL.md#verification). This JJ route creates no backup checkpoint; do not invoke `verify.sh`.
 
 Run applicable project scripts (unless `--no-verify`), including configured typecheck or equivalent diagnostics for all changed code, plus affected-consumer builds for changed public shape. Runtime tests apply only to runtime behavior; focused compile-time tests apply only to allowed compiler-semantic promises under `TST-CORE-10`. For a declaration-only change with neither test kind, run the diagnostics and consumer-build gates, then record both test gates as `SKIP (not applicable)`; do not run or invent a test. For example, a runtime-producing npm project may require:
@@ -222,22 +231,28 @@ npm run build
 ```
 
 These checks do not replace the exact-revision publication gate in Step 6, which `--no-verify` cannot skip.
+</verification>
 
 ## Hard rules carve-out
 
+<carve-out>
 - This route is the ONE sanctioned use of hand-run `git commit` inside this skill.
 - This route is one of the TWO sanctioned direct `jj git push` paths in this skill; it pushes only the chosen target bookmark.
 - PR titles, bodies, and mutations remain with a separately authorized `coding:pr` action; this route returns bookmark and PR metadata only.
 - All other Hard Rules in [SKILL.md](../SKILL.md) still apply.
+</carve-out>
 
 ## Mandatory follow-ups
 
+<follow-ups>
 - Directly synchronize the chosen target after integrity passes.
 - Return the exact bookmark and PR metadata requested for a later, separately authorized `coding:pr create` or `coding:pr update` action.
 - Report per [SKILL.md](../SKILL.md) Completion.
+</follow-ups>
 
 ## Error / edge cases
 
+<edge-cases>
 | Symptom | Action |
 |---|---|
 | `git add -p` selected zero hunks | Abort, no-op. |
@@ -249,3 +264,4 @@ These checks do not replace the exact-revision publication gate in Step 6, which
 | Local and remote target bookmarks diverge | Stop before staging or mutation; reconcile the bookmark state and restart pre-flight. |
 | Target already merged on origin | Defer to [merged.md](./merged.md). |
 | Integrity check FAIL | STOP, surface diff, `jj op restore <id>` from [SKILL.md](../SKILL.md) Step 1 to roll back. |
+</edge-cases>
