@@ -1,9 +1,12 @@
 # Specification workflow
 
+<purpose>
 Read this before specification, architecture, requirements, documentation, implementation planning, alignment review, or Notion synchronization work.
+</purpose>
 
 ## Actions
 
+<actions>
 | Action | Instruction |
 | --- | --- |
 | Author or revise a specification | `specification:spec-code` |
@@ -15,7 +18,10 @@ Read this before specification, architecture, requirements, documentation, imple
 | Create or materially rewrite project artifacts | Follow the injected `essential:references/state.md` contract |
 
 Before work delegation, read `specification:references/ROUTING.md`.
+</actions>
 
 ## Standards
 
+<standards>
 Specification owns no standards. Specifications and technical documentation follow `coding:standards/documentation/scan.md`, `coding:standards/naming/scan.md`, and `coding:standards/universal/scan.md`. Implementation additionally follows every standard selected by `coding:directions/WORKFLOW.md`.
+</standards>

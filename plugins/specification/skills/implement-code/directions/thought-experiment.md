@@ -1,5 +1,6 @@
 # Usage-trace gate
 
+<purpose>
 Run after alignment review for landed code-producing modes; skip dry-run, verify-only, draft-required, mismatch, refusal, or no-commit runs.
 
 Dispatch one read-only high-capability reviewer. Provide exact work-spec paths and headings from the materialization receipt, repository path, landed commits, and relevant work-local change children. Never enumerate by filename pattern or refetch Notion.
@@ -20,3 +21,4 @@ usages:
 departures_absorbed: true|false
 summary: ''
 ```
+</purpose>

@@ -9,10 +9,13 @@ argument-hint: "<notion-url-or-id> [--work-id=<id>] [--mirror=<path>] [--transpo
 
 # Sync Spec
 
+<purpose>
 Safely coordinate three copies of a Notion-backed specification: an immutable recorded base, the work-local authored copy, and a fresh remote staging pull. `specification:sync-notion` owns transport. `specification:mdc` owns the MDC body grammar; another dialect uses an explicitly selected `body_author` for semantic body changes. Detect changes by comparing the specification content directly (byte-for-byte, or via `git diff`), disregarding only the volatile Notion `last_edited_time` line for semantic equality. Approvals bind to the approved specification content, not to any hash.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - `materialize` obtains a fresh remote view, then creates or refreshes only the requested page tree under `<state-root>/works/<work-id>/spec/` when the base/local/remote decision permits it.
 - `complete` is a publication gate. It reconciles the authored copy with a fresh remote view, verifies stage-specific approval, delegates guarded transport, verification-pulls, refreshes the work-local materialization and immutable receipt, and reports dependent work that needs revalidation.
 - External specifications never derive version-controlled specification files. In PRs and tracked documents, cite their canonical external URL only—never the state root, a mirror, an absolute path, or `file://`.
@@ -20,18 +23,22 @@ Safely coordinate three copies of a Notion-backed specification: an immutable re
 - Never derive or rename an MDC filename. Select files by stable `ref:` and the transport relationship report.
 - Never call `notion-sync` directly, treat the selected mirror as an authoring surface, overwrite a fixed receipt, or infer that cached mirror bytes are the latest remote bytes.
 - Never treat a metadata-only edit (only the volatile `last_edited_time` line differs) as a contract change, and never approve, plan, or review against content you have not compared directly against the recorded base.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: Notion URL or page id.
 - **Optional**: work id, exact `--mirror=<path>`, mode (default `materialize`), lowercase capability slug, and a verified creation receipt for an explicitly created new page.
 - **Required for every Notion operation**: an explicit absolute `--transport-profile=<file>`, or an active-state destination mapping that names one absolute profile file, its last verified exact-byte SHA-256, and logical profile name. The mapping selects a file only; `sync-notion` revalidates its current bytes/executable on every invocation. Never infer a profile path from a logical name, mirror, workspace, or origin receipt.
 - **Required for completion that applies authored content**: explicit `--body-author=<plugin:skill>` in canonical capability form. Materialization that only preserves pulled bytes may omit it. Resolve the selector once, never infer a default, and require every nested call plus existing creation/materialization receipt to match it exactly.
 - **Completion only**: `--stage=specification|implementation` is required. Specification stage requires explicit specification approval of the final specification content. Implementation stage requires a clean implementation review that was performed against that exact final content, confirmed by direct comparison.
 - **Prerequisites**: injected Essential state contract, resolved active work, the strict destination/team profile required by `sync-notion`, and `NOTION_TOKEN`.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. Read the absolute injected `state.md` contract before artifact writes. If unavailable, stop artifact writes and report the missing contract. A direct main-agent run follows Essential's work-stream establishment lifecycle: preserve an explicit user `--work-id` override; otherwise treat resolver matches as candidates, reuse one only when its charter owns the requested outcome, select a collision-free identity when none does, and rerun the resolver with that identity. On `work_id_required`, select contextually and rerun without asking the user to approve an identifier. A delegated run receives the resolved id/root or returns the resolver payload to the main agent without writing. Resolve:
    - `work_spec_root = <active>/<state-root>/works/<work-id>/spec`;
    - `mirror_root` from explicit input, active state, or an immutable receipt;
@@ -60,18 +67,22 @@ Safely coordinate three copies of a Notion-backed specification: an immutable re
 <IMPORTANT>
 The selected mirror is untracked transport state. It is not durable documentation or a handoff artifact. Preserve its exact user-selected location.
 </IMPORTANT>
+</workflow>
 
 ## Verification
 
+<verification>
 - B is immutable, L is the authored copy, and R came from a fresh staging pull.
 - The recorded base stores stable identities, the observed revision, and the full accepted bytes; comparison was performed directly against those bytes.
 - Existing local bytes changed only in an allowed matrix row; conflict, `baseline_required`, remote-only, and skipped outcomes did not push.
 - The approval/review was performed against the final specification content, and the immediate remote recheck matched the exact comparison revision and content.
 - Every successful publication has a verification pull, refreshed `spec/`, and a new base/receipt keyed by `<base-id>`; no fixed `materialization.json` was overwritten and no version-controlled specification derivation was produced.
 - Opaque body content and Notion transport stayed with their selected owners; every semantic mutation used the exact recorded `body_author`.
+</verification>
 
 ## Completion
 
+<completion>
 <report>
 
 ```yaml
@@ -107,3 +118,4 @@ issues: []
 </report>
 
 Use these deterministic top-level mappings: missing base → `status: refused`, `classification: baseline_required`, `next_action: establish_baseline`; dirty materialization with remote semantic/structural change → `status: success`, `classification: materialization_conflict`, `next_action: resolve_conflict`; implementation-stage concurrent change → `status: success`, `classification: concurrent`, `next_action: specification_reconciliation`; remote-only semantic/structural change or a success that invalidates dependents → `status: success`, matching classification, `next_action: revalidate`; ambiguous/partial remote mutation → `status: partial`, `next_action: recover_partial`; policy/precondition failure → `status: refused`, `classification: invalid_evidence|not_applicable`, and `next_action: repair_evidence` when repairable. Verified absence of the conditional capability required for publication → `status: refused`, preserve the observed B/L/R classification, and `next_action: provide_conditional_transport`, with no remote or canonical-local mutation. An absent or mismatched transport profile/mapping propagates `transport_unverified`; a tracked mirror target propagates `refused`. A missing or changed body-author selector before semantic mutation returns `status: refused`, preserves the observed classification, and sets `next_action: select_body_author` without changing body or transport bytes.
+</completion>

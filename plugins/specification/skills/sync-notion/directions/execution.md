@@ -2,6 +2,7 @@
 
 ## Remote preflight and lease
 
+<preflight>
 Accept exact counterpart/output root/database id, immutable base receipt, expected remote revision/hash, and caller-confirmed final hash when supplied. Every remote operation requires `NOTION_TOKEN`, the injected Essential contract, and an explicit destination/team-owned `--transport-profile=<absolute-file>`; this plugin does not install or claim a bundled `notion-sync` distribution. Every mutation also requires one exact destination-local shared transport root, supplied explicitly or resolved from a validated destination-local receipt. A staging/evidence directory, origin-machine path, or unverified suggestion cannot select the transport root or lease scope.
 
 Read the injected absolute `state.md` before project artifact writes; if it is unavailable, stop writes and report the missing contract. Resolve paths only from explicit arguments, active state, or immutable receipts. Require write targets to be untracked in their owning VCS workspace; otherwise return `refused`. Refuse unmanaged roots.
@@ -17,15 +18,19 @@ Resolve each pair as `{local_path, notion_ref, base_evidence, state}`: prefer fr
 Before creating or using the transport root and `.sync-locks/`, establish the deepest existing ancestor's exact VCS checkout; reject symlinks, unsafe parents, ambiguous ownership, escape, or tracked probe/lock paths. Create missing components only by atomic no-clobber operations after all gates pass, then recheck each component's real-directory type, containment, and untracked state. Report components this run created on failure and never remove a concurrently owned component.
 
 Normalize existing pages to transport's canonical lowercase UUID and new pages to `create:<canonical-parent-ref>:<declared-root-relative-local-path>`. Acquire exactly `<transport-root>/.sync-locks/<sha256(normalized-ref)>.lease/` by atomic no-clobber creation, then durably record ref, owner, process/session identity, unguessable token, `created_at`, and `heartbeat_at`. Heartbeat and release only after a fresh token match; release only after final evidence is durable. Leave failed metadata publication contended. Any existing lease returns `concurrent_sync`. Stale recovery requires proof the owner ended, a fresh read-only pull, an explicit recovery decision, and a final old-token match before archive/replace. Never delete or reuse a lease speculatively. This lease coordinates only clients sharing the root; it never replaces conditional remote mutation protection.
+</preflight>
 
 ## Mode branches
 
+<modes>
 Choose exactly one branch per declared pair. Use only the selected transport profile's conformance-validated capability vectors and output contracts; never invent commands or flags. Recursive operations invoke the validated `recursive_pull` vector once, and every returned relative path is preserved.
 
 Treat each selected pair as one decision unit. Before the first remote or canonical-local mutation, freeze and validate every proposal and preflight the exact conditional capability required by every selected pair. One unresolved, skipped, failed, identity-shifted, hash-shifted, or unsupported pair refuses the whole selected mutation set while preserving each observed classification. After any possible mutation, stop later pairs on failed integrity and preserve recovery evidence.
+</modes>
 
 ## `local-to-notion`
 
+<push>
 1. Pull the current remote page into unique staging with the validated recursive-pull vector/output contract and record stable identity, revision/hash, and recursive coverage. For `CREATE_NEW`, use the validated search output to prove no acceptable ref exists and validate explicit `parent:` instead; a failed or ambiguous search is not absence.
 2. Compute and present a structured local-versus-fresh-remote diff. Freeze the reviewed local hash; a changed local file invalidates the review. Do not push merely because the direction says local-to-Notion.
 3. Require the caller's exact-hash approval gate. For an existing page, immediately re-fetch/re-diff remote state and abort/restart if its identity, revision, or hash differs from Step 1. Use only the independently proven `conditional_update` vector.
@@ -35,15 +40,19 @@ Treat each selected pair as one decision unit. Before the first remote or canoni
    If the verified profile declares the operation's conditional capability `unavailable`, return `status: refused`, preserve the already observed B/L/R `classification`, set `next_action: provide_conditional_transport`, and perform no remote or canonical-local mutation. An invalid or mismatched profile instead remains `transport_unverified`. Approval or another read cannot substitute for the missing atomic precondition. For a selected set, complete this capability preflight for every pair before invoking any mutation; one unavailable requirement refuses the whole set without hiding the per-pair classifications.
 4. Invoke the frozen `conditional_update` vector exactly once for a fully approved existing pair (or one separately conformance-proven atomic recursive conditional update for its frozen selected set). Invoke the frozen `conditional_create` vector exactly once for `CREATE_NEW`, using the staged candidate rather than the canonical authored file. Never invoke an unguarded core push/create vector separately. Require the conformance-bound output contract and read the new canonical `ref` only from validated create output; never predict it or assume push performs creation.
 5. Independently pull to verification staging and require exact expected identity/body/relationships. Only then may the caller advance canonical transport/base receipts.
+</push>
 
 ## `notion-to-local`
 
+<pull>
 1. Pull once into a unique sibling staging directory with the selected profile's validated `recursive_pull` vector and output contract.
 2. Verify the requested root by `ref:`, returned relationships, completeness, path containment, metadata, and content manifests. Specification transport must remain `.mdc`.
 3. If the caller requested staging-only, return R and its manifest without changing the declared local root. Otherwise require the caller's base/local decision to permit replacement, retain rollback bytes, atomically promote the complete staged set, verify it, and restore rollback on failure.
+</pull>
 
 ## `two-way-merge`
 
+<merge>
 1. Accept only a fully resolved staged proposal from `two-way-merge.md`, including B/L/R evidence, the approved synthesis content bound to its `final_proposal` revision, and stage-specific approval/review for that exact content, confirmed by direct comparison — not a removed digest.
 2. If any conflict is skipped, unresolved, failed, or changed after approval, return `partial` and do not edit canonical local/mirror bytes or push. Never insert a TODO as a merge substitute.
 3. Apply an approved `.mdc` proposal only through the exact capability bound as `body_author`, in a staged transport copy. Require the selector to match the caller and receipt, pass only the approved body and exact path, then re-verify it against the approved synthesis by direct content comparison.
@@ -51,9 +60,11 @@ Treat each selected pair as one decision unit. Before the first remote or canoni
 5. Push once, verification-pull, and require exact merged identity/body before canonical promotion or a new receipt.
 
 For every branch, retry is allowed only when evidence proves the failed attempt made no remote mutation. A possible, unknown, or partial remote write stops `partial` with exact recovery evidence and requires a fresh reconciliation; never retry from ambiguous remote state. Never label a multi-page operation atomic unless the pinned transport actually proves that guarantee.
+</merge>
 
 ## Verification
 
+<verification>
 - The destination/team transport profile's canonical executable path, exact version, executable SHA-256, help fingerprint, and required command/flag vectors/output contracts were conformance-bound before any remote operation; failures returned `transport_unverified` without a content command or write.
 - Every executable invocation has an immediately preceding matching path/type/ SHA fingerprint; drift after possible mutation stopped `partial` rather than executing another version of the transport.
 - Each outbound decision used fresh remote bytes and recorded the compared and immediately rechecked revisions/hashes.
@@ -64,9 +75,11 @@ For every branch, retry is allowed only when evidence proves the failed attempt 
 - Paths came from explicit input or transport output, and write roots were untracked.
 - Any missing transport/lock directories were created only after exact VCS ownership, safe-parent, containment, and untracked gates; each no-clobber component was revalidated and reported.
 - Each mutating pair used the deterministic shared-transport lease, all heartbeat/release operations matched its token, and a contended lease caused no canonical or remote write.
+</verification>
 
 ## Completion
 
+<completion>
 <report>
 
 ```yaml
@@ -124,3 +137,4 @@ unresolved: []
 For one pair, top-level classification/next action equal that pair. For several pairs, use the shared value only when all agree; otherwise use `classification: mixed`, retain every pair's classification/next action, and choose the strongest safe top-level next action. A partial/failing pair still controls operational status and cannot be hidden by successful pairs. For a missing conditional capability, retain the relationship classification already derived from B/L/R; never replace it with the intended write action (`created` or `updated`) because no write occurred.
 
 </report>
+</completion>
