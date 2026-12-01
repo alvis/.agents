@@ -71,22 +71,29 @@ Write each check as a bash script, then swap the command entries.
 `;
 const compliantPrompt = `checkout-refunds
 
-Goal: Restore refund totals so the ledger reconciles to the cent.
+<goal>
+Restore refund totals so the ledger reconciles to the cent.
+</goal>
 
-Requirements:
+<requirements>
 - Every refund path reconciles against the ledger fixture.
+</requirements>
 
-Boundary:
+<boundary>
 - Do not touch the payment capture path.
+</boundary>
 
-Directions:
+<directions>
 - The rounding helper is the likely culprit.
+</directions>
 
-Context:
+<context>
 Path: /work/checkout-refunds
 
-Recent work:
+<recent-work>
 - Parser migration landed; consumer conversion remains — state/journal.md
+</recent-work>
+</context>
 `;
 
 interface ClaudeEnvelope {
@@ -695,19 +702,49 @@ describe("plan validator", () => {
 });
 
 describe("dispatch validator", () => {
-  it("should name all five missing interface fields", () => {
+  it("should name all five missing interface blocks", () => {
     const reason = denialReason(
       runHook(dispatch, { prompt: "Please fix the auth bug.", name: teammate }),
     );
-    for (const field of [
-      "Goal:",
-      "Requirements:",
-      "Boundary:",
-      "Directions:",
-      "Context:",
+    for (const block of [
+      "<goal>",
+      "<requirements>",
+      "<boundary>",
+      "<directions>",
+      "<context>",
     ])
-      expect(reason).toContain(field);
+      expect(reason).toContain(block);
   });
+  it("should deny the retired field-label interface", () =>
+    expect(
+      denialReason(
+        runHook(dispatch, {
+          prompt:
+            "checkout-refunds\n\nGoal: x\n\nRequirements:\n- y\n\nBoundary:\n- z\n\nDirections:\n- w\n\nContext:\nPath: /work\n",
+          name: teammate,
+        }),
+      ),
+    ).toContain("<goal>"));
+  it("should deny an interface block that is never closed", () => {
+    const reason = denialReason(
+      runHook(dispatch, {
+        prompt: compliantPrompt.replace("</boundary>\n", ""),
+        name: teammate,
+      }),
+    );
+    expect(reason).toContain("<boundary>");
+    expect(reason).not.toContain("<goal>");
+  });
+  it.each([
+    ["an indented", (prompt: string) => prompt.replace("<goal>\n", "  <goal>\n")],
+    ["a same-line", (prompt: string) => prompt.replace(/<goal>\n[^]*?\n<\/goal>/, "<goal>x</goal>")],
+  ])("should deny %s interface block tag", (_, reshape) =>
+    expect(
+      denialReason(
+        runHook(dispatch, { prompt: reshape(compliantPrompt), name: teammate }),
+      ),
+    ).toContain("<goal>"),
+  );
   it("should deny a prose first line", () =>
     expect(
       denialReason(
@@ -720,7 +757,7 @@ describe("dispatch validator", () => {
         }),
       ),
     ).toContain("stable reference"));
-  it("should deny a field label as the first line", () =>
+  it("should deny a block tag as the first line", () =>
     expect(
       denialReason(
         runHook(dispatch, {

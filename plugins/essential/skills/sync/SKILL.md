@@ -8,17 +8,22 @@ requirements:
 
 # Sync
 
+<purpose>
 Close the loop between delivered work and the external systems that described it. A PR or issue names its sources in fixed places: Context opens with the task it came from, Specification lists the governing spec first and then its ADRs and design documents, and Related lists everything else (`coding:skills/pr/templates/message.md` and `coding:skills/issue/templates/body.md` own those forms). Sync reads those links, works out what each external record should now say, and writes it through a connector the harness provides.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: updating external task status and recording deviations after delivery; bringing an external design document in line with shipped behavior; retrying items an earlier run left pending.
 - Do not use for: GitHub issues and discussions, which close through the PR's Development links that `coding:pr` sets; any governing specification, which `essential:references/state-systems.md` routes to its owning specification workflow (`specification:sync-spec` when installed); creating tasks or documents; reverting a task when a PR closes unmerged, which stays the user's decision.
 - Only the main agent holding the work's lease runs this skill, because it writes external systems and the state root under `essential:references/state-systems.md`. A subagent never runs it; the lease holder runs it when it reconciles the subagent's merge evidence.
 - Never invent a reference. A record sync cannot reach or identify is reported, never guessed.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - Optional: one or more locations, each one of:
   - a work directory or Work ID — expands to every delivery its state records (PR URLs in `state.md`, `state/pr-monitor.md`, and `changes/`) plus `goal.md` specification provenance;
   - a PR number or URL — that PR, plus the other members of its stack when it has one; when a work's `state.md` or `state/pr-monitor.md` under `<state-root>/works/` records the PR, it belongs to that work and step 1's lease check applies;
@@ -26,9 +31,11 @@ Close the loop between delivered work and the external systems that described it
   - an external task or document URL — that record alone, paired with the deliveries in scope that reference it.
 - Default: every work and delivery this session created, updated, or merged, from conversation context and the work streams whose lease this session holds. With none, report that nothing is in scope and stop.
 - `--dry-run`: plan, render, and report every write as `planned` without performing any, and write no receipt or journal line.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. **Hold the lease.** For each in-scope work, confirm this session holds its main-agent lease under `essential:directions/lease.md` before any external write. Report a work whose lease is held elsewhere as `pending: lease` and write nothing for it; its lease holder syncs it. A PR with no work stream syncs, and its receipt rows go in the final report instead of `state/sync.md`.
 2. **Collect references.** For each delivery, read its current body and state through REST so the read also works where GitHub's GraphQL API is blocked: `gh api repos/<owner>/<repo>/pulls/<n> --jq '{body,state,draft,merged_at,html_url}'` or `gh api repos/<owner>/<repo>/issues/<n> --jq '{body,state,html_url}'`. Extract links from Context, Specification, Related, and an issue's Expected Behavior, recording the section each came from. Add the work's `goal.md` canonical specification. Deduplicate by URL; keep every delivery that cites each URL.
 3. **Classify each reference.**
@@ -59,9 +66,11 @@ When no user is present to answer — a monitor wake, or a run between user turn
 - Never post a second sync comment on a task when the connector can edit the existing one. Write nothing for a record that failed to read.
 - Never change the status of a task other than the source task Context opens with unless the user approved that move on the board, from the status the task still has.
 </IMPORTANT>
+</workflow>
 
 ## Receipt
 
+<receipt>
 `state/sync.md` holds one table, newest last, with one row per run for each write — status, comment, or document edit — and for each in-scope reference with no planned write (skipped, routed, pending, or failed), so a later run can resume and skip finished writes:
 
 ```markdown
@@ -73,14 +82,19 @@ When no user is present to answer — a monitor wake, or a run between user turn
 ```
 
 `Result` is one of `written`, `skipped: <reason>`, `routed: <owner>`, `pending: connector|approval|approval (document changed)|approval (task changed)|lease|user`, or `failed: <cause>`; a `--dry-run` reports `planned` in place of a write's result and records no row.
+</receipt>
 
 ## Verification
 
+<verification>
 - Every written record was read back and matches its planned state; a mismatch is `failed`, never `written`.
 - Every row the [Receipt](#receipt) section requires was written exactly once; a `--dry-run` instead wrote nothing and reported each planned write as `planned`.
 - No GitHub-native record or governing specification was written, and every cited task's status change traces to an approved board decision over the status it changed from.
 - Every document write traces to an approved board decision over the revision that was written.
+</verification>
 
 ## Completion
 
+<completion>
 Report, per reference: system, planned action, result, and read-back; then the pending items with what unblocks each, and the board path when one was rendered. Unless `--dry-run`, return `state/sync.md` and the journal in `generated_files`.
+</completion>

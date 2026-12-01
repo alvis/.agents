@@ -1,5 +1,6 @@
 # Decisions mode
 
+<purpose>
 Use this mode when someone new to the repository needs the reasons behind its shape: the human-approved architecture decision records (ADRs) and the decisions agents recorded in the local state tree. Use it also when a change proposes an ADR, so whoever must agree to the record understands it and what it changes elsewhere before it lands. The mode is read-only: it changes no record, no state file, and no documentation.
 
 1. **Read the invocation.** `/discover decisions [--range=<base>..<head>] [--only=<set>] [selector…]`, where `<set>` is a comma-separated subset of:
@@ -29,3 +30,4 @@ Use this mode when someone new to the repository needs the reasons behind its sh
 Render the board through the [decision explainer](presentation/actions/decision-explainer.md) direction in the temporary session workspace. When the reply arrives, answer each "Tell me more about it" in chat at the same newcomer depth, one decision at a time; when several are requested or the answers need illustrations, render a follow-up board limited to those decisions instead.
 
 Complete with the range and `--only` set, the records shown by kind and status, the implications traced for each range record, the scope note, the records set aside with the reason for each, and the index mismatches found.
+</purpose>

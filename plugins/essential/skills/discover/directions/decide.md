@@ -1,5 +1,6 @@
 # Decide contract
 
+<purpose>
 Converge on one approach when the user must choose, approve, or reject a direction. Discover owns every decision; this contract is what a converging `options` board must satisfy before it asks. The output is an approved decision, not an implementation artifact.
 
 <IMPORTANT>
@@ -16,3 +17,4 @@ Converge on one approach when the user must choose, approve, or reject a directi
 7. **Record and hand off.** For project work, prepare the approved record from [the decision template](../../../templates/state/decisions/decision.md) with status `accepted`. Follow [the decision lifecycle](../../../directions/decisions.md) for the main agent's write, reconciliation, acceptance sweep, and supersession; a worker returns proposed content and reconciliation deltas. Select the owner of the approved outcome and invoke it with the decision, observed constraints, accepted assumptions, falsification signal, rollback, and relevant paths.
 
 A converged decision passes when no deliverable or application source changed before approval, every recommendation names its evidence, falsification signal, accepted tradeoffs, dependencies, edge case, and rollback posture, no material unknown hides as an assumption, and the handoff carries the full decision.
+</purpose>

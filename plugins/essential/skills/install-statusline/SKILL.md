@@ -8,20 +8,27 @@ requirements:
 
 # Install Statusline
 
+<purpose>
 Installs the version-controlled statusline bundled with this skill onto the current machine. The statusline renders: time · ⎇ branch with jj/git state markers (✎±N undescribed work, ±N dirty files, ∅ empty jj @, ××N conflicts, ↑N/↓N sync arrows) · repo|relative-path · ❯❯❯ · model · ⬩ context % (tokens) · 5h/7d rate-limit braille bars · output style. In jj-colocated repos it reads `@` metadata with `--ignore-working-copy` (no snapshot churn) and resolves the branch label from the nearest bookmark.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: installing the bundled statusline on a new machine, restoring it after removal, or repairing a broken `statusLine` configuration.
 - Do not use for: changing what the statusline renders — that is a source change to the bundled `scripts/statusline`, not an install task.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: nothing beyond invocation.
 - **Prerequisites**: `jq` on PATH and a writable `~/.claude` directory; the installer aborts with an install hint when `jq` is missing.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. **Run the installer.**
 
    ```bash
@@ -40,9 +47,11 @@ Installs the version-controlled statusline bundled with this skill onto the curr
 
 2. **Verify the install** with the smoke test in the verification below.
 3. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Pipe a sample status JSON into the installed binary and confirm a rendered statusline appears:
 
   ```bash
@@ -50,9 +59,11 @@ Installs the version-controlled statusline bundled with this skill onto the curr
   ```
 
 - `~/.claude/settings.json` has `statusLine.command` pointing at `~/.claude/bin/statusline`, and the binary is executable.
+</verification>
 
 ## Completion
 
+<completion>
 Tell the user:
 
 - Installed path (`~/.claude/bin/statusline`) and the rendered sample line
@@ -61,3 +72,4 @@ Tell the user:
 - The statusline takes effect on the next render — no restart required
 
 A blocked install reports the failing step verbatim (for example the `jq` abort or a permission error under `~/.claude`) and what would clear it.
+</completion>

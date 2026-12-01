@@ -9,21 +9,28 @@ argument-hint: "[work-id] [--strict]"
 
 # Doctor
 
+<purpose>
 Diagnose an observed problem while reading needed state work memory, or fulfill an explicit state diagnostic request. The state root is shared by every checkout. Diagnosis is mechanical (`state-doctor`); judge any needed repair against the current Essential contracts, never a version token or memory.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use when a needed state file is damaged, unreadable, or structurally inconsistent, or when the user explicitly requests state diagnosis. Do not implement, review, or resume the work itself (`essential:takeover` owns resumption) and do not touch another repository's `works/`.
 - Diagnosis never mutates anything. Repairs and migrations happen only after explicit user approval, per stream, under that stream's main-agent lease.
 - Repair only the files needed to continue the current reading, even if diagnosis reports other findings.
 - Never falsify history: journal lines, tombstones, completed marks, and superseded decisions are preserved; migration reshapes structure, not truth. Unrecognized files are reported and preserved, never deleted, renamed, or reinterpreted by guesswork.
+</boundaries>
 
 ## State gate
 
+<state>
 Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential; if unavailable, stop artifact writes and report the missing contract. Read its work-state contract sibling and `truth.md` as well — together they define the current canonical topology and file shapes. Run the resolver read-only to locate the active workspace and the state root; on `remote_required`, report per the contract. On `work_id_required`, identify the affected stream for a stream diagnosis; an observed overview issue or explicit global request may be diagnosed without selecting a stream, but repair still needs an owning stream lease.
+</state>
 
 ## Workflow
 
+<workflow>
 1. **Scope.** Resolve the affected work ID, supplied as `[work-id]` or identified by the state reading that revealed the issue, and diagnose only that stream with `--work-dir <work_dir>`. If the affected stream is unknown, identify it before stream diagnosis. Use `--state-dir <state_root>` only when the observed problem is in needed `<state-root>/overview.md`, or for an explicit global or overview investigation; findings in other streams do not expand the repair scope.
 2. **Run the doctor.** Invoke `"$ESSENTIAL_ROOT/skills/doctor/scripts/state-doctor" --json` with the selected scope, passing `--strict` through when given. Collect the findings; the doctor is read-only and does not judge prose.
 3. **Inspect only what the reading needs.** Compare the affected files with the current contracts' topology and file shapes. The `Written under:` stamp in `state.md` explains format drift but confers no authority: current contracts judge the needed repair. Classify relevant observations:
@@ -32,9 +39,11 @@ Before creating or materially rewriting a project artifact, read the absolute `s
 4. **Propose the needed repair.** Name the specific state files required to continue reading, the findings that block that reading, the proposed changes, and the history preserved. Report incidental findings without proposing retrospective repairs. For a missing needed stream after state loss, offer recovery from a copy, identify any facts lost since that copy, then resume through `essential:takeover`. Where needed structure has drifted, use the applicable entry in **Structure migration** below. For an overview repair, select the stream whose row is needed, or the current work stream for a global overview section; if neither is identifiable, leave diagnosis read-only until an owner is selected. Ask for explicit user approval of the concrete repair; questions about prose meaning go to the user instead of becoming silent edits.
 5. **Repair under the lease.** For every approved repair, including an overview repair, check the selected stream's `lease.json` via `state-lease` — a live foreign lease stops repair with a report; an expired lease is claimed with the explicit `takeover` verb and journaled. Without an owning stream lease, do not write under the state root. Apply only the approved changes to files needed for the reading: journal first, preserve recorded history, and follow the contract's write protocol. Release the lease when done.
 6. **Confirm.** Re-run the doctor with `--work-dir` for the repaired stream, or `--state-dir` for an approved overview repair. Confirm the blocking findings are gone; report incidental or unresolved findings without expanding repairs. Return every created or materially rewritten path in `generated_files`.
+</workflow>
 
 ## Structure migration
 
+<migration>
 Use an entry only when its finding blocks the needed reading and the proposed state file repair has explicit approval. These offers never rewrite what a record already claims about the past.
 
 | `check` | Offer |
@@ -61,14 +70,19 @@ Two rules bind every migration above:
 
 - **Journal a migration as `sweep`, never `status`.** A `status` line dates today against a transition made weeks ago and destroys the freshness signal the migration exists to produce.
 - **Absent is not empty.** Where a stream has no `state/unresolved.md`, the overview's `Awaiting you` records *no source*, never "no open questions".
+</migration>
 
 ## Verification
 
+<verification>
 - Diagnosis ran read-only; nothing changed before user approval.
 - Every applied repair traces to an approved finding that blocked the needed reading; unrecognized files were preserved and reported.
 - No journal line, tombstone, completed mark, or superseded decision was removed or reworded; migrations were journaled as `sweep` under the stream's lease, and no work ID was renamed.
 - The post-repair doctor run confirms the blocking findings are resolved.
+</verification>
 
 ## Completion
 
+<completion>
 Report the scope, relevant findings by classification and severity, approval decisions, repaired paths and journal entries, incidental findings left untouched, the post-repair doctor result, and `generated_files`.
+</completion>

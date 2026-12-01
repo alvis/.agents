@@ -1,19 +1,24 @@
 # Making plans
 
+<purpose>
 Read this direction before creating, revising, or presenting any plan. A plan may be a short conversational sequence, a persisted handoff, a task graph, or a commit/PR structure. Domain directions may add detail; they do not replace the minimum contract below.
 
 <IMPORTANT>
 A plan is a route through authoritative truth, not another home for that truth. Read the current contract, decisions, execution state, and evidence first. Link to their owning files instead of copying details that can drift. If a required source is absent or contradictory, name the gap and route it to its owner; do not invent a coherent-looking plan around it.
 </IMPORTANT>
+</purpose>
 
 ## Scale the plan to risk
 
+<sizing>
 Use the lightest process that still protects the outcome. Low-risk, reversible, well-bounded work can proceed after a concise goal, scope, and assumption check, followed by proportionate validation. Add the material-work details below when a wrong choice would waste substantial work, the blast radius is unclear, the change is difficult to reverse, or the outcome carries consequential product, security, data, financial, operational, or user-visible risk.
 
 Validation depth follows the risk and claims; ceremony cannot substitute for evidence. [ALLAGENT.md](../hooks/ALLAGENT.md) owns mandatory gates and changed-premise handling.
+</sizing>
 
 ## Shape the plan before presenting
 
+<shape>
 A subagent planner returns its removed items, precedents, and architecture draft to its assigner, who asks the user under [subagent.md](subagent.md).
 
 ### Cut to the core
@@ -33,9 +38,11 @@ When neither trigger applies, material work that adds or restructures code or fi
 Each required review presents a rendered Discover board with the intended outcome, proposed implementation steps showing what will be built or edited and how it will be checked, rather than only discovery or planning phases, an affected-path tree marking new, changed, and removed paths, and representative implementation sketches. Before rendering, inspect every affected path in the current tree: mark an absent path to create as new, an existing path to edit as changed, and an existing path to delete as removed; set each child's status independently when parent and child or sibling classifications differ, because tree statuses inherit. Show key types, signatures, and a call site for code when applicable; show illustrative instruction or document content for content-only work. Architecture creation includes a proposed architecture diagram explaining the structure and affected relationships or flows; a change also includes a diagram of the relevant current architecture. Follow repository precedents, and keep the board concise when the direction is already understood. If a required board cannot be rendered and presented, report the blocker and do not finalize the plan.
 
 Ask the user to confirm or change the proposed direction through a required board. Reconcile answers and notes into the discovery ledger, revise and repeat until the user explicitly confirms a round without changes. A readiness choice confirms only the material the user actually answered; untouched recommendations remain open and cannot stand in for confirmation. A previously ready round can be reused only while its reviewed scope and direction still match. After three unconfirmed rounds, ask whether to reopen Goal or Requirements, keep refining, or explicitly confirm the latest draft; recommend reopening, because persistent disagreement usually concerns the goal. Record the confirmed architecture under Direction, or `Confirmed architecture: not applicable — <reason>` for material work without architecture change. Board confirmation settles the proposed direction; form the execution plan and present it for approval in the same turn.
+</shape>
 
 ## Required ingredients
 
+<ingredients>
 Every presented plan, including main-agent, delegated, conversational, and sample plans, uses the headings below in order, with an emoji prefix on each main section heading. Keep small plans concise; do not create a plan artifact for formatting alone. When another artifact owns an ingredient, give its exact path and only the summary needed to navigate it. Progress checklists are not plan presentations.
 
 ### 🎯 Goal
@@ -114,9 +121,11 @@ Identify the last approved plan by revision or content hash and compare every ro
 ### 🛠️ Direction
 
 State the route by task ID: dependencies, verification at each meaningful boundary, and stop or pivot signals. Name applicable skills beside the tasks and agents that use them; do not assign every skill to every agent. State when a task needs no skill. Link material choices to their decision records; do not reopen accepted decisions in the plan. For material work, include the **Confirmed architecture** from [Confirm the direction and architecture](#confirm-the-direction-and-architecture).
+</ingredients>
 
 ## Material-work additions
 
+<additions>
 Where the risk warrants it, add only these details to the ingredients above. Adapt them to the domain and omit categories the work does not touch; role and workflow contracts determine who accepts the plan and when execution may begin.
 
 <report>
@@ -126,9 +135,11 @@ Where the risk warrants it, add only these details to the ingredients above. Ada
 - At the end of the plan, list only blocking questions whose wrong answer would throw work away, with a recommended default; write `0 — none` when there are none.
 
 </report>
+</additions>
 
 ## Truth ownership in work state
 
+<ownership>
 For a lifecycle-managed work stream, the shared ingredients are distributed without duplication:
 
 - `goal.md` supplies Goal, Requirements, Boundary, and Out of Scope through the charter link;
@@ -137,13 +148,18 @@ For a lifecycle-managed work stream, the shared ingredients are distributed with
 - root status plus links to `decisions/` and `state/journal.md` supply Context.
 
 Non-authoritative detail such as `state/plan.md` may expand an existing task ID, but it cannot redefine any shared ingredient. [Complete-plan reads](../references/state.md#complete-plan-reads) defines ownership across the three canonical files. [Approved-plan persistence](approve-plan.md) preserves unrestricted full approval evidence and bounded projections; current execution belongs in the registry. Never measure or limit the plan presented to the user. Follow the state lifecycle for ownership, revisions, and approval.
+</ownership>
 
 ## Act on approval
 
+<approval>
 Approval of a presented plan authorizes its execution, including the commits and pull requests it names: start the first runnable task in the same turn, after [approved-plan persistence](approve-plan.md) when it applies. Never ask for that approval again or end the turn on it; pause only at a blocker, or at a decision or gate the plan or its workflow names.
+</approval>
 
 ## Revision and verification
 
+<revision>
 When evidence changes the route but Goal, Requirements, Boundary, and Out of Scope remain fixed, the owning workflow may authorize a Direction adjustment without operator approval. Record that adjustment in mutable `state/` detail keyed by existing task IDs, link it from `state.md`, and journal its reason; preserve the approved remainder under [complete-plan reads](../references/state.md#complete-plan-reads). Surface any proposed contract change to its owner before continuing.
 
 Before handing off, approving, or executing a plan, check these sections in order with emoji prefixes, an explicit improvement and evidenced outcome, and executable scope, dependencies, verification, and stop conditions. Check every assumption's verification task and every issue's corrective task, complete task rows and checkpoint groups, description lengths, Review cells drawn from the [focus codes](#declare-reviews), native delivery settings and their provenance, accurate approved-baseline changes, and task-specific skills. Check that Out of Scope lists only drafted, requested, or explicitly excluded items, each with a disposition, and that material plans list Precedents and a Confirmed architecture or its not-applicable reason. Verify the [direction review](#confirm-the-direction-and-architecture) against the current scope and its explicit user confirmation before treating the execution plan as final. Verify that Current Scenario explains today's behavior and non-delivery consequences, Expected Delivery preserves established commitments, context is current, links resolve, records are directly related, and each record summary is at most 19 words. Semantic quality remains the planner's and reviewer's responsibility; structural guards do not prove it. Hook feedback requires rereading this direction and presenting the corrected plan; an acknowledgement does not resolve rejected plan content.
+</revision>

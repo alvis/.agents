@@ -1,5 +1,6 @@
 # Status mode
 
+<purpose>
 Use this mode only when the request names it, as `/discover status` does; any other status question is routed to [state](state.md) and its full operations report. It draws a Kanban board. Inside a workstream, each card is one of that stream's tasks and each lane one task status. Otherwise each card is one live workstream and each lane one phase. Every card opens a modal with the whole record behind it: a task's every column, or a stream's state header and the tasks it still owes.
 
 1. Resolve the target repository's state root as [state](state.md) step 1 does. A directory with no `works/` is not a state tree; say so instead of drawing an empty board.
@@ -15,3 +16,4 @@ Use this mode only when the request names it, as `/discover status` does; any ot
 5. Present the rendered file as [presentation](presentation.md#present-the-board) orders. The board asks nothing and carries no reply; its reading section states the lease and table problems it met.
 
 Complete with the scope drawn and why, the blocked cards with their unblock actions or blockers, and any reading problems the board stated.
+</purpose>

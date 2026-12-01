@@ -1,5 +1,6 @@
 # Readiness mode
 
+<purpose>
 Use this mode to decide whether evidence is sufficient to enter convergence, specification, planning, or implementation.
 
 1. Review every ledger item and relevant artifact. Reject unlabeled claims and inferences presented as facts.
@@ -17,3 +18,4 @@ Use this mode to decide whether evidence is sufficient to enter convergence, spe
 Complete with the verdict, evidence summary, blocking/deferred/accepted items, and the single next owner.
 
 When stakeholders need to inspect evidence, blockers, and accepted assumptions together, consider the **readiness check** direction in [presentation](presentation.md). When the evidence under review is a drafted plan, prefer the **plan review** direction; when it is a finished change, prefer the **change walkthrough** direction. Its generated prompt must preserve the single verdict and next owner rather than reopening settled decisions implicitly.
+</purpose>

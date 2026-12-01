@@ -1,5 +1,6 @@
 # Evolution — next-round genome detail
 
+<purpose>
 This reference holds how the Evolve phase of `autoresearch` turns a scored round into the next round's genome — the list of slots the Generate phase will fan out. SKILL.md owns the loop and the stop→ask→resume contract; this file holds the strategy selected by the brief's `evolution.strategy`, the fanout adaptation rules, and the stop checks that run at Evolve time. Read the section matching the chosen strategy, plus Fanout adaptation and Stop checks — those two apply to every strategy.
 
 Both strategies share one contract:
@@ -9,9 +10,11 @@ Both strategies share one contract:
 - **No silent caps.** Every bound trip and every fanout change — widening, narrowing, hitting `fanout.max` or `fanout.min`, a stop check firing — is logged with its trigger. The loop never quietly clamps, terminates, or continues; the round log says exactly why the next round has the shape it has.
 
 ---
+</purpose>
 
 ## Genetic (default)
 
+<genetic>
 Rank the round's scored, non-disqualified candidates by consensus (direction-aware: higher-is-better or lower-is-better per the brief's metric direction). Disqualified candidates are excluded from ranking but their disqualification reasons feed the round log. Allocate the next round's `fanout` slots:
 
 - **Mutation slots** — each of the `evolution.top_k` survivors spawns one mutation slot: perturb within the parent's framing direction, not a reroll. The slot's directive carries the parent's artifact, its consensus score, and the judge reasoning or metric feedback it earned — the mutation agent is told what worked and what was weak, and asked to vary the weak part while keeping the strong part.
@@ -30,9 +33,11 @@ direction: '' # the framing direction this slot explores
 ```
 
 ---
+</genetic>
 
 ## Keep-best-and-regenerate
 
+<regenerate>
 Use when recombination makes no sense for the artifact type — monolithic artifacts (a full codebase state, a single trained model config) whose "traits" cannot be meaningfully spliced.
 
 - The best candidate **survives verbatim** into the leaderboard — it is not re-generated, not mutated, and spends no slot. Its artifact is the round's floor.
@@ -40,9 +45,11 @@ Use when recombination makes no sense for the artifact type — monolithic artif
 - Stop checks and fanout adaptation apply unchanged; the surviving best counts as the round's `best` for improvement arithmetic.
 
 ---
+</regenerate>
 
 ## Fanout adaptation
 
+<fanout>
 Fanout starts at `fanout.initial` (5) and adapts on evidence, never on whim:
 
 - **Widen on stagnation**: improvement below `plateau.epsilon` for 2 consecutive rounds → `fanout = min(fanout.max, fanout + 2)`. The extra slots become wildcards — stagnation means the current directions are exhausted, so the new budget buys exploration, not more of the same.
@@ -52,9 +59,11 @@ Fanout starts at `fanout.initial` (5) and adapts on evidence, never on whim:
 Note the widen trigger (2 stagnant rounds) deliberately fires before the plateau stop (`plateau.rounds` stagnant rounds): the loop widens and tries harder before it gives up.
 
 ---
+</fanout>
 
 ## Stop checks
 
+<stop>
 Run at Evolve time, every round, before any genome is built — whichever fires first wins:
 
 1. **Target met** — direction-aware `best >= target.threshold` (or `<=` for lower-is-better metrics) → `target_met`.
@@ -62,3 +71,4 @@ Run at Evolve time, every round, before any genome is built — whichever fires 
 3. **Plateau** — improvement below `plateau.epsilon` for `plateau.rounds` consecutive rounds → `plateau`.
 
 A fired check returns control to the skill's Step 6 (accept / extend / pivot) with the stop reason, the round number, and the current best. Evolution never silently terminates and never silently continues past a fired check — the decision to stop, extend the budget, or pivot the brief belongs to the user, not the loop. When no check fires, build the genome per the strategy above and proceed to the next Generate.
+</stop>

@@ -8,16 +8,21 @@ requirements:
 
 # Discover
 
+<purpose>
 Reduce consequential uncertainty before it becomes an implementation assumption. This skill owns divergent exploration, a decision-ready evidence ledger, and converging on one approach under the [decide contract](directions/decide.md); domain skills own production artifacts, and implementing skills own application-source changes.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: every decision the user must make or approve, every explanation (asked or not, including the end-of-task summary), every status answer, explicit "blindspot pass" or "unknown unknowns" requests, unfamiliar code or domains, broad solution brainstorming, preferences the user can recognize but not yet articulate, a pre-plan direction review required by `essential:directions/plan.md#confirm-the-direction-and-architecture` or a multi-round interview, extracting semantics from a reference, disposable prototypes, readiness checks before planning, the standing of work already in flight, an account of a finished build for whoever has to merge it, the recorded decisions explained to someone new to the repository, and an ADR a change proposes explained to whoever must agree to it.
 - Do not use for: fact-finding reports (`essential:deep-research`), metric-driven optimization (`essential:autoresearch`), or production UI design (`web:design`). Clear bounded implementation needs no exploratory discovery unless `essential:directions/plan.md#confirm-the-direction-and-architecture` requires a board.
 - Never claim an unknown unknown has been found merely because it is plausible; record it as a hypothesis until evidence supports it.
+</boundaries>
 
 ## Inputs and output
 
+<inputs>
 - **Required**: the problem, goal, or artifact to explore; `decisions` takes optional record selectors instead.
 - **Optional**: a mode name; `--range` and `--only`, for `decisions` alone; `--persist`; explicit `--work-id`; the user's experience, confidence, references, hard constraints, and known unanswered questions.
 
@@ -42,9 +47,11 @@ The evidence ledger uses these fields:
 | --- | ---- | --------- | ------------------ | --------------- | ------------- | ----------- | ----- |
 
 `Kind` is one of `intent`, `observed`, `inference`, `unknown`, or `assumption`. An accepted assumption must be low-impact, reversible, and have a recheck trigger. A material unknown must be resolved, explicitly deferred with an owner, or marked blocking.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. **Capture the starting map.** State the goal, requested deliverable, why it matters, what the user already knows, their familiarity with the codebase or domain, known questions, hard constraints, and supplied references. Ask only when a missing answer changes which discovery mode is appropriate.
 2. **Resolve exactly one mode.** A mode the request names, such as `/discover interview …`, wins. Otherwise map the trigger first: a decision → `options`, converging under the [decide contract](directions/decide.md), or `plan` before planning; an explanation → `blindspots` (domain explainer or concept primer), `decisions`, or `implementation`, and an end-of-task summary → `implementation` when the task built a change, otherwise the explanation mode that fits; a status answer → `state`. Every explanation board closes with a [quiz](directions/presentation/components.md#quiz) on what the reader must understand, each question naming the section that explains it. Else infer the mode from the request:
    - `blindspots`: missing constraints, failure modes, history, or integration surfaces may change the problem;
@@ -87,9 +94,11 @@ The evidence ledger uses these fields:
 
    Present the rendered file as [presentation](directions/presentation.md#present-the-board) orders. Capture the user's answers and section annotations in the page's single generated prompt and transfer them back to the ledger.
 8. Run the verification below. Fix a failed check and repeat until it passes or a concrete blocker remains.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every consequential claim is labeled and carries evidence or an explicit user source; hypotheses are not reported as facts.
 - No application source changed. Every prototype is visibly disposable; non-HTML prototypes are contained inside the active work's artifacts directory and generated HTML is contained inside a collision-safe OS temporary directory.
 - Every material unknown has a disposition and owner; every accepted assumption is low-impact, reversible, and has a recheck trigger.
@@ -99,7 +108,10 @@ The evidence ledger uses these fields:
 - Every board passes a cold read before it is presented. Hand only the board's JSON or rendered page path to a fresh read-only reviewer with no session context, such as a new subagent given that path and nothing else; it returns `ok`, or `blocked` with the absolute path of a temporary file listing every term, ID, and question it cannot understand from the board alone and where each appears. Fix the data, re-render, and give the new board to another fresh reviewer, for at most three reads in all: the first, and one after each of two fix rounds. When the third read still lists items, report them instead of presenting the board as standalone. Where no fresh reviewer can be started, read the JSON yourself as if cold and report that the pass was not independent. The renderer's refusal of a `choice` or `decision` with no visible case is a floor under this pass, not a substitute for it.
 - Every explanation board closes with a quiz; every converged decision passes the [decide contract](directions/decide.md).
 - Validate the Essential plugin and run repository policy plus trigger checks.
+</verification>
 
 ## Completion
 
+<completion>
 Report the selected mode, starting point, material unknowns found or resolved, accepted assumptions, decisions and rejected alternatives, persistent workspace when any, readiness verdict (`ready`, `more-discovery`, or `blocked`), and the single recommended next owner. Return explicit final paths generated or materially rewritten as `generated_files`; the main agent reconciles overviews. Each writer keeps its own work Markdown inside the target state root within `essential:references/output-manifest.md` as it writes. Runtime trigger behavior is reported as exercised only when an executable evaluation actually ran.
+</completion>

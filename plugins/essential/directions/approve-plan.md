@@ -1,5 +1,6 @@
 # Persist an approved plan
 
+<purpose>
 The main agent follows this direction when the approval hook or OpenCode adapter identifies an explicit implementation submission or a verified successful plan exit. Hook feedback is a routing signal, not proof that a work stream owns the plan. A subagent returns the signal to its main agent without writing state.
 
 1. Recover the current approved candidate: the nonempty plan embedded in the user submission, the successful plan-exit response, or the immediately preceding plan that the submission refers to. Read a native plan file only when this approval identifies it. Check any supplied content hash against those exact bytes. Never choose the newest file by timestamp, an earlier transcript plan, or another session's plan. Missing content, changed bytes, or ambiguous approval scope must be resolved with the user before saving or implementation. A quoted example, negation, generic “yes,” or unapproved tool proposal is not authority.
@@ -23,3 +24,4 @@ The main agent follows this direction when the approval hook or OpenCode adapter
 7. Start execution in the same turn under [plan.md](plan.md#act-on-approval); persistence is not a stopping point.
 
 Native event and approval-source evidence, adapter limits, and live verification status are recorded in the marketplace's `COMPATIBILITY.md`. Grok's normal plan UI and headless plan exit expose the same result in the investigated source, so that result never counts as approval. Its explicit submission route defers this direction until a PreToolUse denial or Stop feedback can reach the agent; a new prompt cancels any pending delivery. This bridge remains subject to the documented live-test gap.
+</purpose>

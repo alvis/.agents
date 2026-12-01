@@ -1,5 +1,6 @@
 # Implementation mode
 
+<purpose>
 Use this mode when a change is built and someone else has to understand what it departed from before they can merge it.
 
 1. Pin the plan the work was done against and the revision range the work covers. Without both there is nothing to compare, and an account of a build written from the diff alone silently reports every decision as intended.
@@ -12,3 +13,4 @@ Use this mode when a change is built and someone else has to understand what it 
 Complete with the classified timeline, the deviations and their reasoning, the annotated before/after, what folds back into the plan, and the quiz with the behaviour each question protects.
 
 Use the **implementation notes** direction in [presentation](presentation.md). The quiz is answered on the board and scored live; the reader's own wrong answers are the finding, so do not restate the correct answers in the reply.
+</purpose>

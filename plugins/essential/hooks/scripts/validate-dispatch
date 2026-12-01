@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# PreToolUse gate for subagent dispatch: enforces the first-prompt field format
+# PreToolUse gate for subagent dispatch: enforces the first-prompt tag blocks
 # in directions/delegate.md, together with its message ceiling and
 # teammate-name format, and the stable-reference shape in references/naming.md. Presence and shape only.
 # Compatible with bash 3.2+
@@ -24,7 +24,7 @@ deny() {
 # harness chain, so Grok keeps its allow envelope and an unresolved plugin root
 # still fails loud.
 allow() {
-  output_pretooluse_decision "allow" "dispatch fields present"
+  output_pretooluse_decision "allow" "dispatch blocks present"
 }
 
 input=$(cat)
@@ -55,24 +55,28 @@ prompt=$(printf '%s' "$input" | jq -r '.prompt')
 # main agent assigns a name, so a named dispatch is that handover; a nested
 # one-off spawn supplies just its type, task, and context, and is not checked.
 if [[ -n "$name" ]]; then
+  # Each interface block opens and closes alone on an unindented line, as the
+  # governance authoring standard's AUT-BOUN-02 requires; trailing whitespace is
+  # tolerated, and a block missing either side is reported once.
   missing=""
-  for field in Goal Requirements Boundary Directions Context; do
-    if ! grep -Eq "^${field}:" <<<"$prompt"; then
+  for block in goal requirements boundary directions context; do
+    if ! grep -Eq "^<${block}>[[:space:]]*$" <<<"$prompt" ||
+      ! grep -Eq "^</${block}>[[:space:]]*$" <<<"$prompt"; then
       if [[ -n "$missing" ]]; then
-        missing="${missing}, ${field}:"
+        missing="${missing}, <${block}>"
       else
-        missing="${field}:"
+        missing="<${block}>"
       fi
     fi
   done
 
   if [[ -n "$missing" ]]; then
-    deny "first prompt is missing ${missing}. See essential:directions/delegate.md."
+    deny "first prompt is missing closed ${missing} blocks, each tag alone on its line. See essential:directions/delegate.md."
   fi
 
   # naming.md admits a work ID, runtime task ID, PR ID, or full commit SHA — all
-  # single bare tokens. A first line carrying inner whitespace or a field label
-  # is prose.
+  # single bare tokens. A first line carrying inner whitespace or a block tag
+  # is not a reference.
   first_line=$(printf '%s\n' "$prompt" | grep -m1 -v '^[[:space:]]*$' || true)
   first_line="${first_line#"${first_line%%[![:space:]]*}"}"
   first_line="${first_line%"${first_line##*[![:space:]]}"}"

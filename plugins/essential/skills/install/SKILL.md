@@ -8,16 +8,21 @@ requirements:
 
 # Install
 
+<purpose>
 Install this marketplace's agent templates and, only in Grok Build, attach its startup bootstrap. Bash and Bun must be available. This skill configures an already available Essential plugin; acquiring or enabling marketplace plugins belongs to the harness's plugin manager.
+</purpose>
 
 ## Select the harness
 
+<harness>
 Use the active runtime: `claude`, `codex`, or `grok`. Determine it from the session, not from installed directories or a plugin-root variable inherited from another harness. In OpenCode, report that its V1 projector owns installation; do not run these native installers or change Grok configuration.
 
 Resolve `scripts/install.sh` from the directory containing this loaded `SKILL.md`; ordinary shell commands need not receive hook environment variables.
+</harness>
 
 ## Install or refresh
 
+<install>
 Run the resolved script with `--harness` set to the active runtime:
 
 ```bash
@@ -39,11 +44,14 @@ Installation records owned paths and hashes under the selected agent directory's
 </IMPORTANT>
 
 Reinstallation updates unchanged owned files and removes unchanged files no longer generated. It preserves edited former agents and their support files. Failed operations roll back their changes. If recovery itself fails, preserve the reported recovery files and report the incomplete operation.
+</install>
 
 ## Verify and report
 
+<verification>
 Require a successful installer exit and inspect its reported destinations and installed count. Check one emitted agent definition in that destination. For Grok, also inspect the managed `AGENTS.md` block and confirm its absolute bootstrap path exists.
 
 Start a fresh session to load the new agent definitions. In Grok, `grok inspect --json` must list the user `AGENTS.md` among its project instructions; a fresh session must then read the bootstrap and the applicable enabled-plugin payloads. A successful file write alone does not prove model compliance.
 
 Report the harness, installed count, agent destination, Grok attachment outcome when applicable, and any preserved conflicts or recovery paths. Use `essential:uninstall` to remove this installation's unmodified managed files and Grok attachment; never suggest deleting the entire agents directory.
+</verification>

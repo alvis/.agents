@@ -1,13 +1,16 @@
 # JSON block catalogue
 
+<purpose>
 Every board this skill ships is one JSON file rendered by `scripts/render-page/cli.ts`. The author writes data; the builder produces the bytes. This catalogue is the vocabulary that data is written in: the page envelope, the section, each block type, and the inline runs a sentence can carry.
 
 Nothing here is markup. There is no HTML pass-through anywhere in the format — not in a block, not in a run, not in a table cell — so a data file can describe an inline citation or a glossary term without being able to author a tag.
 
 **A reference shelf, not a ceiling.** A board reaches for the blocks its content calls for and no others. There is no completeness requirement and no block a board must contain.
+</purpose>
 
 ## The envelope
 
+<envelope>
 ```json
 {
   "kind": "ranked-options",
@@ -42,9 +45,11 @@ Nothing here is markup. There is no HTML pass-through anywhere in the format —
 A board that asks a question must carry a `reply` and is refused without it. A board that asks nothing draws no reply half at all — no count, no reply, no copy button — because a drawer offering to copy an empty reply invites the reader to send one.
 
 The template's markers are filled in as the reader works: `{{summary}}` becomes one paragraph saying where the board stands, `{{answers}}` the questions grouped by whether each was confirmed, changed, answered or left unmarked, and `{{notes}}` the passages the reader annotated, each named by its section, the section's heading, and the question or card holding it, so the reply locates every passage without the page. `{{provenance}}` and `{{caveats}}` are filled once at render time, because neither moves as the reader answers.
+</envelope>
 
 ## The section
 
+<section>
 ```json
 {
   "id": "cost",
@@ -66,9 +71,11 @@ A section that asks gets two readouts of where its questions stand, both repaint
 - **heading chips**, one per question the section holds, nested ones included, each a link to its card carrying a state word so the state never rests on colour — drawn only when the section does not open with every question it asks. Chips under a title that is followed directly by its question cards repeat what is already on screen. A question after other content, or inside a container such as a `disclosure` or `variants`, is not part of that opening run, so the chips announce it.
 
 A question that chooses between the panels of a `variants` block goes after the block, not inside a panel, so the reader has seen every alternative before being asked. A question that does sit inside a panel or a closed `disclosure` is still reached by key navigation, counted and replied, and every link to it opens the fold it sits in.
+</section>
 
 ## Blocks
 
+<blocks>
 Grouped by what they are for. Every one carries `type`. `scripts/render-page/block.ts` is the authority on which types exist, so no count of them is kept here.
 
 ### Prose and structure
@@ -437,9 +444,11 @@ It ships showing the unanswered state rather than being built by the runtime, so
 #### `probe`
 
 A list the reader ranks, by dragging or by key: `id`, `label`, `items`. The authored order is the page's own proposal; the reply reports the reader's only once it differs from it, so a list left as drawn is never reported back as a ranking somebody made.
+</blocks>
 
 ## Inline runs
 
+<inline>
 Any field typed `Rich` takes a string, or a list of runs. A run states what a span *is*, never what it should look like.
 
 | Kind | What it marks |
@@ -469,9 +478,11 @@ Any field typed `Rich` takes a string, or a list of runs. A run states what a sp
 ```
 
 A bare string anywhere in the list is shorthand for a `text` run.
+</inline>
 
 ## What the builder refuses
 
+<refusals>
 Every refusal names the problem *and* the JSON path it is at, so an author never has to search for it.
 
 - a field of the wrong type, or a required field absent
@@ -495,9 +506,11 @@ Every refusal names the problem *and* the JSON path it is at, so an author never
 - a board that asks a question and carries no `reply`
 - a `choice` or `decision` reached before its case: its section has no `lede`, and no block other than a question, `gate`, `probe`, or `ledger` comes before it where the reader sees it. An open `disclosure` and a `variants` panel count for what follows them; a closed `disclosure` counts only for the questions it holds, because a reader who never opens it sees none of it. The rule is [a board stands alone](../presentation.md#a-board-stands-alone)
 - a run set listing two boards under one `id`, omitting the board being rendered, or giving a board an `href` that leaves the run
+</refusals>
 
 ## Where each shape is defined
 
+<shapes>
 | Shape | Module |
 | --- | --- |
 | page, section, theme, kinds | `scripts/render-page/types/page.ts` |
@@ -513,3 +526,4 @@ Every refusal names the problem *and* the JSON path it is at, so an author never
 | the run set | `scripts/render-page/types/set.ts` |
 
 `scripts/render-page/block.ts` is the dispatcher every entry above answers to. Nothing checks the two against each other: a test comparing this file to that one would assert agreement between two checked-in artifacts, which `TST-CORE-13` forbids. Adding a block type therefore means adding its entry here in the same change.
+</shapes>
