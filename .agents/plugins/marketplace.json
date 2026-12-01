@@ -89,10 +89,10 @@
       "category": "frontend"
     },
     {
-      "name": "production",
+      "name": "creative",
       "source": {
         "source": "local",
-        "path": "./plugins/production"
+        "path": "./plugins/creative"
       },
       "policy": {
         "installation": "AVAILABLE",

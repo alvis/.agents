@@ -73,6 +73,8 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode support targets 
 | `coding:sync-tool` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-sync-tool`. Source: [SKILL.md](plugins/coding/skills/sync-tool/SKILL.md). |
 | `coding:test` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-test`. Source: [SKILL.md](plugins/coding/skills/test/SKILL.md). |
 | `coding:write-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-write-code`. Source: [SKILL.md](plugins/coding/skills/write-code/SKILL.md). |
+| `creative:motion-design` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `creative-motion-design`. The `motion-design` action 🔌 requires the HyperFrames CLI, an ElevenLabs API key, and Blender for 3D shots. Source: [SKILL.md](plugins/creative/skills/motion-design/SKILL.md). |
+| `creative:storytelling` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `creative-storytelling`. Source: [SKILL.md](plugins/creative/skills/storytelling/SKILL.md). |
 | `essential:autoresearch` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-autoresearch`. Source: [SKILL.md](plugins/essential/skills/autoresearch/SKILL.md). |
 | `essential:deep-research` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-deep-research`. Source: [SKILL.md](plugins/essential/skills/deep-research/SKILL.md). |
 | `essential:discover` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-discover`. Source: [SKILL.md](plugins/essential/skills/discover/SKILL.md). |
@@ -91,8 +93,6 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode support targets 
 | `governance:update-agent` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `governance-update-agent`. Source: [SKILL.md](plugins/governance/skills/update-agent/SKILL.md). |
 | `governance:update-standard` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `governance-update-standard`. Source: [SKILL.md](plugins/governance/skills/update-standard/SKILL.md). |
 | `governance:write-skill` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `governance-write-skill`. Source: [SKILL.md](plugins/governance/skills/write-skill/SKILL.md). |
-| `production:production` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `production-production`. The `motion-design` action 🔌 requires the HyperFrames CLI, an ElevenLabs API key, and Blender for 3D shots. Source: [SKILL.md](plugins/production/skills/production/SKILL.md). |
-| `production:storytelling` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `production-storytelling`. Source: [SKILL.md](plugins/production/skills/storytelling/SKILL.md). |
 | `react:lint` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `react-lint`. Source: [SKILL.md](plugins/react/skills/lint/SKILL.md). |
 | `react:react` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `react-react`. Source: [SKILL.md](plugins/react/skills/react/SKILL.md). |
 | `specification:implement-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `specification-implement-code`. Source: [SKILL.md](plugins/specification/skills/implement-code/SKILL.md). |

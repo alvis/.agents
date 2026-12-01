@@ -55,10 +55,10 @@
       }
     },
     {
-      "name": "production",
+      "name": "creative",
       "source": {
         "type": "local",
-        "path": "./plugins/production"
+        "path": "./plugins/creative"
       }
     }
   ]

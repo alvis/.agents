@@ -14,7 +14,7 @@ Read this when opening, writing, or reconciling review artifacts.
 | `docs.md` | Are engineer and user explanations accurate and sufficient? |
 | `style.md` | Does the change follow mechanical and idiomatic conventions? |
 
-The seven names are exhaustive for lifecycle reviews — do not create `audit.md` or `deviations.md`. A domain plugin may additionally record its own review truth in a **plugin-namespaced area**, `reviews/<plugin>-<area>.md` (for example `reviews/production-render.md`), under the same finding and disposition lifecycle below; `review.md`'s roll-up covers namespaced areas alongside the canonical seven.
+The seven names are exhaustive for lifecycle reviews — do not create `audit.md` or `deviations.md`. A domain plugin may additionally record its own review truth in a **plugin-namespaced area**, `reviews/<plugin>-<area>.md` (for example `reviews/creative-render.md`), under the same finding and disposition lifecycle below; `review.md`'s roll-up covers namespaced areas alongside the canonical seven.
 
 A finding is `open`, `fixed`, `acknowledged`, `deferred`, or `skipped`. `fixed` is closed only by verified evidence. `acknowledged` and `skipped` are closed non-fixed risk dispositions only with non-placeholder rationale, an accountable owner, and an explicit recheck condition; P0/P1 additionally require explicit risk-acceptance authority and durable acceptance evidence. `open` and `deferred` are outstanding and block review closure. A malformed `acknowledged` or `skipped` entry remains outstanding. `review.md` records both the five disposition counts and derived `closed` and `outstanding` counts using exactly this mapping.
 
