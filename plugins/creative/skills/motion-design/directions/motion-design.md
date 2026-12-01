@@ -19,14 +19,16 @@ Loaded by `SKILL.md` when the requested action is `motion-design`. Craft a motio
 <dependencies>
 | Need | Skill |
 | --- | --- |
-| HyperFrames entry, project state, routing, `BRIEF.md` and `STORYBOARD.md` contracts | [`hyperframes`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/SKILL.md) |
-| Composition HTML contract, timing attributes, determinism | [`hyperframes-core`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-core/SKILL.md) |
-| Motion rules, scene blueprints, transitions, GSAP and Three.js adapters | [`hyperframes-animation`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-animation/SKILL.md) |
-| Palette, typography, beat planning, design spec | [`hyperframes-creative`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-creative/SKILL.md) |
-| Fades, ducking, music bed mixing | [`hyperframes-audio`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-audio/SKILL.md) |
-| `init`, `check`, `snapshot`, `beats`, `render` | [`hyperframes-cli`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-cli/SKILL.md) |
-| Custom multi-scene build (picture-first) | [`general-video`](https://github.com/heygen-com/hyperframes/blob/main/skills/general-video/SKILL.md) |
-| Build cut to an existing song (music-first) | [`music-to-video`](https://github.com/heygen-com/hyperframes/blob/main/skills/music-to-video/SKILL.md) |
+| HyperFrames entry: the render contract, the work loop, and what each kind of video needs | [`hyperframes`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/SKILL.md) |
+| `SPEC.md`: every adjective as a number, the banned defaults, the shots by frame | [HyperFrames spec](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/spec.md) |
+| `STORYBOARD.md` and the storyboard stills | [storyboard format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/storyboard-format.md), [storyboard](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/storyboard.md) |
+| Composition attributes, media, and lint; GSAP, Three.js, and canvas runtimes | [format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/format.md), [runtimes](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/runtimes.md) |
+| Eases, titles, cuts, transitions, and motion faults | [motion](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/motion.md) |
+| Ground, type, accent, and medium | [look](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/look.md) |
+| The sound plan and sync to music | [sound](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/sound.md) |
+| A film cut to a supplied song | [music film type](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/types/music.md) |
+| `init`, `check`, `snapshot`, `audio`, `beats`, `render` | [`hyperframes-cli`](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes-cli/SKILL.md) |
+| Fades, ducking, and mixing placed audio | [`media-use`](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/SKILL.md) |
 | Music, lyrics, composition plans, word timestamps | [ElevenLabs `music`](https://github.com/elevenlabs/skills/blob/main/music/SKILL.md) |
 
 HyperFrames moves fast; its own entry skill says how to refresh its skills and pin the CLI. Follow that rather than any version remembered here.
@@ -37,7 +39,7 @@ HyperFrames moves fast; its own entry skill says how to refresh its skills and p
 <inputs>
 - **Required**: the user's request, however vague.
 - **Optional**: goal, destination, length, references, supplied media, brand, song, lyrics, any explicit "just build it" signal, and `--cloud <name>` as [render](directions/motion-design/render.md#choose-the-renderer) defines.
-- **Output**: a HyperFrames project containing `BRIEF.md`, `STORYBOARD.md`, the compositions, the music track, the draft page, and the rendered video; asset and render entries recorded through `track`.
+- **Output**: a HyperFrames project containing `SPEC.md`, `STORYBOARD.md`, the compositions, the music track, the draft page, and the rendered video; asset and render entries recorded through `track`.
 </inputs>
 
 ## Workflow
@@ -49,9 +51,9 @@ Each step names the file that owns it. Read a file only when its step begins, an
 2. **Draft five concepts** following [concept](directions/motion-design/concept.md): write the message, serving, and reward with `creative:storytelling`'s promise step, choose what drives the piece, and fill five different recipes or story devices with the user's facts, each with its familiar format, break, and hook from storytelling's Stop and Stay steps. When the sound could lead (a supplied song, fixed narration, or lyrics that must be sung), settle what leads with [music](directions/motion-design/music.md#decide-what-leads) here, before any concept is timed.
 3. **Confirm on a board** as [interview](directions/motion-design/interview.md#board) describes: style directions, the five concepts as storybook slideshows, and sound, then character styles in the chosen look. Each round demonstrates only the choice it asks for.
 4. **Approve the storyboard and the song's timing** following the [storyboard template](templates/storyboard.md): the arc from the chosen recipe, every scene written in the [scene format](directions/motion-design/directing.md#write-every-scene) on a bar grid with its beats chained and its setups paid off by storytelling's Finish step, the product section for a product piece, sync points, style sheet, catchphrases written with storytelling's Send step, and the music plan, which gives every section its time window, tone, rhythm, and lyrics, with two or three lyric versions per sung section for the user to pick or mix. Present it as a [slideshow](directions/motion-design/interview.md#slideshow) of its frames and get approval through the question tool; revise until approved. A revision is not an approval. The approved music plan is the song's specification, so the song is generated to the story rather than the story refitted to a song. For a piece longer than about a minute or with a story to follow, play the slideshow at the planned pace to a fresh viewer first, as [quality](directions/motion-design/quality.md) describes, because a confusing beat is cheapest to fix before it is animated.
-5. **Set up the project.** Follow the `hyperframes` entry skill: run `npx hyperframes init`, then write `BRIEF.md` in the [HyperFrames brief format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/brief-format.md) with `workflow: general-video`, `flow: companion`, `storyboard: yes` for a picture-first piece, or `workflow: music-to-video` when the user supplied the song. Write the approved storyboard as `STORYBOARD.md` in the [HyperFrames storyboard format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/storyboard-format.md) so HyperFrames asks no intent question again.
+5. **Set up the project.** Follow the `hyperframes` entry skill: run `npx hyperframes init <dir>`, then write the approved storyboard as `SPEC.md` in the [HyperFrames spec format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/spec.md), turning its style sheet and scenes into the spec's numbers and shots, and as `STORYBOARD.md` in the [storyboard format](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/storyboard-format.md), so HyperFrames asks no intent question again.
 6. **Compose the song to the approved timing.** Follow [music](directions/motion-design/music.md): generate takes from the approved plan, let the user pick by ear, measure the accepted take, and lock its times into the timing data object. Repair a take that drifts or drops a planned section before any picture exists, so the picture is built once, on measured times.
-7. **Build the picture** on the locked timing through the `hyperframes-core` and `hyperframes-animation` skills, following [build](directions/motion-design/build.md), with the hero acted as [directing](directions/motion-design/directing.md#act-through-the-hero) describes. Use [Blender](directions/motion-design/blender.md) only for shots the storyboard marks as 3D beyond what Three.js in HyperFrames can deliver.
+7. **Build the picture** on the locked timing following the `hyperframes` contract and [build](directions/motion-design/build.md), with the hero acted as [directing](directions/motion-design/directing.md#act-through-the-hero) describes. Use [Blender](directions/motion-design/blender.md) only for shots the storyboard marks as 3D beyond what Three.js in HyperFrames can deliver.
 8. **Confirm a draft.** Follow [render](directions/motion-design/render.md): resolve the final renderer with the user before rendering, check every sync point and text exit on snapshots, render a 1 fps draft, and show it with the song as a standalone HTML page. The user confirms it through the question tool before the full render.
 9. **Render and finish.** Follow [render](directions/motion-design/render.md#full-render) on the chosen renderer, watch it with sound, and apply the finish test for its form in [quality](directions/motion-design/quality.md) before calling it done. When the platform needs captions, deliver a caption file from the measured word times; animated keywords are not captions. Package the title, cover frame, caption copy, and any cut-downs around the same promise with storytelling's Send step.
 10. **Record and review.** Register supplied, sourced, and generated assets and the render through the `track` action. Route the user's feedback on the render through the `review` action; each feedback round produces a new render revision.
@@ -61,7 +63,7 @@ Each step names the file that owns it. Read a file only when its step begins, an
 
 <verification>
 - Every question the request clearly answered was skipped; every answered question appears in the ledger with the user's wording.
-- The approved storyboard, `BRIEF.md`, and `STORYBOARD.md` agree on message, platform, aspect, length, and arc.
+- The approved storyboard, `SPEC.md`, and `STORYBOARD.md` agree on message, platform, aspect, length, and arc.
 - Every scene carries its beat, frame, motion, and sound; a product piece carries its tagline, facts, colour tone when given, and call to action.
 - The storyboard passes the `creative:storytelling` verification.
 - A viewer new to the render can say the storyboard's message in their own words; no caption names a feeling the hero should act.

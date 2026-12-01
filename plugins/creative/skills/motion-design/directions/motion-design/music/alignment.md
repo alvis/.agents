@@ -22,7 +22,7 @@ The recording sets the clock; the storyboard says what each moment means. Approv
 | --- | --- | --- |
 | Song or musical short | Sung take generated from approved lyrics | The locked take's measured words and sections |
 | Narrated piece | Narration made separately; an instrumental bed generated around its pacing | The narration and its pauses |
-| Existing track | The user's permitted recording; no generation | HyperFrames' `music-to-video` audio map ([music](directions/motion-design/music.md)) |
+| Existing track | The user's permitted recording; no generation | The recording's measured sections and beats ([music](directions/motion-design/music.md)) |
 | A specific person's singing voice | A route that documents consented singing-voice reference ([music tools](references/music-tools.md)) | The locked take, with identity reviewed separately from lyric accuracy |
 
 A speech voice clone does not sing, and style conditioning does not transfer a singer's identity. A lyric video or stylised typography avoids lip-sync entirely; a singing face needs an **avatar** format from the [format catalogue](references/formats.md).

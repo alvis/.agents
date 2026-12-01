@@ -1,7 +1,7 @@
 # Build the picture
 
 <purpose>
-Read from `directions/motion-design.md` step 7, after `BRIEF.md`, `STORYBOARD.md`, and the accepted take's locked timing exist. HyperFrames owns the composition contract; this direction owns how a storyboard becomes good motion.
+Read from `directions/motion-design.md` step 7, after `SPEC.md`, `STORYBOARD.md`, and the accepted take's locked timing exist. HyperFrames owns the composition contract; this direction owns how a storyboard becomes good motion.
 </purpose>
 
 ## Ground rules
