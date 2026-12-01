@@ -1,5 +1,6 @@
 # Jujutsu guide
 
+<purpose>
 This is the coding plugin's canonical source for how to run Jujutsu (`jj`). [History](history.md) owns when to use `jj` and local mutation ownership; [publication](publication.md) owns remote publication. Route-specific references retain exact transactions, non-`jj` gates, and handoffs where their owning skill needs them.
 
 Read through the situation guide for shared setup and safety, then read only the recipe selected there. Reuse the guide within the task; its state checks still run at each operation that requires them.
@@ -9,9 +10,11 @@ Never rewrite shared or merged history — squashing, rebasing, abandoning, or d
 
 Never use `--all` for routine publication. Push all and only the bookmarks selected by the PR workflow, then verify every remote head and PR base. After every rewrite, verify the stack is linear, conflict-free, and self-contained; run [applicable affected gates](validation.md#classify-documentation-only-changes) before publication.
 </IMPORTANT>
+</purpose>
 
 ## Setup when first using `jj`
 
+<setup>
 First apply `essential:directions/establish-work-stream.md#select-the-workspace`. This guide runs only after jj is selected; a selected Git worktree or Git checkout uses Git. Never install, initialize, or replace that arrangement implicitly.
 
 For selected jj work, `jj` requires 0.44+ — run `coding:sync-tool --only jj --check`. If installation or upgrade is required and not already authorized by the selection, ask before running `coding:sync-tool --only jj`, then repeat the check.
@@ -38,9 +41,11 @@ jj workspace add <selected-workspace-path> --name <workspace-name> \
 ```
 
 Each jj workspace has its own `@` and shares the repository's operation log. Never edit another workspace's working-copy change. Publication does not authorize workspace deletion; `coding:cleanup` owns separately authorized retirement.
+</setup>
 
 ## Working model
 
+<model>
 - `@` is the working-copy change. Most `jj` commands snapshot the filesystem before they run, so a dirty working copy is normal.
 - Change IDs survive rewrites; commit IDs do not. Use change IDs while shaping local history and exact commit IDs when binding review or publication evidence.
 - Bookmarks are the Git-facing branch refs. Move only the bookmark owned by the selected change or stack.
@@ -51,9 +56,11 @@ jj op log -n1 --no-graph -T 'self.id().short()'
 ```
 
   Restore that operation with `jj op restore <operation-id>` when the owning workflow's integrity check requires rollback.
+</model>
 
 ## Situation guide
 
+<situations>
 | Situation | `jj` route | Owning detail |
 | --- | --- | --- |
 | Inspect current work | `jj status`; `jj diff --stat`; `jj log -r 'visible_heads()'` | `coding:commit` pre-flight |
@@ -74,9 +81,11 @@ jj op log -n1 --no-graph -T 'self.id().short()'
 | Publish a change or stack | move only selected bookmarks and hand off to `coding:pr create|update` | [PR publication](../skills/pr/directions/create-update.md) |
 | Merge a stack | merge bottom-up and let `coding:pr merge` repair remaining topology | [PR merge](../skills/pr/directions/merge.md) |
 | Retire stale state | inventory registered workspaces and changes; preserve anything dirty, divergent, unreachable, or unproved | `coding:cleanup` |
+</situations>
 
 ## Arrange mutable history
 
+<history>
 Use `jj arrange` when a human needs a visual, interactive reordering or abandonment pass over an already partitioned mutable stack:
 
 ```bash
@@ -85,9 +94,11 @@ jj arrange '<root-change>::<stack-tip>'
 ```
 
 This rewrites history and therefore belongs to `coding:commit`. Keep immutable or merged revisions outside the selected revset. After the TUI exits, inspect the graph, conflicts, descriptions, and content equivalence before accepting the operation. Prefer explicit `jj rebase --insert-before` or `--insert-after` when the desired order is already known or execution is non-interactive.
+</history>
 
 ## Fix files across revisions
 
+<file-fixes>
 Use `jj fix` for deterministic stdin-to-stdout tools such as Prettier. Define the tool once in repository configuration; this example resolves the repository-local Prettier executable through pnpm and preserves filename-aware parsing:
 
 ```toml
@@ -115,9 +126,11 @@ jj op show -p
 ```
 
 `jj fix` rewrites matching revisions and descendants, deduplicates identical file contents, and saves output only from tools that exit successfully. Tools must therefore be deterministic and must read stdin and write the replacement to stdout. If the inspected descendant set includes an unrelated change, stop and isolate the intended history instead of using that source. Run the rewrite through `coding:commit`, inspect the operation diff, and rerun the affected tests before publication.
+</file-fixes>
 
 ## Advance bookmarks
 
+<bookmarks>
 Use `jj bookmark advance` when a bookmark already behind a selected descendant should move forward without spelling out its current revision:
 
 ```bash
@@ -127,9 +140,11 @@ jj bookmark list feature/01-api
 ```
 
 With no bookmark name, the command advances the closest bookmarks reachable from the target (which defaults to `@`). Name each bookmark explicitly in publication-sensitive work so an adjacent bookmark cannot move accidentally. The command moves only forward; sideways or backwards movement needs a different, explicitly authorized route. Bookmark mutation belongs to `coding:commit`; remote publication still belongs to `coding:pr`.
+</bookmarks>
 
 ## Run tasks across revisions
 
+<task-runs>
 Use `jj run` to execute the same command in isolated working copies without moving the current workspace:
 
 ```bash
@@ -141,9 +156,11 @@ jj run --ignore-changes --root -r '<revision>' -- <test-or-lint-command>
 Higher-level workflows own the revision set, execution order, failure attribution, and any explicit skip. Follow their reference instead of choosing an ad hoc revset or inferring a skip from another flag.
 
 `coding:pr create|update` requires this runner for its local publication gate: it validates the selected tip first, then each PR bookmark bottom-up through the tip. It stops at the earliest failing surface so the owning bookmark/PR is fixed before publication. The [documentation-only exemption](validation.md#classify-documentation-only-changes) makes the local gate inapplicable; otherwise only that action's explicit `--no-verify` skips it.
+</task-runs>
 
 ## Fix a review bug in a stack
 
+<review-fix>
 When review finds a bug in a stack whose rewrite is authorized, repair the earliest mutable change that owns the faulty artifact. Your own unmerged PR revisions carry that authority under `coding:commit`; a pushed revision that another author's work builds on does not, so create a corrective change for it instead.
 
 1. Resolve and inspect the owning change and its descendants. Record the current stack-tip change ID before switching revisions.
@@ -155,9 +172,11 @@ When review finds a bug in a stack whose rewrite is authorized, repair the earli
 7. Verify the repaired chain, then invoke `coding:pr update` for every affected PR from the edited change through the stack tip.
 
 If the target is immutable or already merged, stop using `jj edit` and take the corrective-change route. If fixes belong to multiple ancestors, use the retrospective route instead of serial edits.
+</review-fix>
 
 ## Work in parallel
 
+<parallel>
 Select the work location under `essential:directions/establish-work-stream.md#select-the-workspace`. Within that selected workspace, independent tasks may use additional workspaces; dependent tasks sharing files proceed sequentially there. This ordering rule never overrides the initial isolation selection.
 
 1. Record the default workspace's current change ID and inspect visible heads.
@@ -170,9 +189,11 @@ Select the work location under `essential:directions/establish-work-stream.md#se
 5. Verify the resulting graph and retain the workspace. Separately authorized retirement routes to `coding:cleanup`, which forgets the registration before removing its directory.
 
 If `jj workspace add` cannot resolve the base, fetch the selected remote and retry only after confirming the exact revision. If two workspaces edited the same change ID, stop normal integration and use the divergence route.
+</parallel>
 
 ## Inspection and recovery
 
+<recovery>
 | Command | Purpose |
 | --- | --- |
 | `jj log -r '<revset>'` | Inspect the exact change or stack surface. |
@@ -181,3 +202,4 @@ If `jj workspace add` cannot resolve the base, fetch the selected remote and ret
 | `jj op log` | Inspect history-shaping operations. |
 | `jj op restore <operation-id>` | Restore `jj` repository state to a captured operation. |
 | `jj workspace list` | Inventory registered `jj` workspaces. |
+</recovery>

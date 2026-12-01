@@ -1,5 +1,6 @@
 # Publication workflow
 
+<purpose>
 Read this before authoring, creating, updating, reviewing, or merging a pull request or stack.
 
 `coding:pr create|update` exclusively owns branch publication, pull-request bases, and CI. `coding:pr merge` owns merging and merges stacks bottom-up. Creating or updating a pull request must use those skills, never hand-written `git`, `jj`, or `gh` publication commands.
@@ -9,3 +10,4 @@ The selected `coding:pr` action owns publication review and closure. Reuse appli
 Apply [command output](output.md) to remote inventories, discussion, diffs, logs, checks, and JSON. Page complete remote collections into a retained artifact, then emit only the fields and failure evidence needed for the selected decision.
 
 For `jj` publication mechanics, read only the shared setup and safety sections plus the selected publication recipe in the [Jujutsu guide](jj.md). Push all and only the bookmarks selected by `coding:pr`, then verify each remote head and pull-request base.
+</purpose>

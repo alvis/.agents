@@ -8,10 +8,13 @@ requirements:
 
 # Presetter
 
+<purpose>
 Presetter is a configuration-as-code layer for TypeScript toolchains. A checked-in preset stack defines variables, runnable scripts, and generated assets; `bootstrap` resolves that stack and writes tool configuration, while `run` composes preset tasks with package scripts at execution time. It reduces copied config, keeps project differences explicit, and supports setup, adaptation, monorepos, custom presets, migration, regeneration, and diagnosis through one durable source of truth.
+</purpose>
 
 ## Resolve the exact owner first
 
+<owner>
 <IMPORTANT>
 Use this skill whenever any `presetter.config.ts` is found, even when the requested target is elsewhere in the repository.
 
@@ -21,9 +24,11 @@ Before generating configuration files for an exact project written in TypeScript
 </IMPORTANT>
 
 Read [mechanics.md](references/mechanics.md) before changing a Presetter consumer. It is authoritative for owner lookup, graph resolution, bootstrap writes, runtime script precedence, and durable versus generated files.
+</owner>
 
 ## Work from evidence
 
+<evidence>
 1. Identify the repository root, workspace root, exact package target, package manager, lockfile, and workspace declarations.
 2. Search for all Presetter configs outside dependency and vendor trees. Resolve the exact target's closest config, then follow only its explicit imports and `extends`.
 3. Read the target and root `package.json`, Presetter dependencies, local scripts, generated-file ignore rules, and any tracked file occupying a generated path.
@@ -40,16 +45,20 @@ pnpm exec presetter --version
 ```
 
 Replace `pnpm` with the detected package manager. Do not install a different manager.
+</evidence>
 
 ## Load the task recipe
 
+<recipe>
 - For adoption, complete preset stacks, package scripts, `prepare`, or monorepo targeting, read [setup.md](directions/setup.md).
 - For variables, scripts, assets, `override`, `null`, `merge`, `mergeByKey`, `mergeIfExists`, or a reusable custom preset package, read [customization.md](directions/customization.md).
 - For an existing-config migration, a legacy Presetter upgrade, generated-file ownership, or regeneration, read [migration.md](directions/migration.md).
 - For a failed or surprising bootstrap, wrong task, wrong target, or recurring diff, read [troubleshooting.md](directions/troubleshooting.md).
+</recipe>
 
 ## Apply and verify
 
+<apply>
 <IMPORTANT>
 Treat `presetter.config.*`, custom preset source/templates, deliberate local `package.json` scripts, dependency declarations, and package-manager lockfile changes as durable inputs. Treat every asset written by bootstrap as generated output. Generated outputs must not be tracked.
 
@@ -65,3 +74,4 @@ Never delete or untrack an existing tracked config until each intentional settin
 <report>
 Return the exact target and closest owner, current package evidence, chosen complete preset stack, durable inputs changed, bootstrap scope and result, generated-file tracking check, consumer checks, and any unresolved ownership or migration decision.
 </report>
+</apply>

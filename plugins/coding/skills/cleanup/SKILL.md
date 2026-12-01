@@ -9,29 +9,38 @@ argument-hint: "[path] [--exclude-remote]"
 
 # Cleanup
 
+<purpose>
 When running a `jj` operation, follow `coding:directions/jj.md`.
 
 Own evidence-first cleanup of no-longer-needed development state: branches, registered worktrees/workspaces, jj changes, and the resolved state root's `<state-root>/works/<work-id>/` directories. Inventory first, preserve ambiguity, and remove only individually approved, recoverably backed-up eligible targets.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Audit stale or divergent git/jj state and centralized work state.
 - Do not perform source dead-code removal, linting, PR authoring, or history rewriting. History mutations remain owned by `coding:commit`.
 - Never discover workspaces by scanning sibling or `~/.workspaces/` directories. Registered Git and jj paths scope the VCS audit only. Resolve state once from the Essential `state_root` contract; never look for per-workspace state copies.
 - Age alone, a merged branch, or a directory named “complete” never authorizes state archival. Active, interrupted, or ambiguous work is preserved.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - Optional target path; otherwise use the current repository/workspace.
 - `--exclude-remote` skips remote fetch, remote branch deletion candidates, and PR metadata checks.
 - Missing `jj`, `gh`, network, or credentials does not abort local inventory; mark the affected evidence partial and downgrade recommendations.
+</inputs>
 
 ## State contract
 
+<state>
 Before resolving state paths, read the absolute `state.md` path injected by Essential. If unavailable, do not classify or remove `<state-root>/works/`; report the missing contract and continue only the traditional git/jj audit when useful. Cleanup reads final promotion records but does not create or rewrite them, `state/working.md`, `state.md`, or overview files. It makes no durable `docs/` write of its own. Backup metadata lives only in the OS temporary backup tree.
+</state>
 
 ## Workflow
 
+<workflow>
 1. **Resolve repository evidence.** Resolve Git and jj roots from the target, record mismatches, and identify the default branch from `origin/HEAD`, then `main`, then `master`. Fetch only with already-available authorization and unless `--exclude-remote`; otherwise mark remote evidence stale.
 2. **Inventory version-control state without deletion.**
    - Git branches and remotes: tips, dates, upstreams, merged/unmerged status, unpushed commits, and patch/tree equivalence.
@@ -74,9 +83,11 @@ Before resolving state paths, read the absolute `state.md` path injected by Esse
 <IMPORTANT>
 Cleanup is never automatic. A completed lifecycle routes to permanent archive, not deletion, after its applicable landing evidence has aged three days. Per-target confirmation and a verified recoverable backup remain required. Ambiguous evidence always preserves the directory.
 </IMPORTANT>
+</workflow>
 
 ## Verification
 
+<verification>
 - Inventory covers branches/remotes when available, registered Git worktrees, registered jj workspaces/changes, and work directories under the one resolved `<state-root>/works/` path.
 - Each work directory has lifecycle and retirement classifications, recorded source `Location`, promotion anchor, gate evidence, and landing age.
 - No active, interrupted, ambiguous, under-window, or incomplete-gate work is archivable.
@@ -84,7 +95,10 @@ Cleanup is never automatic. A completed lifecycle routes to permanent archive, n
 - A lifecycle `completed` label cannot override unfinished required tasks or a `state.md` reading that contradicts it.
 - Every destructive action has explicit approval and verified recovery; the post-audit proves every archived source is absent, its content-verified archive is present, its overview row is removed, and retained targets remain.
 - Validate with strict plugin validation and `quick_validate.ts`; record known baseline warnings rather than masking them.
+</verification>
 
 ## Completion
 
+<completion>
 Report tool/remote freshness and counts by VCS target plus work lifecycle (`active`, `interrupted`, `completed`, `ambiguous`) and cleanup disposition. For every state candidate report `state_root`, recorded source `Location`, work ID, retirement gates, `retirement_ready_at`, landing age, promotion anchor, backup path, action, and restoration command. Report `generated_files` as `[]` unless a separately authorized project-artifact write actually occurred.
+</completion>

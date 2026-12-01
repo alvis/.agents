@@ -10,10 +10,13 @@ argument-hint: "<scope>"
 
 # Complete Code
 
+<purpose>
 Finish only explicit production implementation stubs. The surrounding contract, types, tests, and specification must already make the intended behavior clear. `coding:test` owns test authoring; `coding:write-code` owns new functionality.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 Use for these accepted markers only:
 
 - `TODO(implementation):` markers.
@@ -33,34 +36,45 @@ Do not claim neighboring work:
 | `HACK` or `WORKAROUND` | Preserve unless the user explicitly routes it to `coding:fix` or `coding:refactor`. |
 
 This skill may read and run existing tests to discover and verify the established contract. It does not author broad test suites, pursue coverage, create replacement placeholders, or guess behavior that the repository does not specify. Also report as blocked, instead of implementing: markers that require an external dependency that is not installed, and security-sensitive operations (authentication, authorization, cryptography, secrets) whose requirements are not clearly specified.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: `<scope>` — the file, directory, or package to scan.
 - **Optional**: none. If `$ARGUMENTS` contains `--test-only`, stop immediately with exactly:
   > `--test-only` was removed; use `coding:test for-maintenance <scope>`.
 - **Prerequisites**: select `universal`, `function`, `typescript`, `documentation`, and `observability`, plus `testing` when touching tests to verify a contract. Apply each as a writer under `essential:directions/standards.md`.
+</inputs>
 
 ## State gate
 
+<state>
 Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work root first. The main-agent caller follows `essential:directions/establish-work-stream.md`: preserve an explicit user Work-ID override; otherwise select or derive the identity contextually, reuse a candidate only when its charter already owns the requested outcome, and rerun the resolver with the selected ID after `work_id_required`; never ask the user merely to approve an identifier. When delegated, start from the mission capsule's resolved Work ID/root and relevant specification/design paths; if the resolver instead returns `work_id_required`, return its payload to the main agent without asking the user. Read `state/working.md` only when the capsule lacks current navigation; read `state.md` only for resume, cross-slice dependency, or alignment work. Never write main-agent-owned work pointers or overview files.
+</state>
 
 ## Workflow
 
+<workflow>
 1. Validate the scope and reject the removed flag before scanning. If the scope contains no accepted marker, report that and stop.
 2. Find accepted markers, then classify every nearby TODO-like marker using the routing table above. Plan completion order by dependency: group related markers and complete prerequisites before the code that depends on them.
 3. Read the specification, types, call sites, siblings, and existing tests needed to establish each accepted stub's behavior.
 4. If behavior remains ambiguous, leave the marker untouched and record the blocker. Do not infer a new feature contract.
 5. Replace each accepted stub with the smallest production implementation that satisfies the established contract. Remove the marker; never replace it with a new placeholder. Run the focused existing tests after each replacement so a regression is caught at the marker that introduced it.
 6. Run the verification below; when a check fails, fix the cause and re-run that check. Repeat until every check passes or a concrete blocker remains, then report the blocker instead of looping.
+</workflow>
 
 ## Verification
 
+<verification>
 - Focused existing tests for the changed scope pass.
 - The repository type check passes for the changed scope.
 - Mechanical lint checks for the changed scope pass.
 - No accepted marker remains in scope other than the reported blocked ones.
+</verification>
 
 ## Completion
 
+<completion>
 Report completed markers with file locations, routed findings, blocked ambiguous markers, changed files, and exact verification commands and results. Follow `essential:references/output-manifest.md` when writing eligible work Markdown, and return every created or materially rewritten path as `generated_files` to the main agent.
+</completion>

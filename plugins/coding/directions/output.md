@@ -1,5 +1,6 @@
 # Command output
 
+<purpose>
 Read this before running a plugin-directed command whose output can grow with repository size, remote history, test volume, JSON payloads, or transcripts.
 
 Scope before execution: select paths, revisions, projects, checks, fields, or remote resources explicitly. Page remote collections to exhaustion without printing each complete page. Prefer summaries, counts, status, and failure-only diagnostics on the conversational surface; RTK remains required where configured, but pass-through commands are not assumed bounded.
@@ -11,3 +12,4 @@ Persist a mode-`0600` `{argv,cwd,exit_code,stdout,stderr}` envelope before summa
 For commands this repository does not control, capture complete output in a task-owned temporary artifact before projecting a concise result. State when projection omitted content and give the artifact path or exact scoped rerun needed to retrieve it. Never pipe the only diagnostic through `head`, `tail`, or an equivalent lossy filter without retaining the complete bytes first. A failure must keep its exit status and enough diagnostic context to act.
 
 This contract governs plugin-authored commands and examples only. It makes no claim about global Codex or harness output behavior.
+</purpose>

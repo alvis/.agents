@@ -1,5 +1,6 @@
 # Troubleshooting recipes
 
+<purpose>
 Run observation commands through the resolved local binary. Examples use pnpm; replace the prefix with the detected package manager.
 
 | Symptom | Observation command and evidence | Fix |
@@ -20,3 +21,4 @@ Run observation commands through the resolved local binary. Examples use pnpm; r
 | Packages resolve incompatible Presetter generations | `pnpm list --depth 0 presetter '@presetter/*'` and inspect workspace catalogs plus lockfile entries | Align CLI and preset ranges using repository conventions; let the package manager rewrite the lockfile, then bootstrap again. |
 
 After a fix, rerun the same observation command against the same exact target before widening scope. Then run that target's build, lint, typecheck, and tests and confirm generated outputs remain ignored and untracked.
+</purpose>

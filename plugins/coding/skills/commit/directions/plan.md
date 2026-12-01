@@ -1,11 +1,14 @@
 # Plan change structure BEFORE writing code
 
+<purpose>
 Follow `essential:directions/plan.md`; this reference adds commit and pull-request structure to that shared plan contract.
 
 This reference is consulted at the START of any non-trivial task, before code edits begin. The goal: structure work so that commits and PRs end up independently mergeable, with no forward references, and no "split by directory" anti-patterns. See [SKILL.md](../SKILL.md) for the overall pipeline.
+</purpose>
 
 ## First principle: domain coherence
 
+<coherence>
 A commit is a unit of intent, not a unit of file system location. One feature that touches data, service, and UI layers is **ONE commit**, NOT three commits split by directory.
 
 Apply the authoritative `coding:standards/git/rules/GIT-PR-TYPE-02.md` when a plan changes public types, interfaces, schemas, signatures, exports, or prerequisite scaffolding. By default, they form one domain-coherent commit with the first implementation that fulfills or consumes them; review size can demand stronger evidence but cannot create a contract-first commit or stack entry. The rule's exceptions remain available for documentation-only corrections, declarations that are themselves complete type-level implementations even inside mixed runtime packages, and standalone initialization whose requested deliverable is a runnable or buildable baseline. Migrations and consumer logic remain separate under `GIT-PR-TYPE-03`; temporary and generated artifacts are excluded except package lockfiles under `GIT-PR-TYPE-05`. Keep focused runtime tests and compiler-semantic tests permitted by `TST-CORE-10` in the implementing change.
@@ -28,9 +31,11 @@ feat(web): add avatar picker        # broken on its own — calls service that d
 ```
 
 The "bad" form fails the self-containment rule in [SKILL.md](../SKILL.md) hard rules: each change must compile + lint + run applicable tests in isolation. Runtime tests apply to runtime behavior; focused compile-time tests apply only to allowed compiler-semantic promises under `TST-CORE-10`. A declaration-only change with neither test kind still runs its configured typecheck or equivalent diagnostics and affected-consumer builds; it must not receive a static-shape test.
+</coherence>
 
 ## Layering check: no forward references
 
+<layering>
 For each candidate commit in the plan, ask: **"If I checked out exactly this commit on top of `main@origin`, does it build?"** If the answer is no because it calls into something not yet introduced, the split is wrong.
 
 Forward references typically appear when:
@@ -39,9 +44,11 @@ Forward references typically appear when:
 - A `package.json` `dependencies` bump lands in a different commit than the code that uses the new API
 - A `tsconfig` `paths` mapping lands later than imports that resolve through it
 - A public type, schema, export, or scaffold lands before the first behavior that makes it useful
+</layering>
 
 ## Shared-file evolution
 
+<shared-files>
 Files like `package.json`, `tsconfig.json`, lockfiles, schema migration files, and central type registries are touched by many features. Plan for **incremental evolution**, not a single batch dump:
 
 - Commit A introduces dependency `X` AND the first code that uses it
@@ -49,9 +56,11 @@ Files like `package.json`, `tsconfig.json`, lockfiles, schema migration files, a
 - Lockfile updates ride alongside their `package.json` change in the SAME commit
 
 Never separate `package.json` from the code that needs the new dep — that's a forward reference disguised as "tidiness".
+</shared-files>
 
 ## Upfront decision: one PR or many bookmarks?
 
+<pr-split>
 Before coding, answer:
 
 1. **Is this one logical feature or several?**
@@ -65,9 +74,11 @@ If "many bookmarks":
 - Sketch the chain order: `feat-x/01-reset` → `feat-x/02-avatar` (each bookmark is an independently shippable feature)
 - Confirm the order respects any real dependency between those independent features
 - Each saved change will be handed to [`coding:pr create`](../../pr/directions/create-update.md), which owns bookmark and draft-PR publication.
+</pr-split>
 
 ## Concrete examples
 
+<examples>
 ### Example A: feature with three layers (ONE commit)
 
 User asks: "add password reset flow". Plan:
@@ -101,9 +112,11 @@ Two commits. Each is independent. `/coding:commit --create-pr` preserves the com
 ```
 
 The utility ships with the first behavior that consumes it; exporting or testing an otherwise unused helper does not make a dormant prerequisite independently shippable. A separate pure-refactor commit is allowed only when existing behavior already consumes the extracted utility and remains complete after that commit.
+</examples>
 
 ## Output of planning
 
+<output>
 Before invoking [save.md](./save.md), [split.md](./split.md), or handing publication to [`coding:pr create`](../../pr/directions/create-update.md), produce:
 
 1. Ordered list of intended commits
@@ -112,3 +125,4 @@ Before invoking [save.md](./save.md), [split.md](./split.md), or handing publica
 4. PR strategy: single PR or stacked
 
 Present this plan to the user BEFORE writing code. Re-confirm if scope grows during implementation.
+</output>

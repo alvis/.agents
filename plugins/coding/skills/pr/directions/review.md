@@ -1,15 +1,20 @@
 # Review Pull Request
 
+<purpose>
 Review a remote GitHub pull request and publish the result where the author will act on it: one inline comment per finding, anchored to the exact file and line, plus one overall review carrying the verdict. This skill owns remote PR review, its publication, and the `GIT-PR-SIZE-*` standard handed over by `coding:pr create` and `coding:pr update`. Local pre-commit review belongs to `coding:review-code`; remediation to `coding:fix`.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: reviewing an open GitHub PR by number, URL, or the path of a source tree holding its head; re-reviewing after a push; publishing line comments and a verdict to GitHub.
 - Do not use for: reviewing uncommitted local work or writing work-local review artifacts (`coding:review-code`), fixing findings (`coding:fix`), mechanical standards enforcement (`coding:lint`), publishing PRs, repairing CI, or making a passing draft ready (`coding:pr create` or `coding:pr update`), or merging (`coding:pr merge`). The publication owner starts or reuses the active PR monitor for a pending standalone review under [review-publishing.md](review-publishing.md). A standalone review observes red CI and updates its review body, then reports the failure without dispatching a fixer.
 - One reviewer per pass. Never fan out per area — a PR is sized so one reader can hold it whole, and split judgement produces split findings.
+</boundaries>
 
 ## Review directions
 
+<directions>
 Apply `coding:directions/review-evidence.md` to supplied independent source evidence before analysis. Read uncovered or invalidated implementation and every applicable standard; verified coverage may be reused. Always check the current publication surface, discussion, and CI. A standard violation or predicted defect is an implementation finding and requires a fix. An unmet operation, such as a stale base or pending rebase, is a process chore rather than a code-priority claim.
 
 Read [inline-review.md](../templates/inline-review.md) and [overall-review.md](../templates/overall-review.md) before preparing the assessment. Follow their presentation and authoring instructions when recording findings, review reasoning, limitations, trust caps, and the substantive verdict in the structured assessment accepted by [review-publication.ts](../scripts/review-publication.ts). The executable renders those templates and enforces the publication contract. Use the size standard to choose reading order, never to suppress a finding.
@@ -17,9 +22,11 @@ Read [inline-review.md](../templates/inline-review.md) and [overall-review.md](.
 <IMPORTANT>
 Without valid independent source evidence, the first pass is exhaustive discovery over the complete pinned review unit: identify every independently actionable issue it can reveal. Do not stage a known concern for a later pass; later passes follow the impact mission in `coding:directions/review-evidence.md`, verifying affected fixes, dispositions, and regressions. Reuse the original independent reviewer; start fresh broad analysis only for recorded risk or unbounded impact.
 </IMPORTANT>
+</directions>
 
 ## Execution
 
+<execution>
 The context-owning router resolves one review unit before it reaches *Locate or create the review tree*, then assigns the remaining review steps to the existing independent `code-quality-critic`, or a fresh critic without inherited implementation context when none is available. A single PR is one review unit. When a source tree carries a linear stack, the unit is the whole stack: record its bottom base and top head, provision exactly one clean `REVIEW_DIR` at the top head, and include a `PR_SURFACES` array with each PR's number, URL, head/base refs and OIDs, and per-PR merge-base map. Do not create one checkout per PR. The capsule contains the stack metadata, `REVIEW_DIR`, and the requested areas/dry-run state; the reviewer checks out only the top tip, establishes complete source coverage against the bottom base through verified evidence or holistic analysis, then attributes each finding to the earliest PR surface that owns it and publishes only to that PR. The reviewer must not rediscover or silently replace pinned inputs. The parent closes the one lease after success, failure, or cancellation. Review as an external party who knows only that capsule, repository, standards, and pinned review tree.
 
 When the caller is the independent critic assigned by [review-loop.md](review-loop.md), its preprovisioned stack capsule, clean top-tip `REVIEW_DIR`, ledger path, assessment path, and approval path prove it is already the dedicated reviewer. It executes the remaining read-only review phase directly and does not dispatch another agent.
@@ -31,16 +38,20 @@ When the caller is the independent critic assigned by [review-loop.md](review-lo
 - Discover expected CI sources through the read-only phase below. The publication owner selects the live CI body; repair belongs to `coding:pr update`.
 - Build the structured assessment and approval artifact by shell redirection from `jq` and the contract executable, never with a file-writing tool. Give the publication agent only the immutable approval artifact, not review notes from which it could compose another summary.
 </IMPORTANT>
+</execution>
 
 ## Inputs
 
+<inputs>
 - **Required**: one PR number, PR URL, or source tree path. When omitted, resolve from the current tree. On ambiguity, ask.
 - **Optional**: `--repo <owner/name>` to target another repository; `--area=<list>` to restrict the review to a subset of `alignment`, `correctness`, `security`, `quality`, `testing`, `docs`, `style` (default all); `--dry-run` to print the payload and post nothing. The `process` concern is not selectable and is never filtered out — a `chore` blocks merge whichever areas were asked for, and a flag that could drop one would report a blocked PR as clean.
 - **Internal context**: the delivery owner may supply a companion source-review receipt and report paths under `coding:directions/review-evidence.md`. Verify bindings and record which analysis is reused rather than claiming it ran again.
 - **Prerequisites**: authenticated `gh` with write access, and network access to reach the PR.
+</inputs>
 
 ## Workflow
 
+<workflow>
 ### Resolve the pull request
 
 A bare number may name a stack rather than a PR. Bind its namespace through [resolve.md](resolve.md) first; a `stack` resolution reviews every PR the reported stack holds as one review unit, ordered bottom-up exactly as the source-tree path below does.
@@ -276,9 +287,11 @@ Follow [review-publishing.md](review-publishing.md). The independent reviewer su
 The contract deterministically renders one native review from the templates with its pinned `commit_id` and bound inline findings. Inspect that rendered output against the templates before handing off approval. It preserves the substantive verdict in the body and receipt. Passing reviews submit `COMMENT`; blocking reviews submit `REQUEST_CHANGES` unless a trust cap or self-review requires `COMMENT`. The publication agent receives only the approval artifact and runs the exact canonical publisher command; it may not compose, summarize, relabel, or repair the approved content.
 
 The publisher revalidates every receipt relationship and exact payload byte, re-reads the PR head, base ref, base OID, author, publisher identity, discussion target when applicable, then sends those same bytes in one GitHub call. A thread-resolution operation has no approved bytes: the publisher builds its request live from the `thread_comment_id`, looking the thread up first on the native route. Missing, malformed, altered, stale, or unreadable evidence stops before the write. A 422 is not repaired by editing the artifact: the independent reviewer must update the structured assessment and issue a new receipt. `--dry-run` performs the live reads and prints the exact payload without the final write.
+</workflow>
 
 ## Verification
 
+<verification>
 - The review recorded whether the implementation delivers the stated Goal and behavioral Requirements, whether every applicable standard was followed, whether existing helpers/content/tests were missed, and whether any code/content/tests can be removed unchanged.
 - Confirm the head, base-ref, and base-OID comparisons ran for every surface before the payload was built; any moved value blocked publication and is stated plainly in the ledger — the published review describes only the pinned stack it read.
 - A created review tree is gone and leaves no entry in `jj workspace list` or `git worktree list`; a reused tree is untouched, still clean, still at `HEAD_OID`.
@@ -287,7 +300,10 @@ The publisher revalidates every receipt relationship and exact payload byte, re-
 - Every overall-review finding, including a null-anchor finding, has a stable key, priority, kind, review ID/URL, summary, evidence OID, and disposition; P0/P1/P2 and mandatory chores are explicitly re-evaluated on later heads.
 - `BASE_REF` and `BASE_OID` still match the reviewed base before publication.
 - The submitted `event` matches the review outcome and never submits `APPROVE`.
+</verification>
 
 ## Completion
 
+<completion>
 Write the detailed secret-free finding/thread ledger to a durable temporary file. Return its absolute path and a structured report below 1000 tokens with, per PR: review URL, reviewed head/base refs and OIDs, review tree and ownership, tracking path, zone, goal/spec and intended-behavior alignment, specification-deviation capture (`captured`, `missing`, or `skipped`), standards alignment, reuse, minimality, finding counts by priority and kind, substantive verdict, submitted event, trust cap or `none`, unanchored count, paths not reviewed, and blocker. For a draft PR whose verdict is `PASS`, name `coding:pr update <pr>` as the next step; only that route makes it ready. An outstanding `chore` is a merge blocker and must never be summarized as zero findings. Preserve stack order. The ledger includes every existing P0/P1/P2 or mandatory-chore thread's disposition and every overall-review finding (anchored or unanchored), keyed to the evidence OID, so a publication caller acts only after independent confirmation. A later head must re-evaluate any high-priority finding whose evidence OID changed. A partial review is never reported as complete.
+</completion>

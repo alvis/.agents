@@ -1,9 +1,12 @@
 # Repair Red CI
 
+<purpose>
 Load this reference only after the core Poll contract classifies a check red and the publication parent serializes repair under [monitor.md](monitor.md). Keep its watcher running for comments, reviews, and lifecycle events unless a user decision pauses it. Do not repeat initial publication, polling, green/pending classification, or the core poll report.
+</purpose>
 
 ## Gather evidence and repair
 
+<repair>
 Before any decision or repair writes, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Use the resolved target-repository work root; never write local state into the plugin repository.
 
 1. Preserve the earliest red check's provider and `link`. Only for a GitHub Actions run/job URL, derive its run ID and collect failed logs:
@@ -37,7 +40,10 @@ Before any decision or repair writes, read the absolute `state.md` path injected
 5. Rerun affected local checks. On zero exits, the parent resumes the [core publication phase](create-update.md#3-publish-bottom-up): push the repaired bookmark, synchronize/re-push all restacked descendants, repair PR bases, and verify the stack through a nested internal `coding:pr update <bottom-affected-pr> --publish-only`, passing this red-CI-repair parent's exact stack map, head/base OIDs, expected hosted checks, retained iteration values, and original creation review decision under the [internal continuation contract](create-update.md#inputs). The owning main agent retains review iteration under [create/update step 4](create-update.md#4-converge-review-comments); this repair never resets it. Resume review or skip it according to that retained decision, then continue CI polling. At exhaustion, follow create/update's `review_exhausted` path. A nonzero result gets one new evidence-backed fixer cycle; unchanged evidence requiring user/external state is a blocker, never permission to weaken checks.
 
 The parent deduplicates `generated_files` from every accepted repair and returns them to the owning main agent. Each artifact writer follows `essential:references/output-manifest.md` while writing eligible work Markdown.
+</repair>
 
 ## Check after repush
 
+<recheck>
 Refresh the same [monitored set](monitor.md) with the verified republished head/base map and expected checks, and [start or resume its watcher](monitor.md#start-or-resume-the-watcher). Do not start a second or CI-only watcher. Consume the core poll contract on the next CI event: green returns to review/readiness while monitoring continues; red repeats evidence-backed repair; pending waits; a concrete access/provider failure blocks only the affected action and is reported.
+</recheck>

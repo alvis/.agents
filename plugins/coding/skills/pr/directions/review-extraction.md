@@ -1,9 +1,12 @@
 # Creating the review tree
 
+<purpose>
 Load this from *Locate or create the review tree* in `coding:pr review` before reuse selection for a local repository. The change-tracking path was already selected; follow only its row.
+</purpose>
 
 ## Checkout forms
 
+<checkout>
 Before accepting a local reused tree or creating a local owned tree, fetch and verify both pinned commit objects:
 
 ```bash
@@ -28,9 +31,11 @@ Create owned trees through `scripts/temp-tree.sh`; its lease is the cleanup hand
 | Fresh clone | Not in the target repository, or `--repo` names another | `temp-tree.sh open-clone "https://$HOST/$OWNER/$REPO" "$PR_NUMBER" "$HEAD_OID"`, then fetch and verify the pinned base in the clone |
 
 The workspace and worktree forms reuse local objects and are the fast path. In the clone form the helper owns the whole clone under the same guarded lease.
+</checkout>
 
 ## Cleanup contract
 
+<cleanup>
 For an owned tree, run `bash "${CODING_PR_SKILL_DIR}/scripts/temp-tree.sh" close "$TREE_LEASE"`. The helper releases a git worktree or uniquely named jj workspace before deleting its guarded lease; a clone has no external registration.
 
 <IMPORTANT>
@@ -47,3 +52,4 @@ git worktree list | grep -F "$REVIEW_DIR" && echo "stale git worktree"
 A stale entry is a reportable failure with its recovery command (`jj workspace forget <name>` or `git worktree prune`).
 
 Read files from the review tree and nowhere else, so the review reflects the PR head rather than whatever the local working copy happens to hold.
+</cleanup>

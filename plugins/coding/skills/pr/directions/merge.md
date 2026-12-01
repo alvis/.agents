@@ -1,16 +1,21 @@
 # Merge Stacked Pull Requests
 
+<purpose>
 Merge a supplied stack of GitHub PRs bottom-up with `gh`, restacking every remaining downstream branch after each merge so GitHub-generated merge commits or rebased commits do not cause the next PR to replay already-merged work. This skill owns remote PR merges plus descendant branch/bookmark rebases in either git or jj repositories; local commit creation remains `coding:commit`, and code/CI repair remains `coding:fix`.
 
 Load [stacked-prs.md](stacked-prs.md) first for the shared stack contract and jj/git operator map.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: `/coding:pr merge 12 13 14`, "merge this stack of PRs", or any request to merge dependent GitHub PRs while automatically rebasing downstream PR branches, and the automatic merges [landing.md](landing.md) authorizes by zone, which take the place of the user's merge instruction and always use `--method=squash`.
 - Do not use for: creating PRs (`coding:commit --create-pr` + `coding:pr create`), saving local changes (`coding:commit`), writing code fixes (`coding:fix`), or validating unpushed commits before opening PRs (`coding:finalize-commits`).
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: PR numbers in bottom-to-top order unless the user explicitly states the order is unknown; verify and stop if the real stack is not exactly linear. Bind each bare number's namespace through [resolve.md](resolve.md) first: a `stack` resolution belongs to GitHub's atomic stack merge in [github-stacks.md](../references/github-stacks.md#merge-and-navigate), not to this bottom-up loop.
 - **Optional**:
   - `--method=rebase|squash|merge`; default is `rebase`.
@@ -18,9 +23,11 @@ Load [stacked-prs.md](stacked-prs.md) first for the shared stack contract and jj
   - `--remote <name>`; select the named push remote.
   - `--destination <branch>`; override the first PR's base after verification.
 - **Prerequisites**: authenticated `gh`, a clean git or jj working copy, and all target PR head branches/bookmarks pushable by the current actor.
+</inputs>
 
 ## Merge directions
 
+<directions>
 Merge a stack bottom-to-top. Before each merge, require configured approvals, green checks unless `--force` was explicit, no conflicts, addressed comments, and every standard violation fixed. After a lower PR lands, refresh the next head onto the destination, verify its reduced diff, and update the remaining chain before continuing.
 
 <IMPORTANT>
@@ -30,9 +37,11 @@ Merge a stack bottom-to-top. Before each merge, require configured approvals, gr
 - Never rebase a descendant onto an assumed default branch. Before each merge, snapshot the current tip of every PR still in the stack, then restack with `git rebase --onto <new-parent> <round-parent-tip> <child>` in git repos or the equivalent jj rebase. Keep that round's snapshot unchanged until every descendant has been restacked, then refresh the saved tips before the next merge.
 - On conflicts, stop with the current branch, conflicted files, and exact recovery commands; do not resolve unless the user asks.
 </IMPORTANT>
+</directions>
 
 ## Workflow
 
+<workflow>
 1. **Parse arguments and preflight.** Extract PR numbers, merge method, `--force`, optional named remote, and optional destination. Reject unknown methods. Before inspection or any `REMOTE` use, load and execute [Bind the push remote](create-update.md#bind-the-push-remote), passing the explicit named remote when supplied. That gate is the sole owner of remote resolution, ambiguity failure, evidence, and option-safe remote handling. Then bind `DESTINATION` from the explicit input or the first supplied PR's base:
 
    ```bash
@@ -180,9 +189,11 @@ Merge a stack bottom-to-top. Before each merge, require configured approvals, gr
    ```
 
    Include the conflicted branch/bookmark, round parent tip, intended new parent, and PR number. On push rejection, run `jj git fetch --remote "$REMOTE"` or `git fetch -- "$REMOTE"`, then rerun the same native restack only after confirming the remote branch/bookmark was not updated by someone else.
+</workflow>
 
 ## Verification
 
+<verification>
 - Dry-run mentally from the recorded metadata before mutating: the detected chain must be exactly linear.
 - Before every merge without `--force`, `bun "${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-view.ts" <n> --json mergeStateStatus,statusCheckRollup` must show green checks for the PR being merged.
 - After every restack, verify ancestry with the active VCS:
@@ -201,7 +212,10 @@ Merge a stack bottom-to-top. Before each merge, require configured approvals, gr
   claude plugin validate --strict plugins/coding
   bun run plugins/governance/skills/write-skill/scripts/quick_validate.ts plugins/coding/skills/pr
   ```
+</verification>
 
 ## Completion
 
+<completion>
 After each confirmed merge, reconcile landing and the remaining watchers through [monitor.md](monitor.md); return completion deltas to the main-agent lease holder. Report the PRs merged, merge method, branches/bookmarks restacked, per-round parent tips used as cut points, CI status after each restack, comments posted for any fixes, and any blocked PRs. Once the stack has merged, inspect `git worktree list` and `jj workspace list` for worktrees/workspaces whose current tips exactly match the merged PR head tips, then ask the user whether they also want those corresponding git worktrees or jj workspaces removed; do not remove them without confirmation. If stopped for approval after fixes, clearly say that no merge occurred after those fixes and identify the approval needed.
+</completion>

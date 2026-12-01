@@ -9,6 +9,7 @@ argument-hint: "<resolve|checkout|author|verify|create|update|review|stack|merge
 
 # Pull Requests
 
+<purpose>
 When running a `jj` operation, follow `coding:directions/jj.md`; its stacked-review repair route precedes `coding:pr update` publication.
 
 Before any script call, set `CODING_PR_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md`. This works in all three harnesses; not every harness exposes a plugin-root variable to ordinary shell calls.
@@ -20,9 +21,11 @@ Every PR title, body, branch, review, and comment follows `coding:directions/aut
 - Set the issue types and relationships that task evidence supports through `coding:issue update`.
 - For repository discussion context, use `gh discussion list/view`; use `create/edit/comment` for requested discussion updates.
 - When screenshots or videos explain a change, repeat `--attach` for multiple files; reference their local paths in the body to control placement, as in [the attachment example](examples/attachments.md). Retain the existing publisher for reviews.
+</purpose>
 
 ## Usage
 
+<usage>
 ```text
 /coding:pr resolve <number-or-pr-url> [--prefer stack|pr]
 /coding:pr checkout <number-or-pr-url-or-local-branch> [--prefer stack|pr]
@@ -37,9 +40,11 @@ Every PR title, body, branch, review, and comment follows `coding:directions/aut
 ```
 
 When the request omits a subcommand, names no clear action, or could select more than one action, print the complete usage block above and stop. Do not infer a remote mutation.
+</usage>
 
 ## Routing
 
+<routing>
 PR numbers and stack numbers are separate sequences, so a bare number can name both. Before `resolve`, `checkout`, `update`, `review`, `merge`, or a `stack` selector acts on a number or URL, bind its namespace through [resolve.md](directions/resolve.md), which orders the two lookups by the request's own wording. Never report a number as unlocatable from one namespace's lookup alone.
 
 For every request to create, inspect, update, restructure, publish, check out, sync, navigate, unstack, or merge a GitHub PR stack, load [github-stacks.md](references/github-stacks.md) before selecting an operator. This applies even when the request arrives through `create`, `update`, or `merge`, rather than the explicit `stack` route.
@@ -59,3 +64,4 @@ For every request to create, inspect, update, restructure, publish, check out, s
 <IMPORTANT>
 Execute exactly one subcommand per invocation. A workflow may instruct a later `coding:pr` invocation, but it must name that subcommand explicitly. Reject an option absent from the public usage contract and stop before any remote mutation. The sole internal option is `--publish-only`; accept it only from the owned review-loop or red-CI-repair continuations under [create-update.md](directions/create-update.md), never from a direct caller.
 </IMPORTANT>
+</routing>

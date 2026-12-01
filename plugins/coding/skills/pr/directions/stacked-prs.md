@@ -1,11 +1,14 @@
 # Manage Stacked Pull Requests
 
+<purpose>
 Load this reference when a create or update target contains multiple dependent changes, when merge receives more than one PR, or when the caller has not chosen a PR shape and the review surface may benefit from a stack.
 
 Apply `GIT-PR-SIZE-*`, `GIT-PR-TYPE-02..05`, and `GIT-PR-STACK-04` from `coding:standards/git/`; this reference owns stack directions and executable operators.
+</purpose>
 
 ## Suggest a stack
 
+<suggest>
 Calculate the active size zone with the canonical classifier:
 
 ```bash
@@ -32,13 +35,17 @@ Suggested stack:
 ```
 
 Ask whether to use an optional proposed stack. A declined optional suggestion proceeds as one PR with its zone-required sections. A mandatory category split blocks publication until accepted and shaped through `coding:commit`; neither path silently reshapes history.
+</suggest>
 
 ## Peel off an approved draft
 
+<peel-off>
 An approved [`direction-review` draft](../../../directions/staged-delivery.md#build-the-draft) becomes its stack by peeling, not by rebuilding branches; [Peel off the stack](../../../directions/staged-delivery.md#peel-off-the-stack) owns the steps. For this workflow, the draft is the top head of every create or update over its layers: its change sits above the newest layer, so the batch push restacks the draft PR onto that layer. A draft whose bookmark shares a commit with a layer has no draft change on top; return it to `coding:commit` before publishing. No layer becomes ready without a clean [drift record](../../../directions/staged-delivery.md#check-for-drift), and the draft closes only at zero residual diff, whatever a caller's plan says about superseding it.
+</peel-off>
 
 ## Stack directions
 
+<directions>
 - Shape local history through `coding:commit`; `coding:pr` does not split, reorder, amend, or absorb changes.
 - Name each non-work-stream head `<feature-slug>/NN-<scope>` with a shared kebab-case slug, a zero-padded bottom-to-top ordinal, and a short kebab-case slice name. A work stream uses the branch prefix from `essential:references/naming.md` and appends only `NN-<scope>`.
 - Require one linear chain from the destination through every selected head.
@@ -47,9 +54,11 @@ An approved [`direction-review` draft](../../../directions/staged-delivery.md#bu
 - Update and merge the complete affected chain bottom-up.
 
 Load [github-stacks.md](../references/github-stacks.md) for every GitHub PR-stack request, including discovery, checkout, creation, publication, update, navigation, restructure, unstack, or merge. That reference is the sole owner of GitHub stack inventory behavior and selects one conditional history owner. A repository uses jj when `jj git root` resolves its backing Git directory and that store contains the active workspace's exact `@-` commit object. This includes registered parallel jj workspaces with no workspace-local `.git`; route their pre-publication Git configuration and remote reads through the resolved backing store. Every other result is fully supported plain Git. On the jj route, `coding:commit` owns history mutation for edit- and fix-induced rewrites, where jj automatically rebases descendants and moves bookmarks. Merge-induced descendant topology changes remain owned by `coding:pr merge`. On the plain Git route, the extension retains its local tracking and native stack operators.
+</directions>
 
 ## Inspect with jj
 
+<jj>
 Before either inspection route, execute the shared authoritative [REMOTE gate](create-update.md#bind-the-push-remote). Use jj only when it is functionally colocated with Git. Inspect the candidate chain and bookmark placement without mutating it:
 
 ```bash
@@ -62,9 +71,11 @@ jj log -r '<parent-change> & ::<child-change>' --no-graph -T 'commit_id'
 For new publication, the containment query uses the selected local change IDs because remote bookmarks do not exist yet. For an existing stack, repeat it with `<parent>@$REMOTE` and `<child>@$REMOTE` to verify the published chain. Every query must return a commit ID for its adjacent pair. If one saved change must be split, invoke `coding:commit` with the accepted slices. Reserve `coding:commit --reorder` for an already partitioned chain that needs reordering or reparenting. After the result is linear, use `coding:pr create <bottom-change>` for new PRs or `coding:pr update <bottom-pr-or-head>` for an existing stack. The create/update workflow owns bookmark placement, leased pushes, PR bases, and the structured synchronization receipt.
 
 After a lower PR merges, use `coding:pr merge` for the remaining round. Any merge-induced descendant rebase, bookmark movement, and affected-head batch publication remain owned by that merge workflow. `coding:commit` owns edit- or fix-induced rewrites outside the merge operation.
+</jj>
 
 ## Inspect with Git
 
+<git>
 Inspect the candidate chain and branch placement without mutating it:
 
 ```bash
@@ -76,9 +87,11 @@ git merge-base --is-ancestor <parent-commit> <child-commit>
 For new publication, use selected local commit IDs. For an existing stack, repeat the command with `$REMOTE/<parent-head>` and `$REMOTE/<child-head>`. Every ancestry command must exit zero. If one commit must be split, invoke `coding:commit` with the accepted slices; use `coding:commit --reorder` only for an already partitioned chain needing reorder or reparenting. Then use `coding:pr create <bottom-commit>` for new PRs or `coding:pr update <bottom-pr-or-head>` for an existing stack. The create/update workflow owns branch placement, force-with-lease pushes, PR bases, and the structured synchronization receipt.
 
 After a lower PR merges, use `coding:pr merge` for the remaining round. It records immutable parent tips and replays only child-exclusive commits with `git rebase --onto <new-parent> <old-parent-tip> <child>`, then pushes each remaining head with `--force-with-lease`. Retarget the immediate child's PR to the destination and verify that base before resuming the next merge round.
+</git>
 
 ## Verify
 
+<verification>
 Before publication and after every stack synchronization, confirm:
 
 - each change is independently green;
@@ -89,3 +102,4 @@ Before publication and after every stack synchronization, confirm:
 - an open `direction-review` draft heads the chain on its own change, with the newest layer as its PR base.
 
 The create/update workflow owns publication and CI convergence; the merge workflow owns per-round merge and descendant restacking. This reference owns shape selection and the shared jj/git operator map.
+</verification>

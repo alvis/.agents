@@ -1,9 +1,12 @@
 # Customization and custom presets
 
+<purpose>
 Use this reference to adapt an existing stack or package reusable Presetter behavior.
+</purpose>
 
 ## Contents
 
+<contents>
 - [Choose the owning field](#choose-the-owning-field)
 - [Compose variables, scripts, and assets](#compose-variables-scripts-and-assets)
 - [Apply late overrides](#apply-late-overrides)
@@ -11,9 +14,11 @@ Use this reference to adapt an existing stack or package reusable Presetter beha
 - [Merge list items by key](#merge-list-items-by-key)
 - [Author a reusable preset package](#author-a-reusable-preset-package)
 - [Validate a custom preset](#validate-a-custom-preset)
+</contents>
 
 ## Choose the owning field
 
+<owner>
 | Need | Put it in |
 | --- | --- |
 | Shared path or scalar substituted into content | `variables` |
@@ -24,9 +29,11 @@ Use this reference to adapt an existing stack or package reusable Presetter beha
 | Behavior shared by multiple repositories | a custom preset package |
 
 Keep ordinary reusable behavior in the preset stack. Keep only genuine project differences in the consumer config or local package script.
+</owner>
 
 ## Compose variables, scripts, and assets
 
+<compose>
 ```typescript
 import { resolve } from 'node:path';
 
@@ -58,9 +65,11 @@ export default preset('@scope/service', {
 ```
 
 Definitions merge after earlier `extends` entries. Presetter substitutes `{variable}` placeholders, using the final variables, only in scripts and in template files referenced by path; it then merges the loaded template like any plain value. An object or array literal in the config is merged as written, so `{ source: '{source}' }` would emit a literal `{source}`. Put variable-dependent asset content in a template file. Use this initial pass for new capability. Use `override` when the change must see and amend the final inherited value.
+</compose>
 
 ## Apply late overrides
 
+<overrides>
 Plain object overrides deep-merge into inherited content:
 
 ```typescript
@@ -96,9 +105,11 @@ Use a local package script instead when the difference is intentionally private 
 ```
 
 `presetter run build` uses `vite build`; `presetter run build --template` bypasses the local shadow and exposes the preset task for comparison.
+</overrides>
 
 ## Extend, merge, or remove assets
 
+<assets>
 Presetter merges every plain value into the inherited one using the table in [mechanics.md](../references/mechanics.md#preset-graph-and-two-pass-resolution): arrays extend, objects deep-merge, and a primitive or `null` replaces. Write only the addition:
 
 ```typescript
@@ -122,9 +133,11 @@ export default preset('@scope/service', {
 ```
 
 Never write `asset((current) => [...(current ?? []), item])` or spread `...current!`; a plain array already extends the inherited list. Reach for a content function only when the value needs `context` beyond placeholder substitution, such as `packageJson`, `relativeRepoRoot`, or logic over `variables`, or must remove or replace inherited items, and build its return with `merge(current, patch)`. A function's return value replaces `current` unmerged, so return `current` for no change; filtering `current` is the way to remove inherited list items. Use `null` to suppress the asset.
+</assets>
 
 ## Merge list items by key
 
+<merge-keys>
 An array of objects, such as Vitest `test.projects` or ESLint flat-config entries, appends under plain merging. To change an inherited object in place, wrap the override list:
 
 | Need | Use |
@@ -157,9 +170,11 @@ export default preset('@scope/service', {
 ```
 
 Replace `mergeByKey` with `mergeIfExists` to extend a project such as `INT` only when an inherited preset registers it, so a package without integration tests gains no empty project. When a preset already wraps the list with a key, a plain override array merges by that key without a wrapper. [Keyed lists](../references/mechanics.md#keyed-lists) owns the matching rules and the first release that ships `mergeIfExists`.
+</merge-keys>
 
 ## Author a reusable preset package
 
+<preset-package>
 Create a normal TypeScript package containing checked-in source and templates. Install the currently compatible packages using the workspace's manager:
 
 ```bash
@@ -216,7 +231,10 @@ export default preset('@scope/preset-service', {
 ```
 
 Set `root` to the preset package root so binaries supplied by that package resolve when consumer scripts run. Put tools required by generated/runtime behavior in the package's appropriate dependency or peer dependency fields.
+</preset-package>
 
 ## Validate a custom preset
 
+<checks>
 Test the definition's default, conditional, function, merge, keyed-list, and null paths. Build the package, install/link it into a disposable representative consumer, run bootstrap, and assert generated files and runnable tasks. A generator-unit test alone does not prove serialization, binary resolution, or consumer package integration.
+</checks>

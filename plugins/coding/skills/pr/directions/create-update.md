@@ -2,6 +2,7 @@
 
 ## Workflow at a glance
 
+<overview>
 1. Resolve the requested change or linear stack, its GitHub push remote, open PRs, exact heads and bases, required PR shape, and known issue identities; search for issues only when none is known and the user permits search.
 2. Audit submitted files and apply every relevant standard; run applicable pull-request tests and lint through `jj run`: integrated tip first, then every independently publishable surface bottom-up.
 3. Publish saved bookmarks bottom-up, author and scan each PR body, apply its available archetype label, and verify the remote head, base, draft state, body, and labels.
@@ -11,9 +12,11 @@
 Load the complete workflow from `coding:pr create` or `coding:pr update`; `coding:pr author` loads only [Author the PR text](#author-the-pr-text). Turn one saved change or stack into live draft PRs, automatically review them after publication, then make each ready once AI review passes and hosted CI passes, or has not run because its checks skip drafts, on its exact revision. An explicitly unreviewed creation stays draft even after green CI. This workflow composes deterministic Conventional Commits PR text, publishes bottom-up, and owns hosted CI convergence and the [PR monitor](monitor.md) through landing or an explicit monitoring blocker. Repair obeys the **Coherence Mandate**: produce one continuous work; rewrite over restructure, restructure over integrate, never append. Dissolve new content into the existing structure. Visible seams, parallel paths, addenda, vestigial helpers, and tack-ons are forbidden.
 
 Reviewers own size-standard findings and reviewability judgments. This workflow owns pull-request authoring and publication directions, deterministic zone calculation, and the gates below. Scan each implementation diff and rendered PR body against `coding:standards/git/`; [message.md](../templates/message.md) owns the bundled body shape.
+</overview>
 
 ## Pull-request directions
 
+<directions>
 - Format the title as a Conventional Commit subject, except that a [`direction-review` draft](../../../directions/staged-delivery.md#build-the-draft) on a `wip/<work-id>` head takes the `wip` title staged delivery derives from that subject.
 - Never write an issue-closing keyword in the PR title or body. Associate every issue the PR resolves as PR metadata, the manual Development link that `directions/issues.md` under `CODING_PR_SKILL_DIR` sets and verifies, and list it in the body's Related section as a plain reference like every related issue.
 - Open every human-authored PR as a draft. A documented incident may authorize a hotfix exception; automated dependency or generator PRs follow their platform configuration.
@@ -30,9 +33,11 @@ Select `feature-flag` only when the target project has implemented flag support 
 For each head, choose the `--archetype` value accepted by `scripts/scan-pr-message.ts` that best describes its implementation surface. This controls conditional body evidence and scanner behavior only; repository labels come only from the receiving repository's live inventory below.
 
 Accept the delivery owner's companion review receipt as internal context, not a public option. It can satisfy source-analysis coverage after independent validation; it never waives publication, discussion, or CI checks.
+</directions>
 
 ## Boundaries
 
+<boundaries>
 - Use `ACTION=create` to compose a PR title and body, publish a new saved change or ordered stack as draft PRs, and monitor every GitHub check through repair. `coding:commit --create-pr` reaches this action through its required handoff.
 - Use `ACTION=update` to republish an existing draft PR or stack, refresh its title, body, and bases, and monitor every GitHub check through repair.
 - Do not use for: saving work without publication (`coding:commit`), reviewing code, merging PRs (`coding:pr merge`), or creating a new stack solely by reshaping local history (`coding:commit --reorder`).
@@ -48,9 +53,11 @@ Accept the delivery owner's companion review receipt as internal context, not a 
 - Fix root causes. MUST NOT weaken a correct test, alter a valid expectation, add ignores/suppressions, or delete checks merely to pass. Edit a test only when captured failure evidence proves the test itself is the root cause.
 - Never report success while any PR in the resulting stack is pending or red.
 </IMPORTANT>
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: `ACTION=create|update`, supplied by the router. `create` defaults to the current saved change — the jj working-copy change (`@`), or `HEAD` on the git path — and includes ordered unmerged descendants when they form a stack. `update` requires an open PR number/URL, a ref whose head has an open PR, or an unambiguous current branch with an open PR. Bind a bare number's namespace through [resolve.md](resolve.md) before treating it as a PR; a `stack` resolution selects that stack's member PRs.
 - **Optional**:
 
@@ -81,13 +88,17 @@ Accept the delivery owner's companion review receipt as internal context, not a 
   ```
 
   Anything else selects the fully supported Git path. Authoring PR text alone needs neither. For surfaces requiring mechanical validation unless `--no-verify` is explicit, local CI parity additionally requires jj 0.44 or newer and exact target resolution so every task can run through `jj run`; follow the shared jj guide and `coding:sync-tool` instead of substituting a Git runner.
+</inputs>
 
 ## State gate
 
+<state>
 Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Publication-only runs may proceed without creating work artifacts. Before any red-CI repair, run the resolver normally, or with `--work-id` for an explicit user override or the identifier selected by Essential's work-stream lifecycle. Treat an existing match as a candidate and reuse it only when its charter owns the repair. On `work_id_required`, a main-agent run follows that lifecycle to select an identifier and reruns without asking the user to approve it; a delegated run returns the resolver payload unless it already received the resolved work ID and root. Use only the resolved work root. Give each fixer a mission capsule with only the relevant contract/evidence paths. Fixers never write main-agent-owned pointers or overview files.
+</state>
 
 ## Workflow
 
+<workflow>
 ### 1. Resolve and plan
 
 #### Bind the push remote
@@ -568,9 +579,11 @@ Compose deterministic `title\n\nbody` for a commit, an optional base, and an opt
 
    Exit 5 with the scanner's JSON when it reports a violation. Do not publish or reinterpret the failure as advice; fix the owning standard rule and rerender. The scanner establishes structural conformance while semantic review establishes whether the evidence is specific and true. The scanner checks structural conformance without evaluating human approval.
 8. Emit the title line, a single blank line, then the Markdown body to stdout. Exit codes: `0` success, `2` unknown ref or non-conventional subject, `3` no commit source available, `4` bundled default template missing, `5` rendered message violates `coding:standards/git/`.
+</workflow>
 
 ## Verification and Completion
 
+<closeout>
 - For each surface, report known issue identities, whether search ran or was skipped and why, lookup failures or coverage limits, selected issue dispositions, and added/preserved/removed/failed Development links with read-back evidence. No issue was created implicitly; lookup ran only when identity was unknown and search was permitted. A published PR with unverified required links is partial completion, never a fully successful association.
 - The title matches the Conventional Commits regex, or is a [`direction-review` draft](../../../directions/staged-delivery.md#build-the-draft)'s `wip` title derived from a subject that does, and the rendered body passes [scan-pr-message.ts](../scripts/scan-pr-message.ts). Every emitted body has behavioral Goal and Requirements sections and emoji-prefixed headings with no `[ Optional ]` authoring markers; a repo template is verbatim, or the bundled default has no placeholder or dropped-section stub. The same head OID, head branch, base/empty-tree OID, template, thresholds, and placeholder map yield byte-identical `title\n\nbody` without timestamps or random IDs.
 - Every documentation-only surface has a current classification record and no local mechanical run. For other surfaces unless `--no-verify` was explicitly recorded, the applicable `pull_request` test and lint tasks passed through read-only `jj run` first at the exact selected tip and then at every selected PR head bottom-up, with revision-bound sources and results. The missing-variable per-surface exception records the user's explicit approval for that exact revision and the verifier's exact lexically sorted missing-secret names. A `--no-verify` run instead reports every skipped bookmark, PR, head, and base; hosted CI remains mandatory.
@@ -578,3 +591,4 @@ Compose deterministic `title\n\nbody` for a commit, an optional base, and an opt
 - By default, review convergence produced a substantive `PASS` on each final head, including required replies and repair heads; or the configured review maximum was exhausted and green CI plus missing passing AI review is reported. With `--no-review`, report the explicit opt-out and no review verdict for each PR; never describe green CI alone as a passing AI review.
 
 - Report success only after the final poll observes every PR green. Include the stack map, resolved commit refs, the template used per change (repo path or bundled default), local results, review passes, replies, repair commits, push/restack actions, per-PR check states, CI wall times, and any blocker (with its authoring exit code where relevant). Return every local project path created or materially rewritten during repair as `generated_files`. Keep any state-root work Markdown within `essential:references/output-manifest.md`.
+</closeout>

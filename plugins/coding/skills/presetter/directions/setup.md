@@ -1,17 +1,22 @@
 # Setup and project-shape recipes
 
+<purpose>
 Use this reference for first adoption, choosing a complete stack, package-script delegates, or monorepo bootstrap scope.
+</purpose>
 
 ## Contents
 
+<contents>
 - [Select a complete stack](#select-a-complete-stack)
 - [Adopt a standalone Node ESM project](#adopt-a-standalone-node-esm-project)
 - [Add package-script delegates](#add-package-script-delegates)
 - [Set up a Node ESM monorepo](#set-up-a-node-esm-monorepo)
 - [Control monorepo lifecycle scope](#control-monorepo-lifecycle-scope)
+</contents>
 
 ## Select a complete stack
 
+<stack>
 Inspect the installed preset packages before composing them; presets may change their internal foundations over time. Add a preset only for behavior not already supplied.
 
 | Project shape | Complete top-level stack | Why |
@@ -27,9 +32,11 @@ Inspect the installed preset packages before composing them; presets may change 
 `essentials` alone is intentionally incomplete for compilation: its `build:typescript` task exits until a module target such as ESM or CJS is supplied. Likewise, `monorepo` does not choose a module target. Do not redundantly list `essentials` under ESM, CJS, hybrid, or monorepo, and do not surround `next` with the capabilities it already composes.
 
 Real repositories are evidence, not universal policy. `core` demonstrates explicit ancestor composition and a complete monorepo stack; `xception` demonstrates a small standalone `esm, strict` stack. Preserve a consumer's actual runtime and framework requirements instead of copying either stack blindly.
+</stack>
 
 ## Adopt a standalone Node ESM project
 
+<standalone>
 For a new pnpm consumer, install the currently resolved packages without embedding a release number in the config:
 
 ```bash
@@ -75,9 +82,11 @@ pnpm run lint
 pnpm run typecheck
 pnpm test
 ```
+</standalone>
 
 ## Add package-script delegates
 
+<delegates>
 Use delegates only for tasks the project exposes. Common delegates are `build`, `lint`, `prepare`, `prepublishOnly`, `release`, `test`, `test:coverage`, `test:watch`, and `typecheck`; framework presets may add `start`, `storybook`, or other tasks.
 
 `"prepare": "run prepare"` invokes the preset's `prepare`, which runs setup tasks and bootstrap. Because package scripts override preset entries, preserve existing local lifecycle work explicitly:
@@ -91,9 +100,11 @@ Use delegates only for tasks the project exposes. Common delegates are `build`, 
 ```
 
 Do not replace a meaningful local command merely to match the standard delegate. Some repositories intentionally use another lifecycle script or a direct filtered `presetter bootstrap`; that is a local constraint, not a default for new consumers.
+</delegates>
 
 ## Set up a Node ESM monorepo
 
+<monorepo>
 Install Presetter and the distinct root capabilities in the workspace root:
 
 ```bash
@@ -127,9 +138,11 @@ export default preset('@scope/ui', {
   extends: [root, web, react],
 });
 ```
+</monorepo>
 
 ## Control monorepo lifecycle scope
 
+<lifecycle>
 Normally each included workspace package carries `"prepare": "run prepare"`; the package manager invokes that lifecycle for packages participating in installation, and each package bootstraps itself through its closest config. When deployment filters, disabled lifecycle scripts, or root-only setup make that scope unreliable, call bootstrap directly with an explicit positive selection.
 
 ```bash
@@ -144,3 +157,4 @@ pnpm exec presetter bootstrap \
 `--projects` matches directories containing `package.json`; `--packages` matches declared package names. Both flags add to one selection set. A `!` pattern only subtracts and can exclude a target selected by either flag; a negative pattern alone selects nothing. Quote globs so the shell does not expand them first.
 
 After a multi-target run, review every selected package. Presetter continues after an individual failure, aggregates failures, and exits nonzero when any target failed.
+</lifecycle>

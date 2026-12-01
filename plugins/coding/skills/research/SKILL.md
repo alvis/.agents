@@ -8,22 +8,29 @@ requirements:
 
 # Research
 
+<purpose>
 Find what the repository already decided, built, and rejected that a coding plan must rest on, and return it as evidence rows `essential:plan` can feed straight into discovery. `essential:deep-research` owns outside fact-finding, `essential:discover` owns asking the user, and `essential:plan` owns turning the brief into a plan.
+</purpose>
 
 ## Boundaries
 
+<boundaries>
 - Use for: preliminary research for a feature, refactor, migration, or other code change; research for scope found during implementation that `essential:plan` re-enters.
 - Do not use for: diagnosing a failure (`coding:fix`), reviewing a change (`coding:review-code`), library or framework documentation (the session's documentation tools or `essential:deep-research`), or writing the plan.
 - Never edit source, documentation, or history. The brief is this skill's only write, and only the main agent saves it into the state root.
+</boundaries>
 
 ## Inputs
 
+<inputs>
 - **Required**: the task — what should change and why — and the repository.
 - **Optional**: a scope slug (default: derived from the task); seed paths, symbols, PRs, issues, or ADRs the caller already knows.
 - **Prerequisites**: Git or jj for history. Authenticated `gh` for pull requests and issues; without it, record pull requests as a gap and continue with commit history.
+</inputs>
 
 ## Workflow
 
+<workflow>
 1. **Frame the queries.** List each distinct concept, symbol, and component the task names, plus the words this codebase uses for them (read the nearest README or module names to learn them). Each becomes one query. List the paths the task likely touches.
 2. **Pick retrieval.** Start with the repository's local qmd index under `essential:references/local-retrieval.md`: run its `ensure`, then send each query as typed `lex:` and `vec:` lines to every collection it lists. Then inspect the session's tools for another semantic search tool — a codebase search, vector or embedding search, or knowledge-base MCP server that returns ranked passages — and probe each candidate with a symbol that exists in this repository; a tool that misses it does not index this repository and is skipped. Run every query through each source that passes, then fill gaps with keyword search: `rg` for code and documents, history commands for commits, and `gh` for pull requests and issues. The qmd index shows only the default branch, so also run `rg` over the files the current workspace changed, as the reference shows. When qmd is unavailable and no other tool passes, use keyword search alone. Name every route in the brief's Retrieval line in the reference's report form. Semantic results include stale and nearest-neighbor noise, so a hit becomes evidence only after steps 3–6 open its source, using `qmd get` for a qmd hit.
 3. **Read the code.** Open the entry points, the sibling modules of the same kind, and their tests. Record how the touched area works today and the patterns a change should follow, each with `path:line`.
@@ -45,15 +52,20 @@ Find what the repository already decided, built, and rejected that a coding plan
 8. **Return it.** With a resolved work and the main-agent lease, save the brief at the path the template names. As a subagent, write it to an OS temporary file and return `artifact: <absolute path>`. With no work stream, return the brief in the conversation.
 
 When the touched area spans more files or pull requests than fit comfortably in context, dispatch one subagent per source kind — code, decisions, history — under `essential:directions/delegate.md`; each returns its rows, and this skill merges them into one brief.
+</workflow>
 
 ## Verification
 
+<verification>
 - Every `observed` row cites a source that was opened, not only retrieved.
 - The Retrieval line names qmd's mode and indexed commit or why it was unavailable, each other semantic tool used, the `rg` pass over workspace changes, and any keyword-only fallback with its reason.
 - Every effective decision record that constrains the touched area is cited; no archived record appears without its superseding record.
 - Outside the saved brief, the repository's working copy is unchanged (`git status --short` or `jj status` shows nothing new from this run).
 - The brief follows the template and fits its size limit.
+</verification>
 
 ## Completion
 
+<completion>
 Report the brief path, the retrieval mode, coverage counts, the open and blocking unknowns, and `generated_files`.
+</completion>
