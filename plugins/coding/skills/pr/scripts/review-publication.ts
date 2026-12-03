@@ -23,8 +23,11 @@ type JsonObject = Record<string, unknown>;
 type PublicationKind =
   "discussion-reply" | "review" | "review-supplement" | "status";
 type ReviewEvent = "COMMENT" | "REQUEST_CHANGES";
-/** `not_run` means every expected check that ran on the head was skipped, as a draft-gated job is */
-const CI_STATES = ["pending", "green", "red", "not_run"] as const;
+/**
+ * `not_run` means every expected check that ran on the head was skipped, as a draft-gated job is;
+ * `none` means no check is expected and none reported, as when path filters skip every workflow
+ */
+const CI_STATES = ["pending", "green", "red", "not_run", "none"] as const;
 type CiState = (typeof CI_STATES)[number];
 /** states a posted review may still leave once CI starts or finishes */
 const OPEN_CI_STATES = ["pending", "not_run"] as const;
@@ -979,6 +982,8 @@ function readLiveCiState(
       skippedAt.push(latestCompletion(matchingChecks.map((check) => check.completedAt)));
   }
   if (pending) return "pending";
+  // nothing expected and nothing reported is no evidence of a pass
+  if (context.expected_checks.length === 0 && checks.length === 0) return "none";
   if (skippedAt.length === 0) return "green";
   // leaving draft starts the checks a draft skips, so a skip recorded before
   // that transition is superseded by a run GitHub may not have listed yet
@@ -2184,6 +2189,7 @@ function renderOverallReview(
       not_run: "Hosted CI has not run: its expected checks were skipped.",
       red: "Hosted CI failed.",
       green: "Hosted CI passed.",
+      none: "No hosted checks ran on this head.",
     } satisfies Record<CiState, string>
   )[ciState];
   const humanSentence = input.review_context.human_signoff_required

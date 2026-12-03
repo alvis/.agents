@@ -233,7 +233,7 @@ const receipt = createReviewPublicationReceipt(review);
 
 function approvedBody(
   approval: ReviewPublicationReceipt,
-  state: "pending" | "green" | "red" | "not_run",
+  state: "pending" | "green" | "red" | "not_run" | "none",
 ): string {
   const payload = approval.ci_variants?.[state].payload_utf8_base64;
   if (!payload) throw new Error(`missing approved ${state} CI variant`);
@@ -582,6 +582,38 @@ describe("cmd:review-publication", () => {
       summary: "⏸️ CI not run.",
       alert: "WARNING",
     });
+  });
+
+  it("should publish a no-checks summary when no check is expected or reported", () => {
+    const approval = createReviewPublicationReceipt({
+      ...review,
+      review_context: {
+        ...review.review_context,
+        ci: { ...review.review_context.ci, expected_checks: [] },
+      },
+    });
+    const result = runCommand(approval, { checkRuns: checkRunPages() });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: "none" });
+    const published = JSON.parse(result.writes[0]!.body).body;
+    expect(published).toBe(approvedBody(approval, "none"));
+    expect(published).not.toBe(approvedBody(approval, "green"));
+    expect(published).not.toContain("Hosted CI passed.");
+  });
+
+  it("should still publish a passed summary when an unexpected check passed", () => {
+    const approval = createReviewPublicationReceipt({
+      ...review,
+      review_context: {
+        ...review.review_context,
+        ci: { ...review.review_context.ci, expected_checks: [] },
+      },
+    });
+    const result = runCommand(approval, { checkRuns: checkRunPages(passingRun) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(approval, "green"),
+    );
   });
 
   it("should report an app-scoped expected check that was only skipped as not run", () => {
