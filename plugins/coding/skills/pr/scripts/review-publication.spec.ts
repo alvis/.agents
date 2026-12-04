@@ -235,7 +235,7 @@ const receipt = createReviewPublicationReceipt(review);
 
 function approvedBody(
   approval: ReviewPublicationReceipt,
-  state: "pending" | "green" | "red" | "not_run",
+  state: "pending" | "green" | "red" | "not_run" | "no_checks",
 ): string {
   const payload = approval.ci_variants?.[state].payload_utf8_base64;
   if (!payload) throw new Error(`missing approved ${state} CI variant`);
@@ -629,30 +629,61 @@ describe("cmd:review-publication", () => {
     );
   });
 
+  const noExpectedChecksReceipt = createReviewPublicationReceipt({
+    ...review,
+    review_context: {
+      ...review.review_context,
+      ci: { ...review.review_context.ci, expected_checks: [] },
+    },
+  });
+
   it.each([
-    { label: "no check runs or commit statuses", runs: [], ciState: "not_run" },
+    {
+      label: "no check runs or commit statuses",
+      runs: [],
+      ciState: "not_run",
+      variant: "no_checks",
+    },
     {
       label: "only skipped check runs",
       runs: [skippedRun, { ...skippedRun, name: "e2e" }],
       ciState: "not_run",
+      variant: "not_run",
     },
-    { label: "a passing check run", runs: [passingRun], ciState: "green" },
-    { label: "a running check run", runs: [runningRun], ciState: "pending" },
+    { label: "a passing check run", runs: [passingRun], ciState: "green", variant: "green" },
+    { label: "a running check run", runs: [runningRun], ciState: "pending", variant: "pending" },
   ] as const)(
     "should read a head without expected checks that has $label as $ciState",
-    ({ runs, ciState }) => {
-      const approval = createReviewPublicationReceipt({
-        ...review,
-        review_context: {
-          ...review.review_context,
-          ci: { ...review.review_context.ci, expected_checks: [] },
-        },
+    ({ runs, ciState, variant }) => {
+      const result = runCommand(noExpectedChecksReceipt, {
+        checkRuns: checkRunPages(...runs),
       });
-      const result = runCommand(approval, { checkRuns: checkRunPages(...runs) });
       expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
       expect(JSON.parse(result.writes[0]!.body).body).toBe(
-        approvedBody(approval, ciState),
+        approvedBody(noExpectedChecksReceipt, variant),
       );
+    },
+  );
+
+  it.each([
+    {
+      variant: "no_checks",
+      sentence: "Hosted CI has not run: no hosted checks ran on this head.",
+    },
+    {
+      variant: "not_run",
+      sentence: "Hosted CI has not run: its expected checks were skipped.",
+    },
+  ] as const)(
+    "should say why CI has not run in the $variant review body",
+    ({ variant, sentence }) => {
+      const body = approvedBody(noExpectedChecksReceipt, variant);
+      expect(reviewStructure(body)).toEqual({
+        summary: "⏸️ CI not run.",
+        alert: "WARNING",
+      });
+      expect(body).toContain(sentence);
     },
   );
 
@@ -1405,6 +1436,51 @@ describe("cmd:review-publication", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: "not_run" });
+    expect(result.writes).toEqual([]);
+  });
+
+  it.each([
+    { run: runningRun, ciState: "pending" },
+    { run: passingRun, ciState: "green" },
+  ] as const)(
+    "should move a review of a head with no checks to $ciState once a check runs",
+    ({ run, ciState }) => {
+      const result = runCommand(noExpectedChecksReceipt, {
+        action: "update",
+        checkRuns: checkRunPages(run),
+        existingReview: {
+          id: 91,
+          user: { login: "publisher" },
+          commit_id: headOid,
+          body: approvedBody(noExpectedChecksReceipt, "no_checks"),
+          state: "COMMENTED",
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
+      expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
+        { body: approvedBody(noExpectedChecksReceipt, ciState) },
+      ]);
+    },
+  );
+
+  it("should leave a review of a head with no checks untouched while none has run", () => {
+    const result = runCommand(noExpectedChecksReceipt, {
+      action: "update",
+      checkRuns: checkRunPages(),
+      existingReview: {
+        id: 91,
+        user: { login: "publisher" },
+        commit_id: headOid,
+        body: approvedBody(noExpectedChecksReceipt, "no_checks"),
+        state: "COMMENTED",
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ci_state: "not_run",
+      waiting: "No hosted checks have run on this head.",
+    });
     expect(result.writes).toEqual([]);
   });
 
