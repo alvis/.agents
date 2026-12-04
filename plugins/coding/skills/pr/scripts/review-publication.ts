@@ -23,11 +23,21 @@ type JsonObject = Record<string, unknown>;
 type PublicationKind =
   "discussion-reply" | "review" | "review-supplement" | "status";
 type ReviewEvent = "COMMENT" | "REQUEST_CHANGES";
-/** `not_run` means every expected check that ran on the head was skipped, as a draft-gated job is */
+/**
+ * `not_run` means no CI result exists for the head: every run of some expected
+ * check was skipped, as a draft-gated job is, or none is expected and no check
+ * on the head passed
+ */
 const CI_STATES = ["pending", "green", "red", "not_run"] as const;
 type CiState = (typeof CI_STATES)[number];
-/** states a posted review may still leave once CI starts or finishes */
-const OPEN_CI_STATES = ["pending", "not_run"] as const;
+/**
+ * one approved review body per CI state, plus `no_checks`, the `not_run` body
+ * for a head with no check at all, which has no skipped check to name
+ */
+const CI_VARIANTS = [...CI_STATES, "no_checks"] as const;
+type CiVariant = (typeof CI_VARIANTS)[number];
+/** variants a posted review may still leave once CI starts or finishes */
+const OPEN_CI_VARIANTS = ["pending", "not_run", "no_checks"] as const;
 type TrustCap =
   "ci-red" | "partial-review" | "spec-unreadable" | "tests-unconvincing";
 
@@ -262,7 +272,7 @@ export interface ReviewPublicationReceipt {
   readonly contract_version: typeof CONTRACT_VERSION;
   readonly ci_variants: Readonly<
     Record<
-      CiState,
+      CiVariant,
       {
         readonly payload_sha256: string;
         readonly payload_utf8_base64: string;
@@ -374,7 +384,7 @@ export function createReviewPublicationReceipt(
     review === null
       ? null
       : (Object.fromEntries(
-          CI_STATES.map((state) => {
+          CI_VARIANTS.map((state) => {
             const variant = renderReview(review, templates!, state);
             const bytes = Buffer.from(
               `${JSON.stringify(variant.body)}\n`,
@@ -580,14 +590,14 @@ export function publishReviewPublication(
   }
   validateLiveSelfReview(validated, liveAuthor);
   validateLiveDiscussionTarget(validated, executable);
-  const ciState =
-    validated.kind === "review" ? readLiveCiState(validated, executable) : null;
-  if (ciState !== null) {
+  const ciVariant =
+    validated.kind === "review" ? readLiveCiVariant(validated, executable) : null;
+  if (ciVariant !== null) {
     assertLiveReviewTarget(validated, executable);
     assertLiveRequiredPolicy(validated, executable);
   }
-  const variant = ciState === null ? null : validated.ci_variants?.[ciState];
-  if (ciState !== null && variant === undefined) {
+  const variant = ciVariant === null ? null : validated.ci_variants?.[ciVariant];
+  if (ciVariant !== null && variant === undefined) {
     throw new Error("approved CI review variant is missing");
   }
   const request = publicationRequest(
@@ -610,13 +620,13 @@ export function publishReviewPublication(
       `review publication write failed: ${completed.stderr.trim() || completed.stdout.trim() || `exit ${completed.status}`}`,
     );
   }
-  if (ciState !== null) {
+  if (ciVariant !== null) {
     const response = objectValue(
       JSON.parse(completed.stdout) as unknown,
       "published review response",
     );
     return `${JSON.stringify({
-      ci_state: ciState,
+      ci_state: ciStateOf(ciVariant),
       review_id: positiveInteger(response.id, "published review ID"),
       review: response,
     })}\n`;
@@ -677,7 +687,7 @@ export function updateReviewPublication(
   const currentBody = stringValue(liveReview.body, "live review body");
   const variants = validated.ci_variants!;
   const bodies = Object.fromEntries(
-    CI_STATES.map((state) => [
+    CI_VARIANTS.map((state) => [
       state,
       stringValue(
         JSON.parse(
@@ -688,21 +698,22 @@ export function updateReviewPublication(
         "approved review body",
       ),
     ]),
-  ) as Record<CiState, string>;
-  const postedState = OPEN_CI_STATES.find((state) => bodies[state] === currentBody);
-  if (postedState === undefined) {
+  ) as Record<CiVariant, string>;
+  const postedVariant = OPEN_CI_VARIANTS.find((state) => bodies[state] === currentBody);
+  if (postedVariant === undefined) {
     throw new Error(
       "review update refused: current body is not an approved pending or not-run variant",
     );
   }
-  const ciState = readLiveCiState(validated, executable);
-  if (ciState === postedState)
+  const ciVariant = readLiveCiVariant(validated, executable);
+  if (ciVariant === postedVariant)
     return `${JSON.stringify({
-      ci_state: ciState,
-      waiting:
-        ciState === "pending"
-          ? "Hosted CI is still running; waiting for its result."
-          : "Hosted CI has not run; waiting for it to start.",
+      ci_state: ciStateOf(ciVariant),
+      waiting: {
+        pending: "Hosted CI is still running; waiting for its result.",
+        not_run: "Hosted CI has not run; waiting for it to start.",
+        no_checks: "No hosted checks have run on this head.",
+      }[ciVariant],
     })}\n`;
   assertLiveReviewTarget(validated, executable);
   assertLiveRequiredPolicy(validated, executable);
@@ -724,7 +735,7 @@ export function updateReviewPublication(
     throw new Error("review update refused: review identity or body changed after CI lookup");
   }
   const bytes = Buffer.from(
-    `${JSON.stringify({ body: bodies[ciState] })}\n`,
+    `${JSON.stringify({ body: bodies[ciVariant] })}\n`,
     "utf8",
   );
   if (options.dryRun === true) return bytes.toString("utf8");
@@ -755,7 +766,7 @@ export function updateReviewPublication(
     "updated review response",
   );
   return `${JSON.stringify({
-    ci_state: ciState,
+    ci_state: ciStateOf(ciVariant),
     review_id: positiveInteger(response.id, "updated review ID"),
     review: response,
   })}\n`;
@@ -872,10 +883,16 @@ function isBranchUnprotected(
   }
 }
 
-function readLiveCiState(
+/** the CI state a reported variant stands for */
+function ciStateOf(variant: CiVariant): CiState {
+  return variant === "no_checks" ? "not_run" : variant;
+}
+
+/** the approved review variant the head's live CI selects */
+function readLiveCiVariant(
   receipt: ReviewPublicationReceipt,
   executable: string,
-): CiState {
+): CiVariant {
   const target = receipt.approved_assessment.target;
   const context = (receipt.approved_assessment as ReviewPublicationAssessment)
     .review_context.ci;
@@ -979,6 +996,13 @@ function readLiveCiState(
       skippedAt.push(latestCompletion(matchingChecks.map((check) => check.completedAt)));
   }
   if (pending) return "pending";
+  // with no expected check left unresolved, a head on which nothing passed has
+  // not run: no check at all, as when the workflow path-ignores every changed
+  // file, or only skipped checks, which follow the expected-skip rule below
+  if (skippedAt.length === 0 && !checks.some((check) => check.bucket === "pass")) {
+    if (checks.length === 0) return "no_checks";
+    skippedAt.push(latestCompletion(checks.map((check) => check.completedAt)));
+  }
   if (skippedAt.length === 0) return "green";
   // leaving draft starts the checks a draft skips, so a skip recorded before
   // that transition is superseded by a run GitHub may not have listed yet
@@ -1048,12 +1072,103 @@ function checkMatchesWorkflowPath(
   target: PublicationTarget,
   executable: string,
 ): boolean {
-  if (typeof check.link !== "string") return false;
+  const runId = actionsRunId(check.link, target);
+  if (runId === null) return false;
+  const run = readWorkflowRun(executable, target, runId);
+  const path = stringValue(run.path, "CI workflow path").split("@")[0];
+  return path === workflowPath &&
+    oidValue(run.head_sha, "CI workflow head") === target.head_oid;
+}
+
+/**
+ * keeps only the newest run of each check, keyed by app, check name and, for
+ * Actions, workflow path and triggering event, the way `gh pr checks` drops
+ * duplicates: a rerun attempt or a newer workflow run for the same event on
+ * the same head replaces the older run, so a run that concurrency cancelled
+ * stops deciding CI once its replacement exists, while a newest run that was
+ * cancelled still does; a `push` run and a `pull_request` run test different
+ * refs, so neither replaces the other
+ */
+function latestCheckRuns(
+  runs: readonly JsonObject[],
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+  executable: string,
+): JsonObject[] {
+  // only a check that ran more than once needs its workflow, so a head with
+  // no duplicates costs no extra lookups
+  const workflows = new Map<string, string>();
+  const workflowOf = (run: JsonObject): string => {
+    const runId = actionsRunId(run.details_url ?? run.html_url, target);
+    if (runId === null) return "";
+    if (!workflows.has(runId)) {
+      const workflowRun = readWorkflowRun(executable, target, runId);
+      workflows.set(
+        runId,
+        JSON.stringify([
+          stringValue(workflowRun.path, "CI workflow path").split("@")[0],
+          stringValue(workflowRun.event, "CI workflow event"),
+        ]),
+      );
+    }
+    return workflows.get(runId)!;
+  };
+  const checkOf = (run: JsonObject): string =>
+    JSON.stringify([
+      typeof run.app === "object" && run.app !== null && "id" in run.app ? run.app.id : null,
+      stringValue(run.name, "CI check run name"),
+    ]);
+  const kept = new Set(
+    [...Map.groupBy(runs, checkOf).values()].flatMap((check) =>
+      check.length === 1
+        ? check
+        : [...Map.groupBy(check, workflowOf).values()].flatMap(newestCheckRuns),
+    ),
+  );
+  return runs.filter((run) => kept.has(run));
+}
+
+/** the newest runs of one check; runs that cannot be ordered all stay newest, so ambiguity never hides a run */
+function newestCheckRuns(runs: readonly JsonObject[]): JsonObject[] {
+  return runs.reduce<JsonObject[]>((newest, run) => {
+    const order = newest.length === 0 ? 1 : compareCheckRuns(run, newest[0]!);
+    return order > 0 ? [run] : order === 0 ? [...newest, run] : newest;
+  }, []);
+}
+
+/**
+ * orders check runs by start time, then completion time, then id, which GitHub
+ * assigns in creation order; a missing time sorts newest, so a queued or
+ * running rerun keeps CI pending
+ */
+function compareCheckRuns(left: JsonObject, right: JsonObject): number {
+  for (const field of ["started_at", "completed_at"] as const) {
+    const timeOf = (run: JsonObject): string | null => {
+      const time = run[field];
+      return typeof time === "string" ? time : null;
+    };
+    const leftTime = timeOf(left);
+    const rightTime = timeOf(right);
+    if (leftTime === rightTime) continue;
+    if (leftTime === null) return 1;
+    if (rightTime === null) return -1;
+    return leftTime > rightTime ? 1 : -1;
+  }
+  return typeof left.id === "number" && typeof right.id === "number"
+    ? Math.sign(left.id - right.id)
+    : 0;
+}
+
+/** the id of the target repository's Actions workflow run a check link points at, or null for any other link */
+function actionsRunId(
+  linkText: unknown,
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+): string | null {
+  if (typeof linkText !== "string") return null;
   let link: URL;
   try {
-    link = new URL(check.link);
+    link = new URL(linkText);
   } catch {
-    return false;
+    return null;
   }
   const segments = link.pathname.split("/").filter(Boolean);
   const [owner, repo, actions, runs, runId, job, jobId] = segments;
@@ -1068,16 +1183,21 @@ function checkMatchesWorkflowPath(
     (segments.length !== 5 &&
       !(segments.length === 7 && job === "job" && /^[1-9][0-9]*$/.test(jobId ?? "")))
   )
-    return false;
-  const run = runGitHubRead(executable, [
+    return null;
+  return runId!;
+}
+
+function readWorkflowRun(
+  executable: string,
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+  runId: string,
+): JsonObject {
+  return runGitHubRead(executable, [
     "api",
     "--hostname",
     target.host,
     `repos/${target.owner}/${target.repo}/actions/runs/${runId}`,
   ]);
-  const path = stringValue(run.path, "CI workflow path").split("@")[0];
-  return path === workflowPath &&
-    oidValue(run.head_sha, "CI workflow head") === target.head_oid;
 }
 
 /**
@@ -1121,17 +1241,26 @@ function readRevisionPages(
   );
 }
 
+/**
+ * reads the check runs that decide CI on one revision: the newest run of each
+ * check under `latestCheckRuns`, so the publisher and the `checks` action that
+ * the poll contract and the readiness gate classify see the same runs
+ */
 function readLiveCheckRuns(
   executable: string,
   target: Pick<PublicationTarget, "host" | "owner" | "repo" | "head_oid">,
 ): JsonObject[] {
-  return readRevisionPages(executable, target, "check-runs", "check_runs", "check-run");
+  return latestCheckRuns(
+    readRevisionPages(executable, target, "check-runs", "check_runs", "check-run"),
+    target,
+    executable,
+  );
 }
 
 /**
- * lists every check run and legacy commit status on one revision over REST,
- * in the bucket/state/link shape `gh pr checks` reports, so callers need no
- * GraphQL access
+ * lists the newest run of each check and every legacy commit status on one
+ * revision over REST, in the bucket/state/link shape `gh pr checks` reports,
+ * so callers need no GraphQL access
  */
 function readLiveCiChecks(
   executable: string,
@@ -2098,7 +2227,7 @@ function renderPublication(
 function renderReview(
   assessment: ReviewPublicationAssessment,
   templates: ReviewTemplates,
-  ciState: CiState = "green",
+  ciVariant: CiVariant = "green",
 ): {
   readonly body: JsonObject;
   readonly substantiveVerdict: "PASS" | "REQUEST_CHANGES";
@@ -2128,7 +2257,7 @@ function renderReview(
   return {
     body: {
       commit_id: assessment.target.head_oid,
-      body: renderOverallReview(assessment, templates, ciState),
+      body: renderOverallReview(assessment, templates, ciVariant),
       event: submittedEvent,
       comments,
     },
@@ -2141,7 +2270,7 @@ function renderReview(
 function renderOverallReview(
   input: ReviewPublicationAssessment,
   templates: ReviewTemplates,
-  ciState: CiState,
+  ciVariant: CiVariant,
 ): string {
   const { assessment, target } = input;
   const blocking = assessment.findings.filter(
@@ -2165,10 +2294,10 @@ function renderOverallReview(
   const hasCap = assessment.trust_caps.length > 0;
   const changesRequested =
     assessment.substantive_verdict === "REQUEST_CHANGES" && !hasCap;
-  const ciRed = ciState === "red";
+  const ciRed = ciVariant === "red";
   const failed = changesRequested || ciRed;
-  const pending = !failed && ciState === "pending";
-  const notRun = !failed && ciState === "not_run";
+  const pending = !failed && ciVariant === "pending";
+  const notRun = !failed && (ciVariant === "not_run" || ciVariant === "no_checks");
   const capped = !failed && !pending && !notRun && hasCap;
   const awaitingHuman =
     !failed && !pending && !notRun && !hasCap && input.review_context.human_signoff_required;
@@ -2182,10 +2311,11 @@ function renderOverallReview(
     {
       pending: "Hosted CI is still running; waiting for its result.",
       not_run: "Hosted CI has not run: its expected checks were skipped.",
+      no_checks: "Hosted CI has not run: no hosted checks ran on this head.",
       red: "Hosted CI failed.",
       green: "Hosted CI passed.",
-    } satisfies Record<CiState, string>
-  )[ciState];
+    } satisfies Record<CiVariant, string>
+  )[ciVariant];
   const humanSentence = input.review_context.human_signoff_required
     ? " Human reviewer sign-off is still required."
     : "";

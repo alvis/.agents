@@ -43,6 +43,8 @@ interface RunOptions {
   prEvents?: readonly Record<string, unknown>[];
   prEventsExit?: number;
   workflowRun?: Record<string, unknown>;
+  /** workflow runs by id; any other id gets `workflowRun` */
+  workflowRuns?: Record<string, Record<string, unknown>>;
   policyRules?: readonly unknown[];
   policyRulePages?: readonly (readonly unknown[])[];
   policyRulesAfterCi?: readonly unknown[];
@@ -233,7 +235,7 @@ const receipt = createReviewPublicationReceipt(review);
 
 function approvedBody(
   approval: ReviewPublicationReceipt,
-  state: "pending" | "green" | "red" | "not_run",
+  state: "pending" | "green" | "red" | "not_run" | "no_checks",
 ): string {
   const payload = approval.ci_variants?.[state].payload_utf8_base64;
   if (!payload) throw new Error(`missing approved ${state} CI variant`);
@@ -626,6 +628,64 @@ describe("cmd:review-publication", () => {
       approvedBody(receipt, "green"),
     );
   });
+
+  const noExpectedChecksReceipt = createReviewPublicationReceipt({
+    ...review,
+    review_context: {
+      ...review.review_context,
+      ci: { ...review.review_context.ci, expected_checks: [] },
+    },
+  });
+
+  it.each([
+    {
+      label: "no check runs or commit statuses",
+      runs: [],
+      ciState: "not_run",
+      variant: "no_checks",
+    },
+    {
+      label: "only skipped check runs",
+      runs: [skippedRun, { ...skippedRun, name: "e2e" }],
+      ciState: "not_run",
+      variant: "not_run",
+    },
+    { label: "a passing check run", runs: [passingRun], ciState: "green", variant: "green" },
+    { label: "a running check run", runs: [runningRun], ciState: "pending", variant: "pending" },
+  ] as const)(
+    "should read a head without expected checks that has $label as $ciState",
+    ({ runs, ciState, variant }) => {
+      const result = runCommand(noExpectedChecksReceipt, {
+        checkRuns: checkRunPages(...runs),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(noExpectedChecksReceipt, variant),
+      );
+    },
+  );
+
+  it.each([
+    {
+      variant: "no_checks",
+      sentence: "Hosted CI has not run: no hosted checks ran on this head.",
+    },
+    {
+      variant: "not_run",
+      sentence: "Hosted CI has not run: its expected checks were skipped.",
+    },
+  ] as const)(
+    "should say why CI has not run in the $variant review body",
+    ({ variant, sentence }) => {
+      const body = approvedBody(noExpectedChecksReceipt, variant);
+      expect(reviewStructure(body)).toEqual({
+        summary: "⏸️ CI not run.",
+        alert: "WARNING",
+      });
+      expect(body).toContain(sentence);
+    },
+  );
 
   it("should publish a passed summary when an app-scoped run passed after the skip", () => {
     const approval = createReviewPublicationReceipt({
@@ -1161,6 +1221,173 @@ describe("cmd:review-publication", () => {
     expect(reviewStructure(published).summary).toBe("❌ CI failed.");
   });
 
+  /** a run of the `test` job in workflow run `runId`, started at `startedAt` */
+  function jobRun(
+    runId: number,
+    id: number,
+    conclusion: string,
+    startedAt: string,
+  ): Record<string, unknown> {
+    const link = `https://github.com/example/project/actions/runs/${runId}/job/${id}`;
+    return {
+      ...passingRun,
+      id,
+      conclusion,
+      details_url: link,
+      html_url: link,
+      started_at: startedAt,
+      completed_at: startedAt,
+    };
+  }
+
+  it.each([
+    ["a newer workflow run", 11],
+    ["a rerun attempt", 12],
+  ] as const)(
+    "should pass CI when %s replaced a cancelled run that then succeeded",
+    (_, cancelledRunId) => {
+      const result = runCommand(receipt, {
+        checkRuns: checkRunPages(
+          jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(receipt, "green"),
+      );
+    },
+  );
+
+  it.each([
+    ["alone", [jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z")]],
+    [
+      "after an older success",
+      [
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z"),
+      ],
+    ],
+  ] as const)("should keep CI red when the newest run is cancelled %s", (_, runs) => {
+    const result = runCommand(receipt, { checkRuns: checkRunPages(...runs) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
+  });
+
+  it("should keep CI red when the newest run fails after an older success", () => {
+    const result = runCommand(receipt, {
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
+      ),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
+  });
+
+  it.each([
+    ["in another workflow", { path: ".github/workflows/other.yml", event: "pull_request" }],
+    ["in a push run of the same workflow", { path: ".github/workflows/ci.yml", event: "push" }],
+  ] as const)(
+    "should keep CI red when a same-named check fails %s before a later pass",
+    (_, workflow) => {
+      const result = runCommand(receipt, {
+        workflowRuns: {
+          "11": { id: 11, head_sha: headOid, name: "CI", ...workflow },
+        },
+        checkRuns: checkRunPages(
+          jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(receipt, "red"),
+      );
+    },
+  );
+
+  /** the `checks` action's output for the given check runs, as the poll contract and readiness gate read it */
+  function listChecks(
+    options: Pick<RunOptions, "checkRuns" | "workflowRuns">,
+  ): Record<string, unknown>[] {
+    const result = runCommand(receipt, { action: "checks", ...options });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.writes).toEqual([]);
+
+    return JSON.parse(result.stdout);
+  }
+
+  /** step 6's readiness gate in create-update.md: every check passed or was skipped, and completed */
+  function passesReadinessGate(checks: readonly Record<string, unknown>[]): boolean {
+    return checks.every(
+      (check) =>
+        (check.bucket === "pass" || check.bucket === "skipping") && check.completedAt !== null,
+    );
+  }
+
+  it.each([
+    ["a newer workflow run", 11],
+    ["a rerun attempt", 12],
+  ] as const)(
+    "should list only the pass when %s replaced a cancelled run that then succeeded",
+    (_, cancelledRunId) => {
+      const checks = listChecks({
+        checkRuns: checkRunPages(
+          jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+
+      expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+        { bucket: "pass", link: "https://github.com/example/project/actions/runs/12/job/34" },
+      ]);
+      expect(passesReadinessGate(checks)).toBe(true);
+    },
+  );
+
+  it("should list only a newest failed run so the readiness gate stays closed", () => {
+    const checks = listChecks({
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
+      ),
+    });
+
+    expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+      { bucket: "fail", link: "https://github.com/example/project/actions/runs/12/job/34" },
+    ]);
+    expect(passesReadinessGate(checks)).toBe(false);
+  });
+
+  it("should list a failing push run beside a later passing pull_request run of the same check", () => {
+    const checks = listChecks({
+      workflowRuns: {
+        "11": {
+          id: 11,
+          head_sha: headOid,
+          name: "CI",
+          path: ".github/workflows/ci.yml",
+          event: "push",
+        },
+      },
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+      ),
+    });
+
+    expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+      { bucket: "fail", link: "https://github.com/example/project/actions/runs/11/job/33" },
+      { bucket: "pass", link: "https://github.com/example/project/actions/runs/12/job/34" },
+    ]);
+    expect(passesReadinessGate(checks)).toBe(false);
+  });
+
   it.each(["pass", "fail"])(
     "should replace only the same pending review body after CI becomes %s",
     (bucket) => {
@@ -1286,6 +1513,51 @@ describe("cmd:review-publication", () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: "not_run" });
+    expect(result.writes).toEqual([]);
+  });
+
+  it.each([
+    { run: runningRun, ciState: "pending" },
+    { run: passingRun, ciState: "green" },
+  ] as const)(
+    "should move a review of a head with no checks to $ciState once a check runs",
+    ({ run, ciState }) => {
+      const result = runCommand(noExpectedChecksReceipt, {
+        action: "update",
+        checkRuns: checkRunPages(run),
+        existingReview: {
+          id: 91,
+          user: { login: "publisher" },
+          commit_id: headOid,
+          body: approvedBody(noExpectedChecksReceipt, "no_checks"),
+          state: "COMMENTED",
+        },
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
+      expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
+        { body: approvedBody(noExpectedChecksReceipt, ciState) },
+      ]);
+    },
+  );
+
+  it("should leave a review of a head with no checks untouched while none has run", () => {
+    const result = runCommand(noExpectedChecksReceipt, {
+      action: "update",
+      checkRuns: checkRunPages(),
+      existingReview: {
+        id: 91,
+        user: { login: "publisher" },
+        commit_id: headOid,
+        body: approvedBody(noExpectedChecksReceipt, "no_checks"),
+        state: "COMMENTED",
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      ci_state: "not_run",
+      waiting: "No hosted checks have run on this head.",
+    });
     expect(result.writes).toEqual([]);
   });
 
@@ -2530,7 +2802,7 @@ if (args.some(arg => arg.endsWith("/branches/main/protection"))) { process.stder
 else if (args.some(arg => arg.endsWith("/branches/main"))) process.stdout.write(JSON.stringify({name: "main", protected: process.env.PUBLICATION_BRANCH_PROTECTED === "true"}));
 else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
-else if (args.some(arg => /actions\\/runs\\/12$/.test(arg))) process.stdout.write(process.env.PUBLICATION_WORKFLOW_RUN);
+else if (args.some(arg => /actions\\/runs\\/[0-9]+$/.test(arg))) { const runs = JSON.parse(process.env.PUBLICATION_WORKFLOW_RUNS); const id = args.find(arg => /actions\\/runs\\/[0-9]+$/.test(arg)).split("/").at(-1); process.stdout.write(runs[id] ? JSON.stringify(runs[id]) : process.env.PUBLICATION_WORKFLOW_RUN); }
 else if (args.some(arg => arg.includes("/issues/35/events?"))) { process.stdout.write(process.env.PUBLICATION_PR_EVENTS); process.exit(Number(process.env.PUBLICATION_PR_EVENTS_EXIT)); }
 else if (args.some(arg => arg.includes("/check-runs?"))) { process.stdout.write(process.env.PUBLICATION_CHECK_RUNS); process.exit(Number(process.env.PUBLICATION_CHECK_RUNS_EXIT)); }
 else if (args.some(arg => arg.includes("/status?"))) { process.stdout.write(process.env.PUBLICATION_STATUSES_BODY || JSON.stringify([{state: "pending", statuses: JSON.parse(process.env.PUBLICATION_STATUSES)}])); process.exit(Number(process.env.PUBLICATION_STATUSES_EXIT)); }
@@ -2623,8 +2895,10 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             head_sha: headOid,
             path: ".github/workflows/ci.yml",
             name: "CI",
+            event: "pull_request",
           },
         ),
+        PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),
         PUBLICATION_CHECK_RUNS_EXIT: String(options.checkRunsExit ?? 0),
         PUBLICATION_REVIEW: JSON.stringify(options.existingReview ?? {}),
         PUBLICATION_REVIEW_AFTER_CI: options.reviewAfterCi

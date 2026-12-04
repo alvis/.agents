@@ -113,7 +113,7 @@ Notes for the sections where the guidance is not self-evident:
 |---|---|
 | `REQUEST_CHANGES` or red CI, regardless of pending evidence elsewhere | `CAUTION` — name what failed and what clears it |
 | Pending CI without a known failure | `WARNING` — explicitly say the review is waiting for CI |
-| CI not run without a known failure | `WARNING` — say the expected checks were skipped, so no CI result exists |
+| CI not run without a known failure | `WARNING` — say no CI result exists: the expected checks were skipped, or no hosted check ran on the head at all |
 | Green CI with a review trust cap | `WARNING` — name the evidence gap |
 | Green CI and `PASS` without a cap | `NOTE` — say so plainly, name any required human sign-off still outstanding, and name anything to watch after merge |
 
