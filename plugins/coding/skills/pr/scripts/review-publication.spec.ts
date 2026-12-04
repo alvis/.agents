@@ -629,6 +629,33 @@ describe("cmd:review-publication", () => {
     );
   });
 
+  it.each([
+    { label: "no check runs or commit statuses", runs: [], ciState: "not_run" },
+    {
+      label: "only skipped check runs",
+      runs: [skippedRun, { ...skippedRun, name: "e2e" }],
+      ciState: "not_run",
+    },
+    { label: "a passing check run", runs: [passingRun], ciState: "green" },
+    { label: "a running check run", runs: [runningRun], ciState: "pending" },
+  ] as const)(
+    "should read a head without expected checks that has $label as $ciState",
+    ({ runs, ciState }) => {
+      const approval = createReviewPublicationReceipt({
+        ...review,
+        review_context: {
+          ...review.review_context,
+          ci: { ...review.review_context.ci, expected_checks: [] },
+        },
+      });
+      const result = runCommand(approval, { checkRuns: checkRunPages(...runs) });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(approval, ciState),
+      );
+    },
+  );
+
   it("should publish a passed summary when an app-scoped run passed after the skip", () => {
     const approval = createReviewPublicationReceipt({
       ...review,

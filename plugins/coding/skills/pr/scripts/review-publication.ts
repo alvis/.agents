@@ -979,6 +979,13 @@ function readLiveCiState(
       skippedAt.push(latestCompletion(matchingChecks.map((check) => check.completedAt)));
   }
   if (pending) return "pending";
+  // with no expected check left unresolved, a head on which nothing passed has
+  // not run: no check at all, as when the workflow path-ignores every changed
+  // file, or only skipped checks, which follow the expected-skip rule below
+  if (skippedAt.length === 0 && !checks.some((check) => check.bucket === "pass")) {
+    if (checks.length === 0) return "not_run";
+    skippedAt.push(latestCompletion(checks.map((check) => check.completedAt)));
+  }
   if (skippedAt.length === 0) return "green";
   // leaving draft starts the checks a draft skips, so a skip recorded before
   // that transition is superseded by a run GitHub may not have listed yet
