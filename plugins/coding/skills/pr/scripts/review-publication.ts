@@ -1125,9 +1125,12 @@ function newestCheckRuns(runs: readonly JsonObject[]): JsonObject[] {
  */
 function compareCheckRuns(left: JsonObject, right: JsonObject): number {
   for (const field of ["started_at", "completed_at"] as const) {
-    const [leftTime, rightTime] = [left[field], right[field]].map((time) =>
-      typeof time === "string" ? time : null,
-    );
+    const timeOf = (run: JsonObject): string | null => {
+      const time = run[field];
+      return typeof time === "string" ? time : null;
+    };
+    const leftTime = timeOf(left);
+    const rightTime = timeOf(right);
     if (leftTime === rightTime) continue;
     if (leftTime === null) return 1;
     if (rightTime === null) return -1;
