@@ -43,6 +43,8 @@ interface RunOptions {
   prEvents?: readonly Record<string, unknown>[];
   prEventsExit?: number;
   workflowRun?: Record<string, unknown>;
+  /** workflow runs by id; any other id gets `workflowRun` */
+  workflowRuns?: Record<string, Record<string, unknown>>;
   policyRules?: readonly unknown[];
   policyRulePages?: readonly (readonly unknown[])[];
   policyRulesAfterCi?: readonly unknown[];
@@ -1159,6 +1161,95 @@ describe("cmd:review-publication", () => {
     const published = JSON.parse(result.writes[0]!.body).body;
     expect(published).toBe(approvedBody(receipt, "red"));
     expect(reviewStructure(published).summary).toBe("❌ CI failed.");
+  });
+
+  /** a run of the `test` job in workflow run `runId`, started at `startedAt` */
+  function jobRun(
+    runId: number,
+    id: number,
+    conclusion: string,
+    startedAt: string,
+  ): Record<string, unknown> {
+    const link = `https://github.com/example/project/actions/runs/${runId}/job/${id}`;
+    return {
+      ...passingRun,
+      id,
+      conclusion,
+      details_url: link,
+      html_url: link,
+      started_at: startedAt,
+      completed_at: startedAt,
+    };
+  }
+
+  it.each([
+    ["a newer workflow run", 11],
+    ["a rerun attempt", 12],
+  ] as const)(
+    "should pass CI when %s replaced a cancelled run that then succeeded",
+    (_, cancelledRunId) => {
+      const result = runCommand(receipt, {
+        checkRuns: checkRunPages(
+          jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(receipt, "green"),
+      );
+    },
+  );
+
+  it.each([
+    ["alone", [jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z")]],
+    [
+      "after an older success",
+      [
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z"),
+      ],
+    ],
+  ] as const)("should keep CI red when the newest run is cancelled %s", (_, runs) => {
+    const result = runCommand(receipt, { checkRuns: checkRunPages(...runs) });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
+  });
+
+  it("should keep CI red when the newest run fails after an older success", () => {
+    const result = runCommand(receipt, {
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
+      ),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
+  });
+
+  it("should keep CI red when a same-named check fails in another workflow", () => {
+    const result = runCommand(receipt, {
+      workflowRuns: {
+        "11": {
+          id: 11,
+          head_sha: headOid,
+          path: ".github/workflows/other.yml",
+          name: "Other",
+        },
+      },
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+      ),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
   });
 
   it.each(["pass", "fail"])(
@@ -2530,7 +2621,7 @@ if (args.some(arg => arg.endsWith("/branches/main/protection"))) { process.stder
 else if (args.some(arg => arg.endsWith("/branches/main"))) process.stdout.write(JSON.stringify({name: "main", protected: process.env.PUBLICATION_BRANCH_PROTECTED === "true"}));
 else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
-else if (args.some(arg => /actions\\/runs\\/12$/.test(arg))) process.stdout.write(process.env.PUBLICATION_WORKFLOW_RUN);
+else if (args.some(arg => /actions\\/runs\\/[0-9]+$/.test(arg))) { const runs = JSON.parse(process.env.PUBLICATION_WORKFLOW_RUNS); const id = args.find(arg => /actions\\/runs\\/[0-9]+$/.test(arg)).split("/").at(-1); process.stdout.write(runs[id] ? JSON.stringify(runs[id]) : process.env.PUBLICATION_WORKFLOW_RUN); }
 else if (args.some(arg => arg.includes("/issues/35/events?"))) { process.stdout.write(process.env.PUBLICATION_PR_EVENTS); process.exit(Number(process.env.PUBLICATION_PR_EVENTS_EXIT)); }
 else if (args.some(arg => arg.includes("/check-runs?"))) { process.stdout.write(process.env.PUBLICATION_CHECK_RUNS); process.exit(Number(process.env.PUBLICATION_CHECK_RUNS_EXIT)); }
 else if (args.some(arg => arg.includes("/status?"))) { process.stdout.write(process.env.PUBLICATION_STATUSES_BODY || JSON.stringify([{state: "pending", statuses: JSON.parse(process.env.PUBLICATION_STATUSES)}])); process.exit(Number(process.env.PUBLICATION_STATUSES_EXIT)); }
@@ -2625,6 +2716,7 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             name: "CI",
           },
         ),
+        PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),
         PUBLICATION_CHECK_RUNS_EXIT: String(options.checkRunsExit ?? 0),
         PUBLICATION_REVIEW: JSON.stringify(options.existingReview ?? {}),
         PUBLICATION_REVIEW_AFTER_CI: options.reviewAfterCi

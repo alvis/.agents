@@ -880,7 +880,7 @@ function readLiveCiState(
   const context = (receipt.approved_assessment as ReviewPublicationAssessment)
     .review_context.ci;
   assertLiveRequiredPolicy(receipt, executable);
-  const runs = readLiveCheckRuns(executable, target);
+  const runs = latestCheckRuns(readLiveCheckRuns(executable, target), target, executable);
   const checks = readLiveCiChecks(executable, target, runs);
   let pending = false;
   for (const check of checks) {
@@ -1048,12 +1048,94 @@ function checkMatchesWorkflowPath(
   target: PublicationTarget,
   executable: string,
 ): boolean {
-  if (typeof check.link !== "string") return false;
+  const runId = actionsRunId(check.link, target);
+  if (runId === null) return false;
+  const run = readWorkflowRun(executable, target, runId);
+  const path = stringValue(run.path, "CI workflow path").split("@")[0];
+  return path === workflowPath &&
+    oidValue(run.head_sha, "CI workflow head") === target.head_oid;
+}
+
+/**
+ * keeps only the newest run of each check, keyed by app, check name and, for
+ * Actions, workflow path, the way `gh pr checks` drops duplicates: a rerun
+ * attempt or a newer workflow run on the same head replaces the older run, so
+ * a run that concurrency cancelled stops deciding CI once its replacement
+ * exists, while a newest run that was cancelled still does
+ */
+function latestCheckRuns(
+  runs: readonly JsonObject[],
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+  executable: string,
+): JsonObject[] {
+  // only a check that ran more than once needs its workflow, so a head with
+  // no duplicates costs no extra lookups
+  const workflowPaths = new Map<string, string>();
+  const workflowOf = (run: JsonObject): string => {
+    const runId = actionsRunId(run.details_url ?? run.html_url, target);
+    if (runId === null) return "";
+    if (!workflowPaths.has(runId))
+      workflowPaths.set(
+        runId,
+        stringValue(readWorkflowRun(executable, target, runId).path, "CI workflow path")
+          .split("@")[0]!,
+      );
+    return workflowPaths.get(runId)!;
+  };
+  const checkOf = (run: JsonObject): string =>
+    JSON.stringify([
+      typeof run.app === "object" && run.app !== null && "id" in run.app ? run.app.id : null,
+      stringValue(run.name, "CI check run name"),
+    ]);
+  const kept = new Set(
+    [...Map.groupBy(runs, checkOf).values()].flatMap((check) =>
+      check.length === 1
+        ? check
+        : [...Map.groupBy(check, workflowOf).values()].flatMap(newestCheckRuns),
+    ),
+  );
+  return runs.filter((run) => kept.has(run));
+}
+
+/** the newest runs of one check; runs that cannot be ordered all stay newest, so ambiguity never hides a run */
+function newestCheckRuns(runs: readonly JsonObject[]): JsonObject[] {
+  return runs.reduce<JsonObject[]>((newest, run) => {
+    const order = newest.length === 0 ? 1 : compareCheckRuns(run, newest[0]!);
+    return order > 0 ? [run] : order === 0 ? [...newest, run] : newest;
+  }, []);
+}
+
+/**
+ * orders check runs by start time, then completion time, then id, which GitHub
+ * assigns in creation order; a missing time sorts newest, so a queued or
+ * running rerun keeps CI pending
+ */
+function compareCheckRuns(left: JsonObject, right: JsonObject): number {
+  for (const field of ["started_at", "completed_at"] as const) {
+    const [leftTime, rightTime] = [left[field], right[field]].map((time) =>
+      typeof time === "string" ? time : null,
+    );
+    if (leftTime === rightTime) continue;
+    if (leftTime === null) return 1;
+    if (rightTime === null) return -1;
+    return leftTime > rightTime ? 1 : -1;
+  }
+  return typeof left.id === "number" && typeof right.id === "number"
+    ? Math.sign(left.id - right.id)
+    : 0;
+}
+
+/** the id of the target repository's Actions workflow run a check link points at, or null for any other link */
+function actionsRunId(
+  linkText: unknown,
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+): string | null {
+  if (typeof linkText !== "string") return null;
   let link: URL;
   try {
-    link = new URL(check.link);
+    link = new URL(linkText);
   } catch {
-    return false;
+    return null;
   }
   const segments = link.pathname.split("/").filter(Boolean);
   const [owner, repo, actions, runs, runId, job, jobId] = segments;
@@ -1068,16 +1150,21 @@ function checkMatchesWorkflowPath(
     (segments.length !== 5 &&
       !(segments.length === 7 && job === "job" && /^[1-9][0-9]*$/.test(jobId ?? "")))
   )
-    return false;
-  const run = runGitHubRead(executable, [
+    return null;
+  return runId!;
+}
+
+function readWorkflowRun(
+  executable: string,
+  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
+  runId: string,
+): JsonObject {
+  return runGitHubRead(executable, [
     "api",
     "--hostname",
     target.host,
     `repos/${target.owner}/${target.repo}/actions/runs/${runId}`,
   ]);
-  const path = stringValue(run.path, "CI workflow path").split("@")[0];
-  return path === workflowPath &&
-    oidValue(run.head_sha, "CI workflow head") === target.head_oid;
 }
 
 /**
