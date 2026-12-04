@@ -1258,26 +1258,27 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should keep CI red when a same-named check fails in another workflow", () => {
-    const result = runCommand(receipt, {
-      workflowRuns: {
-        "11": {
-          id: 11,
-          head_sha: headOid,
-          path: ".github/workflows/other.yml",
-          name: "Other",
+  it.each([
+    ["in another workflow", { path: ".github/workflows/other.yml", event: "pull_request" }],
+    ["in a push run of the same workflow", { path: ".github/workflows/ci.yml", event: "push" }],
+  ] as const)(
+    "should keep CI red when a same-named check fails %s before a later pass",
+    (_, workflow) => {
+      const result = runCommand(receipt, {
+        workflowRuns: {
+          "11": { id: 11, head_sha: headOid, name: "CI", ...workflow },
         },
-      },
-      checkRuns: checkRunPages(
-        jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
-        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
-      ),
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "red"),
-    );
-  });
+        checkRuns: checkRunPages(
+          jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body).body).toBe(
+        approvedBody(receipt, "red"),
+      );
+    },
+  );
 
   it.each(["pass", "fail"])(
     "should replace only the same pending review body after CI becomes %s",
@@ -2741,6 +2742,7 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             head_sha: headOid,
             path: ".github/workflows/ci.yml",
             name: "CI",
+            event: "pull_request",
           },
         ),
         PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),

@@ -1065,10 +1065,12 @@ function checkMatchesWorkflowPath(
 
 /**
  * keeps only the newest run of each check, keyed by app, check name and, for
- * Actions, workflow path, the way `gh pr checks` drops duplicates: a rerun
- * attempt or a newer workflow run on the same head replaces the older run, so
- * a run that concurrency cancelled stops deciding CI once its replacement
- * exists, while a newest run that was cancelled still does
+ * Actions, workflow path and triggering event, the way `gh pr checks` drops
+ * duplicates: a rerun attempt or a newer workflow run for the same event on
+ * the same head replaces the older run, so a run that concurrency cancelled
+ * stops deciding CI once its replacement exists, while a newest run that was
+ * cancelled still does; a `push` run and a `pull_request` run test different
+ * refs, so neither replaces the other
  */
 function latestCheckRuns(
   runs: readonly JsonObject[],
@@ -1077,17 +1079,21 @@ function latestCheckRuns(
 ): JsonObject[] {
   // only a check that ran more than once needs its workflow, so a head with
   // no duplicates costs no extra lookups
-  const workflowPaths = new Map<string, string>();
+  const workflows = new Map<string, string>();
   const workflowOf = (run: JsonObject): string => {
     const runId = actionsRunId(run.details_url ?? run.html_url, target);
     if (runId === null) return "";
-    if (!workflowPaths.has(runId))
-      workflowPaths.set(
+    if (!workflows.has(runId)) {
+      const workflowRun = readWorkflowRun(executable, target, runId);
+      workflows.set(
         runId,
-        stringValue(readWorkflowRun(executable, target, runId).path, "CI workflow path")
-          .split("@")[0]!,
+        JSON.stringify([
+          stringValue(workflowRun.path, "CI workflow path").split("@")[0],
+          stringValue(workflowRun.event, "CI workflow event"),
+        ]),
       );
-    return workflowPaths.get(runId)!;
+    }
+    return workflows.get(runId)!;
   };
   const checkOf = (run: JsonObject): string =>
     JSON.stringify([
