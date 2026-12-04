@@ -897,7 +897,7 @@ function readLiveCiVariant(
   const context = (receipt.approved_assessment as ReviewPublicationAssessment)
     .review_context.ci;
   assertLiveRequiredPolicy(receipt, executable);
-  const runs = latestCheckRuns(readLiveCheckRuns(executable, target), target, executable);
+  const runs = readLiveCheckRuns(executable, target);
   const checks = readLiveCiChecks(executable, target, runs);
   let pending = false;
   for (const check of checks) {
@@ -1241,17 +1241,26 @@ function readRevisionPages(
   );
 }
 
+/**
+ * reads the check runs that decide CI on one revision: the newest run of each
+ * check under `latestCheckRuns`, so the publisher and the `checks` action that
+ * the poll contract and the readiness gate classify see the same runs
+ */
 function readLiveCheckRuns(
   executable: string,
   target: Pick<PublicationTarget, "host" | "owner" | "repo" | "head_oid">,
 ): JsonObject[] {
-  return readRevisionPages(executable, target, "check-runs", "check_runs", "check-run");
+  return latestCheckRuns(
+    readRevisionPages(executable, target, "check-runs", "check_runs", "check-run"),
+    target,
+    executable,
+  );
 }
 
 /**
- * lists every check run and legacy commit status on one revision over REST,
- * in the bucket/state/link shape `gh pr checks` reports, so callers need no
- * GraphQL access
+ * lists the newest run of each check and every legacy commit status on one
+ * revision over REST, in the bucket/state/link shape `gh pr checks` reports,
+ * so callers need no GraphQL access
  */
 function readLiveCiChecks(
   executable: string,

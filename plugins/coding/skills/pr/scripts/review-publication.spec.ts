@@ -1311,6 +1311,83 @@ describe("cmd:review-publication", () => {
     },
   );
 
+  /** the `checks` action's output for the given check runs, as the poll contract and readiness gate read it */
+  function listChecks(
+    options: Pick<RunOptions, "checkRuns" | "workflowRuns">,
+  ): Record<string, unknown>[] {
+    const result = runCommand(receipt, { action: "checks", ...options });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.writes).toEqual([]);
+
+    return JSON.parse(result.stdout);
+  }
+
+  /** step 6's readiness gate in create-update.md: every check passed or was skipped, and completed */
+  function passesReadinessGate(checks: readonly Record<string, unknown>[]): boolean {
+    return checks.every(
+      (check) =>
+        (check.bucket === "pass" || check.bucket === "skipping") && check.completedAt !== null,
+    );
+  }
+
+  it.each([
+    ["a newer workflow run", 11],
+    ["a rerun attempt", 12],
+  ] as const)(
+    "should list only the pass when %s replaced a cancelled run that then succeeded",
+    (_, cancelledRunId) => {
+      const checks = listChecks({
+        checkRuns: checkRunPages(
+          jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
+          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+        ),
+      });
+
+      expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+        { bucket: "pass", link: "https://github.com/example/project/actions/runs/12/job/34" },
+      ]);
+      expect(passesReadinessGate(checks)).toBe(true);
+    },
+  );
+
+  it("should list only a newest failed run so the readiness gate stays closed", () => {
+    const checks = listChecks({
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
+      ),
+    });
+
+    expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+      { bucket: "fail", link: "https://github.com/example/project/actions/runs/12/job/34" },
+    ]);
+    expect(passesReadinessGate(checks)).toBe(false);
+  });
+
+  it("should list a failing push run beside a later passing pull_request run of the same check", () => {
+    const checks = listChecks({
+      workflowRuns: {
+        "11": {
+          id: 11,
+          head_sha: headOid,
+          name: "CI",
+          path: ".github/workflows/ci.yml",
+          event: "push",
+        },
+      },
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+      ),
+    });
+
+    expect(checks.map(({ bucket, link }) => ({ bucket, link }))).toEqual([
+      { bucket: "fail", link: "https://github.com/example/project/actions/runs/11/job/33" },
+      { bucket: "pass", link: "https://github.com/example/project/actions/runs/12/job/34" },
+    ]);
+    expect(passesReadinessGate(checks)).toBe(false);
+  });
+
   it.each(["pass", "fail"])(
     "should replace only the same pending review body after CI becomes %s",
     (bucket) => {
