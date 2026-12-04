@@ -128,9 +128,18 @@ class Harness {
         "add",
         "--name",
         "scoped-save",
+        // jj 0.48 bases a revision-less workspace on revsets.workspace-add,
+        // which is root() here, so pin it to the primary's parent.
+        "--revision",
+        "@-",
         linked,
       );
       this.repo = realpathSync(linked);
+      if (trackedCache)
+        expect(
+          this.jj("file", "list", "-r", "@-").stdout.split("\n"),
+          "the linked workspace must start on a parent that tracks cache/entry.txt",
+        ).toContain("cache/entry.txt");
       writeFileSync(join(this.repo, "tests.txt"), "workspace parent\n");
       this.jj("commit", "-m", "test: establish workspace parent");
       this.baseRev = this.jj(
