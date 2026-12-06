@@ -20,6 +20,7 @@ This standard enforces requirements beyond typical naming practices:
 | Abbreviations often tolerated               | **Only allowlisted abbreviations are allowed**                         |
 | Mixed naming styles across teams            | **One canonical naming model per symbol type**                         |
 | Prefix-heavy type naming (`IUser`, `TUser`) | **No legacy type prefixes**                                            |
+| Mixed `expireAt` / `expiresAt` / `expiry`   | **Two point-in-time forms: recorded `createdAt`, planned `expiresAt`** |
 
 ## Exception Policy
 
@@ -40,7 +41,7 @@ If exception note is missing, submission is rejected.
 
 ## Rule Groups
 
-- `NAM-CORE-*`: Base naming clarity, casing, abbreviation, unit precision, and path redundancy; filename domain semantics defer to `standard:file-structure`.
+- `NAM-CORE-*`: Base naming clarity, casing, abbreviation, units and point-in-time names, and path redundancy; filename domain semantics defer to `standard:file-structure`.
 - `NAM-FUNC-*`: Function and operation naming semantics.
 - `NAM-TYPE-*`: Type/interface and parameter-contract naming.
   - `NAM-TYPE-03`: Class companion types use `<Class>Params` / `<Class>Config` / `<Class>Dependencies`; capability fields use explicit action phrases; `#private` fields mirror capability names 1:1.

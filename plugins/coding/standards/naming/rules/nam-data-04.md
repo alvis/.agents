@@ -44,7 +44,7 @@ for (const [index, order] of orders.entries()) {
 - **Collection?** -> Use plural (e.g., `users`, `products`)
 - **Map/dictionary?** -> Use `*By*` or `*To*` pattern (see `NAM-DATA-02`)
 - **Boolean?** -> Use `is*`, `has*`, `can*`, `should*` prefix (see `NAM-DATA-03`)
-- **Time-related?** -> Include unit (`Ms`, `Seconds`, `Minutes`, etc.) (see `NAM-CORE-04`)
+- **Time-related?** -> Duration includes its unit (`Ms`, `Seconds`, `Minutes`, etc.); point in time ends in `At` (`createdAt`, `expiresAt`) (see `NAM-CORE-04`)
 - **Constant?** -> Global = UPPER_SNAKE_CASE, Local = camelCase (see `NAM-CORE-02`)
 
 ## Edge Cases

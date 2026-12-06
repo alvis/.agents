@@ -19,7 +19,7 @@
 - **NAM-CORE-01**: Names communicate domain intent at point-of-use; prefer explicit subject + role/action over placeholders.
 - **NAM-CORE-02**: Canonical casing by symbol type: `camelCase` for functions/variables, `PascalCase` for types/classes, `UPPER_SNAKE_CASE` for exported global constants.
 - **NAM-CORE-03**: Use the [canonical abbreviation allowlist](rules/nam-core-03.md); names must remain meaningful in context.
-- **NAM-CORE-04**: Time and measurement variables include unit suffixes (`timeoutMs`, `intervalSeconds`, `sizeBytes`).
+- **NAM-CORE-04**: Durations and measured values include unit suffixes (`timeoutMs`, `intervalSeconds`, `sizeBytes`). Every point in time, including a calendar date, ends in `At` and takes one of two forms chosen by how the value is set: past participle for a time recorded when the event happens (`createdAt`, `canceledAt`), or verb + `s` for a time set ahead (`expiresAt`, `trialEndsAt`). An adjective state counts as planned (`dueAt`), and a recurring schedule pairs `next<Noun>At` with `last<PastParticiple>At` (`nextSyncAt`, `lastSyncedAt`). Bare-verb (`expireAt`) and noun (`trialEnd`) forms are not allowed.
 - **NAM-CORE-05**: Filenames must not repeat a word already expressed by the parent directory. When inside a typed directory, omit the type suffix (`services/user.ts`, not `services/user-service.ts`); use `standard:file-structure` for domain-vs-export naming and collision-safe nesting.
 
 ### Function Naming (NAM-FUNC)
@@ -84,4 +84,5 @@ class SearchIndex { readonly #tokenize: SearchIndexDeps['tokenize']; }
 
 1. Naming a function? Choose an action verb first (`NAM-FUNC-01`).
 2. Naming collections/maps/booleans? Apply structural conventions (`NAM-DATA-01`, `NAM-DATA-02`, `NAM-DATA-03`).
-3. Uncertain? Optimize for explicit domain meaning over brevity (`NAM-CORE-01`).
+3. Naming a point in time? Recorded when it happens → `<pastParticiple>At`; set ahead → `<verb>sAt`, or `<adjective>At` for a state it enters (`dueAt`); next run of a recurring schedule → `next<Noun>At` beside `last<PastParticiple>At` (`NAM-CORE-04`).
+4. Uncertain? Optimize for explicit domain meaning over brevity (`NAM-CORE-01`).
