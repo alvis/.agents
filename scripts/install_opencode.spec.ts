@@ -443,12 +443,12 @@ describe("projection inventory", () => {
       };
       const root = "/Users/dev/.agents/states/github.com/acme/shop";
       for (const [suffix, expected] of [
-        ["memories/code-quality-critic/MEMORY.md", "allow"],
+        ["memories/code-quality-critic/MEMORY.mdcx", "allow"],
         ["memories/code-quality-critic/archive/2026-11.md", "allow"],
         ["memories/code-quality-critic/topics/works/notion-sync.md", "allow"],
-        ["memories/aesthetic-evaluator/MEMORY.md", "deny"],
-        ["memories/aesthetic-evaluator/memories/code-quality-critic/MEMORY.md", "deny"],
-        ["works/demo/memories/code-quality-critic/MEMORY.md", "deny"],
+        ["memories/aesthetic-evaluator/MEMORY.mdcx", "deny"],
+        ["memories/aesthetic-evaluator/memories/code-quality-critic/MEMORY.mdcx", "deny"],
+        ["works/demo/memories/code-quality-critic/MEMORY.mdcx", "deny"],
         ["overview.md", "deny"],
       ] as const) {
         const relative = `../../.agents/states/github.com/acme/shop/${suffix}`;

@@ -10,14 +10,14 @@ Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLA
 | --- | --- | --- |
 | `references/state-systems.md` | Before using project documentation, work state, or an external specification | The two required systems, optional external authority, access boundary, and specification selection |
 | `references/state.md` | Before creating or rewriting any lifecycle-managed artifact | Resolver/bootstrap, main-agent lease and write protocol, journal discipline, overviews, reviews, spec freshness, promotion, retirement |
-| `references/state-format.md` | When writing or migrating a `state.md` | Task table shape, stable IDs, mark/status pairs, DAG and roll-ups, change control, journal grammar |
+| `references/state-format.md` | When writing or migrating a `state.mdcx` | Task table shape, stable IDs, mark/status pairs, DAG and roll-ups, change control, journal grammar |
 | `references/truth.md` | Once per work stream | Six kinds of truth, the five constitutional rules, validity, `capability_id` |
 | `directions/adr-authoring.md` | When creating, accepting, clarifying, or indexing an ADR | Identity, effective-record placement, authoring, clarification, and indexing |
 | `directions/adr-supersession.md` | When replacing an accepted architectural choice | Successor creation, archive placement, historical preservation, and index updates |
 | `directions/adr-review.md` | When checking ADR integrity or reading history | Integrity review and targeted archive inspection |
-| `templates/state/decisions/decision.md` | When preparing a work-local decision | Inline metadata, causal-field, and section prompts |
+| `templates/state/decisions/decision.mdcx` | When preparing a work-local decision | MDCX front matter, causal fields, and section placeholders |
 | `directions/backlog.md` | When work surfaces an issue outside its goal, and when that work lands | Capture, item and index format, adoption, after-landing triage, issue-text privacy |
-| `templates/state/backlogs/backlog.md` | When recording a backlog item | Inline metadata and section prompts |
+| `templates/state/backlogs/backlog.mdcx` | When recording a backlog item | MDCX front matter, history, and section placeholders |
 | `directions/decisions.md` | When accepting/superseding/closing work-local decisions | Blast-radius sweep, supersession, decision completion gate |
 | `references/approvals.md` | When recording approvals or durable claims that age | The approval binding tuple, freshness metadata |
 | `references/anchors.md` | For non-git anchors or cross-stream initiatives | Anchor declarations, adapter contract, initiative manifests |
@@ -40,7 +40,7 @@ Templates: `templates/memory.md` (agent memory), `templates/docs/*.template.md` 
 
 ## The tools
 
-- **`scripts/resolve-state-workspace`** — resolves the work identity and paths, enforces symlink/traversal safety, and performs the main-agent-only no-clobber bootstrap of `goal.md`, `state.md`, `state/working.md`, and `state/journal.md`.
+- **`scripts/resolve-state-workspace`** — resolves the work identity and paths, enforces symlink/traversal safety, and performs the main-agent-only no-clobber bootstrap of `goal.mdcx`, `state.mdcx`, `state/working.mdcx`, and `state/journal.mdcx`.
 - **`scripts/state-lease`** — the on-disk main-agent lease (`ensure | acquire | heartbeat | release | status | takeover`). The file stores only the token's SHA-256 digest, so reading it never confers the lease; exactly one live token may write main-agent-owned state; a live foreign lease is never replaced; an expired foreign lease yields only to an explicit, journaled takeover.
 - **`scripts/state-write`** — the lease-verified write path: verifies the presented token, refuses free/expired/foreign leases, heartbeats, and applies the temp-write + rename (a copy where the filesystem refuses rename-over) in one call, so a working main agent can never expire its own lease by working.
 - **`skills/doctor/scripts/state-doctor`** — read-only state-root structural checker for stream and overview findings. [The doctor skill](skills/doctor/SKILL.md) owns when and how to invoke it and repair findings.
@@ -65,7 +65,7 @@ Templates: `templates/memory.md` (agent memory), `templates/docs/*.template.md` 
 
 ## How state stays trustworthy
 
-- **Append first, reconcile second.** Every transition lands in `state/journal.md` (with actor `capability_id`, `rev:<N>`, event type, and what it invalidates) before tables update; crash loss is bounded to one line.
-- **One writer.** The lease holder alone writes `goal.md`, `state.md`, `state/*.md`, overviews, and `review.md`; workers return deltas.
-- **Done stays done.** Invalidation marks `validity: stale` and spawns remediation tasks; history is never falsified.
+- **Append first, reconcile second.** Every transition lands in `state/journal.mdcx` (with actor `capability_id`, `rev:<N>`, event type, and what it invalidates) before tables update; crash loss is bounded to one line.
+- **One writer.** The lease holder alone writes `goal.mdcx`, `state.mdcx`, `state/*.mdcx`, overviews, and `review.mdcx`; workers return deltas.
+- **Done stays done.** Invalidation sets a task's `validity` to `stale` with a reason and spawns remediation tasks; history is never falsified.
 - **The state root becomes disposable only after durable promotion and closure.** It is not byte-reconstructible. Decisions, approvals, artifact identities, unresolved risks, and reusable conclusions need durable carriers first; back up `~/.agents/states/`.

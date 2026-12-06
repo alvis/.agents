@@ -1,66 +1,30 @@
-import { disagrees, drawable, laneLabel, laneOf, TASK_LANES } from "./lane.ts";
+import { drawable, statusLabel, TASK_LANES } from "./lane.ts";
 import { factsOf, streamFacts, taskFacts } from "./ledger.ts";
-import { isBlocked } from "./parse.ts";
 
 import type { DetailedCard, LedgerFact } from "../types.ts";
-import type { Stream, Task } from "./parse.ts";
-
-/** the `[targets: …]` tail a task cell ends with, which names files rather than work */
-const TARGETS = /\s*\[targets:\s*([^\]]*)\]\s*$/u;
+import type { Stream, Task } from "./model.ts";
 
 /**
- * reads what a task is, without the files it names
- * @param task the task
- * @returns its description, the targets tail removed
- */
-export function summaryOf(task: Task): string {
-  return task.task.replace(TARGETS, "");
-}
-
-/**
- * says what is holding a task in the Blocked lane
- * @param task the task
- * @returns the reason, or empty where nothing holds it there
- */
-export function blockedReason(task: Task): string {
-  if (isBlocked(task)) return task.unblock || "no unblock: action recorded";
-
-  return disagrees(task) ? `marked ${task.mark} but its status says ${task.status}` : "";
-}
-
-/**
- * names a task's lane together with whatever holds it there
- * @param task the task
- * @returns the lane, then the reason where there is one
- */
-function laneWithReason(task: Task): string {
-  const reason = blockedReason(task);
-
-  return reason ? `${laneLabel(task)}: ${reason}` : laneLabel(task);
-}
-
-/**
- * builds what opening a task card shows: every column its row holds
- *
- * the lane leads, because a card drawn in Blocked whose status says something
- * else is the one a reader opens to find out why
+ * builds what opening a task card shows: every field its block records
  * @param task the task
  * @returns the modal's title and facts
  */
 export function taskDetail(task: Task): DetailedCard["detail"] {
   return {
-    title: `${task.id}: ${summaryOf(task)}`,
-    facts: [
-      ...factsOf([
-        // a blocked row's unblock action has its own fact below, so only a
-        // disagreement needs saying here
-        ["Lane", disagrees(task) ? `${laneLabel(task)}: ${blockedReason(task)}` : laneLabel(task)],
-        ["Status", task.status || "unrecorded"],
-        ["Targets", TARGETS.exec(task.task)?.[1]?.trim() ?? ""],
-      ]),
-      ...taskFacts(task),
-    ],
+    title: `${task.id}: ${task.task}`,
+    facts: [...factsOf([["Status", task.status]]), ...taskFacts(task)],
   };
+}
+
+/**
+ * names a task's lane together with whatever holds it there
+ * @param task the task
+ * @returns the lane, then the unblock action where the task is blocked
+ */
+function laneWithReason(task: Task): string {
+  const label = statusLabel(task.status);
+
+  return task.unblock ? `${label}: ${task.unblock}` : label;
 }
 
 /**
@@ -70,13 +34,11 @@ export function taskDetail(task: Task): DetailedCard["detail"] {
  */
 function tally(tasks: Task[]): string {
   if (!tasks.length) return "";
-  const open = TASK_LANES.filter(([status]) => status !== "done")
-    .map(([status, label]) => [tasks.filter((task) => laneOf(task) === status).length, label] as const)
+  const open = TASK_LANES.filter((status) => status !== "done")
+    .map((status) => [tasks.filter((task) => task.status === status).length, status] as const)
     .filter(([count]) => count)
-    .map(([count, label]) => `${count} ${label.toLowerCase()}`);
-  const unknown = tasks.filter((task) => laneOf(task) === "").length;
-  if (unknown) open.push(`${unknown} with no recorded status`);
-  const done = `${tasks.filter((task) => laneOf(task) === "done").length} of ${tasks.length} done`;
+    .map(([count, status]) => `${count} ${statusLabel(status).toLowerCase()}`);
+  const done = `${tasks.filter((task) => task.status === "done").length} of ${tasks.length} done`;
 
   return open.length ? `${done}: ${open.join(", ")}` : done;
 }
@@ -92,10 +54,10 @@ function tally(tasks: Task[]): string {
 export function streamDetail(stream: Stream): DetailedCard["detail"] {
   const tasks = drawable(stream);
   const owed: LedgerFact[] = tasks
-    .filter((task) => laneOf(task) !== "done")
+    .filter((task) => task.status !== "done")
     .map((task) => ({
       label: task.id,
-      value: [summaryOf(task), { kind: "dim", text: ` · ${laneWithReason(task)}` }],
+      value: [task.task, { kind: "dim", text: ` · ${laneWithReason(task)}` }],
     }));
 
   return {

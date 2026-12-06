@@ -9,21 +9,21 @@ Persist the review first, then render a compact summary. Detailed findings live 
 
 - Work: `<work-id>`
 - Overall: `<pass|pass_with_suggestions|requires_changes|fail>`
-- Plan source: `state.md`
+- Plan source: `state.mdcx`
 - Reviewed task IDs: `<full IDs>`
-- Alignment: `<verdict/counts>` — `reviews/alignment.md`
-- Correctness: `<verdict/counts>` — `reviews/correctness.md`
-- Security: `<verdict/counts>` — `reviews/security.md`
-- Quality: `<verdict/counts>` — `reviews/quality.md`
-- Testing: `<verdict/counts>` — `reviews/testing.md`
-- Docs: `<verdict/counts>` — `reviews/docs.md`
-- Style: `<verdict/counts>` — `reviews/style.md`
+- Alignment: `<verdict/counts>` — `reviews/alignment.mdcx`
+- Correctness: `<verdict/counts>` — `reviews/correctness.mdcx`
+- Security: `<verdict/counts>` — `reviews/security.mdcx`
+- Quality: `<verdict/counts>` — `reviews/quality.mdcx`
+- Testing: `<verdict/counts>` — `reviews/testing.mdcx`
+- Docs: `<verdict/counts>` — `reviews/docs.mdcx`
+- Style: `<verdict/counts>` — `reviews/style.mdcx`
 - Outstanding priorities: `P0:<n> P1:<n> P2:<n> P3:<n>`
 - Dispositions: `open:<n> fixed:<n> acknowledged:<n> deferred:<n> skipped:<n>`
 - Closure: `closed:<n> outstanding:<n>`
-- Summary target: `<state-root>/works/<work-id>/review.md` (`written` or
+- Summary target: `<state-root>/works/<work-id>/review.mdcx` (`written` or
   `reconciliation_returned`)
-- Pattern confirmation: `<confirmed/rejected/pending/stale counts>` — `review.md`
+- Pattern confirmation: `<confirmed/rejected/pending/stale counts>` — `review.mdcx`
 - Presentation: `<inline|discover HTML|pending choice|non-interactive|reconciliation returned>`
 - GitHub handoff: `<eligible pattern IDs or none; unverified checks with reasons>`
 - Generated files: `<explicit paths>`

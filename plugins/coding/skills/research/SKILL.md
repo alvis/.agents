@@ -47,7 +47,7 @@ Find what the repository already decided, built, and rejected that a coding plan
    ```
 
    The REST forms work where GitHub's GraphQL API is blocked. Read the body of each relevant pull request for what it did, what it rejected and why, and its recorded deviations. Search closed issues the same way (`is:issue is:closed`); an issue closed as not planned often records a rejected approach. Most recent first; stop when further results stop adding new relevant changes.
-6. **Read the documents.** Read the root `README.md`, `AGENTS.md` or `CLAUDE.md`, architecture and design documents for the touched area, and any specification the work's `goal.md` links. Record each convention or contract the change must keep.
+6. **Read the documents.** Read the root `README.md`, `AGENTS.md` or `CLAUDE.md`, architecture and design documents for the touched area, and any specification the work's `goal.mdcx` links. Record each convention or contract the change must keep.
 7. **Write the brief** in the layout and rules of `essential:templates/research-brief.md`, with plugin `coding`. Record a material question no source answers as an `unknown` with its decision impact; never fill it with a guess. List similar past changes under Precedents.
 8. **Return it.** With a resolved work and the main-agent lease, save the brief at the path the template names. As a subagent, write it to an OS temporary file and return `artifact: <absolute path>`. With no work stream, return the brief in the conversation.
 

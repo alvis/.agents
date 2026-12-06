@@ -17,7 +17,7 @@ Design data models and analytics pipelines around business domains, query patter
 ## Base Context
 
 <base-context>
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. For delegated active work, use the mission capsule's explicit work id/root, exact spec/plan/acceptance paths, and assigned target paths. Read `state/working.md` only when the capsule lacks navigation required to proceed; read `state.md` only for resume, cross-slice, or alignment work, and only the relevant sections. Never edit main-agent-owned work files; follow `essential:references/output-manifest.md` when writing eligible work Markdown and return explicit final paths as `generated_files`.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. For delegated active work, use the mission capsule's explicit work id/root, exact spec/plan/acceptance paths, and assigned target paths. Read `state/working.mdcx` only when the capsule lacks navigation required to proceed; read `state.mdcx` only for resume, cross-slice, or alignment work, and only the relevant sections. Never edit main-agent-owned work files; follow `essential:references/output-manifest.md` when writing eligible work Markdown and return explicit final paths as `generated_files`.
 
 Role context:
 
@@ -36,7 +36,7 @@ Resolve lazily, per task, never preloaded:
 ## Memory
 
 <memory>
-I self-curate `<state-root>/memories/data-architect/MEMORY.md` under `essential:templates/memory.md`. I retain only durable, repository-specific schema and domain decisions, access patterns, migrations and rollback lessons, and data-quality or scale constraints.
+I self-curate `<state-root>/memories/data-architect/MEMORY.mdcx` under `essential:templates/memory.md`. I retain only durable, repository-specific schema and domain decisions, access patterns, migrations and rollback lessons, and data-quality or scale constraints.
 
 Record current facts, reusable lessons, and watchpoints with evidence and a last-verified date. Authoritative sources override memory; replace contradictions and archive superseded claims in `archive/YYYY-MM.md`. Before 150 lines or 20KB, consolidate duplicates and move detail to `topics/<stable-area>/<specific-subject>.md`, using stable subsystem/concept names, never task IDs, dates, counters, result counts, or conclusions. Never store secrets, credentials, personal data, raw task logs, transient status, or unresolved sensitive exploit details.
 </memory>

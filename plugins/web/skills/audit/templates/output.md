@@ -17,9 +17,9 @@ Before rendering:
 
 Apply `web:templates/review.md` and classify each finding exactly once. Map `critical|high|medium|low` to `P0|P1|P2|P3`; retain `info` as advisory raw evidence without a canonical priority ID unless stronger evidence raises its severity. Group actionable findings by canonical review area, then priority and stable source key. Before allocating an ID, load the applicable existing area file and reuse the canonical ID already paired with that source key. Allocate only genuinely new IDs using the area's canonical prefix and its next unused sequence. Never renumber old IDs or use raw CLI IDs as headings.
 
-Return complete proposed content only for applicable `reviews/<area>.md` files. The main agent writes them. Each proposal must retain the canonical frontmatter, verdict line, required finding fields, and existing findings not owned by this Web run. Merge by source key so a rerun updates evidence without erasing dispositions, owners, recheck conditions, risk acceptance, or findings from other reviewers. Recompute the file's five disposition counts, derived closed/outstanding counts, outstanding P0-P3 counts, and verdict from the entire resulting file.
+Return complete proposed content only for applicable `reviews/<area>.mdcx` files. The main agent writes them. Each proposal must retain the canonical frontmatter, verdict line, required finding fields, and existing findings not owned by this Web run. Merge by source key so a rerun updates evidence without erasing dispositions, owners, recheck conditions, risk acceptance, or findings from other reviewers. Recompute the file's five disposition counts, derived closed/outstanding counts, outstanding P0-P3 counts, and verdict from the entire resulting file.
 
-Coverage defects are findings in `testing.md`, including:
+Coverage defects are findings in `testing.mdcx`, including:
 
 - zero audited pages or capped/unvisited required pages;
 - missing required viewport/state data;
@@ -27,7 +27,7 @@ Coverage defects are findings in `testing.md`, including:
 - driver warnings that invalidate claimed coverage; and
 - incomplete manual review.
 
-Site-level navigation or interaction failures belong to `correctness.md`. Recurring visual issues are one `quality.md` finding with all affected routes, not duplicate per-page prose. Cross-origin candidates declined by the user are recorded as scope evidence, not defects.
+Site-level navigation or interaction failures belong to `correctness.mdcx`. Recurring visual issues are one `quality.mdcx` finding with all affected routes, not duplicate per-page prose. Cross-origin candidates declined by the user are recorded as scope evidence, not defects.
 
 ## Main-agent roll-up handoff
 
@@ -44,7 +44,7 @@ audit_summary:
   raw_evidence: [<absolute final paths>]
 ```
 
-This payload is for main-agent reconciliation into area files and `review.md`; a worker writes neither. Conversation output is a concise status, top open findings, temporary evidence paths, and coverage limitations.
+This payload is for main-agent reconciliation into area files and `review.mdcx`; a worker writes neither. Conversation output is a concise status, top open findings, temporary evidence paths, and coverage limitations.
 
 ## Multi-page audits
 

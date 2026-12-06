@@ -56,12 +56,12 @@ function fixture(): string {
     "DESIGN.md",
     "PLAN.md",
     "NOTES.md",
-    "@state/works/eng-42/goal.md",
-    "@state/works/eng-42/state/working.md",
-    "@state/works/eng-42/state.md",
-    "@state/works/eng-42/decisions.md",
-    "@state/works/eng-99/state/working.md",
-    "@state/works/eng-99/state.md",
+    "@state/works/eng-42/goal.mdcx",
+    "@state/works/eng-42/state/working.mdcx",
+    "@state/works/eng-42/state.mdcx",
+    "@state/works/eng-42/decisions.mdcx",
+    "@state/works/eng-99/state/working.mdcx",
+    "@state/works/eng-99/state.mdcx",
     "docs/README.md",
     "docs/architecture/README.md",
     "docs/architecture/runtime-boundaries.md",
@@ -72,7 +72,7 @@ function fixture(): string {
     "docs/design/checkout-flow.md",
     "docs/design/LEGACY.md",
     "docs/design/system/10-tokens.md",
-    "@state/works/eng-99/goal.md",
+    "@state/works/eng-99/goal.mdcx",
   ]) {
     const path = relative.startsWith("@state/")
       ? resolve(state, relative.slice("@state/".length))
@@ -139,22 +139,22 @@ describe("Essential context discovery", () => {
     expect(output).not.toContain("\\n");
     assertOrdered(output, [
       "README.md",
-      `${state}/works/eng-42/goal.md`,
-      `${state}/works/eng-42/state/working.md`,
-      `${state}/works/eng-42/state.md`,
+      `${state}/works/eng-42/goal.mdcx`,
+      `${state}/works/eng-42/state/working.mdcx`,
+      `${state}/works/eng-42/state.mdcx`,
       "docs/README.md",
       "docs/architecture/README.md",
       "docs/design/README.md",
     ]);
     for (const absent of [
-      `${state}/works/eng-99/state/working.md`,
-      `${state}/works/eng-99/state.md`,
-      `${state}/works/eng-99/goal.md`,
+      `${state}/works/eng-99/state/working.mdcx`,
+      `${state}/works/eng-99/state.mdcx`,
+      `${state}/works/eng-99/goal.mdcx`,
       "CONTEXT.md",
       "DESIGN.md",
       "PLAN.md",
       "NOTES.md",
-      `${state}/works/eng-42/decisions.md`,
+      `${state}/works/eng-42/decisions.mdcx`,
       "docs/architecture/LEGACY.md",
       "docs/architecture/runtime-boundaries.md",
       "docs/architecture/decisions/runtime/0001-runtime.md",
@@ -171,7 +171,7 @@ describe("Essential context discovery", () => {
     const root = fixture();
     const output = repoContext(root, "eng-42");
     expect(state.startsWith(root)).toBe(false);
-    expect(output).toContain(`- ${state}/works/eng-42/goal.md\n`);
+    expect(output).toContain(`- ${state}/works/eng-42/goal.mdcx\n`);
     expect(output).not.toContain(".state/");
   });
 
@@ -183,10 +183,18 @@ describe("Essential context discovery", () => {
     expect(output).not.toContain("/works/eng-42");
   });
 
+  it("routes legacy Markdown state to migration instead of pointing at it", () => {
+    const root = fixture();
+    writeFileSync(resolve(state, "works/eng-42/state/working.md"), "");
+    const output = repoContext(root, "eng-42");
+    expect(output).toContain(`  - ${state}/works/eng-42/state/working.md\n`);
+    expect(output).not.toMatch(/^- .*\/works\/eng-42\//m);
+  });
+
   it("omits every work detail when active selection is ambiguous", () => {
     const output = repoContext(fixture());
     expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/state/);
-    expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/goal\.md/);
+    expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/goal\.mdcx/);
     assertOrdered(output, [
       "README.md",
       "docs/README.md",
@@ -202,9 +210,9 @@ describe("Essential context discovery", () => {
     expect(session).not.toContain("\\n");
     expect(session).not.toContain("CONTEXT.md");
     assertOrdered(session, [
-      `${state}/works/eng-42/goal.md`,
-      `${state}/works/eng-42/state/working.md`,
-      `${state}/works/eng-42/state.md`,
+      `${state}/works/eng-42/goal.mdcx`,
+      `${state}/works/eng-42/state/working.mdcx`,
+      `${state}/works/eng-42/state.mdcx`,
       "docs/README.md",
       "docs/architecture/README.md",
       "docs/design/README.md",
@@ -215,9 +223,9 @@ describe("Essential context discovery", () => {
     expect(subagent).not.toContain("## Target Repo Documents");
     for (const path of [
       "README.md",
-      `${state}/works/eng-42/goal.md`,
-      `${state}/works/eng-42/state/working.md`,
-      `${state}/works/eng-42/state.md`,
+      `${state}/works/eng-42/goal.mdcx`,
+      `${state}/works/eng-42/state/working.mdcx`,
+      `${state}/works/eng-42/state.mdcx`,
       "docs/README.md",
     ])
       expect(subagent).not.toContain(path);

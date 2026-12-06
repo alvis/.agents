@@ -42,7 +42,7 @@ function temporaryRoot(): string {
 }
 
 function memory(name: string): string {
-  return `\n## Memory\n\nI retain durable facts in \`<state-root>/memories/${name}/MEMORY.md\` following \`essential:templates/memory.md\`. Claims carry evidence and a last-verified date. I archive stale claims before 150 lines or 20KB, with detail in \`topics/<stable-area>/<specific-subject>.md\`.\n`;
+  return `\n## Memory\n\nI retain durable facts in \`<state-root>/memories/${name}/MEMORY.mdcx\` following \`essential:templates/memory.md\`. Claims carry evidence and a last-verified date. I archive stale claims before 150 lines or 20KB, with detail in \`topics/<stable-area>/<specific-subject>.md\`.\n`;
 }
 
 function writeTemplate(plugin: string, name: string, alias = false): string {

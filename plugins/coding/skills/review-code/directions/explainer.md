@@ -1,7 +1,7 @@
 # Change explainer
 
 <purpose>
-Load only for `--explain`. After independent reviews finish, create a lowercase child such as `changes/change-explainer.md` under the active work root. Use the slug and collision rules in `naming.md` in the essential plugin's `references/` directory; never overwrite another change child. Sequence prefixes are reserved for split output and ADRs. Return the proposal so the main agent can reconcile `changes.md`.
+Load only for `--explain`. After independent reviews finish, create a lowercase native artifact such as `artifacts/change-explainer.md` under the active work root; it is prose for people, not a `changes/` record. Use the slug and collision rules in `naming.md` in the essential plugin's `references/` directory; never overwrite another artifact. Sequence prefixes are reserved for split output and ADRs. Return the proposal so the main agent writes it.
 
 Include:
 
@@ -13,5 +13,5 @@ Include:
 6. Five to ten comprehension questions about behavior and integration.
 7. An answer key after a separator, with evidence paths.
 
-Do not claim the quiz proves correctness. Mark insufficient evidence as an open question instead of inventing an answer. The child carries `pending` or `applied` change status and a one-line headline for `changes.md`.
+Do not claim the quiz proves correctness. Mark insufficient evidence as an open question instead of inventing an answer.
 </purpose>

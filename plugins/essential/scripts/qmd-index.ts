@@ -116,9 +116,10 @@ const EMBED_TIMEOUT_MINUTES = 30;
 const DOCS_PATTERN = "README.md,docs/**/*.md";
 // two comma-separated masks: qmd's splitGlobMask keeps the commas inside the braces and splits only the one after them; `!(*.*)` is an extglob for extension-less files directly inside any scripts/ folder
 const CODE_PATTERN = "**/*.{ts,tsx,js,py,go,rs,sh,bash},**/scripts/!(*.*)";
-const HISTORY_PATTERN = "journals.md,journals/**/*.md,archive/**/*.md";
+const HISTORY_PATTERN =
+  "journals.mdcx,journals/**/*.mdcx,archive/**/*.{md,mdcx}";
 const MEMORY_PATTERN =
-  "overview.md,environment.md,traps.md,backlogs.md,backlogs/**/*.md";
+  "overview.mdcx,environment.mdcx,traps.mdcx,backlogs.mdcx,backlogs/**/*.mdcx";
 
 function ownNames(prefix: string): string[] {
   return SUFFIXES.map((suffix) => `${prefix}-${suffix}`);
@@ -544,7 +545,7 @@ function desiredCollections(
     {
       name: `${prefix}-streams`,
       root: works,
-      pattern: "**/*.md",
+      pattern: "**/*.{md,mdcx}",
       context:
         "Live work-stream charters, state, plans, decisions and reviews. Working memory: authoritative only for its own active stream, never over merged code or docs.",
     },

@@ -1,0 +1,33 @@
+---
+kind: state
+type: backlog
+schema: essential.state/v1
+number: {{NUMBER}}
+title: "{{TITLE}}"
+summary: "{{SUMMARY}}"
+status: open
+found: {{FOUND}}
+source: {{SOURCE_WORK_ID}}
+owner: "{{OWNER}}"
+---
+# {{TITLE}}
+
+## Finding
+
+{{OBSERVED_BEHAVIOUR_LOCATION_AT_REVISION_AND_REPRODUCTION}}
+
+## Why deferred
+
+{{WHY_OUTSIDE_THE_SOURCE_GOAL_AND_WHY_LATER_FIXING_FORCES_NO_ARCHITECTURAL_CHANGE}}
+
+## Suggested resolution
+
+{{LIKELY_FIX_AND_ROUGH_SIZE}}
+
+## Evidence
+
+{{REVISION_BOUND_COMMANDS_OUTPUTS_AND_REFERENCES}}
+
+## History
+
+:: state:backlog-event {at: {{FOUND}}, status: open, reason: "{{REASON}}"} #history-1

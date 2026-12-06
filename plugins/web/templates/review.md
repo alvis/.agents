@@ -10,13 +10,13 @@ Classify each finding once by the primary question it answers:
 
 | Review file | Prefix | Web-audit ownership |
 | --- | --- | --- |
-| `alignment.md` | `ALIGN` | Active/durable design or approved-scope divergence |
-| `correctness.md` | `CORR` | Broken interaction, navigation, feedback, semantics, or user task |
-| `security.md` | `SEC` | Observed trust, permission, unsafe-content, or abuse issue only |
-| `quality.md` | `QUAL` | Hierarchy, typography, color, spacing, responsive layout, imagery, motion, branding, maintainability |
-| `testing.md` | `TEST` | Missing/unreliable page, viewport, state, crop, or manual-review coverage |
-| `docs.md` | `DOCS` | Inaccurate or missing durable/user-facing design documentation |
-| `style.md` | `STYL` | Mechanical token, CSS, or repository-style violation |
+| `alignment.mdcx` | `ALIGN` | Active/durable design or approved-scope divergence |
+| `correctness.mdcx` | `CORR` | Broken interaction, navigation, feedback, semantics, or user task |
+| `security.mdcx` | `SEC` | Observed trust, permission, unsafe-content, or abuse issue only |
+| `quality.mdcx` | `QUAL` | Hierarchy, typography, color, spacing, responsive layout, imagery, motion, branding, maintainability |
+| `testing.mdcx` | `TEST` | Missing/unreliable page, viewport, state, crop, or manual-review coverage |
+| `docs.mdcx` | `DOCS` | Inaccurate or missing durable/user-facing design documentation |
+| `style.mdcx` | `STYL` | Mechanical token, CSS, or repository-style violation |
 
 Do not duplicate one finding across areas. Design-contract compliance is `alignment`; semantic failure is `correctness`; a token-style violation without contract drift is `style`. A visual audit does not imply a security review.
 
@@ -27,49 +27,19 @@ Map the CLI's `critical|high|medium|low` severity to canonical `P0|P1|P2|P3`, re
 Build a stable Web source key from the CLI finding ID when present, otherwise `<rule-id>--<route-hash8>--<selector-hash8>`. On first render, allocate the next sequence for its canonical area and priority and persist both values in the detail record:
 
 ```text
-<PREFIX>-P<n>-<seq>
+finding-<prefix>-p<n>-<seq>
 ```
 
-On rerun, match the persisted Web source key before allocating anything and reuse its canonical ID. Never use a raw CLI ID as the Markdown heading, recycle an old sequence for a different source key, or renumber findings merely because another finding closed. If classification or priority evidence changes, retain the stable ID and describe the change in evidence instead of creating a duplicate.
+`<prefix>` is the lowercase area prefix. On rerun, match the persisted Web source key before allocating anything and reuse its canonical ref. Never use a raw CLI ID as the finding ref, recycle an old sequence for a different source key, or renumber findings merely because another finding closed. If classification or priority evidence changes, retain the stable ID and describe the change in evidence instead of creating a duplicate.
 
 ## Detail file schema
 
-Each applicable `reviews/<area>.md` uses the canonical Coding header and verdict shape:
+Each applicable `reviews/<area>.mdcx` is a `review-area` document from `coding:skills/review-code/templates/review.mdcx`. Web fields enrich its `state:finding` blocks without new attributes:
 
-```markdown
----
-area: <alignment|correctness|security|quality|testing|docs|style>
-prefix: <ALIGN|CORR|SEC|QUAL|TEST|DOCS|STYL>
-reviewed_at: <ISO-8601 timestamp>
-files_reviewed_count: <N>
-closed_findings: <N>
-outstanding_findings: <N>
----
-
-# <Area> review
-
-**Verdict**: <pass|pass_with_suggestions|requires_changes|fail> — outstanding P0:<n> P1:<n> P2:<n> P3:<n>
-
-## Headline
-
-<One or two evidence-backed sentences. Use `_No issues found._` for a clean
-area. Include the audit target, source report plus SHA-256, exact viewports, and
-complete|partial|blocked coverage concisely.>
-
-## Findings
-
-### <PREFIX>-P<n>-<seq>: <one-line summary>
-
-- **Status**: <open|fixed|acknowledged|deferred|skipped>
-- **Source**: `<repository path:line, design clause, or report path + JSON pointer>`
-- **Issue**: <problem, affected user task, and impact>
-- **Evidence**: <rule/source key, route, viewport, selector, crop/context/data paths, and deterministic or AI confidence>
-- **Direction**: <specific correction and observable acceptance check; never claim it was applied>
-- **Rationale**: <why this current disposition is justified>
-- **Owner**: <person or durable owning task/team>
-- **Recheck condition**: <specific event, date, revision, viewport, or evidence that requires review again>
-- **Risk acceptance**: <P0/P1 acknowledged/skipped authority and durable evidence; otherwise `not required`>
-```
+- The headline prose names the audit target, source report plus SHA-256, exact viewports, and `complete|partial|blocked` coverage.
+- `evidence` entries bind each observation: `summary` states the rule or source key, route, viewport, and selector with deterministic or AI confidence; `locator` is the report path at its hash; `inputs` are the crop, context, and data paths.
+- The finding body states the source (repository path and line, design clause, or report path plus JSON pointer), the affected user task and impact, the Web source key, and the specific correction with its observable acceptance check; never claim the correction was applied.
+- A closed non-fixed disposition carries `rationale`, `owner`, and `recheck` (a specific event, date, revision, viewport, or evidence), and a P0/P1 one also `riskAcceptance`.
 
 New findings begin `open`. Preserve a prior disposition only after matching its source key and rechecking the current evidence. Apply the shared disposition semantics exactly:
 
@@ -77,11 +47,11 @@ New findings begin `open`. Preserve a prior disposition only after matching its 
 - `acknowledged` and `skipped` are closed non-fixed risk dispositions only with non-placeholder rationale, an accountable owner, and a concrete recheck condition. P0/P1 additionally require explicit risk-acceptance authority and durable acceptance evidence.
 - `open` and `deferred` remain outstanding. A malformed `acknowledged` or `skipped` record is also outstanding until repaired.
 
-Derive `closed_findings`, `outstanding_findings`, priority counts, and verdict from all findings currently in that area file, including findings not emitted by the latest Web run. Outstanding P0 yields `fail`; outstanding P1 yields `requires_changes`; only outstanding P2/P3 yields `pass_with_suggestions`; zero outstanding yields `pass`. Outstanding P0 or P1 blocks UI completion unless it is closed or explicitly risk-accepted under the disposition rules above.
+Derive the area's disposition counts, priority counts, and verdict for the `review.mdcx` roll-up from all findings currently in that area file, including findings not emitted by the latest Web run. Outstanding P0 yields `fail`; outstanding P1 yields `requires_changes`; only outstanding P2/P3 yields `pass_with_suggestions`; zero outstanding yields `pass`. Outstanding P0 or P1 blocks UI completion unless it is closed or explicitly risk-accepted under the disposition rules above.
 
 ## Context and scoring
 
-Keep the raw overall/category/page scores in JSON evidence. Markdown contains only concise context and findings needed for engineering action. Preserve exact scores when they materially prioritize a finding; never convert a score into an unsupported quality claim.
+Keep the raw overall/category/page scores in JSON evidence. The area file contains only concise context and findings needed for engineering action. Preserve exact scores when they materially prioritize a finding; never convert a score into an unsupported quality claim.
 
 When an active or durable design exists, cite its exact path and clause in alignment findings. Otherwise omit design-compliance claims. The valid sources are the active work design, `docs/design/system.md`, and applicable `docs/design/<slug>.md`.
 
@@ -105,6 +75,6 @@ review_reconciliation:
   changed_detail_files: [<absolute paths>]
 ```
 
-An absent area is `not_run`, not `pass` or `skipped`, unless an existing canonical area file supplies current counts. The main agent validates the payload against every existing detail file and then reconciles `review.md`.
+An absent area is `not_run`, not `pass` or `skipped`, unless an existing canonical area file supplies current counts. The main agent validates the payload against every existing detail file and then reconciles `review.mdcx`.
 
 </report>

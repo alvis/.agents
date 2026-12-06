@@ -9,7 +9,7 @@ Every review performs the simplification, permanent-test-value, and semantic-pro
 ## Contract alignment belongs to alignment
 
 <alignment>
-Root `state.md` (`plan_source: state.md`) plus linked approved specification/design/decision artifacts is the implementation contract. Its explicit ID-keyed implementation detail may be consulted but cannot duplicate or override IDs, edges, requiredness, targets, or acceptance mappings. A caller-supplied plan may assert but never override root state. Bind every result to the exact `plan_source: state.md` and relevant full task IDs. `alignment.md` alone reports additions, omissions, unjustified drift, stale spec derivations, and missing promotion/sync work. Other reviewers route pure drift there rather than duplicating it.
+Root `state.mdcx` (`plan_source: state.mdcx`) plus linked approved specification/design/decision artifacts is the implementation contract. Its explicit ID-keyed implementation detail may be consulted but cannot duplicate or override IDs, edges, requiredness, targets, or acceptance mappings. A caller-supplied plan may assert but never override root state. Bind every result to the exact `plan_source: state.mdcx` and relevant full task IDs. `alignment.mdcx` alone reports additions, omissions, unjustified drift, stale spec derivations, and missing promotion/sync work. Other reviewers route pure drift there rather than duplicating it.
 
 Find architecture decision records (ADRs) governing the reviewed scope through the architecture index and decision records, even when state does not link them. Follow `essential:directions/adr-review.md` for status, supersession, and relevant history; proposed, rejected, and superseded decisions are context, not current requirements. Check for contradictions within each effective ADR, between overlapping effective ADRs, and between their requirements and reviewed code. Report these in alignment with the conflicting clauses or the governing ADR and violating code locations; do not silently choose a winner between conflicting effective decisions.
 </alignment>
@@ -17,7 +17,7 @@ Find architecture decision records (ADRs) governing the reviewed scope through t
 ## Semantic errors belong to correctness
 
 <correctness>
-Trace supported behavior rather than trusting code shape. Wrong control flow/operators, swapped arguments, silent errors, races, unhandled async work, leaks, and boundary validation defects belong in `correctness.md` unless security-specific. Apply the standard's evidence threshold even without a feature-specific requirement; a merely plausible failure path is insufficient, and a race or edge case must be realistic under [GEN-SAFE-04](../standards/universal/rules/gen-safe-04.md).
+Trace supported behavior rather than trusting code shape. Wrong control flow/operators, swapped arguments, silent errors, races, unhandled async work, leaks, and boundary validation defects belong in `correctness.mdcx` unless security-specific. Apply the standard's evidence threshold even without a feature-specific requirement; a merely plausible failure path is insufficient, and a race or edge case must be realistic under [GEN-SAFE-04](../standards/universal/rules/gen-safe-04.md).
 </correctness>
 
 ## Simplification, redundancy, and sibling consistency belong to quality
@@ -47,7 +47,7 @@ Preserve checks of executed behavior, compiler behavior permitted by [TST-CORE-1
 ## Mechanical diagnostics stay mechanical
 
 <diagnostics>
-Do not spend semantic-review effort on type errors, unused imports/variables, formatting, import ordering, or other compiler/linter facts. `style.md` may report actual command results; remediation belongs to `coding:lint` or `coding:fix` as appropriate.
+Do not spend semantic-review effort on type errors, unused imports/variables, formatting, import ordering, or other compiler/linter facts. `style.mdcx` may report actual command results; remediation belongs to `coding:lint` or `coding:fix` as appropriate.
 </diagnostics>
 
 ## Evidence and dispositions

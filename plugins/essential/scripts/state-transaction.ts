@@ -1,0 +1,526 @@
+#!/usr/bin/env bun
+/**
+ * commits a staged set of typed state documents for one work stream: every
+ * document is decoded and the whole stream, overlaid with the staged set, is
+ * checked before any write, then each file goes through the lease-verified
+ * state-write with the work root last
+ * @module
+ */
+
+import { spawnSync } from "node:child_process";
+import {
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import {
+  basename,
+  dirname,
+  join,
+  posix,
+  relative,
+  resolve,
+} from "node:path";
+import { parseArgs } from "node:util";
+
+import {
+  checkInvariants,
+  loadStateGraph,
+  scopeFiles,
+  streamOf,
+} from "./state-codec.ts";
+
+import type { StateIssue } from "./state-codec.ts";
+
+/** one staged write of a state-root-relative document */
+export interface StagedWrite {
+  /** state-root-relative path */
+  readonly path: string;
+  /** full document source */
+  readonly content: string;
+  /**
+   * a rollback putting back prior bytes, which were valid against the work root
+   * still on disk, so they are never checked against the staged root
+   */
+  readonly restore?: true;
+}
+
+/** a rollback's removal of a document the transaction created */
+export interface StagedRemoval {
+  /** state-root-relative path */
+  readonly path: string;
+  readonly remove: true;
+}
+
+/** what one lease-verified write or removal did */
+export type WriteResult =
+  | { readonly status: "written" }
+  | { readonly status: "lease_lost"; readonly detail: string }
+  | { readonly status: "failed"; readonly detail: string };
+
+/** applies one staged write or removal under the stream's lease */
+export type StateWriter = (operation: StagedWrite | StagedRemoval) => WriteResult;
+
+/** one transaction over a work stream's state */
+export interface StateTransaction {
+  /** absolute `<state-root>/works/<work-id>` directory holding the lease */
+  readonly workDirectory: string;
+  /** plaintext lease token */
+  readonly token: string;
+  /** state-root-relative path → new document source */
+  readonly documents: ReadonlyMap<string, string>;
+  /** applies each write; defaults to spawning state-write */
+  readonly writer?: StateWriter;
+}
+
+/** how a transaction ended */
+export type TransactionOutcome =
+  /** every staged document was written, the work root last */
+  | { readonly status: "committed"; readonly written: readonly string[] }
+  /** a staged document or the overlaid stream was refused; nothing was written */
+  | {
+      /** `migration_required` when any issue names a legacy Markdown state document */
+      readonly status: "invalid" | "migration_required";
+      readonly issues: readonly StateIssue[];
+    }
+  /** the lease was lost mid-way; earlier writes stay because no write is authorized */
+  | {
+      readonly status: "lease_lost";
+      readonly written: readonly string[];
+      readonly failed: string;
+      readonly detail: string;
+    }
+  /** a write failed; every earlier write was rolled back to its prior bytes or absence */
+  | {
+      readonly status: "rolled_back";
+      readonly failed: string;
+      readonly detail: string;
+      /** paths whose prior bytes or absence could not be restored */
+      readonly unrestored: readonly string[];
+    };
+
+/** a refusal before any write: a staged document or the overlaid stream failed */
+export type TransactionRefusal = Extract<
+  TransactionOutcome,
+  { readonly status: "invalid" | "migration_required" }
+>;
+
+/**
+ * reports a staged path that is not normalized or lies outside the transaction's stream
+ * @param path staged state-root-relative path
+ * @param workId the transaction's stream identity
+ * @returns the path's placement issue, or none
+ */
+function placementIssues(path: string, workId: string): StateIssue[] {
+  const stream = `works/${workId}`;
+
+  if (!isNormalized(path))
+    return [
+      {
+        code: "graph_violation",
+        path,
+        message: "is not a normalized state-root-relative path",
+      },
+    ];
+
+  return (streamOf(path) ?? stream) === stream
+    ? []
+    : [
+        {
+          code: "graph_violation",
+          path,
+          message: `is outside work ${workId}`,
+        },
+      ];
+}
+
+/**
+ * validates a staged set against the whole stream it overlays, without writing anything
+ * @param transaction work directory and staged documents
+ * @returns the refusal, or undefined when the set may be committed
+ */
+export function checkStateTransaction(
+  transaction: Pick<StateTransaction, "workDirectory" | "documents">,
+): TransactionRefusal | undefined {
+  const workDirectory = realpathSync(transaction.workDirectory);
+  const stateRoot = dirname(dirname(workDirectory));
+  const workId = basename(workDirectory);
+  const stream = `works/${workId}`;
+  const paths = [...transaction.documents.keys()];
+  const misplaced = paths.flatMap((path) => placementIssues(path, workId));
+
+  if (misplaced.length) return { status: "invalid", issues: misplaced };
+
+  // actors.mdcx outlives every stream: bootstrap creates it and state-write amends it, so no stream's rollback may remove it
+  const actors = paths.filter((path) => path === "actors.mdcx");
+
+  if (actors.length)
+    return {
+      status: "invalid",
+      issues: actors.map((path) => ({
+        code: "graph_violation" as const,
+        path,
+        message: "is written only by bootstrap and state-write, never staged in a stream's transaction",
+      })),
+    };
+
+  // the stream's unstaged documents link into the staged ones, so the check loads them all
+  const entries = [
+    ...new Set([
+      ...scopeFiles(stateRoot, stream).entries,
+      ...paths,
+      `${stream}/state.mdcx`,
+    ]),
+  ];
+  const graph = loadStateGraph(stateRoot, entries, {
+    staged: transaction.documents,
+  });
+  const refused = graph.issues.length ? graph.issues : checkInvariants(graph);
+
+  return refused.length
+    ? {
+        status: refused.some((issue) => issue.code === "migration_required")
+          ? "migration_required"
+          : "invalid",
+        issues: refused,
+      }
+    : undefined;
+}
+
+/**
+ * validates a staged set against the overlaid stream and writes it root-last
+ * @param transaction work directory, lease token, staged documents, and writer
+ * @returns the outcome; nothing is written unless every check passes
+ */
+export function commitStateTransaction(
+  transaction: StateTransaction,
+): TransactionOutcome {
+  const refusal = checkStateTransaction(transaction);
+
+  if (refusal) return refusal;
+
+  const workDirectory = realpathSync(transaction.workDirectory);
+  const rootPath = `works/${basename(workDirectory)}/state.mdcx`;
+  const registry = transaction.documents.get(rootPath);
+  // a child written before the root is checked against the staged root, not the one it replaces
+  const scratch =
+    transaction.writer || registry === undefined
+      ? undefined
+      : mkdtempSync(join(tmpdir(), "state-transaction-"));
+
+  try {
+    if (scratch && registry !== undefined)
+      writeFileSync(join(scratch, "state.mdcx"), registry);
+
+    return applyWrites(
+      dirname(dirname(workDirectory)),
+      rootPath,
+      transaction.documents,
+      transaction.writer ??
+        stateWriter(workDirectory, transaction.token, {
+          ...(scratch && { registryFile: join(scratch, "state.mdcx") }),
+        }),
+    );
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/**
+ * orders a set so every linked document precedes the index linking it: deeper
+ * paths first (`changes/<slug>.mdcx` before `changes.mdcx`, `journals/<domain>/…`
+ * before `journals.mdcx`), code-unit order within one depth, and the work root last
+ * @param paths staged paths
+ * @param rootPath state-root-relative work root
+ * @returns the write order
+ */
+function writeOrder(paths: readonly string[], rootPath: string): string[] {
+  const depth = (path: string): number => path.split("/").length;
+  const leaves = paths
+    .filter((path) => path !== rootPath)
+    .sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
+
+  return [...leaves, ...paths.filter((path) => path === rootPath)];
+}
+
+/**
+ * writes a checked set in {@link writeOrder}, rolling back on a failed write
+ * @param stateRoot absolute state root
+ * @param rootPath state-root-relative work root
+ * @param documents staged documents
+ * @param writer lease-verified writer
+ * @returns the outcome
+ */
+function applyWrites(
+  stateRoot: string,
+  rootPath: string,
+  documents: ReadonlyMap<string, string>,
+  writer: StateWriter,
+): TransactionOutcome {
+  const order = writeOrder([...documents.keys()], rootPath);
+  const prior = new Map(
+    order.map((path) => [path, priorBytes(stateRoot, path)]),
+  );
+  const written: string[] = [];
+  // a writer can fail after replacing its target (state-write records the
+  // checkpoint after the replace), so a changed failed path counts as written
+  const touched = (path: string): string[] =>
+    priorBytes(stateRoot, path) === prior.get(path)
+      ? written
+      : [...written, path];
+
+  for (const path of order) {
+    const result = attempt(writer, { path, content: documents.get(path) ?? "" });
+
+    if (result.status === "lease_lost")
+      return {
+        status: "lease_lost",
+        written: touched(path),
+        failed: path,
+        detail: result.detail,
+      };
+
+    if (result.status === "failed") {
+      return {
+        status: "rolled_back",
+        failed: path,
+        detail: result.detail,
+        unrestored: rollBack(stateRoot, touched(path), prior, writer),
+      };
+    }
+
+    written.push(path);
+  }
+
+  return { status: "committed", written };
+}
+
+/**
+ * restores each written path to its prior bytes, or removes it when it did not exist,
+ * through the same lease-verified writer
+ * @param stateRoot absolute state root
+ * @param written paths written so far, in write order
+ * @param prior prior bytes by path; undefined where the file did not exist
+ * @param writer lease-verified writer
+ * @returns the paths whose bytes on disk still differ from their prior bytes
+ */
+function rollBack(
+  stateRoot: string,
+  written: readonly string[],
+  prior: ReadonlyMap<string, string | undefined>,
+  writer: StateWriter,
+): string[] {
+  return [...written].reverse().filter((path) => {
+    const content = prior.get(path);
+    const operation =
+      content === undefined
+        ? { path, remove: true as const }
+        : { path, content, restore: true as const };
+
+    // the disk decides, not the status: state-write can put the prior bytes
+    // back and then fail its checkpoint record
+    attempt(writer, operation);
+
+    return priorBytes(stateRoot, path) !== content;
+  });
+}
+
+/**
+ * applies one operation, treating a thrown error as a failed write
+ * @param writer lease-verified writer
+ * @param operation write or removal
+ * @returns the writer's result
+ */
+function attempt(
+  writer: StateWriter,
+  operation: StagedWrite | StagedRemoval,
+): WriteResult {
+  try {
+    return writer(operation);
+  } catch (error) {
+    return { status: "failed", detail: String(error) };
+  }
+}
+
+/**
+ * tells whether a staged key is already the normalized relative path it names
+ * @param path staged key
+ * @returns true when normalizing would not change it and it stays under the state root
+ */
+function isNormalized(path: string): boolean {
+  return (
+    path === posix.normalize(path) &&
+    !posix.isAbsolute(path) &&
+    path !== ".." &&
+    !path.startsWith("../")
+  );
+}
+
+/**
+ * reads a regular file's current bytes
+ * @param stateRoot absolute state root
+ * @param path state-root-relative path
+ * @returns its content, or undefined when no regular file exists there
+ */
+function priorBytes(stateRoot: string, path: string): string | undefined {
+  const absolute = join(stateRoot, path);
+  const stat = lstatSync(absolute, { throwIfNoEntry: false });
+
+  return stat?.isFile() ? readFileSync(absolute, "utf8") : undefined;
+}
+
+/**
+ * builds the writer that applies each operation through state-write
+ * @param workDirectory absolute work directory holding the lease
+ * @param token plaintext lease token
+ * @param options where the staged root registry was written, when the set holds one
+ * @param options.registryFile file holding the staged work root
+ * @returns a writer mapping exit 4/5 to lease loss and any other failure to failed
+ */
+export function stateWriter(
+  workDirectory: string,
+  token: string,
+  options: { readonly registryFile?: string } = {},
+): StateWriter {
+  const script = resolve(import.meta.dirname, "state-write");
+  const workPrefix = `works/${basename(workDirectory)}/`;
+
+  return (operation) => {
+    const { path } = operation;
+    const target = path.startsWith(workPrefix)
+      ? ["--target", path.slice(workPrefix.length)]
+      : ["--state-target", path];
+    const action =
+      "remove" in operation
+        ? ["--remove"]
+        : options.registryFile && !operation.restore
+          ? ["--registry-file", options.registryFile]
+          : [];
+    const completed = spawnSync(
+      script,
+      ["--work-dir", workDirectory, "--token", token, ...target, ...action],
+      {
+        input: "remove" in operation ? "" : operation.content,
+        encoding: "utf8",
+      },
+    );
+    const detail = `${completed.stdout}${completed.stderr}`.trim();
+
+    if (completed.status === 0) return { status: "written" };
+
+    return completed.status === 4 || completed.status === 5
+      ? { status: "lease_lost", detail }
+      : {
+          status: "failed",
+          detail: detail || String(completed.error ?? "state-write failed"),
+        };
+  };
+}
+
+/**
+ * reads every regular file under a staging directory as state-root-relative documents
+ * @param directory staging directory mirroring the state root
+ * @returns path → content, in code-unit order of the path
+ */
+export function readStagedDirectory(
+  directory: string,
+): ReadonlyMap<string, string> {
+  const entries = readdirSync(directory, {
+    recursive: true,
+    withFileTypes: true,
+  });
+
+  return new Map(
+    entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => {
+        const absolute = join(entry.parentPath, entry.name);
+
+        return [
+          relative(directory, absolute).split("\\").join("/"),
+          readFileSync(absolute, "utf8"),
+        ] as const;
+      })
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+  );
+}
+
+/** exit code of each outcome, matching state-write where they overlap */
+const EXIT_CODES = {
+  committed: 0,
+  rolled_back: 1,
+  invalid: 2,
+  lease_lost: 4,
+  migration_required: 6,
+} as const satisfies Record<TransactionOutcome["status"], number>;
+
+const USAGE =
+  'usage: state-transaction.ts --work-dir <state-root>/works/<id> (--token <token> | --check) --staged <dir mirroring the state root>\n--check validates without writing and prints {"status":"valid"} on success\nexit 0 committed or valid, 1 rolled back, 2 invalid or unusable input (nothing written), 4 lease lost, 6 migration_required';
+
+/**
+ * runs the command line
+ * @returns the exit code
+ */
+function main(): number {
+  const { values } = parseArgs({
+    options: {
+      "work-dir": { type: "string" },
+      token: { type: "string" },
+      staged: { type: "string" },
+      check: { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+
+  if (values.help) {
+    console.error(USAGE);
+
+    return 0;
+  }
+
+  const workDirectory = values["work-dir"];
+  const token = values.token;
+  const staged = values.staged;
+
+  if (!workDirectory || !staged || !(token || values.check)) {
+    console.error(USAGE);
+
+    return 2;
+  }
+
+  const documents = readStagedDirectory(staged);
+
+  if (values.check) {
+    const refusal = checkStateTransaction({ workDirectory, documents });
+
+    console.log(JSON.stringify(refusal ?? { status: "valid" }, null, 2));
+
+    return refusal ? EXIT_CODES[refusal.status] : 0;
+  }
+
+  const outcome = commitStateTransaction({
+    workDirectory,
+    token: token ?? "",
+    documents,
+  });
+
+  console.log(JSON.stringify(outcome, null, 2));
+
+  return EXIT_CODES[outcome.status];
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    // every throw precedes the first write, so nothing was written and 1 (rolled back) would mislead
+    console.log(JSON.stringify({ status: "error", error: String(error) }));
+    console.error(USAGE);
+    process.exitCode = 2;
+  }
+}

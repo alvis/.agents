@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { encodeDocument } from "../../../../../scripts/state-codec.ts";
 import { main } from "./cli.ts";
 import {
   fixture,
@@ -10,6 +11,7 @@ import {
   temporaryDirectory,
 } from "../../test-support.ts";
 
+import type { Phase } from "../../../../../scripts/state-model.ts";
 import type { PageData } from "../types.ts";
 
 /** the moment every case below is read at. */
@@ -39,16 +41,30 @@ afterEach(async () => {
 });
 
 /**
- * writes one workstream's state file below the tree
- * @param at where to write it, relative to the tree
+ * writes one workstream's link-free root registry below the tree
+ * @param at the stream directory, relative to the tree
  * @param phase the lifecycle phase it reports
  * @returns nothing
  */
-async function stream(at: string, phase: string): Promise<void> {
+async function stream(at: string, phase: Phase): Promise<void> {
   await fixture(
     root,
-    `${at}/state.md`,
-    `# Work state\n\n- Phase: \`${phase}\`\n- Updated: \`2026-08-29T09:00:00Z\`\n`,
+    `${at}/state.mdcx`,
+    encodeDocument("stream", {
+      attributes: {
+        schema: "essential.state/v1",
+        workId: at.split("/").at(-1)!,
+        role: "root",
+        phase,
+        stateRevision: 1,
+        planRevision: 1,
+        writtenUnder: "afc05d67",
+        syncState: "Synced.",
+        reviewState: "Not started.",
+        updated: "2026-08-29T09:00:00Z",
+      },
+      blocks: [],
+    }),
   );
 }
 
@@ -78,12 +94,40 @@ describe("fn:main", () => {
     ]);
   });
 
+  it("should write the board, then exit 6 with the codec's migration issues when every stream is legacy", async () => {
+    await fixture(root, "state/works/old/state.md", "# Work state\n\n- Phase: `working`\n");
+    const out = join(root, "out.json");
+
+    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(6);
+    expect(JSON.parse(said.slice(1).join("\n"))).toEqual({
+      status: "migration_required",
+      issues: [{ code: "migration_required", path: "works/old/state.md", message: expect.any(String) }],
+    });
+    await expect(readFile(out, "utf8")).resolves.toContain("project-state");
+  });
+
+  it("should draw the board and exit 6 when only some streams are legacy", async () => {
+    await stream("state/works/alpha", "working");
+    await fixture(root, "state/works/old/state.md", "# Work state\n");
+    const out = join(root, "out.json");
+
+    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(6);
+    await expect(readFile(out, "utf8")).resolves.toContain("project-state");
+  });
+
+  it("should exit 6 on legacy state at the state root", async () => {
+    await stream("state/works/alpha", "working");
+    await fixture(root, "state/overview.md", "# Overview\n");
+
+    expect(await main([join(root, "state"), "-o", join(root, "out.json")], NOW)).toBe(6);
+    expect(JSON.parse(said.slice(1).join("\n"))).toMatchObject({
+      issues: [{ code: "migration_required", path: "overview.md" }],
+    });
+  });
+
   it("should refuse a run with no output path, and print how to give one", async () => {
     expect(await main([join(root, "state")], NOW)).toBe(2);
-    expect(said.join("\n")).toBe(
-      "usage: bun scripts/render-page/state/cli.ts <state-root> -o <board.json> [--kanban [--stream <work-id>] [--session <id>]]\n" +
-        "state/cli.ts: error: missing the -o <board.json> flag",
-    );
+    expect(said.at(-1)).toMatch(/^usage: [\s\S]*state\/cli\.ts: error: missing the -o <board\.json> flag$/u);
   });
 
   it("should refuse an output flag that swallowed the next flag", async () => {

@@ -4,7 +4,7 @@ Use this authority before validating, saving history, or publishing changes.
 
 ## Prerequisites
 
-The repository requires Bash, `jq`, Git, Bun, and Python 3. The preserved extensionless `state-doctor` uses its `python3` shebang, and Governance's authoring instructions use `uv`-pinned Python. Workspace regression tests and publication require `jj` 0.44 or newer; publication also requires `gh`.
+The repository requires Bash, `jq`, Git, Bun, and Python 3. Governance's authoring instructions use `uv`-pinned Python. Workspace regression tests and publication require `jj` 0.44 or newer; publication also requires `gh`.
 
 ## Repository validation
 

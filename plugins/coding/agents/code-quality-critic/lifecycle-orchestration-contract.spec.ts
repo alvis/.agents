@@ -36,12 +36,12 @@ describe("code-quality critic lifecycle write authorization", () => {
     "README.md",
     "src/payment.ts",
     ".claude/agent-memory/code-quality-critic/MEMORY.md",
-    "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/MEMORY.md",
-    "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/../../overview.md",
+    "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/MEMORY.mdcx",
+    "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/../../overview.mdcx",
     "reports/../src/report-payment.ts",
-    "/home/dev/.agents/states/github.com/acme/shop/works/demo/memories/code-quality-critic/MEMORY.md",
-    "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/memories/code-quality-critic/MEMORY.md",
-    "/home/dev/.agents/states/github.com/acme/shop/archive/demo/memories/code-quality-critic/MEMORY.md",
+    "/home/dev/.agents/states/github.com/acme/shop/works/demo/memories/code-quality-critic/MEMORY.mdcx",
+    "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/memories/code-quality-critic/MEMORY.mdcx",
+    "/home/dev/.agents/states/github.com/acme/shop/archive/demo/memories/code-quality-critic/MEMORY.mdcx",
     "/home/dev/./.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
     "/home/dev//.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
     "~/.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
@@ -51,7 +51,7 @@ describe("code-quality critic lifecycle write authorization", () => {
   });
 
   it.each([
-    "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/MEMORY.md",
+    "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/MEMORY.mdcx",
     "/home/dev/.agents/states/gitlab.com/a/b/c/memories/code-quality-critic/topics/review/precedents.md",
     "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/archive/2026-11.md",
     "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/topics/works/notion-sync.md",
@@ -66,7 +66,7 @@ describe("code-quality critic lifecycle write authorization", () => {
     const command = await hookCommand(evaluator);
     for (const path of [
       "/home/dev/.agents/states/github.com/acme/shop/works/demo/REVIEW-visual.md",
-      "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/MEMORY.md",
+      "/home/dev/.agents/states/github.com/acme/shop/memories/code-quality-critic/MEMORY.mdcx",
       "docs/report-visual.md",
       "README.md",
     ]) {
@@ -74,7 +74,7 @@ describe("code-quality critic lifecycle write authorization", () => {
       expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
     }
     for (const path of [
-      "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/MEMORY.md",
+      "/home/dev/.agents/states/github.com/acme/shop/memories/aesthetic-evaluator/MEMORY.mdcx",
       "reports/report-visual.md",
       "notes/change.review.md",
     ]) {

@@ -18,7 +18,7 @@ This reference defines alignment severity, disposition, rerun stability, and sum
 
 `fixed` closes only with verification evidence. `acknowledged` and `skipped` close only with the metadata above; P0/P1 additionally require explicit risk-acceptance authority and durable acceptance evidence. Malformed closed risk dispositions remain outstanding. `open` and `deferred` remain outstanding and block review closure. Outstanding P0 yields FAIL; P1 yields REQUIRES_CHANGES; only outstanding P2/P3 yields PASS_WITH_SUGGESTIONS.
 
-## Writing `alignment.md`
+## Writing `alignment.mdcx`
 
 Rewrite each issue block in place with resolution rationale, concrete action, owner/deadline where applicable, and disposition. Maintain one next-action section linking exact work-local spec, change, or handoff paths. Never append a parallel resolutions/deviations ledger.
 
@@ -26,6 +26,6 @@ On rerun, match prior findings by spec location, implementation location, and is
 
 ## Summary reconciliation
 
-`review.md` contains only per-area verdict/counts, all five dispositions, derived closed/outstanding counts, and relative paths. Map verified `fixed` and valid `acknowledged`/`skipped` to closed; map `open`, `deferred`, and malformed risk dispositions to outstanding. Do not copy issue bodies.
+`review.mdcx` contains only per-area verdict/counts, all five dispositions, derived closed/outstanding counts, and relative paths. Map verified `fixed` and valid `acknowledged`/`skipped` to closed; map `open`, `deferred`, and malformed risk dispositions to outstanding. Do not copy issue bodies.
 
 Validate frontmatter area/prefix/review timestamp/file count, verdict/count consistency, stable IDs, required decision metadata, and link resolution. Retry one fixable structural failure once.

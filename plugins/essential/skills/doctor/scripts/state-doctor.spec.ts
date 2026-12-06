@@ -1,520 +1,307 @@
-import { spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
 import {
-  mkdir,
-  mkdtemp,
-  rm,
-  unlink,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+  checks,
+  daysAgo,
+  runDoctor,
+  StateRoot,
+  stream,
+} from "./test-support.ts";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+const ID = "atlas-billing";
 
-const scripts = import.meta.dirname;
-const essential = resolve(scripts, "../../..");
-const doctor = join(scripts, "state-doctor");
-const resolver = join(essential, "scripts/resolve-state-workspace");
-const header =
-  "| ID | Mark | Status | Task | Depends on | Required | Acceptance | Owner | Evidence / next action |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n";
-
-type Finding = {
-  check: string;
-  fix?: string;
-  message: string;
-  severity: "error" | "info" | "warning";
-  work?: string;
-};
-
-function row(
-  taskId: string,
-  mark = "-",
-  status = "planned",
-  depends = "—",
-  required = "yes",
-  evidence = "Pending.",
-): string {
-  return `| ${taskId} | ${mark} | ${status} | Do ${taskId}. [targets: none] | ${depends} | ${required} | Done when done. | PM | ${evidence} |\n`;
-}
-
-class Workspace {
-  readonly workDir: string;
-  private constructor(readonly root: string) {
-    this.workDir = join(root, "state/works/demo");
-  }
-  static async create(): Promise<Workspace> {
-    const value = new Workspace(
-      await mkdtemp(join(tmpdir(), "state-doctor-test-")),
-    );
-    await mkdir(join(value.workDir, "state"), { recursive: true });
-    await value.writeCharter();
-    return value;
-  }
-  async remove(): Promise<void> {
-    await rm(this.root, { force: true, recursive: true });
-  }
-  async writeCharter(provenance = "approved"): Promise<void> {
-    const path = join(this.workDir, "goal.md");
-    if (provenance === "-") {
-      await unlink(path).catch(() => undefined);
-      return;
-    }
-    await writeFile(
-      path,
-      `# Charter\n\n- Charter: \`${provenance}\`\n- Charter revision: \`1\`\n\n## Goal\n\nDemonstrate the doctor.\n\n## Specification provenance\n\n- Source kind: \`none\`\n- Canonical specification: None\n- Accepted revision/base: None\n- Local materialization: None\n- Materialization receipt: None\n- Last verification status: \`not-applicable\`\n- Last verified at: None\n`,
-    );
-  }
-  async writeState(
-    rows: string,
-    metadata = "",
-    lifecycle = "working",
-  ): Promise<void> {
-    await writeFile(
-      join(this.workDir, "state.md"),
-      `# Work state\n\n- State role: \`root\`\n- Work ID: \`demo\`\n- Lifecycle status: \`${lifecycle}\`\n- State revision: \`3\`\n${metadata}\n## Tasks\n\n${header}${rows}`,
-    );
-  }
-  run(...args: string[]): {
-    code: number;
-    findings: Finding[];
-    stderr: string;
-  } {
-    const result = spawnSync(
-      doctor,
-      ["--work-dir", this.workDir, "--json", ...args],
-      { encoding: "utf8" },
-    );
-    return {
-      code: result.status ?? 1,
-      findings: JSON.parse(result.stdout).findings,
-      stderr: result.stderr,
-    };
-  }
-}
-
-const checks = (findings: Finding[]): Set<string> =>
-  new Set(findings.map(({ check }) => check));
-
-describe("state and task-table contracts", () => {
-  let workspace: Workspace;
-  beforeEach(async () => {
-    workspace = await Workspace.create();
-  });
-  afterEach(async () => {
-    await workspace.remove();
-  });
-
-  it("accepts a clean dependency chain", async () => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "yes", "Merged in abc123.") +
-        row("BBB", "-", "planned", "AAA"),
-    );
-    expect(workspace.run()).toMatchObject({ code: 0, findings: [] });
-  });
-  it("accepts reviewing as lifecycle vocabulary", async () => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "yes", "Merged in abc123."),
-      "",
-      "reviewing",
-    );
-    expect(workspace.run()).toMatchObject({ code: 0, findings: [] });
-  });
-  it("flags the retired complete lifecycle", async () => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "yes", "Merged in abc123."),
-      "",
-      "complete",
-    );
-    expect(checks(workspace.run().findings)).toContain("lifecycle");
-  });
-  it("reports malformed and duplicate task IDs", async () => {
-    await workspace.writeState(row("AAAA") + row("BBB") + row("BBB"));
-    const messages = workspace.run().findings.map(({ message }) => message);
-    expect(
-      messages.some((message) => message.includes("malformed task ID")),
-    ).toBe(true);
-    expect(
-      messages.some((message) => message.includes("duplicate task ID")),
-    ).toBe(true);
-  });
-  it("reports a dangling dependency", async () => {
-    await workspace.writeState(row("AAA", "-", "planned", "ZZZ"));
-    expect(checks(workspace.run().findings)).toContain("dependency");
-  });
-  it("reports a dependency cycle", async () => {
-    await workspace.writeState(
-      row("AAA", "-", "planned", "BBB") + row("BBB", "-", "planned", "AAA"),
-    );
-    expect(
-      workspace.run().findings.some(({ message }) => message.includes("cycle")),
-    ).toBe(true);
-  });
-  it("reports contradictory completion mark and status", async () => {
-    await workspace.writeState(row("AAA", "✓", "working"));
-    expect(checks(workspace.run().findings)).toContain("mark-status");
-  });
-  it("requires completion evidence", async () => {
-    await workspace.writeState(row("AAA", "✓", "done", "—", "yes", ""));
-    expect(checks(workspace.run().findings)).toContain("evidence");
-  });
-  it("requires failed-task attempt annotations", async () => {
-    await workspace.writeState(
-      row("AAA", "X", "failed", "—", "yes", "it broke"),
-    );
-    expect(checks(workspace.run().findings)).toContain("evidence");
-  });
-  it("requires a blocked-task unblock action", async () => {
-    await workspace.writeState(
-      row("AAA", "!", "blocked", "—", "yes", "waiting"),
-    );
-    expect(checks(workspace.run().findings)).toContain("evidence");
-  });
-  it("rejects cancellation of a required task", async () => {
-    await workspace.writeState(row("AAA", "⊘", "cancelled"));
-    expect(checks(workspace.run().findings)).toContain("roll-up");
-  });
-  it("rejects a completed parent with an unfinished required child", async () => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "yes", "rolled up") + row("AAA01"),
-    );
-    expect(
-      workspace
-        .run()
-        .findings.some(
-          ({ check, message }) =>
-            check === "roll-up" && message.includes("AAA"),
-        ),
-    ).toBe(true);
-  });
-  it("should accept an optional superseded task with structured replacement evidence", async () => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "no", "reason: Scope changed; replaced-by: BBB, CCC;") +
-        row("BBB", "-", "planned") + row("CCC"),
-    );
-    expect(workspace.run("--strict")).toMatchObject({ code: 0, findings: [] });
-  });
+describe("state-doctor scope and output", () => {
   it.each([
-    ["missing reason", "replaced-by: BBB;", "evidence"],
-    ["empty reason", "reason: ; replaced-by: BBB;", "evidence"],
-    ["missing replacement", "reason: Scope changed;", "evidence"],
-    ["empty replacement", "reason: Scope changed; replaced-by: ;", "evidence"],
-    ["unknown replacement", "reason: Scope changed; replaced-by: ZZZ;", "replacement"],
-    ["self replacement", "reason: Scope changed; replaced-by: AAA;", "replacement"],
-  ])("should diagnose %s for superseded work", async (_case, evidence, check) => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "no", evidence) + row("BBB"),
-    );
-    expect(workspace.run("--strict").findings.some((finding) =>
-      finding.severity === "error" && finding.check === check && finding.message.includes("AAA"),
-    )).toBe(true);
-  });
-  it("should diagnose cyclic replacements", async () => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: BBB;") +
-        row("BBB", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: AAA;"),
-    );
-    expect(workspace.run("--strict").findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "replacement" && /cycle/i.test(message),
-    )).toBe(true);
-  });
-  it("should reject a required superseded task before its obligation transfers", async () => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "yes", "reason: Revised; replaced-by: BBB;") + row("BBB"),
-    );
-    expect(workspace.run("--strict").findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "roll-up" && message.includes("AAA"),
-    )).toBe(true);
-  });
-  it.each(["true", "Yes", ""])(
-    "should reject a superseded task with noncanonical Required value %j",
-    async (required) => {
-      await workspace.writeState(
-        row("AAA", "↪", "superseded", "—", required, "reason: Revised; replaced-by: BBB;") +
-          row("BBB"),
-      );
-      const result = workspace.run("--strict");
-      expect(result.code).toBe(1);
-      expect(result.findings.some(({ severity, check, message }) =>
-        severity === "error" && check === "roll-up" && message.includes("AAA"),
-      )).toBe(true);
-    },
-  );
-  it("should require a planned dependent on superseded work to be blocked", async () => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: CCC;") +
-        row("BBB", "-", "planned", "AAA") + row("CCC"),
-    );
-    expect(workspace.run("--strict").findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "dependency" && message.includes("BBB"),
-    )).toBe(true);
-  });
-  it("should accept a blocked dependent with an unblock action", async () => {
-    await workspace.writeState(
-      row("AAA", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: CCC;") +
-        row("BBB", "!", "blocked", "AAA", "yes", "unblock: Retarget the dependency to CCC.") + row("CCC"),
-    );
-    expect(workspace.run("--strict")).toMatchObject({ code: 0, findings: [] });
-  });
-  it.each([
-    ["superseded", "↪", "reason: Revised; replaced-by: CCC;"],
-    ["cancelled", "⊘", "Removed in revision."],
-  ])("should preserve done history after its dependency is %s", async (status, mark, evidence) => {
-    await workspace.writeState(
-      row("AAA", mark, status, "—", "no", evidence) +
-        row("BBB", "✓", "done", "AAA", "yes", "Completed before retirement.") +
-        row("CCC"),
-    );
-    const findings = workspace.run("--strict").findings.filter(({ check, message }) =>
-      check === "dependency" && message.includes("BBB"),
-    );
+    [[], "required"],
+    [["--work-dir"], "requires a directory"],
+    [["--work-dir", "/a", "--state-dir", "/b"], "exclusive"],
+    [["--work-dir", "/a", "--fix"], "unknown argument"],
+  ])("refuses usage %j with exit 2", (args, message) => {
+    const run = runDoctor(...args);
 
-    expect(findings.length).toBeGreaterThan(0);
-    expect(findings.every(({ message, fix }) =>
-      !/\bblock\b|\bblocked\b/iu.test(`${message} ${fix ?? ""}`),
-    )).toBe(true);
-  });
-  it("should reject a completed parent with a required superseded child", async () => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "yes", "Rolled up.") +
-        row("AAA01", "↪", "superseded", "—", "yes", "reason: Revised; replaced-by: BBB;") + row("BBB"),
-    );
-    expect(checks(workspace.run("--strict").findings)).toContain("roll-up");
-  });
-  it.each([
-    ["done", "✓", "done", "✓", "done"],
-    ["superseded", "↪", "superseded", "↪", "superseded"],
-    ["cancelled", "⊘", "cancelled", "⊘", "cancelled"],
-  ])("should accept %s rollup for optional terminal children", async (_case, parentMark, parentStatus, childMark, childStatus) => {
-    const evidence = childStatus === "superseded" ? "reason: Revised; replaced-by: BBB;" : "Terminal evidence.";
-    await workspace.writeState(
-      row("AAA", parentMark, parentStatus, "—", "no", evidence) +
-        row("AAA01", childMark, childStatus, "—", "no", evidence) + row("BBB"),
-    );
-    expect(workspace.run("--strict")).toMatchObject({ code: 0, findings: [] });
-  });
-  it.each([
-    ["done", "✓", "done", "✓", "done"],
-    ["superseded", "↪", "superseded", "⊘", "cancelled"],
-  ])("should select %s for mixed optional terminal children", async (_case, parentMark, parentStatus, firstMark, firstStatus) => {
-    await workspace.writeState(
-      row("AAA", parentMark, parentStatus, "—", "no", "reason: Revised; replaced-by: BBB;") +
-        row("AAA01", firstMark, firstStatus, "—", "no", "Terminal evidence.") +
-        row("AAA02", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: BBB;") +
-        row("AAA03", "⊘", "cancelled", "—", "no", "Removed in revision.") + row("BBB"),
-    );
-    expect(workspace.run("--strict")).toMatchObject({ code: 0, findings: [] });
-  });
-  it("should reject the wrong parent rollup for optional terminal children", async () => {
-    await workspace.writeState(
-      row("AAA", "⊘", "cancelled", "—", "no", "Removed in revision.") +
-        row("AAA01", "↪", "superseded", "—", "no", "reason: Revised; replaced-by: BBB;") + row("BBB"),
-    );
-    expect(workspace.run("--strict").findings.some(({ check, message }) =>
-      check === "roll-up" && message.includes("AAA"),
-    )).toBe(true);
-  });
-  it.each([
-    ["planned", "-"],
-    ["working", "⧗"],
-  ])("should reject a done all-optional parent with a %s child", async (childStatus, childMark) => {
-    await workspace.writeState(
-      row("AAA", "✓", "done", "—", "no", "Rolled up.") +
-        row("AAA01", childMark, childStatus, "—", "no"),
-    );
-    const result = workspace.run("--strict");
-    expect(result.code).toBe(1);
-    expect(result.findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "roll-up" && message.includes("AAA"),
-    )).toBe(true);
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain(message);
   });
 
-  it.each([
-    ["superseded", "↪", "reason: Revised; replaced-by: BBB;", "-", "planned", "no"],
-    ["superseded", "↪", "reason: Revised; replaced-by: BBB;", "⧗", "working", "no"],
-    ["superseded", "↪", "reason: Revised; replaced-by: BBB;", "✓", "done", "yes"],
-    ["cancelled", "⊘", "Removed in revision.", "-", "planned", "no"],
-    ["cancelled", "⊘", "Removed in revision.", "⧗", "working", "no"],
-    ["cancelled", "⊘", "Removed in revision.", "✓", "done", "yes"],
-  ])("should reject a %s optional parent with a nonterminal or required child (%s, %s, %s, %s, %s)", async (parentStatus, parentMark, evidence, childMark, childStatus, childRequired) => {
-    await workspace.writeState(
-      row("AAA", parentMark, parentStatus, "—", "no", evidence) +
-        row("AAA01", childMark, childStatus, "—", childRequired, "Completed when done.") +
-        row("BBB"),
-    );
-    const result = workspace.run("--strict");
-    expect(result.code).toBe(1);
-    expect(result.findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "roll-up" && message.includes("AAA"),
-    )).toBe(true);
+  it("refuses a missing directory and a directory outside works/ and archive/", () => {
+    const state = new StateRoot();
+    const stray = join(state.root, "elsewhere", ID);
+
+    mkdirSync(stray, { recursive: true });
+
+    expect(runDoctor("--work-dir", join(state.root, "missing")).status).toBe(2);
+    expect(runDoctor("--work-dir", stray).status).toBe(2);
   });
 
-  it("should reject planned descendants of a blocked predecessor through direct and inherited edges", async () => {
-    await workspace.writeState(
-      row("AAA", "!", "blocked", "—", "yes", "unblock: Resolve the prerequisite.") +
-        row("BBB", "-", "planned", "AAA") +
-        row("CCC", "-", "planned", "BBB") +
-        row("DDD", "-", "planned", "AAA") +
-        row("DDD01", "-", "planned") +
-        row("EEE", "✓", "done", "AAA", "yes", "Completed before the block."),
-    );
-    const result = workspace.run("--strict");
-    expect(result.code).toBe(1);
-    for (const id of ["BBB", "CCC", "DDD", "DDD01"])
-      expect(result.findings.some(({ severity, check, message }) =>
-        severity === "error" && check === "dependency" && message.includes(id),
-      ), id).toBe(true);
-    expect(result.findings.some(({ check, message }) =>
-      check === "dependency" && message.includes("EEE"),
-    )).toBe(false);
-  });
-
-  it("should traverse a branching dependency graph without revisiting shared ancestors", async () => {
-    const ids = Array.from({ length: 40 }, (_, index) =>
-      `A${String.fromCharCode(65 + Math.floor(index / 26))}${String.fromCharCode(65 + index % 26)}`,
-    );
-    const rows = ids.map((id, index) =>
-      row(id, "-", "planned", index < 2 ? "—" : `${ids[index - 1]}, ${ids[index - 2]}`),
-    );
-    await workspace.writeState(rows.join(""));
-
-    const clean = spawnSync(doctor, ["--work-dir", workspace.workDir, "--json", "--strict"], {
-      encoding: "utf8",
-      // pre-fix 30/40-node graphs exceeded 3s; 7s allows process startup while bounding traversal.
-      timeout: 7_000,
+  it("prints findings as text with their offered fix, and fails only under --strict", () => {
+    const workDir = stream(new StateRoot(), ID, {
+      submission: {
+        delivery: "coding",
+        pullRequests: [
+          {
+            number: 1,
+            url: "https://github.com/example/repository/pull/1",
+            repository: "example/repository",
+            head: "feat/x",
+            status: "open",
+          },
+        ],
+      },
     });
-    expect(clean.error).toBeUndefined();
-    expect(clean.status).toBe(0);
-    expect(JSON.parse(clean.stdout).findings).toStrictEqual([]);
+    const lenient = runDoctor("--work-dir", workDir);
+    const strict = runDoctor("--work-dir", workDir, "--strict");
 
-    rows[0] = row(ids[0]!, "!", "blocked", "—", "yes", "unblock: Repair the root task.");
-    await workspace.writeState(rows.join(""));
-    const findings = workspace.run("--strict").findings;
-    expect(findings.some(({ check, message }) =>
-      check === "dependency" && message.includes(`${ids.at(-1)}: planned downstream`),
-    )).toBe(true);
-  }, 15_000);
+    expect(lenient.status).toBe(0);
+    expect(lenient.stdout).toMatch(/^error: \[atlas-billing\] merge-evidence: /m);
+    expect(lenient.stdout).toMatch(/^ {2}fix offered: /m);
+    expect(strict.status).toBe(1);
+  });
+
+  it("says ok when nothing is found", () => {
+    const run = runDoctor("--work-dir", stream(new StateRoot(), ID));
+
+    expect(run.stdout).toBe("ok: no findings\n");
+  });
+});
+
+describe("state-doctor codec findings", () => {
+  it("reports a schema violation under its codec code and location", () => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
+
+    state.file(
+      `works/${ID}/state/working.mdcx`,
+      "---\nkind: state\ntype: working\nschema: essential.state/v1\nworkId: x\nmotion: running\n---\n# Working\n",
+    );
+
+    const run = runDoctor("--work-dir", workDir, "--json", "--strict");
+
+    expect(run.findings.length).toBeGreaterThan(0);
+    for (const finding of run.findings)
+      expect(finding).toMatchObject({
+        severity: "error",
+        check: "schema_violation",
+        path: `works/${ID}/state/working.mdcx`,
+      });
+    expect(run.status).toBe(1);
+  });
+
+  it("reports a dangling link as a graph violation", () => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
+
+    state.file(
+      `works/${ID}/state/working.mdcx`,
+      `---\nkind: state\ntype: working\nschema: essential.state/v1\nworkId: ${ID}\nfocus: F\nhandback: H\nnextAction: N\ntasks: [../state.mdcx#task-ZZZ]\n---\n# Working\n`,
+    );
+
+    expect(checks(runDoctor("--work-dir", workDir, "--json").findings)).toEqual([
+      "error graph_violation",
+    ]);
+  });
+
+  it("refuses legacy Markdown state and preserves native and unknown files", () => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
+
+    state.file(`works/${ID}/state/plan.md`, "# Plan\n");
+    state.file(`works/${ID}/artifacts/notes.md`, "evidence\n");
+    state.file(`works/${ID}/spec/contract.md`, "spec\n");
+    state.file(`works/${ID}/scratch.txt`, "?\n");
+
+    const run = runDoctor("--work-dir", workDir, "--json");
+
+    expect(run.findings).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        check: "migration_required",
+        path: `works/${ID}/state/plan.md`,
+      }),
+      expect.objectContaining({
+        severity: "info",
+        check: "unrecognized",
+        path: `works/${ID}/scratch.txt`,
+      }),
+    ]);
+  });
+
+  it("reports a stream with only a legacy root once, as migration", () => {
+    const state = new StateRoot();
+    const workDir = join(state.root, "works", ID);
+
+    state.file(`works/${ID}/state.md`, "# Work state\n");
+
+    expect(checks(runDoctor("--work-dir", workDir, "--json").findings)).toEqual([
+      "error migration_required",
+    ]);
+  });
+
+  it("reports a stream with no root at all", () => {
+    const state = new StateRoot();
+
+    state.file(`works/${ID}/goal.mdcx`, "");
+
+    const run = runDoctor("--work-dir", join(state.root, "works", ID), "--json");
+
+    expect(run.findings).toContainEqual(
+      expect.objectContaining({ check: "graph_violation", path: `works/${ID}/state.mdcx` }),
+    );
+  });
+});
+
+describe("state-doctor overview rules", () => {
+  it("passes an overview whose rows derive from their streams", () => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+
+    stream(state, ID, { statusAt: [at] });
+    state.overview({
+      [ID]: {
+        phase: "completed",
+        nextAction: "Publish the contract pull request.",
+        lastProgress: at.slice(0, 10),
+      },
+    });
+
+    const run = runDoctor("--state-dir", state.root, "--json", "--strict");
+
+    expect(run.findings).toEqual([]);
+    expect(run.status).toBe(0);
+  });
+
+  it("reports row drift, stale progress, and spec links in documentations", () => {
+    const state = new StateRoot();
+
+    stream(state, ID, { statusAt: [daysAgo(1)] });
+    state.overview({
+      [ID]: {
+        phase: "working",
+        nextAction: "Publish the contract pull request.",
+        lastProgress: daysAgo(5).slice(0, 10),
+        documentations: [{ title: "Spec", path: `works/${ID}/spec/contract.md` }],
+      },
+    });
+
+    expect(checks(runDoctor("--state-dir", state.root, "--json").findings)).toEqual([
+      "error overview-documentations",
+      "warning last-progress",
+      "warning overview-row",
+    ]);
+  });
+
+  it("reports a live stream with no row", () => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+
+    stream(state, ID, { statusAt: [at] });
+    stream(state, "second-stream", { statusAt: [at] });
+    state.overview({
+      [ID]: {
+        phase: "completed",
+        nextAction: "Publish the contract pull request.",
+        lastProgress: at.slice(0, 10),
+      },
+    });
+
+    expect(runDoctor("--state-dir", state.root, "--json").findings).toEqual([
+      expect.objectContaining({ work: "second-stream", check: "overview-row" }),
+    ]);
+  });
+
+  it("refuses a legacy Markdown overview and exits 6", () => {
+    const state = new StateRoot();
+
+    state.file("overview.md", "# Overview\n");
+
+    const run = runDoctor("--state-dir", state.root, "--json");
+
+    expect(run.findings).toEqual([
+      expect.objectContaining({
+        work: "state-root",
+        check: "migration_required",
+        path: "overview.md",
+      }),
+    ]);
+    expect(run.status).toBe(6);
+  });
+
+  it("checks the state-root documents nothing in the overview links to", () => {
+    const state = new StateRoot();
+
+    state.file("backlogs.md", "# Backlogs\n");
+    state.file("memories/tech-lead/MEMORY.md", "# Memory\n");
+    state.file("traps.mdcx", "---\nkind: state\ntype: traps\n---\n# Traps\n");
+
+    const run = runDoctor("--state-dir", state.root, "--json");
+
+    expect(new Set(run.findings.map(({ check, path }) => `${check} ${path}`))).toEqual(
+      new Set([
+        "migration_required backlogs.md",
+        "migration_required memories/tech-lead/MEMORY.md",
+        "schema_violation traps.mdcx",
+      ]),
+    );
+    expect(run.status).toBe(6);
+  });
+
+  it("reports a broken stream root reached from the overview once, under its stream", () => {
+    const state = new StateRoot();
+
+    stream(state, ID, { statusAt: [daysAgo(1)] });
+    state.overview({ [ID]: { phase: "completed" } });
+    state.file(`works/${ID}/state.mdcx`, "---\nkind: state\ntype: stream\n---\n");
+
+    const codec = runDoctor("--state-dir", state.root, "--json").findings.filter(
+      ({ path }) => path === `works/${ID}/state.mdcx`,
+    );
+
+    expect(codec.length).toBeGreaterThan(0);
+    expect(new Set(codec.map(({ message }) => message)).size).toBe(codec.length);
+    expect(codec.every(({ work }) => work === ID)).toBe(true);
+  });
+});
+
+describe("state-doctor lease rules", () => {
+  /** a lease that expires an hour from now, merged with the given fields */
+  const lease = (fields: Record<string, unknown>): string =>
+    JSON.stringify({ expires_at_epoch: Math.floor(Date.now() / 1000) + 3600, ...fields });
 
   it.each([
-    ["blocked", "!", "unblock: Resolve the prerequisite."],
-    ["failed", "X", "attempt: Build failed; retry: Repair the prerequisite."],
-  ])("should reject working work downstream of a %s predecessor", async (status, mark, evidence) => {
-    await workspace.writeState(
-      row("AAA", mark, status, "—", "yes", evidence) +
-        row("BBB", "⧗", "working", "AAA"),
-    );
-    const result = workspace.run("--strict");
-    expect(result.code).toBe(1);
-    expect(result.findings.some(({ severity, check, message }) =>
-      severity === "error" && check === "dependency" && message.includes("BBB"),
-    )).toBe(true);
-  });
+    ["a current lease", lease({ state_revision: 7 }), []],
+    ["a lease ahead of the root revision", lease({ state_revision: 8 }), ["error lease"]],
+    ["an expired lease", lease({ expires_at_epoch: 1 }), ["warning lease"]],
+    ["JSON that is not an object", "null", ["error lease"]],
+    ["a digit-string state revision ahead of the root", lease({ state_revision: "8" }), ["error lease"]],
+    ["a state revision that is not an integer", lease({ state_revision: "seven" }), ["error lease"]],
+    ["text that is not JSON", "{", ["error lease"]],
+  ])("reports %s by its lease findings", (_, content, expected) => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
 
-  it("returns nonzero in strict mode only for errors", async () => {
-    await workspace.writeState(row("AAA", "✓", "working"));
-    expect(workspace.run().code).toBe(0);
-    expect(workspace.run("--strict").code).toBe(1);
-  });
-  it("treats free-form state as informational layout plus metadata warning", async () => {
-    await writeFile(
-      join(workspace.workDir, "state.md"),
-      "totally free-form notes\n",
-    );
-    const result = workspace.run("--strict");
-    expect(result.code).toBe(0);
-    expect(
-      result.findings.find(({ check }) => check === "layout")?.severity,
-    ).toBe("info");
-    expect(
-      new Set(
-        result.findings
-          .filter(({ severity }) => severity === "warning")
-          .map(({ check }) => check),
-      ),
-    ).toEqual(new Set(["state-metadata"]));
+    state.file(`works/${ID}/lease.json`, content);
+
+    const run = runDoctor("--work-dir", workDir, "--json");
+
+    expect({ status: run.status, checks: checks(run.findings) }).toEqual({
+      status: 0,
+      checks: expected,
+    });
   });
 });
 
-describe("bootstrap contract", () => {
-  it("emits a doctor-clean initial stream", async () => {
-    const root = await mkdtemp(join(tmpdir(), "state-doctor-bootstrap-"));
-    try {
-      spawnSync("git", ["init", "-q", root]);
-      spawnSync("git", [
-        "-C",
-        root,
-        "remote",
-        "add",
-        "origin",
-        "git@github.com:Test/Repo.git",
-      ]);
-      const resolved = spawnSync(resolver, ["--work-id=demo", "--bootstrap"], {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, HOME: join(root, "home") },
-      });
-      const workDir = JSON.parse(resolved.stdout).work_dir;
-      const completed = spawnSync(doctor, ["--work-dir", workDir, "--json"], {
-        encoding: "utf8",
-      });
-      const findings: Finding[] = JSON.parse(completed.stdout).findings;
-      expect(completed.status).toBe(0);
-      expect(findings.filter(({ severity }) => severity === "error")).toEqual(
-        [],
-      );
-      expect(checks(findings)).not.toContain("state-metadata");
-      expect(
-        [...checks(findings)].every((check) =>
-          [
-            "lifecycle-vocabulary",
-            "charter-provenance",
-            "specification-provenance",
-          ].includes(check),
-        ),
-      ).toBe(true);
-    } finally {
-      await rm(root, { force: true, recursive: true });
-    }
-  });
-});
+describe("state-doctor exit codes", () => {
+  it("exits 6 on legacy stream state, after printing every finding", () => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
 
-describe("state references and decisions", () => {
-  let workspace: Workspace;
-  beforeEach(async () => {
-    workspace = await Workspace.create();
-    await workspace.writeState(row("AAA"));
-  });
-  afterEach(async () => {
-    await workspace.remove();
-  });
+    state.file(`works/${ID}/state/plan.md`, "# Plan\n");
 
-  it("reports missing relative files and nonportable absolute paths", async () => {
-    await workspace.writeState(
-      row("AAA"),
-      "- Charter: [charter](missing-goal.md)\n- Notes: [notes](/etc/absolute.md)\n",
-    );
-    const found = checks(workspace.run().findings);
-    expect(found).toContain("file-reference");
-    expect(found).toContain("portability");
-  });
-  it("reports a broken image reference", async () => {
-    await workspace.writeState(
-      row("AAA"),
-      "- Diagram: ![diagram](missing.png)\n",
-    );
-    expect(checks(workspace.run().findings)).toContain("file-reference");
-  });
-  it("requires a successor for a superseded work decision", async () => {
-    const decisions = join(workspace.workDir, "decisions");
-    await mkdir(decisions);
-    await writeFile(
-      join(decisions, "old-choice.md"),
-      "- status: `superseded`\n- headline: Old choice.\n",
-    );
-    expect(checks(workspace.run().findings)).toContain("decision");
-    await writeFile(
-      join(decisions, "new-choice.md"),
-      "- status: `accepted`\n- supersedes: `old-choice`\n",
-    );
-    expect(checks(workspace.run().findings)).not.toContain("decision");
+    const run = runDoctor("--work-dir", workDir, "--strict");
+
+    expect(run.status).toBe(6);
+    expect(run.stdout).toMatch(/^error: \[atlas-billing\] migration_required: /m);
   });
 });

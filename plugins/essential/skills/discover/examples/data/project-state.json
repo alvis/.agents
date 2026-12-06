@@ -110,7 +110,7 @@
                     },
                     {
                       "label": "Evidence",
-                      "value": "Run `gh pr view <n> --comments` and `gh pr diff <n>` per PR; compare to findings in goal.md."
+                      "value": "Run `gh pr view <n> --comments` and `gh pr diff <n>` per PR; compare to findings in goal.mdcx."
                     }
                   ]
                 },
@@ -349,7 +349,7 @@
               "entries": [
                 {
                   "code": "REVIEW",
-                  "title": "Obtain an independent code-quality review and resolve all findings. [targets: reviews/code-quality.md, review.md]",
+                  "title": "Obtain an independent code-quality review and resolve all findings. [targets: reviews/quality.mdcx, review.mdcx]",
                   "status": "reviewing",
                   "tone": "neutral",
                   "facts": [

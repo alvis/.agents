@@ -13,13 +13,13 @@ Each child receives absolute repository/work paths, exact specification refs and
 ## Parallel-execution mechanism
 
 <parallel>
-1. Read root `state.md` (and any `state/*.md` children) directly and determine `runnable_leaf_task_ids` from the task table. Parent tasks are roll-ups. All parent predecessors and sibling dependencies must be done; table order is never scheduling authority.
+1. Read root `state.mdcx` (and any `state/*.mdcx` children) directly and determine `runnable_leaf_task_ids` from its task entities. Parent tasks are roll-ups. All parent predecessors and sibling dependencies must be done; entity order is never scheduling authority.
 2. Fan out ready leaves whose write scopes do not conflict. Each runs its mode-appropriate Coding writer with deferred publication, self-checks, focused validation, and evidence/risk handback, then local-only `coding:commit` on success.
 3. Check each landed task's requirement/criterion against its exact implementation and focused validation evidence. Return missing or failing evidence to the child. Independent scrutiny belongs to the named delivery owner's integrated review; add leaf verification only for a specific risk-required check or an explicit child review boundary, recording its reason and scope.
-4. Reconcile child results by exact task ID, never completion order. Require the unchanged task definitions, `pass|fail|partial` attempt outcome, evidence, generated files, and requested status delta. Requeue a refuted task with evidence. For a failed leaf, the main agent marks every downstream executable leaf `! blocked` with an `unblock:` action tied to that failure's retry/disposition; independent branches retain their current/runnable state. Re-read root state directly before each dispatch wave. Stop on a decision or iteration/token guard; never silently downgrade or continue stale work.
+4. Reconcile child results by exact task ID, never completion order. Require the unchanged task definitions, `pass|fail|partial` attempt outcome, evidence, generated files, and requested status delta. Requeue a refuted task with evidence. For a failed leaf, the main agent sets every downstream executable leaf to `blocked` with an `unblock` action tied to that failure's retry/disposition; independent branches retain their current/runnable state. Re-read root state directly before each dispatch wave. Stop on a decision or iteration/token guard; never silently downgrade or continue stale work.
 
 ```yaml
-plan_source: state.md
+plan_source: state.mdcx
 verified_task_ids: []
 pending_decisions:
   - {task_id: '', spec_loc: '', question: '', options: [], rationale: ''}

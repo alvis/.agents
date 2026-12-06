@@ -123,7 +123,7 @@ After the final slice:
 ## 8. Stop and report
 
 <completion>
-Stop when the targets are met and the readiness checks pass, when the shared budget is spent, or when evidence is unavailable. In the last two cases, keep the best checkpoint and report the exact partial or blocked status. When context runs short, make a save point, return the design-child and `state.md` deltas, and hand over through the owning continuation skill.
+Stop when the targets are met and the readiness checks pass, when the shared budget is spent, or when evidence is unavailable. In the last two cases, keep the best checkpoint and report the exact partial or blocked status. When context runs short, make a save point, return the design-child and `state.mdcx` deltas, and hand over through the owning continuation skill.
 
 The closing report follows `web:templates/evaluation.md` and adds:
 

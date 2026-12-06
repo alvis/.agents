@@ -39,7 +39,7 @@ for path in "$@"; do
   [[ "$path" == /* ]] || invalid "path must be absolute: $path"
   [[ -f "$path" ]] || invalid "path is missing or not a regular file: $path"
   case "$path" in
-    *.md) ;;
+    *.md | *.mdcx) ;;
     *) invalid "path is not Markdown: $path" ;;
   esac
 
@@ -64,10 +64,10 @@ while [[ $index -lt ${#unique[@]} ]]; do
   path="${unique[$index]}"
   canonical_path="${canonical_unique[$index]}"
   if [[ -L "$path" ]] ||
-     [[ "$canonical_path" != "$canonical_root"/*.md ]] ||
-     [[ "$canonical_path" == "$canonical_root/journals.md" ]] ||
-     [[ "$canonical_path" == "$canonical_root/backlogs.md" ]] ||
-     [[ "${canonical_path##*/}" == "working.md" ]]; then
+     [[ "$canonical_path" != "$canonical_root"/* ]] ||
+     [[ "$canonical_path" == "$canonical_root/journals.mdcx" ]] ||
+     [[ "$canonical_path" == "$canonical_root/backlogs.mdcx" ]] ||
+     [[ "${canonical_path##*/}" == "working.mdcx" ]]; then
     excluded+=("$path")
   else
     eligible+=("$path")

@@ -243,8 +243,8 @@ class Sandbox {
     mkdirSync(join(this.stateRoot, "works/demo"), { recursive: true });
     mkdirSync(this.bin);
     mkdirSync(this.shim);
-    writeFileSync(join(this.stateRoot, "overview.md"), "# Overview\n");
-    writeFileSync(join(this.stateRoot, "works/demo/state.md"), "# State\n");
+    writeFileSync(join(this.stateRoot, "overview.mdcx"), "# Overview\n");
+    writeFileSync(join(this.stateRoot, "works/demo/state.mdcx"), "# State\n");
     writeFileSync(this.log, "");
     // a PATH without the real qmd or jj: only the tools the script itself needs
     for (const tool of ["git", "jq", "bun", "node"]) {
@@ -516,11 +516,13 @@ describe("qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     expect(collections[`${PREFIX}-code`].pattern).toBe("**/*.{ts,tsx,js,py,go,rs,sh,bash},**/scripts/!(*.*)");
     expect(collections[`${PREFIX}-streams`]).toEqual({
       path: join(sandbox.stateRoot, "works"),
-      pattern: "**/*.md",
+      pattern: "**/*.{md,mdcx}",
     });
-    expect(collections[`${PREFIX}-history`].pattern).toBe("journals.md,journals/**/*.md,archive/**/*.md");
+    expect(collections[`${PREFIX}-history`].pattern).toBe(
+      "journals.mdcx,journals/**/*.mdcx,archive/**/*.{md,mdcx}",
+    );
     expect(collections[`${PREFIX}-memory`].pattern).toBe(
-      "overview.md,environment.md,traps.md,backlogs.md,backlogs/**/*.md",
+      "overview.mdcx,environment.mdcx,traps.mdcx,backlogs.mdcx,backlogs/**/*.mdcx",
     );
     expect(existsSync(join(sandbox.cache, "qmd/trees", PREFIX, "docs/guide.md"))).toBe(true);
     expect(sandbox.commands("collection").filter((c) => c.args[1] === "show")).toHaveLength(0);

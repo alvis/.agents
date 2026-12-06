@@ -1,14 +1,18 @@
+---
+kind: state
+type: design
+schema: essential.state/v1
+headline: "{{ONE_LINE_HEADLINE}}"
+owner: "{{OWNER}}"
+created: {{ISO_8601}}
+provenance: ["{{SOURCE_URLS_PATHS_REVISIONS_AND_PRIOR_DESIGN_REFS}}"]
+status: {{DESIGN_STATUS}}
+---
 # {{PROJECT_NAME}} — {{DESIGN_TITLE}}
 
-Choose the scope before filling anything in. **Lightweight** (a local refinement, one component, or a quick prototype) keeps the metadata, §1 Brief, §2 Targets, the decisions in §5, §6 Evaluation, and §8 Implementation state. **Full** (a new direction, a multi-page or production UI, or a facelift) completes every applicable section. Fill each field from this product's evidence and decisions; leave nothing at a template default. Remove these instructions and any section that doesn't apply.
+> **Work**: `{{WORK_ID}}` · **State**: `../state.mdcx` · **Artifacts**: `../artifacts/design/{{DESIGN_SLUG}}/`
 
-> **Status**: {{draft|approved|implemented|promoted|superseded}} · **Headline**: {{ONE_LINE_HEADLINE}} · **Owner**: {{OWNER}}
-
-> **Work**: `{{WORK_ID}}` · **State**: `../state.md` · **Artifacts**: `../artifacts/design/{{DESIGN_SLUG}}/` · **Created**: {{ISO_8601}}
-
-> **Provenance**: {{SOURCE_URLS_PATHS_REVISIONS_AND_PRIOR_DESIGN_REFS}}
-
-> **Handoff contract**: §5, §6, §8, and (at full scope) §9 stay current at every save point. Whole-work context and planning remain in `state.md`; this file owns design detail and decisions.
+> **Handoff contract**: §5, §6, §8, and (at full scope) §9 stay current at every save point. Whole-work context and planning remain in `state.mdcx`; this file owns design detail and decisions.
 
 ---
 
@@ -136,5 +140,5 @@ Facelift and existing-product redesigns only.
 | Boards (data and captures) | `../artifacts/design/{{DESIGN_SLUG}}/boards/` |
 | Previews | `../artifacts/design/{{DESIGN_SLUG}}/previews/` |
 | Captures and diffs | `../artifacts/design/{{DESIGN_SLUG}}/captures/`, `diffs/` |
-| Whole-work state | `../state.md` |
+| Whole-work state | `../state.mdcx` |
 | Save points | {{CHANGE_IDS_NEWEST_LAST}} |

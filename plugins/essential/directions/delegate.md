@@ -46,11 +46,11 @@ This section owns the prompt interface; task-specific instructions add detail wi
 Path: /absolute/path/to/work
 
 <decisions>
-- Adopt indexed event replay — decisions/event-model.md
+- Adopt indexed event replay — decisions/event-model.mdcx
 </decisions>
 
 <recent-work>
-- Parser migration landed; conversion remains — state/journal.md
+- Parser migration landed; conversion remains — state/journal.mdcx
 </recent-work>
 </context>
 ```

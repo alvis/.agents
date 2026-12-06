@@ -2,7 +2,7 @@
 
 `essential.state/v1` describes each Markdown state document as MDCX that contextual-markdown 1.0.0 parses. [`scripts/state-model.ts`](../scripts/state-model.ts) is the sole authority: its Zod schemas define each document's attributes, entity blocks, ref patterns, and TypeScript types, each definition's `paths` names the state-root locations its kind occupies, and `stateMdcxSchema(kind)` hands the schemas to `Mdcx.validate()`. This page names the vocabulary and never restates a field. [`examples/state/`](../examples/state/) holds one valid document per kind.
 
-The model takes effect at the runtime cutover, when the state codec rewrites [state.md](state.md) and [state-format.md](state-format.md) to read and write it; until then those files and [work-memory-topology.md](work-memory-topology.md) describe the live `.md` state.
+Every state reader and writer uses the model through [`scripts/state-codec.ts`](../scripts/state-codec.ts); [state-format.md](state-format.md) owns the lifecycle meaning the schema cannot express, and [work-memory-topology.md](work-memory-topology.md) maps the state-root tree.
 
 ## Vocabulary
 

@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   readdirSync,
+  statSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,9 +17,10 @@ import { tmpdir } from "node:os";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { checkInvariants, loadStateGraph } from "./state-codec.ts";
+
 const here = import.meta.dirname;
 const resolver = resolve(here, "resolve-state-workspace");
-const doctor = resolve(here, "../skills/doctor/scripts/state-doctor");
 const roots: string[] = [];
 // Every run gets its own HOME so no test can touch the real ~/.agents/states.
 const key = "github.com/test/repo";
@@ -288,7 +290,7 @@ describe("work state workspace resolution", () => {
     expect(help.stderr).toContain("--bootstrap");
   });
 
-  it("bootstraps only missing entrypoints with current vocabulary", () => {
+  it("bootstraps only missing entrypoints as documents the codec decodes", () => {
     const root = resolve(temporary(), "bootstrap");
     initialize(root);
     const id = "eng-421-bootstrap";
@@ -300,61 +302,192 @@ describe("work state workspace resolution", () => {
     });
     expect(existsSync(work)).toBe(false);
     const created = run(root, { workId: id, bootstrap: true });
-    const expected = [
-      resolve(work, "goal.md"),
-      resolve(work, "state/working.md"),
-      resolve(work, "state.md"),
-      resolve(work, "state/journal.md"),
-    ];
     expect(created).toMatchObject({
       exitCode: 0,
       payload: {
         bootstrap_requested: true,
-        bootstrap_created: expected,
+        bootstrap_created: [
+          resolve(state, "actors.mdcx"),
+          resolve(work, "state/working.mdcx"),
+          resolve(work, "state/journal.mdcx"),
+          resolve(work, "state.mdcx"),
+        ],
         bootstrap_existing: [],
       },
     });
-    const working = resolve(work, "state/working.md");
-    writeFileSync(working, "# Preserved owner state\n");
-    rmSync(resolve(work, "state.md"));
+    expect(existsSync(resolve(work, "goal.mdcx"))).toBe(false);
+
+    const entry = `works/${id}/state.mdcx`;
+    const graph = loadStateGraph(state, [
+      "actors.mdcx",
+      entry,
+      `works/${id}/state/working.mdcx`,
+      `works/${id}/state/journal.mdcx`,
+    ]);
+    expect([...graph.issues, ...checkInvariants(graph)]).toEqual([]);
+    const root_ = graph.documents.get(entry);
+    expect(root_?.kind).toBe("stream");
+    expect(root_?.attributes).toMatchObject({
+      workId: id,
+      role: "root",
+      phase: "planned",
+      stateRevision: 1,
+      currentTask: "task-GOL",
+    });
+    expect(root_?.attributes).not.toHaveProperty("blockedOn");
+
+    const working = resolve(work, "state/working.mdcx");
+    writeFileSync(working, "preserved owner state\n");
+    rmSync(resolve(work, "state.mdcx"));
     expect(run(root, { workId: id, bootstrap: true })).toMatchObject({
       exitCode: 0,
       payload: {
-        bootstrap_created: [resolve(work, "state.md")],
+        bootstrap_created: [resolve(work, "state.mdcx")],
         bootstrap_existing: [
-          resolve(work, "goal.md"),
+          resolve(state, "actors.mdcx"),
           working,
-          resolve(work, "state/journal.md"),
+          resolve(work, "state/journal.mdcx"),
         ],
       },
     });
-    expect(readFileSync(working, "utf8")).toBe("# Preserved owner state\n");
-    const state = readFileSync(resolve(work, "state.md"), "utf8");
-    const goal = readFileSync(resolve(work, "goal.md"), "utf8");
-    expect(state).toContain("- Phase: `planned`\n");
-    expect(state).not.toContain("Blocked on");
-    expect(state).not.toContain("Motion");
-    expect(state).not.toContain(" · ");
-    expect(goal).toContain("- Charter: `absent`");
+    expect(readFileSync(working, "utf8")).toBe("preserved owner state\n");
+  });
 
-    writeFileSync(
-      resolve(work, "state.md"),
-      state.replace("- Phase: `planned`", "- Phase: `working`"),
+  it("publishes each bootstrap file whole under the umask mode, leaving no staging file", () => {
+    const root = resolve(temporary(), "atomic");
+    initialize(root);
+    const id = "eng-422-atomic";
+    const result = run(root, { workId: id, bootstrap: true });
+    const created = result.payload.bootstrap_created as string[];
+
+    expect(result.exitCode).toBe(0);
+    expect(created).toContain(resolve(state, "actors.mdcx"));
+    for (const path of created) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
+    expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
+  });
+
+  describe("on a filesystem that refuses hard links, as WebDAV does", () => {
+    /**
+     * builds a PATH whose ln fails with EINVAL, optionally after a competitor creates the target
+     * @param competitor content a competing bootstrap writes to the target before ln fails, if any
+     * @returns the environment to run the resolver with
+     */
+    function refusingLinks(competitor?: string): NodeJS.ProcessEnv {
+      const bin = resolve(temporary(), "einval-bin");
+      mkdirSync(bin);
+      const race = competitor === undefined ? "" : `printf '%s' '${competitor}' > "$3"\n`;
+      writeFileSync(resolve(bin, "ln"), `#!/bin/sh\n${race}echo "ln: $3: Invalid argument" >&2\nexit 1\n`);
+      chmodSync(resolve(bin, "ln"), 0o755);
+      return { PATH: `${bin}:${process.env.PATH ?? ""}` };
+    }
+
+    it("creates every bootstrap file under the umask mode, leaving no staging file", () => {
+      const root = resolve(temporary(), "webdav");
+      initialize(root);
+
+      const result = run(root, { workId: "eng-422-webdav", bootstrap: true, environment: refusingLinks() });
+      const created = result.payload.bootstrap_created as string[];
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(created).toContain(resolve(state, "actors.mdcx"));
+      for (const path of created) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
+      expect(loadStateGraph(state, "actors.mdcx").issues).toEqual([]);
+      expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
+    });
+
+    it("removes a target its own copy left partial", () => {
+      const root = resolve(temporary(), "webdav-partial");
+      initialize(root);
+      const environment = refusingLinks();
+      const bin = String(environment.PATH).split(":")[0] ?? "";
+      // the copy out of a staging file writes part of it, then fails as a dropped connection would
+      writeFileSync(resolve(bin, "cat"), '#!/bin/sh\ncase "$2" in *.bootstrap.*) printf partial; exit 1 ;; esac\nexec /bin/cat "$@"\n');
+      chmodSync(resolve(bin, "cat"), 0o755);
+
+      const result = run(root, { workId: "eng-422-webdav", bootstrap: true, environment });
+
+      expect(result.exitCode).toBe(2);
+      expect(existsSync(resolve(state, "actors.mdcx"))).toBe(false);
+    });
+
+    it("never overwrites an actors.mdcx that exists before the bootstrap", () => {
+      const root = resolve(temporary(), "webdav-existing");
+      initialize(root);
+      mkdirSync(state, { recursive: true });
+      writeFileSync(resolve(state, "actors.mdcx"), "preserved actors\n");
+
+      const result = run(root, { workId: "eng-422-webdav", bootstrap: true, environment: refusingLinks() });
+
+      expect(result.payload.bootstrap_existing).toContain(resolve(state, "actors.mdcx"));
+      expect(readFileSync(resolve(state, "actors.mdcx"), "utf8")).toBe("preserved actors\n");
+    });
+
+    it("never overwrites an actors.mdcx a competing bootstrap creates while the link fails", () => {
+      const root = resolve(temporary(), "webdav-race");
+      initialize(root);
+
+      const result = run(root, { workId: "eng-422-webdav", bootstrap: true, environment: refusingLinks("competitor actors\n") });
+
+      expect(result.payload.bootstrap_existing).toContain(resolve(state, "actors.mdcx"));
+      expect(readFileSync(resolve(state, "actors.mdcx"), "utf8")).toBe("competitor actors\n");
+    });
+  });
+
+  it("removes the staging file when the bootstrap is killed before publishing it", () => {
+    const root = resolve(temporary(), "killed");
+    initialize(root);
+    const bin = resolve(temporary(), "killing-bin");
+    mkdirSync(bin);
+    // the publishing hard link terminates the resolver that runs it, as a SIGTERM mid-bootstrap would
+    writeFileSync(resolve(bin, "ln"), "#!/bin/sh\nkill -TERM \"$PPID\"\nexit 1\n");
+    chmodSync(resolve(bin, "ln"), 0o755);
+
+    const result = spawnSync(
+      "/bin/bash",
+      [resolver, "--path", root, "--work-id", "eng-422-killed", "--bootstrap"],
+      { encoding: "utf8", env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH ?? ""}` } },
     );
-    const diagnostic = spawnSync(
-      doctor,
-      ["--work-dir", work, "--json", "--strict"],
-      {
-        encoding: "utf8",
-      },
-    );
-    expect(diagnostic.status).toBe(1);
-    const findings = (
-      JSON.parse(diagnostic.stdout) as {
-        findings: Array<{ check: string }>;
-      }
-    ).findings.filter(({ check }) => check === "specification-provenance");
-    expect(findings).toHaveLength(1);
+
+    expect(result.signal ?? result.status).not.toBe(0);
+    expect(existsSync(state) ? readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap.")) : []).toEqual([]);
+  });
+
+  it("bootstraps a numeric-looking work ID as a string identity", () => {
+    const root = resolve(temporary(), "numeric");
+    initialize(root);
+    const result = run(root, { workId: "421", bootstrap: true });
+    expect(result).toMatchObject({ exitCode: 0, payload: { status: "resolved" } });
+    const graph = loadStateGraph(state, "works/421/state.mdcx");
+    expect(graph.issues).toEqual([]);
+    expect(graph.documents.get("works/421/state.mdcx")?.attributes).toMatchObject({
+      workId: "421",
+    });
+  });
+
+  it("refuses legacy Markdown state as migration_required without writing", () => {
+    const root = resolve(temporary(), "legacy");
+    initialize(root);
+    const id = "eng-421-legacy";
+    const work = resolve(state, "works", id);
+    mkdirSync(resolve(work, "artifacts"), { recursive: true });
+    writeFileSync(resolve(work, "state.md"), "# Work state\n");
+    writeFileSync(resolve(state, "overview.md"), "# State overview\n");
+    writeFileSync(resolve(work, "artifacts/notes.md"), "native evidence\n");
+    writeFileSync(resolve(work, "notes.md"), "not a state location\n");
+
+    for (const options of [{ workId: id }, { workId: id, bootstrap: true }]) {
+      expect(run(root, options)).toMatchObject({
+        exitCode: 6,
+        payload: {
+          status: "migration_required",
+          work_id: id,
+          work_dir: work,
+          legacy_paths: ["overview.md", `works/${id}/state.md`],
+        },
+      });
+    }
+    expect(existsSync(resolve(work, "state.mdcx"))).toBe(false);
+    expect(existsSync(resolve(work, "state"))).toBe(false);
   });
 
   it("cannot bootstrap past the identity gate or without a usable remote", () => {
@@ -385,7 +518,7 @@ describe("work state workspace resolution", () => {
       expect(result.payload).not.toHaveProperty(field);
     expect(existsSync(resolve(root, ".state"))).toBe(false);
     expect(existsSync(resolve(state, ".state"))).toBe(false);
-    expect(existsSync(resolve(state, "works/eng-421-clean/state.md"))).toBe(true);
+    expect(existsSync(resolve(state, "works/eng-421-clean/state.mdcx"))).toBe(true);
   });
 
   it("rejects symlinked work roots and entrypoints without external writes", () => {
@@ -406,9 +539,9 @@ describe("work state workspace resolution", () => {
     rmSync(resolve(state, "works"), { recursive: true });
     const work = resolve(state, "works/eng-421-symlink");
     mkdirSync(work, { recursive: true });
-    const victim = resolve(outside, "state.md");
+    const victim = resolve(outside, "state.mdcx");
     writeFileSync(victim, "unchanged\n");
-    symlinkSync(victim, resolve(work, "state.md"));
+    symlinkSync(victim, resolve(work, "state.mdcx"));
     for (const result of [
       run(root),
       run(root, { workId: "eng-421-symlink", bootstrap: true }),

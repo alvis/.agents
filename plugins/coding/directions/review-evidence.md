@@ -1,7 +1,7 @@
 # Review ownership and evidence
 
 <purpose>
-Read this when a lifecycle parent assigns implementation, hands an integrated change to review, or supplies review evidence to publication. `WORKFLOW.md` owns risk, `validation.md` owns review timing, and `review.md` owns findings and closure. This contract changes who buys independent scrutiny, not the required coverage or checks.
+Read this when a lifecycle parent assigns implementation, hands an integrated change to review, or supplies review evidence to publication. `WORKFLOW.md` owns risk, `validation.md` owns review timing, and `review.mdcx` owns findings and closure. This contract changes who buys independent scrutiny, not the required coverage or checks.
 </purpose>
 
 ## One delivery owner
@@ -13,7 +13,7 @@ A parent-owned delivery explicitly names one independent-review owner before ass
 review_ownership:
   owner_id: <parent runtime identity>
   work_id: <resolved work ID>
-  plan_source: state.md
+  plan_source: state.mdcx
   task_ids: [<full delivery task IDs>]
   scope: <integrated change and intended publication surfaces>
   base_revision: <immutable delivery base>
@@ -37,7 +37,7 @@ Record:
 - reviewer runtime identity, capability, independence from the implementing author, verdict, and unresolved exceptions;
 - reviewed revision and immutable base revision, plus the selected scope's path inventory, file modes, and exact content hashes, including deletions and relevant read dependencies;
 - approved specification locators, exact approved content identities, and approval/provenance references, or an explicit absence of specification authority;
-- canonical `plan_source: state.md`, relevant full task IDs and semantic definitions: summary, targets, requiredness, acceptance mapping, and relevant dependency edges;
+- canonical `plan_source: state.mdcx`, relevant full task IDs and semantic definitions: summary, targets, requiredness, acceptance mapping, and relevant dependency edges;
 - resolved areas and path coverage, applicable standard/rule paths and content identities, and the report/ledger evidence each binding supports;
 - applicable deterministic-check receipts with their exact checked inputs and outcomes.
 

@@ -3,7 +3,8 @@
 #
 # Folds the heartbeat into the write path: verifies the presented plaintext
 # token against the lease digest, refuses when the lease is free, expired, or
-# foreign, heartbeats the lease, and applies the content by temp-file write
+# foreign, refuses a state document the typed codec rejects (state-codec.ts),
+# heartbeats the lease, and applies the content by temp-file write
 # plus rename (or copy, where the filesystem refuses rename-over) — in one
 # call. A coordinator that keeps writing through this helper cannot expire its
 # own lease by working; one that lost the lease gets a hard error before the
@@ -18,12 +19,23 @@ usage() {
   cat >&2 <<'USAGE'
 usage: state-write --work-dir <dir> --token <token> \
          <--target <work-relative path>|--state-target <state-relative path>> \
-         [--content-file <path>] [--ttl <s>]
-Global targets: overview.md, journals.md, backlogs.md,
-journals/<domain>/<YYYY-MM-DD>-<owned-work-id>.md, or
-backlogs/backlog-<n>-<slug>.md under the state root.
-Content is read from --content-file, else stdin. Exit codes: 0 written,
-2 invalid usage, 4 lease free/expired, 5 foreign lease or wrong token.
+         [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>]
+Global targets: overview.mdcx, journals.mdcx, backlogs.mdcx, actors.mdcx,
+journals/<domain>/<YYYY-MM-DD>-<owned-work-id>.mdcx, or
+backlogs/backlog-<n>-<slug>.mdcx under the state root.
+Content is read from --content-file, else stdin. A .mdcx target must be a
+valid document of the kind its location binds and keep the invariants it can
+break on its own; --registry-file supplies the root state.mdcx a child stream
+document is checked against in place of the one on disk. --remove deletes a
+.mdcx target under the same lease and path checks (absent is already removed).
+approvals.mdcx is also checked through the graph its links reach: an approver
+that does not resolve to an actor, or an origin-gated node that reaches no source,
+refuses it.
+An actors.mdcx write holds <state-root>/.actors.mdcx.lock from its check to its
+replace and is refused when another write holds it for 3s.
+Exit codes: 0 written or removed, 2 invalid usage or content, 4 lease
+free/expired, 5 foreign lease or wrong token, 6 migration_required (a legacy
+.md state document).
 USAGE
 }
 
@@ -45,6 +57,8 @@ token=""
 target=""
 state_target=""
 content_file=""
+registry_file=""
+remove=0
 ttl=1800
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -58,6 +72,9 @@ while [[ $# -gt 0 ]]; do
     --state-target=*) state_target="${1#--state-target=}"; shift ;;
     --content-file) [[ $# -ge 2 ]] || invalid "--content-file requires a value"; content_file="$2"; shift 2 ;;
     --content-file=*) content_file="${1#--content-file=}"; shift ;;
+    --registry-file) [[ $# -ge 2 ]] || invalid "--registry-file requires a value"; registry_file="$2"; shift 2 ;;
+    --registry-file=*) registry_file="${1#--registry-file=}"; shift ;;
+    --remove) remove=1; shift ;;
     --ttl) [[ $# -ge 2 ]] || invalid "--ttl requires a value"; ttl="$2"; shift 2 ;;
     --ttl=*) ttl="${1#--ttl=}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -72,18 +89,59 @@ done
 [[ -n "$target" || -n "$state_target" ]] || invalid "--target or --state-target is required"
 [[ -z "$target" || -z "$state_target" ]] || invalid "--target and --state-target are mutually exclusive"
 [[ "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 0 ]] || invalid "--ttl must be a positive integer"
+[[ $remove -eq 0 || -z "$content_file" ]] || invalid "--remove takes no content"
+[[ -z "$registry_file" || ( -f "$registry_file" && ! -L "$registry_file" ) ]] ||
+  invalid "registry file is not a regular file: $registry_file"
 
 # Global publication is explicit; ordinary work-relative writes retain their boundary.
 work_dir="$(cd "$work_dir" && pwd -P)"
 target_root="$work_dir"
+codec="$(dirname "$0")/state-codec.ts"
+state_root="$(dirname "$(dirname "$work_dir")")"
+if [[ -n "$state_target" ]]; then
+  document_path="$state_target"
+else
+  document_path="works/$(basename "$work_dir")/$target"
+fi
+
+# verdict_of <content-file>: the typed codec's JSON verdict on the target document;
+# the codec's exit code is its status, which the verdict also carries.
+verdict_of() {
+  "$codec" check "$document_path" --state-root "$state_root" \
+    ${registry_file:+--registry-file "$registry_file"} <"$1" || true
+}
+
+# read_verdict <content-file>: sets verdict and verdict_status; fails closed when the codec gave no status.
+read_verdict() {
+  verdict="$(verdict_of "$1")"
+  verdict_status="$(jq -r '.status // empty' <<<"$verdict" 2>/dev/null || true)"
+  [[ -n "$verdict_status" ]] || invalid "state codec gave no verdict for $document_path"
+}
+
+# refuse_document <verdict>: reports a refused document and exits without writing.
+refuse_document() {
+  jq --arg target "${state_target:-$target}" '. + {target: $target}' <<<"$1"
+  [[ "$(jq -r '.status // empty' <<<"$1" 2>/dev/null)" != migration_required ]] || exit 6
+  exit 2
+}
+
+# A legacy Markdown state document must be migrated, never rewritten in place.
+if [[ "$document_path" == *.md ]]; then
+  read_verdict /dev/null
+  [[ "$verdict_status" != migration_required ]] || refuse_document "$verdict"
+fi
+[[ $remove -eq 0 || "$document_path" == *.mdcx ]] || invalid "--remove takes a state document target: $document_path"
 if [[ -n "$state_target" ]]; then
   [[ "$(basename "$(dirname "$work_dir")")" == works ]] || invalid "global writes require <state-root>/works/<work-id>"
   work_id="$(basename "$work_dir")"
   [[ "$work_id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || invalid "global writes require a valid work ID"
   if [[ "$state_target" == backlogs/* ]]; then
-    [[ "$state_target" =~ ^backlogs/backlog-[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*\.md$ ]] || invalid "global target is not allowlisted: $state_target"
-  elif [[ "$state_target" != overview.md && "$state_target" != journals.md && "$state_target" != backlogs.md ]]; then
-    [[ "$state_target" =~ ^journals/[a-z0-9]+(-[a-z0-9]+)*/[0-9]{4}-[0-9]{2}-[0-9]{2}-${work_id}\.md$ ]] || invalid "global target is not allowlisted: $state_target"
+    [[ "$state_target" =~ ^backlogs/backlog-[1-9][0-9]*-[a-z0-9]+(-[a-z0-9]+)*\.mdcx$ ]] || invalid "global target is not allowlisted: $state_target"
+  elif [[ "$state_target" == actors.mdcx ]]; then
+    # approval nodes in every stream link actors, so actors are added or amended, never removed
+    [[ $remove -eq 0 ]] || invalid "actors.mdcx is never removed: approvals link its actors"
+  elif [[ "$state_target" != overview.mdcx && "$state_target" != journals.mdcx && "$state_target" != backlogs.mdcx ]]; then
+    [[ "$state_target" =~ ^journals/[a-z0-9]+(-[a-z0-9]+)*/[0-9]{4}-[0-9]{2}-[0-9]{2}-${work_id}\.mdcx$ ]] || invalid "global target is not allowlisted: $state_target"
     completion_date="${state_target##*/}"
     completion_date="${completion_date:0:10}"
     jq -ne --arg date "$completion_date" '
@@ -99,7 +157,7 @@ if [[ -n "$state_target" ]]; then
   if [[ "$state_target" == backlogs/* ]]; then
     backlog_number="${state_target#backlogs/backlog-}"
     backlog_number="${backlog_number%%-*}"
-    for held in "$target_root/backlogs/backlog-$backlog_number-"*.md; do
+    for held in "$target_root/backlogs/backlog-$backlog_number-"*.mdcx; do
       if [[ -e "$held" && "$held" != "$target_root/$state_target" ]]; then
         invalid "backlog number is already held: ${held#"$target_root/"}"
       fi
@@ -146,15 +204,58 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 [[ "$expires_epoch" =~ ^[0-9]+$ && "$(date +%s)" -lt "$expires_epoch" ]] || refuse lease_expired 4
 [[ "$(sha256_hex "$token")" == "$(jq -r '.token_sha256 // empty' <<<"$lease")" ]] || refuse lease_foreign 5
 
+# Removal undoes a write this holder made (a transaction's rollback); it records
+# no new material change, since the write it undoes already marked the checkpoint.
+if [[ $remove -eq 1 ]]; then
+  "$(dirname "$0")/state-lease" heartbeat \
+    --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+  rm -f -- "$target_path"
+  jq -n --arg status removed --arg target "$target_path" \
+    --argjson lease "$(jq -e . "$lease_path")" \
+    '{status: $status, target: $target, lease: $lease}'
+  exit 0
+fi
+
+temp=""
+actors_lock=""
+cleanup() {
+  [[ -z "$temp" ]] || rm -f -- "$temp"
+  [[ -z "$actors_lock" ]] || rmdir -- "$actors_lock" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# Leases are per stream, but actors.mdcx is shared: every stream's check against
+# the actors on disk and its replace run under one state-root lock, so two
+# streams cannot interleave them and drop each other's actors. mkdir is the
+# no-clobber primitive because it is atomic where hard links are refused
+# (WebDAV). 30 tries 0.1s apart: one check-and-replace is a codec run and a
+# copy, well under a second, so 3s outlasts a writer or two queued ahead; a lock
+# held longer was left by a killed writer, which the refusal names.
+if [[ "$state_target" == actors.mdcx ]]; then
+  lock_path="$target_root/.actors.mdcx.lock"
+  for ((try = 1; ; try++)); do
+    if mkdir -- "$lock_path" 2>/dev/null; then
+      actors_lock="$lock_path"
+      break
+    fi
+    [[ $try -lt 30 ]] ||
+      invalid "actors.mdcx is locked by another stream's write: $lock_path; remove it only when no state-write is running"
+    sleep 0.1
+  done
+fi
+
 # Stage the content first; nothing is mutated when reading fails.
 temp="$(mktemp "$work_dir/.state-write.XXXXXX")"
-cleanup() { rm -f -- "$temp"; }
-trap cleanup EXIT
 if [[ -n "$content_file" ]]; then
   [[ -f "$content_file" && ! -L "$content_file" ]] || invalid "content file is not a regular file: $content_file"
   cat -- "$content_file" >"$temp"
 else
   cat >"$temp"
+fi
+# A typed state document must decode as the kind its location binds; fail closed.
+if [[ "$document_path" == *.mdcx ]]; then
+  read_verdict "$temp"
+  [[ "$verdict_status" == valid ]] || refuse_document "$verdict"
 fi
 
 # Capture the prior bytes before publication; only an actual canonical change
@@ -164,7 +265,7 @@ previous_hash=""
 changed=true
 if [[ -f "$target_path" ]]; then
   # Only journal advancement consumes a prior-content hash.
-  if [[ "$target" == state/journal.md || "$target" =~ ^state/[0-9]+-[Jj][Oo][Uu][Rr][Nn][Aa][Ll][.-].* && "$target" == *.md ]]; then
+  if [[ "$target" == state/journal.mdcx || "$target" =~ ^state/[^/]+-journal\.mdcx$ ]]; then
     if command -v sha256sum >/dev/null 2>&1; then
       previous_hash="$(sha256sum "$target_path" | awk '{print $1}')"
     else
@@ -182,6 +283,8 @@ now="$(date +%s)"
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
 replace_file "$temp" "$target_path"
+temp=""
+cleanup
 trap - EXIT
 
 if [[ "$changed" == true ]]; then

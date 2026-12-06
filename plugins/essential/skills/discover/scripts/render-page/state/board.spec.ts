@@ -3,21 +3,21 @@ import { describe, expect, it } from "vitest";
 import { stateBoard } from "./board.ts";
 import { renderPage } from "../page.ts";
 
-import type { Stream, Task } from "./parse.ts";
+import type { Stream, Task } from "./model.ts";
 import type { Tree } from "./read.ts";
 import type { Block, PageData, Section } from "../types.ts";
 
-/** one finished task, which is what most rows in a real tree are. */
+/** one finished task, as a decoded task block maps onto the board. */
 const DONE: Task = {
   id: "AAA01",
-  mark: "✓",
   status: "done",
-  task: "Write the parser",
-  owner: "Ada",
-  depends: "—",
-  required: "yes",
-  acceptance: "the table reads back",
-  evidence: "parse.spec.ts, 24 cases",
+  task: "Write the reader",
+  targets: ["read.ts"],
+  owner: "Generalist engineer (ada)",
+  depends: [],
+  required: true,
+  acceptance: ["goal.mdcx#sc-1"],
+  evidence: ["read.spec.ts, 24 cases"],
   unblock: "",
 };
 
@@ -26,13 +26,11 @@ const STREAM: Stream = {
   id: "alpha",
   claimed: "",
   phase: "working",
-  phaseKey: "Phase",
   updated: "2026-08-29T09:00:00Z",
   owner: "Ada",
-  next: "finish the parser",
+  next: "finish the reader",
   blockedOn: "",
   tasks: [DONE],
-  malformed: 0,
 };
 
 /**
@@ -52,6 +50,8 @@ function board(
       project,
       streams: streams.map((stream) => ({ ...STREAM, ...stream })),
       excluded,
+      flagged: [],
+      legacy: [],
       leases: [],
       leaseProblems: [],
     },
@@ -104,6 +104,8 @@ describe("fn:stateBoard", () => {
         project: "sample",
         streams: [STREAM],
         excluded: [],
+        flagged: [],
+        legacy: [],
         leases: [],
         leaseProblems: [{ id: "alpha", reason: "unreadable" }],
       },
@@ -124,10 +126,9 @@ describe("fn:stateBoard", () => {
   });
 
   it("should put what is stuck first, with the action that would unstick it", () => {
-    const stuck = {
+    const stuck: Task = {
       ...DONE,
       id: "BBB01",
-      mark: "!",
       status: "blocked",
       task: "Ship it",
       unblock: "get the signing key",
@@ -138,25 +139,6 @@ describe("fn:stateBoard", () => {
     expect(data.sections[0]!.title).toBe("1 task cannot move");
     expect(JSON.stringify(blocksOf(data, "blocked", "table"))).toContain(
       "get the signing key",
-    );
-  });
-
-  it("should read a blocked mark and a blocked status as the same thing", () => {
-    // the two disagree in a real tree: a row marked stuck whose status still
-    // says working is exactly the row this board exists to surface
-    const marked = { ...DONE, id: "B1", mark: "!", status: "working" };
-    const stated = { ...DONE, id: "B2", mark: "⧗", status: "blocked" };
-
-    expect(board([{ tasks: [marked, stated] }]).sections[0]!.title).toBe(
-      "2 tasks cannot move",
-    );
-  });
-
-  it("should say so where a blocked row carries no way out of it", () => {
-    const stuck = { ...DONE, mark: "!", status: "blocked", unblock: "" };
-
-    expect(JSON.stringify(blocksOf(board([{ tasks: [stuck] }]), "blocked", "table"))).toContain(
-      "no unblock: action recorded",
     );
   });
 
@@ -171,7 +153,7 @@ describe("fn:stateBoard", () => {
   });
 
   it("should draw one group per stream, holding only what it still owes", () => {
-    const open = { ...DONE, id: "AAA02", mark: "⧗", status: "working" };
+    const open: Task = { ...DONE, id: "AAA02", status: "working" };
     const drawn = JSON.stringify(
       blocksOf(board([{ tasks: [DONE, open] }]), "owed", "ledger"),
     );
@@ -184,7 +166,7 @@ describe("fn:stateBoard", () => {
     // the rows and the ratio disagree on purpose: a stream of ninety done rows
     // and one working row would hide the working row, and the reader still has
     // to be able to see that the ninety exist
-    const open = { ...DONE, id: "AAA02", mark: "⧗", status: "working" };
+    const open: Task = { ...DONE, id: "AAA02", status: "working" };
     const [ledger] = blocksOf(board([{ tasks: [DONE, open] }]), "owed", "ledger");
 
     expect(ledger).toMatchObject({
@@ -192,18 +174,17 @@ describe("fn:stateBoard", () => {
     });
   });
 
-  it("should carry every column of a task row into the row it opens", () => {
+  it("should carry every field a task records into the row it opens", () => {
     // the whole point of the block: a card showed the id, the summary and the
     // status, and a reader who wanted the acceptance criterion or the blocking
     // dependency had to leave the board and go and read the state file
-    const stuck = {
+    const stuck: Task = {
       ...DONE,
       id: "AAA02",
-      mark: "!",
       status: "blocked",
-      depends: "AAA01",
-      acceptance: "the key signs",
-      evidence: "tried twice; unblock: get the signing key",
+      depends: ["AAA01"],
+      acceptance: ["goal.mdcx#sc-2"],
+      evidence: ["tried twice"],
       unblock: "get the signing key",
     };
     const drawn = JSON.stringify(
@@ -212,7 +193,8 @@ describe("fn:stateBoard", () => {
 
     for (const carried of [
       "AAA01",
-      "the key signs",
+      "read.ts",
+      "goal.mdcx#sc-2",
       "tried twice",
       "get the signing key",
     ])
@@ -225,13 +207,13 @@ describe("fn:stateBoard", () => {
     );
   });
 
-  it("should tell a stream with nothing left from one it could not read", () => {
+  it("should tell a stream with nothing left from one that records no tasks", () => {
     // the two look identical from outside — no rows — and mean opposite things
-    const [ledger] = blocksOf(board([{ tasks: [] }]), "owed", "ledger");
+    const emptyOf = (tasks: Task[]): unknown =>
+      (blocksOf(board([{ tasks }]), "owed", "ledger")[0] as { groups: { empty: string }[] })
+        .groups[0]!.empty;
 
-    expect(ledger).toMatchObject({
-      groups: [{ empty: "no task table could be read here" }],
-    });
+    expect(emptyOf([])).not.toBe(emptyOf([DONE]));
   });
 
   it("should measure only the streams that have something to measure", () => {
@@ -272,43 +254,6 @@ describe("fn:stateBoard", () => {
     );
   });
 
-  it("should name both spellings of the phase key when the tree uses both", () => {
-    const data = board([
-      { id: "alpha", phaseKey: "Phase" },
-      { id: "beta", phaseKey: "Lifecycle status" },
-    ]);
-    const said = JSON.stringify(blocksOf(data, "reading", "callout"));
-
-    expect(said).toContain("Phase: alpha");
-    expect(said).toContain("Lifecycle status: beta");
-  });
-
-  it("should say nothing about spellings when the tree only uses one", () => {
-    expect(JSON.stringify(blocksOf(board(), "reading", "callout"))).not.toContain(
-      "spelled more than one way",
-    );
-  });
-
-  it("should read a task status however the file capitalised it", () => {
-    // the row an operations board exists to surface is the blocked one, and
-    // `Blocked` typed with a capital read as ordinary work
-    const shouty = board([
-      {
-        tasks: [
-          { ...DONE, id: "AAA02", mark: "-", status: "Blocked", unblock: "ask Ada" },
-        ],
-      },
-    ]);
-
-    expect(JSON.stringify(blocksOf(shouty, "blocked", "table"))).toContain(
-      "AAA02",
-    );
-    expect(
-      JSON.stringify(blocksOf(board([{ tasks: [{ ...DONE, status: "Done" }] }]), "recent", "timeline"),
-      ),
-    ).toContain('"done"');
-  });
-
   it("should name a file that records a work id other than its own", () => {
     const said = JSON.stringify(
       blocksOf(
@@ -327,25 +272,31 @@ describe("fn:stateBoard", () => {
     ).not.toContain("work id that is not its own");
   });
 
-  it("should report the rows it could not read, rather than quietly dropping them", () => {
-    const said = JSON.stringify(
-      blocksOf(board([{ malformed: 2 }]), "reading", "callout"),
+  it("should list every stream it set aside, one row each with the reason it gave", () => {
+    const [, excluded] = blocksOf(
+      board([{}], [{ id: "long-done", reason: "completed and stale", issues: [] }]),
+      "reading",
+      "table",
     );
 
-    expect(said).toContain("2 rows");
-    expect(said).toContain("could not be read");
+    expect(excluded).toMatchObject({
+      rows: [{ cells: [{ text: [{ kind: "code", text: "long-done" }] }, { text: "completed and stale" }] }],
+    });
   });
 
-  it("should list every stream it set aside, with the reason it gave", () => {
-    const said = JSON.stringify(
-      blocksOf(
-        board([{}], [{ id: "long-done", reason: "completed and stale" }]),
-        "reading",
-        "callout",
-      ),
-    );
+  it("should flag a stream the codec refused, legacy state included, as a gap in the record", () => {
+    const legacy = {
+      id: "old",
+      reason: "needs migration",
+      issues: [{ code: "migration_required" as const, path: "works/old/state.md", message: "legacy" }],
+    };
+    const data = board([{}], [legacy, { id: "long-done", reason: "completed and stale", issues: [] }]);
+    const [, excluded] = blocksOf(data, "reading", "table");
 
-    expect(said).toContain("long-done: completed and stale");
+    expect(blocksOf(data, "reading", "callout")).toMatchObject([{ tone: "bad", lead: "2 excluded" }]);
+    expect(
+      (excluded as { rows: { cells: { verdict?: string }[] }[] }).rows.map(({ cells }) => cells[1]!.verdict),
+    ).toStrictEqual(["bad", undefined]);
   });
 
   it("should draw a next action as an opening rather than as a fixed count", () => {
@@ -382,8 +333,8 @@ describe("fn:stateBoard", () => {
   });
 
   it("should count the whole tree in the masthead", () => {
-    const open = { ...DONE, id: "AAA02", mark: "⧗", status: "working" };
-    const stuck = { ...DONE, id: "AAA03", mark: "!", status: "blocked" };
+    const open: Task = { ...DONE, id: "AAA02", status: "working" };
+    const stuck: Task = { ...DONE, id: "AAA03", status: "blocked", unblock: "ask Ada" };
 
     expect(board([{ tasks: [DONE, open, stuck] }]).masthead.meta).toStrictEqual([
       { label: "Live streams", value: "1" },
@@ -394,9 +345,9 @@ describe("fn:stateBoard", () => {
   });
 
   it("should keep retired tasks out of open work while showing completed and retired progress separately", () => {
-    const superseded = { ...DONE, id: "AAA02", mark: "↪", status: "superseded" };
-    const cancelled = { ...DONE, id: "AAA03", mark: "⊘", status: "cancelled" };
-    const open = { ...DONE, id: "AAA04", mark: "-", status: "planned" };
+    const superseded: Task = { ...DONE, id: "AAA02", status: "superseded" };
+    const cancelled: Task = { ...DONE, id: "AAA03", status: "cancelled" };
+    const open: Task = { ...DONE, id: "AAA04", status: "planned" };
     const data = board([{ tasks: [DONE, superseded, cancelled, open] }]);
     const meta = data.masthead.meta;
     const [ledger] = blocksOf(data, "owed", "ledger");
@@ -410,11 +361,8 @@ describe("fn:stateBoard", () => {
     expect(JSON.stringify(readiness)).toContain('"of":2');
   });
 
-  it.each([
-    ["superseded", "↪"],
-    ["cancelled", "⊘"],
-  ])("should finish a stream with a done task and a %s task", (status, mark) => {
-    const retired = { ...DONE, id: "AAA02", mark, status };
+  it.each(["superseded", "cancelled"] as const)("should finish a stream with a done task and a %s task", (status) => {
+    const retired: Task = { ...DONE, id: "AAA02", status };
     const data = board([{ tasks: [DONE, retired] }]);
     const [readiness] = blocksOf(data, "progress", "readiness");
     const [rail] = blocksOf(data, "recent", "timeline");
@@ -425,8 +373,8 @@ describe("fn:stateBoard", () => {
   });
 
   it("should render an entirely retired stream without a zero-total meter or completed claim", () => {
-    const superseded = { ...DONE, id: "AAA02", mark: "↪", status: "superseded" };
-    const cancelled = { ...DONE, id: "AAA03", mark: "⊘", status: "cancelled" };
+    const superseded: Task = { ...DONE, id: "AAA02", status: "superseded" };
+    const cancelled: Task = { ...DONE, id: "AAA03", status: "cancelled" };
     const data = board([{ tasks: [superseded, cancelled] }]);
     const readiness = blocksOf(data, "progress", "readiness");
     const [rail] = blocksOf(data, "recent", "timeline");

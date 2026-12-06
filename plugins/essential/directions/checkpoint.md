@@ -26,7 +26,7 @@ After an event that [the state lifecycle](../references/state.md#persistence-and
 
 Use the event identity for `EVENT_ID`; an immediate duplicate handback does not advance the generation. Read-only operations, failed actions, no-op edits, and unchanged observations create no obligation. `state-write` automatically advances registered ownership when canonical work bytes change, including journal or table writes and allowlisted global publication. Global writes mark the generation pending without treating project-relative paths as work-relative checkpoint files. It excludes artifact receipts, lease heartbeats, and checkpoint bookkeeping. Domain owners must explicitly record decision-only changes: filesystem hooks cannot discover an unreported semantic decision.
 
-Append the event to `state/journal.md`, reconcile affected tables, and refresh the owned stream's overview row only when its phase or blocker changed, or at handover. Preserve other streams' overview rows. Subagents return material results to the main agent; they never receive the lease or write a checkpoint.
+Append the event to `state/journal.mdcx`, reconcile affected tables, and refresh the owned stream's overview row only when its phase or blocker changed, or at handover. Preserve other streams' overview rows. Subagents return material results to the main agent; they never receive the lease or write a checkpoint.
 </changes>
 
 ## Acknowledge the checkpoint
@@ -40,7 +40,7 @@ Read the record's current `generation`. Once the journal, affected tables, the o
   --generation "$GENERATION" [--file "$AFFECTED_TABLE" ...]
 ```
 
-The helper rejects a moved generation, missing required files, an unchanged journal event file, or a missing/ambiguous owned row in the overview's `Streams` table. For a segmented journal, the newest numbered segment carries events; the index need not change. Plain and backticked Work IDs follow the overview template. The receipt binds the journal index and event file, root state, recorded affected files, and owned overview row. The main agent remains responsible for their semantic agreement; file hashes cannot judge prose. Other streams' overview edits do not reopen this checkpoint. Automatic recording preserves the originating `state-write` lease duration. Complete before releasing the lease; release never discards pending recovery evidence.
+The helper rejects a moved generation, missing required files, an unchanged journal event file, a state document the codec refuses (a legacy `.md` sibling reports `migration_required`), or a missing/ambiguous owned `state:stream-row` in `overview.mdcx`: the owned row is the one whose `state` link names this stream's `state.mdcx`. For a segmented journal, the newest numbered segment (`state/<NNN>-journal.mdcx`) carries events; the index need not change. The receipt binds the journal index and event file, root state, recorded affected files, and owned overview row. The main agent remains responsible for their semantic agreement; file hashes cannot judge prose. Other streams' overview edits do not reopen this checkpoint. Automatic recording preserves the originating `state-write` lease duration. Complete before releasing the lease; release never discards pending recovery evidence.
 </acknowledge>
 
 ## Stop recovery

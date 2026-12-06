@@ -13,7 +13,7 @@ A developer runs three agent sessions on `alvis/presetter` at once, each in its 
 
 ## 🧭 Context
 
-Work state is the ignored operational memory Essential keeps per repository: `overview.md`, live streams under `works/<work-id>/`, finished streams under `archive/`, journals, and backlogs. The main agent writes it, under a lease file inside each stream; [state-systems.md](../../../../plugins/essential/references/state-systems.md#access-boundary) owns that boundary and its per-agent memory exception. One script, `plugins/essential/scripts/resolve-state-workspace`, tells every other script, hook, and instruction where that state lives. It returns `state_root`, the folder that holds the state, and `work_dir`, one stream's folder under it.
+Work state is the ignored operational memory Essential keeps per repository: `overview.mdcx`, live streams under `works/<work-id>/`, finished streams under `archive/`, journals, and backlogs. The main agent writes it, under a lease file inside each stream; [state-systems.md](../../../../plugins/essential/references/state-systems.md#access-boundary) owns that boundary and its per-agent memory exception. One script, `plugins/essential/scripts/resolve-state-workspace`, tells every other script, hook, and instruction where that state lives. It returns `state_root`, the folder that holds the state, and `work_dir`, one stream's folder under it.
 
 A repository's remote is the URL that `git remote get-url origin` prints, such as `git@github.com:alvis/presetter.git` or `https://github.com/alvis/presetter.git`. Two clones of one repository share that URL; two unrelated repositories never do, as long as the host is part of the name. A jj workspace reports the same remotes through `jj git remote list`.
 
@@ -25,7 +25,7 @@ State lives in one folder per repository in the home directory, named after wher
 
 - **Remote.** Use `origin`. When `origin` is absent and exactly one remote exists, use it. Otherwise, or when the remote is not a network URL (for example a local folder path), the resolver refuses with a status that asks for a remote. It never guesses a name.
 - **Key.** Take the host and the path from the URL, in SSH (`git@host:path`, `ssh://user@host:port/path`) or HTTPS form. Drop the user, port, a trailing `.git`, and trailing slashes, then lowercase it. `git@github.com:alvis/presetter.git` becomes `github.com/alvis/presetter`. Nested groups keep every segment: `gitlab.com/a/b/c`.
-- **Root.** `state_root` is `~/.agents/states/<key>/`. It holds `overview.md`, `works/`, `archive/`, and the other state files directly, with no `.state` level inside. `work_dir` is `state_root/works/<work-id>/`.
+- **Root.** `state_root` is `~/.agents/states/<key>/`. It holds `overview.mdcx`, `works/`, `archive/`, and the other state files directly, with no `.state` level inside. `work_dir` is `state_root/works/<work-id>/`.
 - **No in-tree state.** No checkout holds a `.state/` folder, no resolver output reports whether one is ignored by Git, and no tool reads one.
 - **Write access.** Essential's installer grants each supported harness write access to `~/.agents/states/`. A resolver or writer that cannot write there fails with a message naming the folder.
 

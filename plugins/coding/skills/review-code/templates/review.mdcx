@@ -1,0 +1,25 @@
+---
+kind: state
+type: review-area
+schema: essential.state/v1
+area: {{AREA}}
+reviewedAt: {{REVIEWED_AT}}
+reviewedRevision: {{STATE_REVISION}}
+reviewedTasks: [{{TASK_LINK}}]
+taskDefinitionHash: {{TASK_DEFINITION_HASH}}
+reviewer: {identity: "{{REVIEWER_CAPABILITY}}", authority: "{{REVIEWER_AUTHORITY}}"}
+---
+# {{AREA_TITLE}} review
+
+{{VERDICT_AND_ONE_OR_TWO_EVIDENCE_BACKED_HEADLINE_SENTENCES}}
+
+:: state:finding {severity: {{PRIORITY}}, status: open, summary: "{{ONE_LINE_SUMMARY}}", evidence: [{summary: "{{OBSERVED_RESULT}}", locator: {uri: "{{EVIDENCE_LOCATION}}", revision: {{REVISION}}}, inputs: [{uri: "{{REVIEWED_PATH}}", revision: {{REVISION}}}]}]} #finding-{{PREFIX}}-p{{PRIORITY_DIGIT}}-{{SEQ}}
+  Source: {{PATH_AND_LINE}}. Issue: {{SEMANTIC_CONCERN_AND_IMPACT}}. Direction: {{CORRECTION_OR_DISPOSITION_DIRECTION}}.
+
+## Pending decisions
+
+{{OPEN_OR_DEFERRED_FINDING_REFS_WHOSE_DIRECTION_THE_CONTRACT_CANNOT_CHOOSE_WITH_OPTIONS_RECOMMENDATION_OWNER_AND_DEADLINE}}
+
+## Non-blocking feedback
+
+{{OPTIONAL_SPECIFIC_FEEDBACK_WITHOUT_FINDING_REFS}}

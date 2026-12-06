@@ -21,9 +21,9 @@ Assess a rendered interface and report evidence-backed findings. This skill owns
 - Use for design QA, WCAG/accessibility checks, responsive assessment, visual review, and launch readiness.
 - Do not create a direction, edit product source, or claim that a finding was fixed.
 
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work directory and start from the exact target/design/review paths in the request or mission capsule. Read `state/working.md` only when navigation is missing and `state.md` only for resume, alignment, or cross-slice dependencies.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work directory and start from the exact target/design/review paths in the request or mission capsule. Read `state/working.mdcx` only when navigation is missing and `state.mdcx` only for resume, alignment, or cross-slice dependencies.
 
-The main agent stores raw audit output under `<work-dir>/artifacts/web-audit/<audit-slug>/` and writes canonical `reviews/*.md` areas. A delegated auditor writes only to an assigned temporary directory outside the state root and returns evidence plus complete proposed review content; the main agent imports that directory into `<work-dir>/artifacts/web-audit/<audit-slug>/` and reconciles `review.md`.
+The main agent stores raw audit output under `<work-dir>/artifacts/web-audit/<audit-slug>/` and writes canonical `reviews/*.mdcx` areas. A delegated auditor writes only to an assigned temporary directory outside the state root and returns evidence plus complete proposed review content; the main agent imports that directory into `<work-dir>/artifacts/web-audit/<audit-slug>/` and reconciles `review.mdcx`.
 </contract>
 
 ## Inputs
@@ -54,15 +54,15 @@ Default `--viewport all` audits mobile 390×844, tablet 820×1180, desktop 1440�
 
 4. **Adjudicate AI-marked findings.** Read, do not recrawl, `report.json`. Require a focused section crop per `ai-visual-review.md`; capture one beneath `$OUT/evidence/` when missing. Record grounded `{passed, confidence, rationale}` or explicit `missing_section_crop`, then write `report-final.json` without changing deterministic fields or scores.
 5. **Classify once and propose canonical reviews.** Render from the final report when available, otherwise clearly partial deterministic data. Use `web:templates/review.md` and `templates/output.md` to map every finding into exactly one of:
-   - `alignment.md`: divergence from an active work design, durable design, or approved scope;
-   - `correctness.md`: broken interaction, navigation, feedback, or semantics;
-   - `security.md`: only an observed trust, permission, unsafe-content, or abuse issue—never infer security coverage from a visual audit;
-   - `quality.md`: visual hierarchy, typography, color, spacing, responsiveness, imagery, motion, branding, or maintainability;
-   - `testing.md`: missing viewport/page/state/crop coverage or unreliable verification;
-   - `docs.md`: inaccurate or missing durable/user-facing design documentation;
-   - `style.md`: mechanical token or repository-style violations.
+   - `alignment.mdcx`: divergence from an active work design, durable design, or approved scope;
+   - `correctness.mdcx`: broken interaction, navigation, feedback, or semantics;
+   - `security.mdcx`: only an observed trust, permission, unsafe-content, or abuse issue—never infer security coverage from a visual audit;
+   - `quality.mdcx`: visual hierarchy, typography, color, spacing, responsiveness, imagery, motion, branding, or maintainability;
+   - `testing.mdcx`: missing viewport/page/state/crop coverage or unreliable verification;
+   - `docs.mdcx`: inaccurate or missing durable/user-facing design documentation;
+   - `style.mdcx`: mechanical token or repository-style violations.
 
-   Map `critical|high|medium|low` to `P0|P1|P2|P3`; keep `info` advisory. Return complete proposed content only for applicable detail files. Preserve rule IDs, severity, route, viewport, selector, evidence paths, score, recommendation, acceptance check, and canonical finding disposition. The main agent writes validated proposals. Return zero counts for absent areas so it can reconcile `review.md` without creating empty files.
+   Map `critical|high|medium|low` to `P0|P1|P2|P3`; keep `info` advisory. Return complete proposed content only for applicable detail files. Preserve rule IDs, severity, route, viewport, selector, evidence paths, score, recommendation, acceptance check, and canonical finding disposition. The main agent writes validated proposals. Return zero counts for absent areas so it can reconcile `review.mdcx` without creating empty files.
 
 6. **Verify and finish.** Ensure claimed pages/viewports have data, each AI verdict cites a real crop or explicit coverage defect, JSON remains contract v3, review counts agree with source findings, and skill-owned processes are torn down while reused processes remain.
 
