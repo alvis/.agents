@@ -1,0 +1,15 @@
+---
+kind: state
+type: proposal
+schema: essential.state/v1
+headline: Use Zod as the only schema
+owner: Tech lead
+created: 2026-12-05T18:00:00Z
+provenance: [Coordinator directive 2026-12-05]
+status: accepted
+approvals: [../approvals.mdcx#approval-plan-1]
+---
+# Use Zod as the only schema
+
+:: state:deviation {against: {uri: plugins/essential/references/work-memory-topology.md, revision: 9e94cf12}} #deviation-ref-scheme
+  Refs become document-local.

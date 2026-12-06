@@ -1,0 +1,10 @@
+---
+kind: state
+type: plan
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Plan
+
+:: state:preamble #preamble-remainder
+  Fixtures then tests then the design note.

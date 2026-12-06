@@ -1,0 +1,11 @@
+---
+kind: state
+type: journals
+schema: essential.state/v1
+---
+# Journals
+
+## essential
+
+:: state:journal-entry {domain: essential, completed: 2026-12-01T09:00:00Z, path: journals/essential/2026-12-01-state-lease.mdcx, summary: Added the work-stream lease.} #journal-2026-12-01-state-lease
+  One writer per stream.

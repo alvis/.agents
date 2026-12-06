@@ -1,0 +1,15 @@
+---
+kind: state
+type: approvals
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Approvals
+
+:: state:approval {state: legacy, subject: {uri: goal.md, hash: 5596c495b00170965ba914e63ae221fd1099704c9d0539f00263dfe2cdd64585}, approver: ../../actors.mdcx#unrecorded, quote: "Approved, go ahead", recordedAt: 2026-12-04T08:10:00Z, origin: {source: {uri: goal.md, hash: 5596c495b00170965ba914e63ae221fd1099704c9d0539f00263dfe2cdd64585}, migratedAt: 2026-12-04T09:00:00Z, line: 5}} #approval-charter-1
+  The legacy charter's approval words; the migrated charter counts as approved while its origin names this file and checksum.
+
+:: state:approval {state: requested, subject: {uri: plan.mdcx, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0}, approver: ../../actors.mdcx#owner, requestedBy: ../../actors.mdcx#tech-lead, requestedAt: 2026-12-05T09:00:00Z, scope: The full remainder} #approval-plan-1-request
+
+:: state:approval {state: approved, subject: {uri: plan.mdcx, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0}, approver: ../../actors.mdcx#owner, decidedAt: 2026-12-05T10:00:00Z, scope: The full remainder, exceptions: [], receipt: {uri: artifacts/plan-approvals/1.json, hash: 6f32860910ca0fb2a20c7fda143666b09dbf8db5238195c90a586fb542ff0cad}} #approval-plan-1
+  Plan revision 1, approved through the plan-approval hook.

@@ -1,0 +1,28 @@
+---
+kind: state
+type: charter
+schema: essential.state/v1
+workId: atlas-billing
+revision: 1
+origin: {source: {uri: goal.md, hash: 5596c495b00170965ba914e63ae221fd1099704c9d0539f00263dfe2cdd64585}, migratedAt: 2026-12-04T09:00:00Z, original: {status: approved}}
+created: 2026-12-04T08:00:00Z
+specification: {sourceKind: external, canonical: https://example.com/specs/state, acceptedBase: rev-12, verificationStatus: verified, verifiedAt: 2026-12-04T08:30:00Z, materialization: {copy: spec/, receipt: {uri: artifacts/spec-sync/materializations/rev-12.json, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12}}}
+anchors: [{kind: jj, locator: /Users/example/workspace, revisionSemantics: Change ids}]
+---
+# Typed state contract
+
+:: state:preamble #preamble-goal
+  Describe every state document as typed MDCX.
+
+## Success criteria
+
+:: state:criterion {expectedEvidence: One fixture per kind validates} #sc-1
+  Every document kind validates.
+
+## Scope
+
+:: state:scope {disposition: in} #scope-contract
+  The executable contract.
+
+:: state:scope {disposition: out} #scope-runtime
+  The codec and renderer.

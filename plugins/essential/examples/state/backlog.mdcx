@@ -1,0 +1,18 @@
+---
+kind: state
+type: backlog
+schema: essential.state/v1
+number: 12
+title: Decide whether HTML comments are legal prose
+summary: The state schema rejects html nodes.
+status: filed
+tracker: https://github.com/example/repository/issues/12
+found: 2026-12-05T12:00:00Z
+source: atlas-billing
+owner: Tech lead
+---
+# Decide whether HTML comments are legal prose
+
+:: state:backlog-event {at: 2026-12-05T12:00:00Z, status: open, reason: Found while writing fixtures} #history-1
+
+:: state:backlog-event {at: 2026-12-05T13:00:00Z, status: filed, reason: Filed for the layer 2 owner} #history-2

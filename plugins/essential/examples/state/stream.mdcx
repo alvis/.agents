@@ -1,0 +1,42 @@
+---
+kind: state
+type: stream
+schema: essential.state/v1
+workId: atlas-billing
+role: root
+phase: completed
+stateRevision: 7
+planRevision: 1
+writtenUnder: afc05d67
+syncState: Synced.
+reviewState: All areas closed.
+currentTask: task-LFE
+nextOwner: tech-lead
+nextAction: Publish the contract pull request.
+continuationIntent: generic coding implementation
+updated: 2026-12-05T23:50:47Z
+---
+# Typed state contract
+
+:: state:preamble #preamble-summary
+  Layer 1 of the typed state dashboard.
+
+## Evidence
+
+:: state:evidence {summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]} #ev-contract-tests
+  The contract suite run that closed the contract task.
+
+## Tasks
+
+:: state:task {status: done, summary: Define the contract, targets: [plugins/essential/scripts/state-model.ts], dependsOn: [], required: true, acceptance: [goal.mdcx#sc-1], owner: {role: Tech lead, agent: tech-lead}, evidence: ["#ev-contract-tests"]} #task-LFE
+  Define the contract.
+
+:: state:task {status: superseded, summary: Generate JSON Schema, targets: [], dependsOn: [], required: false, acceptance: [], owner: {role: Tech lead}, reason: Zod is the only schema, replacedBy: [task-LFE]} #task-JSN
+  Replaced by the Zod contract.
+
+:: state:note {topic: decision, at: 2026-12-05T18:00:00Z, by: user} #note-zod-only
+  Zod is the only schema.
+
+:: state:submission {delivery: coding, pullRequests: [{number: 219, url: "https://github.com/example/repository/pull/219", repository: example/repository, head: feat/atlas-billing/01-state-contract, status: merged, mergedRevision: 9e94cf12}]} #submission
+
+:: state:completion {completedAt: 2026-12-06T09:00:00Z, landing: ["#ev-contract-tests"], promotion: {mode: not-required, evidence: "#ev-contract-tests"}, outlives: [], decisionDispositions: [{decision: decisions/zod-only.mdcx, kind: adr, carrier: {uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}}]} #completion

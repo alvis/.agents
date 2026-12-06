@@ -1,0 +1,12 @@
+---
+kind: state
+type: working
+schema: essential.state/v1
+workId: atlas-billing
+focus: Per-kind fixtures
+handback: After the round-trip spec passes
+nextAction: Write the spec
+tasks: [../state.mdcx#task-LFE]
+fastPaths: [plugins/essential/scripts/state-model.ts]
+---
+# Working

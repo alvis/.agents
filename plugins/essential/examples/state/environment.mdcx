@@ -1,0 +1,9 @@
+---
+kind: state
+type: environment
+schema: essential.state/v1
+---
+# Environment
+
+:: state:claim {statement: Bun 1.4.5 runs the repository tests, observedAt: 2026-12-05T09:00:00Z, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]} #env-bun-runtime
+  Re-measure with bun --version.

@@ -1,0 +1,18 @@
+---
+kind: state
+type: memory
+schema: essential.state/v1
+agent: tech-lead
+---
+# Tech lead memory
+
+:: state:fact {evidence: plugins/essential/references/state-model.md, lastVerified: 2026-12-05, appliesTo: State model runtime} #fact-versioned-imports
+  The state model imports pinned contextual-markdown and Zod versions.
+
+:: state:lesson {evidence: Zod templateLiteral accepted sc-0, lastVerified: 2026-12-05} #lesson-branded-refs
+  Prefer regex brands over template literals for ordinal refs.
+
+:: state:watchpoint {evidence: Bun skipped installing zod@4.6.7 under a stray node_modules, lastVerified: 2026-12-05} #watch-node-modules
+  Keep node_modules out of the checkout so Bun installs versioned imports.
+
+:: state:memory-link {category: topic, path: topics/state/mdcx.md} #link-state-mdcx
