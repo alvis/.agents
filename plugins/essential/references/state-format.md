@@ -4,7 +4,7 @@ Use this convention for every work-state document. State is typed MDCX: [`script
 
 ## Read and write through the codec
 
-Every reader and writer decodes and encodes state through [`scripts/state-codec.ts`](../scripts/state-codec.ts): it parses each `.mdcx` document, validates it against its kind, resolves its links inside the state root, and checks the cross-entity invariants. A legacy `.md` state document is never read as state: the codec refuses it with `migration_required` naming the legacy path, and only an approved migration replaces it. Writers write only through the lease-verified protocol in [lease.md](../directions/lease.md#writing-under-the-lease).
+Every reader and writer decodes and encodes state through [`scripts/state-codec.ts`](../scripts/state-codec.ts): it parses each `.mdcx` document, validates it against its kind, resolves its links inside the state root, and checks the cross-entity invariants. A legacy `.md` state document is never read as state: the codec refuses it with `migration_required` naming the legacy path, and only a user-approved `essential:doctor` migration replaces it. Writers write only through the lease-verified protocol in [lease.md](../directions/lease.md#writing-under-the-lease).
 
 ## Roles and authority
 

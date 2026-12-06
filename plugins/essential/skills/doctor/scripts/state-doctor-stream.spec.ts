@@ -46,6 +46,70 @@ describe("state-doctor lifecycle rules", () => {
     expect(checks(run.findings)).toEqual(["warning retention"]);
   });
 
+  it.each([
+    ["migrating", ["error interrupted-migration"]],
+    ["committed", []],
+  ])("reports a migration marker whose status is %s accordingly", (status, expected) => {
+    const workDir = stream(new StateRoot(), ID);
+    const marker = { schema: "essential.state-migration-marker/v1", backupDir: "/backups/run", planDigest: "b".repeat(64), status };
+
+    mkdirSync(join(workDir, "artifacts/legacy-state"), { recursive: true });
+    writeFileSync(join(workDir, "artifacts/legacy-state/MIGRATION.json"), JSON.stringify(marker));
+
+    const run = diagnose(workDir);
+
+    expect(checks(run.findings)).toEqual(expected);
+    if (expected.length) expect(run.findings[0]).toMatchObject({ fix: expect.stringContaining("/backups/run") });
+  });
+
+  it("reports a migration marker that does not parse as an interrupted migration of unknown status", () => {
+    const workDir = stream(new StateRoot(), ID);
+
+    mkdirSync(join(workDir, "artifacts/legacy-state"), { recursive: true });
+    writeFileSync(join(workDir, "artifacts/legacy-state/MIGRATION.json"), '{"backupDir": "/backups/ru');
+
+    const run = diagnose(workDir);
+
+    expect(run.findings).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        work: ID,
+        check: "interrupted-migration",
+        path: `works/${ID}/artifacts/legacy-state/MIGRATION.json`,
+      }),
+    ]);
+  });
+
+  it.each([
+    ["migrating", ["error interrupted-migration"]],
+    ["committed", []],
+  ])("reports the global scope's migration marker whose status is %s from a stream check", (status, expected) => {
+    const state = new StateRoot();
+    const workDir = stream(state, ID);
+
+    state.file("legacy/MIGRATION.json", JSON.stringify({ backupDir: "/backups/run", planDigest: "b".repeat(64), status }));
+
+    const run = diagnose(workDir);
+
+    expect(checks(run.findings)).toEqual(expected);
+    if (expected.length)
+      expect(run.findings[0]).toMatchObject({ work: "state-root", path: "legacy/MIGRATION.json", fix: expect.stringContaining("/backups/run") });
+  });
+
+  it.each([
+    ["migrating", ["error interrupted-migration"]],
+    ["committed", []],
+  ])("reports the global scope's migration marker whose status is %s from a state-root check, never as unrecognized", (status, expected) => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+
+    stream(state, ID, { statusAt: [at] });
+    state.overview({ [ID]: { phase: "completed", nextAction: "Publish the contract pull request.", lastProgress: at.slice(0, 10) } });
+    state.file("legacy/MIGRATION.json", JSON.stringify({ backupDir: "/backups/run", planDigest: "b".repeat(64), status }));
+
+    expect(checks(runDoctor("--state-dir", state.root, "--json").findings)).toEqual(expected);
+  });
+
   it("asks to archive a completed stream past the retention window", () => {
     const run = diagnose(stream(new StateRoot(), ID, { statusAt: [daysAgo(10)] }));
 

@@ -26,6 +26,7 @@ import {
   streamOf,
 } from "../../../scripts/state-codec.ts";
 import { z } from "zod@4.6.7";
+import { GLOBAL_MARKER, LEGACY_FOLDER, MARKER_NAME } from "./migration/contract.ts";
 
 import type {
   DecodedDocument,
@@ -158,7 +159,8 @@ function diagnose(
   const issues = [...graph.issues, ...checkInvariants(graph)];
 
   for (const issue of issues) report.issue(issue);
-  for (const path of files.flatMap(({ unrecognized }) => unrecognized)) {
+  // the global marker is the migration's own record, checked by checkMigrationMarker
+  for (const path of files.flatMap(({ unrecognized }) => unrecognized).filter((path) => path !== GLOBAL_MARKER)) {
     const stream = streamOf(path);
 
     report.add({
@@ -235,6 +237,7 @@ function checkStream(
   };
 
   checkWorkIdNaming(report, workId);
+  checkMigrationMarker(report, workId, graph.stateRoot, `${work}/${LEGACY_FOLDER}/${MARKER_NAME}`);
 
   const root = rootRegistryOf(report, scope);
 
@@ -311,6 +314,49 @@ function checkLifecycle(report: Report, scope: StreamScope, root: RootStream, no
   }
 
   return { root, ...(charter ? { charter } : {}), ...(progress ? { progress } : {}) };
+}
+
+/** the marker `migrate-state` keeps per scope while it migrates it */
+const MigrationMarker = z.object({ backupDir: z.string(), planDigest: z.string(), status: z.string() });
+
+/**
+ * reports a migration that began on a scope and never sealed it; a marker that does not parse is a migration torn before or while writing it
+ * @param report findings sink
+ * @param label stream identity, or the state-root label for the global scope
+ * @param stateRoot absolute state root
+ * @param path state-root-relative marker path
+ */
+function checkMigrationMarker(report: Report, label: string, stateRoot: string, path: string): void {
+  let text: string;
+
+  try {
+    text = readFileSync(join(stateRoot, path), "utf8");
+  } catch {
+    return;
+  }
+
+  let marker: z.infer<typeof MigrationMarker> | undefined;
+
+  try {
+    marker = MigrationMarker.parse(JSON.parse(text));
+  } catch {
+    marker = undefined;
+  }
+
+  if (marker?.status === "committed") return;
+
+  report.add({
+    severity: "error",
+    work: label,
+    check: "interrupted-migration",
+    message: marker
+      ? `${path} says \`${marker.status}\`: a state migration stopped part-way through this scope`
+      : `${path} does not parse, so its status is unknown: a state migration stopped part-way through this scope`,
+    fix: marker
+      ? `resume with \`migrate-state apply --backup-dir ${marker.backupDir} --approve ${marker.planDigest}\`, or restore from that backup`
+      : "find the run's backup under `~/.agents/backups/states/` and restore from it with `migrate-state restore`",
+    path,
+  });
 }
 
 /**
@@ -1027,10 +1073,13 @@ function run(
     const stateRoot = dirname(dirname(directory));
     const workId = basename(directory);
 
+    checkMigrationMarker(report, STATE_ROOT, stateRoot, GLOBAL_MARKER);
     checkStream(report, diagnose(report, stateRoot, [`${area}/${workId}`]), area, workId, now);
 
     return undefined;
   }
+
+  checkMigrationMarker(report, STATE_ROOT, directory, GLOBAL_MARKER);
 
   const live = workIds(directory, "works");
   const archived = workIds(directory, "archive");

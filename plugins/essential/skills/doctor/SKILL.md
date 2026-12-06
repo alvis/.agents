@@ -50,7 +50,8 @@ Use an entry only when its finding blocks the needed reading and the proposed re
 
 | `check` | Offer |
 |---|---|
-| `migration_required` | **Report only.** Name each legacy path and its expected `.mdcx` kind. Never hand-convert legacy Markdown state and never read it as state; an approved migration capability replaces it. |
+| `migration_required` | Name each legacy path and its expected `.mdcx` kind. Never hand-convert legacy Markdown state and never read it as state; offer the state-wide migration in **Migration** below. |
+| `interrupted-migration` | A `migrate-state` run stopped part-way through the stream or the state-root documents; an unreadable marker means its status is unknown. Offer to resume it with the same plan digest or to restore it from the backup, both per **Migration**. Never finish the scope by hand. |
 | `parse_error` / `schema_violation` | Correct the named attribute, entity, or ref to the kind's schema in `scripts/state-model.ts`, copying the shape of its example under `examples/state/`. A value the schema rejects as a placeholder needs the real value or the recorded truth (`unknown` for an unrecorded blocker), never another placeholder. |
 | `graph_violation` | Point the dangling, escaping, or cross-stream link at the document and ref it means, or remove a link to something that never existed. A link that crosses into another stream's `works/` directory moves to the state-root document that may hold it. Never create a symlink or a placeholder target. |
 | `invariant_violation` | Repair the cross-entity rule the codec names — a missing dependency or replacement target, a dependency cycle, a completed root without its `completion` entity, a review roll-up that disagrees with its areas, an index row that does not resolve — by fixing the out-of-date side, never by falsifying history. |
@@ -69,6 +70,20 @@ Two rules bind every repair above:
 - **Journal a bulk repair as `sweep`, never `status`.** A `status` event dates today against a transition made weeks ago and destroys the freshness signal the repair exists to produce.
 - **Absent is not empty.** Where a stream has no `state/unresolved.mdcx`, the overview's awaiting questions record *no source*, never "no open questions".
 </migration>
+
+## Migration
+
+<legacy-migration>
+`"$ESSENTIAL_ROOT/skills/doctor/scripts/migrate-state"` converts a whole legacy state root to MDCX. Each verb prints one JSON object; `migrate-state.ts` holds the usage and exit codes. Never point `--backup-dir` inside `~/.agents/states` or the state root: the CLI refuses it.
+
+1. **Plan.** Run `plan --state-dir <state_root>`. It writes only `plan.json` and `report.json` into the backup directory and prints that directory. A root with no legacy state document plans `nothing_to_migrate`; stop there. Otherwise show the user the plan digest, the per-kind counts, the residue count, the blocked scopes with their reasons, the parked streams it moves to `archive/`, and the `actors.mdcx` it writes.
+2. **Approve the plan.** Ask the user to approve that exact digest. Any change to the state root after the plan makes `apply` refuse with `state_changed`; plan again and ask again.
+3. **Apply.** Take the owning stream's lease, then run `apply --state-dir <state_root> --backup-dir <dir> --approve <plan digest> --owner-work <id> --token <token>`. Pass every other stream's token as `--lease <id>=<token>`, or pass `--acquire`. `--acquire` skips a stream whose lease is held or expired and never takes it over. Apply backs up and verifies every file it may change, writes `actors.mdcx`, then migrates each scope: it retains every legacy file under `<scope>/artifacts/legacy-state/`, commits through the codec, and journals one `sweep` event per stream. A failed commit rolls back only its own scope. After an interruption, rerun `apply` with the same digest; it resumes from `progress.jsonl`. A resumed scope reports `changed` instead of rolling back over files a session added or changed in it since the interruption; `--discard-changes` removes them only with the user's approval. A run lock refusal (exit 4, `locked`) names a run that may still be alive; add `--break-lock` only after confirming that run is gone.
+4. **Verify.** Run `verify --state-dir <state_root> --backup-dir <dir>`. It lists the scopes that are not sealed, differ from the plan, fail the codec, or still hold legacy files. It also reports raw and unverified history totals and the manifest digest. Then re-run the doctor with `--state-dir`.
+5. **Restore, only on request.** Ask the user to approve the manifest digest, then run `restore --state-dir <state_root> --backup-dir <dir> --approve <manifest digest> --owner-work <id> --token <token>`, passing the other streams' leases as in step 3. A stream whose lease another session holds is skipped and restore reports `partial`. Restore refuses over files edited or added since the migration; `--discard-changes` overrides that only with the user's approval. Restore keeps `actors.mdcx` while any remaining document links an actor it would drop. A run killed between creating `<state_root>/.actors.mdcx.lock` and marking it leaves an empty folder that looks like a live state-write's lock; `--break-lock` clears that folder, or a lock a killed migration marked as its own, only while no state-write or other migration runs on this machine, so confirm none runs on another machine sharing the state root first.
+
+A blocked scope stays legacy and is reported with its reason. The marker `<scope>/artifacts/legacy-state/MIGRATION.json`, or `legacy/MIGRATION.json` for the state-root documents, makes the doctor report an interrupted scope as `interrupted-migration`.
+</legacy-migration>
 
 ## Verification
 
