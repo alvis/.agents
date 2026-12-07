@@ -106,6 +106,61 @@ export interface PlacedCode {
   path: string;
 }
 
+/** one equation a board holds, against where in the data it sits. */
+export interface PlacedMath {
+  /** the block or run that carries the equation, which the builder writes to */
+  holder: { typeset?: string };
+  /** the TeX source exactly as the author wrote it, which may be malformed */
+  tex: unknown;
+  /** whether it is a block, set on its own line, or a run inside a sentence */
+  display: boolean;
+  /** JSON path of the TeX source, used verbatim by every refusal that names it */
+  path: string;
+}
+
+/**
+ * collects every equation on a board: each `math` block, and each `math` run.
+ *
+ * a run can sit in any rich-text field — a section's lede, a table cell, a
+ * caption, a question's own text — so runs are found by walking every value a
+ * section holds rather than by naming the fields that may carry one: a list of
+ * fields is a list that misses the next one added, and an equation it missed
+ * would reach the page with no markup and no stylesheet. A run is recognised
+ * as an element of an array, because that is the only place `Rich` puts one;
+ * the blocks come from the one block walk everything else shares.
+ * @param data the board's data, as read from disk
+ * @returns every equation on the board, blocks first, each with its own path
+ */
+export function mathOf(data: PageData): PlacedMath[] {
+  const blocks = pageBlocks(data).flatMap(({ block, path }) =>
+    block?.type === "math"
+      ? [{ holder: block, tex: block.tex, display: true, path: `${path}.tex` }]
+      : [],
+  );
+
+  return [...blocks, ...mathRuns(data?.sections, "sections", false)];
+}
+
+/**
+ * finds every `math` run under one value, at any depth.
+ * @param value the value to search, which may be any JSON
+ * @param path JSON path of `value`
+ * @param listed whether `value` is an element of an array, the only place a run sits
+ * @returns every math run found, each with the path of its TeX source
+ */
+function mathRuns(value: unknown, path: string, listed: boolean): PlacedMath[] {
+  if (Array.isArray(value))
+    return value.flatMap((item, index) => mathRuns(item, `${path}[${index}]`, true));
+  if (!value || typeof value !== "object") return [];
+  const record = value as Record<string, unknown>;
+  if (listed && record.kind === "math")
+    return [{ holder: record, tex: record.text, display: false, path: `${path}.text` }];
+
+  return Object.entries(record).flatMap(([key, held]) =>
+    mathRuns(held, `${path}.${key}`, false),
+  );
+}
+
 /**
  * collects every source excerpt on a board, standalone or half of a pair.
  *

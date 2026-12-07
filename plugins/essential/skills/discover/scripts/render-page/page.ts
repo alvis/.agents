@@ -18,7 +18,7 @@ import {
   requireOneOf,
   requireString,
 } from "./validate.ts";
-import { usesBlock } from "./walk.ts";
+import { mathOf, usesBlock } from "./walk.ts";
 
 import type { PageAssets } from "./bundle.ts";
 import type { PageContext } from "./context.ts";
@@ -65,6 +65,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   const asks = questionsOf(data.sections).length;
   if (asks) requireObject<PageData["reply"]>(data.reply, "reply");
   const mermaid = mermaidScript(data, assets);
+  const math = mathStyle(data, assets);
   const theme = renderTheme(data.theme, "theme");
   // drawn last inside the sheet, below the three columns. The grid is what a
   // reader opens the drawer for; the run's other boards are where they go once
@@ -93,7 +94,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
 <meta name="color-scheme" content="light dark" />
 <link rel="icon" href="data:," />
 <title>${escapeHtml(title)}</title>
-<style>
+${math}<style>
 ${assets.css}${theme && `\n${theme}`}
 </style>
 <script>
@@ -222,4 +223,25 @@ function mermaidScript(data: PageData, assets: PageAssets): string {
     );
 
   return `<script>\n${assets.mermaid}\n</script>\n`;
+}
+
+/**
+ * gives KaTeX's stylesheet a board needs, as a style tag it can carry.
+ *
+ * it sits before the page's own sheet, so the page's rules for the frame an
+ * equation sits in win where the two meet.
+ * @param data the board's data
+ * @param assets everything the page carries that this did not compute
+ * @returns the style tag, or an empty string for a board that sets no equation
+ */
+function mathStyle(data: PageData, assets: PageAssets): string {
+  if (!mathOf(data).length) return "";
+  // drawn without it, every equation would fall back to the reader's serif and
+  // lose its fraction bars' spacing while looking almost right
+  if (!assets.math)
+    throw new RenderError(
+      "this board sets an equation but was given no KaTeX stylesheet; the CLI layer builds it when the data asks for it, so renderPage was called with assets built for a different board",
+    );
+
+  return `<style>\n${assets.math}\n</style>\n`;
 }

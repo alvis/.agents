@@ -42,14 +42,15 @@ Board level:
 
 ## E. Content devices (menu — reach for what the content calls for)
 
-verdict/finding cards with semantic edge + pill · option card set with recommended badge · readiness meter (`n/5`) · provenance chips (observed / inferred / needs-live-query) · owner chips with initials · severity tags · landing-map disposition rows · critical-path strip · risk-matrix table · Prevent/Detect/Contain failure map · timeline rail with recheck triggers · scope-cuts note · sign-off card · tl;dr block · glossary · entity card · flow strip · stat tiles · plain-English translation line · `file:line` source chips · data-driven card sets rendered from a JSON array · section lede with heading chips and drawer tallies · status-marked change inventory linking to its sections · numbered and emphasised diagram nodes shared with prose and code through ties · across-flow pipeline wrapped to the column · side-by-side variants panels
+verdict/finding cards with semantic edge + pill · option card set with recommended badge · readiness meter (`n/5`) · provenance chips (observed / inferred / needs-live-query) · owner chips with initials · severity tags · landing-map disposition rows · critical-path strip · risk-matrix table · Prevent/Detect/Contain failure map · timeline rail with recheck triggers · scope-cuts note · sign-off card · tl;dr block · glossary · entity card · flow strip · stat tiles · plain-English translation line · `file:line` source chips · data-driven card sets rendered from a JSON array · section lede with heading chips and drawer tallies · status-marked change inventory linking to its sections · numbered and emphasised diagram nodes shared with prose and code through ties · across-flow pipeline wrapped to the column · side-by-side variants panels · typeset display and inline equations
 
-Fields and rules for the last five live in [the JSON block catalogue](../directions/presentation/components.md).
+Fields and rules for the last six live in [the JSON block catalogue](../directions/presentation/components.md).
 
 ## F. Legibility (floor)
 
 - [ ] **The board stands alone** for a reader who has seen nothing else, meeting every part of [its rule](../directions/presentation.md#a-board-stands-alone): codes defined, a visible case beside each question, every member of a group recommendation named, and the background on the board
 - [ ] **A flow is drawn, not narrated**: a section explaining a flow, pipeline, sequence, or state machine carries a diagram — hand-authored SVG where the drawing carries the claim, otherwise a Mermaid figure — with prose as its support, not its substitute
+- [ ] **An abstract idea is explored, not only told**: a section explaining an idea whose consequence depends on a quantity carries an `embed` demo meeting [its contract](../directions/presentation.md#an-abstract-idea-is-explored-not-only-told), and every equation is typeset with `math`
 - [ ] **Column width follows content kind**, chosen by the renderer and never by the author: a `variants` block draws `wide` when a panel holds code or a figure and `prose` otherwise. The widths, and what each is derived from, are in `scripts/render-page/style/variants.ts`
 - [ ] Body text sits inside a readable measure (~45–75ch) at every breakpoint
 
@@ -59,7 +60,7 @@ Fields and rules for the last five live in [the JSON block catalogue](../directi
 - [ ] Data-driven rendering uses the `esc()` idiom; **no un-interpolated `${…}` literals** in emitted text
 - [ ] A11y: `:focus-visible` states, `aria-pressed`/`aria-live`/roles, dialog semantics, `prefers-reduced-motion`
 - [ ] Responsive: no horizontal body scroll; wide content scrolls in its own container; `tabular-nums` for aligned digits
-- [ ] Weight discipline: carry nothing the board does not use. A board without a Mermaid figure renders in the low hundreds of KB; one Mermaid figure inlines the Mermaid bundle and takes the board to several megabytes. That is a deliberate, per-board trade — never inline a runtime "in case"
+- [ ] Weight discipline: carry nothing the board does not use. A board without a Mermaid figure renders in the low hundreds of KB; one Mermaid figure inlines the Mermaid bundle and takes the board to several megabytes. That is a deliberate, per-board trade — never inline a runtime "in case" — and an equation carries [what its `math` block states](../directions/presentation/components.md#math), never a script
 
 ## H. Validation mapping
 
@@ -74,5 +75,8 @@ Fields and rules for the last five live in [the JSON block catalogue](../directi
 | Dual-theme completeness | the author's: `theme` overrides no token by default, and nothing checks the contrast a board reaches once it does |
 | Self-containment — zero network subresources, in every board, including inside a packed `srcdoc` | `scripts/examples.spec.ts` |
 | Every block type and every inline run kind reaches a board | `scripts/examples.spec.ts`, which reads both vocabularies from source rather than from a list |
+| Every quantity-driven idea carries a demo meeting the contract | the cold-read pass in the skill's Verification; whether an idea depends on a quantity cannot be read from the data |
+| KaTeX checksums pinned, unparseable or untrusted TeX refused by path, only used font families kept | `scripts/render-page/katex.spec.ts` |
+| KaTeX stylesheet inlined only for a board holding an equation | `scripts/render-page/file.spec.ts`, `scripts/render-page.spec.ts` |
 | Mermaid bundle inlined only for a board carrying a `mermaid` block; bundle shape checked; no dynamic `import()` | `scripts/render-page/vendor.ts` `acceptMermaidRuntime`, spec'd in `vendor.spec.ts` |
 | Per-card capture + live prompt rebuild | `scripts/render-page/runtime/*.spec.ts` drive the emitted runtime directly; the reference boards (`examples/reference/`) remain the craft target |

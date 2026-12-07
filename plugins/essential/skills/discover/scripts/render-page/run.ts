@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { buildAssets } from "./bundle.ts";
 import { renderFile } from "./file.ts";
+import { katexOnce } from "./katex.ts";
 import { highlighterOnce } from "./prism.ts";
 import { RenderError } from "./error.ts";
 import { readBoardEntry } from "./set.ts";
@@ -117,12 +118,12 @@ export async function renderRun(
   const written: string[] = [];
   // one at a time rather than in parallel: a refusal names one board, and a
   // run that fails halfway should have stopped at the board it names
-  // one highlighter for the whole run: the bundle is read, hashed and evaluated
-  // once however many of the boards turn out to hold code
-  const highlight = highlighterOnce();
+  // one highlighter and one typesetter for the whole run: each bundle is read,
+  // hashed and evaluated once however many of the boards turn out to need it
+  const vendors = { highlight: highlighterOnce(), katex: katexOnce() };
   for (const board of run.boards) {
     const out = join(outDir, board.out);
-    await renderFile(resolve(base, board.data), out, { ...assets, set }, highlight);
+    await renderFile(resolve(base, board.data), out, { ...assets, set }, vendors);
     written.push(out);
   }
 

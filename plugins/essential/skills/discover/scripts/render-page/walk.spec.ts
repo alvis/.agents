@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { usesBlock, walkBlocks } from "./walk.ts";
+import { mathOf, usesBlock, walkBlocks } from "./walk.ts";
 
 import type { Block, PageData } from "./types.ts";
 
@@ -112,5 +112,59 @@ describe("fn:usesBlock", () => {
     expect(usesBlock(data, "ledger")).toBe(true);
     expect(usesBlock(data, "variants")).toBe(true);
     expect(usesBlock(data, "quiz")).toBe(false);
+  });
+});
+
+describe("fn:mathOf", () => {
+  it("should find an equation wherever rich text can carry one", () => {
+    // a lede, a table cell, a question's text and a block behind a disclosure
+    // are all places a run sits; a walk that named fields would miss the next
+    const run = (text: string): object => ({ kind: "math", text });
+    const data = {
+      sections: [
+        {
+          lede: ["so ", run("a")],
+          blocks: [
+            { type: "table", columns: ["c"], rows: [[["v ", run("b")]]] },
+            { type: "choice", id: "q", text: [run("c")], options: [] },
+            {
+              type: "disclosure",
+              summary: "s",
+              blocks: [{ type: "math", tex: "d" }],
+            },
+          ],
+        },
+      ],
+    } as unknown as PageData;
+
+    expect(
+      mathOf(data).map(({ tex, display, path }) => ({ tex, display, path })),
+    ).toEqual([
+      { tex: "d", display: true, path: "sections[0].blocks[2].blocks[0].tex" },
+      { tex: "a", display: false, path: "sections[0].lede[1].text" },
+      { tex: "b", display: false, path: "sections[0].blocks[0].rows[0][0][1].text" },
+      { tex: "c", display: false, path: "sections[0].blocks[1].text[0].text" },
+    ]);
+  });
+
+  it("should hand back the object the builder writes to", () => {
+    const block = { type: "math", tex: "x" };
+    const [placed] = mathOf({ sections: [{ blocks: [block] }] } as unknown as PageData);
+
+    expect(placed!.holder).toBe(block);
+  });
+
+  it("should not read a math kind outside a list as a run", () => {
+    // `Rich` only ever puts a run in an array; a field that happens to be
+    // called kind elsewhere is not one
+    const data = {
+      sections: [{ blocks: [{ type: "prose", text: "x", note: { kind: "math", text: "y" } }] }],
+    } as unknown as PageData;
+
+    expect(mathOf(data)).toEqual([]);
+  });
+
+  it("should find nothing on a board with no sections to walk", () => {
+    expect(mathOf({} as PageData)).toEqual([]);
   });
 });
