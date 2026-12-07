@@ -61,6 +61,22 @@ The worked example is a triage board that asked its owner to close sixteen resea
 The renderer refuses the one part it can check reliably: a `choice` or `decision` reached before any case, in a section with no `lede` and no visible non-question block ahead of the question ([what the builder refuses](presentation/components.md#what-the-builder-refuses)). Whether a code is defined cannot be read from the data, because a code and an ordinary word share a shape, so the cold-read pass in the skill's [verification](../SKILL.md#verification) proves the rest.
 </standalone>
 
+## An abstract idea is explored, not only told
+
+<explore>
+A section explaining an idea whose consequence depends on a quantity — how retries multiply load as failures rise, how a hit rate moves latency, how a curve spends its duration — carries a live demo in an [`embed`](presentation/components.md#embed) block, with prose as its support rather than its substitute. A decision-maker who moves the quantity and watches the consequence move understands where a threshold sits; one who reads a paragraph about it has to trust it. The renderer cannot judge whether an idea is quantity-driven or whether a demo is honest, so the cold-read pass in the skill's [verification](../SKILL.md#verification) holds every board to this rule and to the demo contract below.
+
+The demo is one HTML file the author writes beside the board's data, and it:
+
+- gives the reader a labelled control for the quantity, shows the control's current value, and visibly changes the consequence across the control's whole range — a demo that looks the same at both extremes disproves the idea it teaches;
+- states the consequence as a number with its unit, not only as a picture, so the reader can quote it back;
+- never autoplays under `prefers-reduced-motion`, and gives any animation that loops or runs longer than 5 seconds a pause control (the threshold WCAG 2.2.2 sets), because motion the reader cannot stop is a barrier rather than an explanation;
+- draws legibly in light and dark through `prefers-color-scheme` and works by keyboard alone — the frame cannot read the board's own scheme toggle, so the system setting is the one signal it has;
+- is one self-contained file that fits one screen and loads nothing over the network, because the board travels as one offline file.
+
+An equation the idea rests on is typeset with a [`math`](presentation/components.md#math) block or an inline [`math` run](presentation/components.md#inline-runs) on the board itself, never written as code or plain text.
+</explore>
+
 ## Reading order inside a section
 
 <order>

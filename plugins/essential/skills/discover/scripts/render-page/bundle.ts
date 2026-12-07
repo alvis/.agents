@@ -28,6 +28,14 @@ export interface PageAssets {
    * nothing here is refused rather than rendered blank.
    */
   mermaid?: string;
+  /**
+   * KaTeX's stylesheet, carried only by a board that sets an equation.
+   *
+   * built per board, because it holds only the font families that board's
+   * equations are drawn in. A board that sets an equation and is handed
+   * nothing here is refused rather than drawn in fallback fonts.
+   */
+  math?: string;
   /** file contents the CLI layer read, keyed by the `src` the author wrote */
   files?: Record<string, string>;
   /**

@@ -10,6 +10,7 @@ import { renderFindings } from "./block/finding.ts";
 import { renderImage } from "./block/image.ts";
 import { renderLedger } from "./block/ledger.ts";
 import { renderFailureMap, renderList, renderTldr } from "./block/list.ts";
+import { renderMath } from "./block/math.ts";
 import { renderMermaid } from "./block/mermaid.ts";
 import { renderOwners, renderReadiness } from "./block/meter.ts";
 import { renderMetrics } from "./block/metric.ts";
@@ -59,6 +60,8 @@ export function renderBlock(block: Block, path: string, page: PageContext): stri
       return renderTree(block, path, page);
     case "mermaid":
       return renderMermaid(block, path);
+    case "math":
+      return renderMath(block, path);
     case "svg":
       return renderSvg(block, path, page);
     case "image":

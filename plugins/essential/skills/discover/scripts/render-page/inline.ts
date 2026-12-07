@@ -2,6 +2,7 @@ import { escapeHtml } from "./escape.ts";
 import { RenderError } from "./error.ts";
 import { SCHEMES, schemeOf } from "./href.ts";
 import { syncAttribute, termKey } from "./sync.ts";
+import { readTypeset } from "./typeset.ts";
 import { optionalString, requireObject, requireOneOf, requireString } from "./validate.ts";
 import { PROVENANCE } from "./vocabulary.ts";
 
@@ -20,6 +21,7 @@ const RUN_FIELDS = {
   mark: [],
   dim: [],
   sub: [],
+  math: ["typeset"],
   term: ["definition", "for"],
   tie: ["key"],
   link: ["href"],
@@ -76,6 +78,10 @@ function draw(run: Exclude<Run, string>, path: string): string {
       return `<span class="dim">${text}</span>`;
     case "sub":
       return `<span class="sub">${text}</span>`;
+    case "math":
+      // `text` is the TeX, already typeset by the builder; the markup is
+      // KaTeX's, and nothing in it came from the author but text it escaped
+      return `<span class="math-inline">${readTypeset(run.typeset, `${path}.typeset`)}</span>`;
     case "term": {
       const definition = requireString(run.definition, `${path}.definition`);
       // the words themselves carry the tie, so a term and its entry stay in

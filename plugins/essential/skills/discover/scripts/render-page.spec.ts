@@ -2997,6 +2997,47 @@ describe("fn:renderPage Mermaid runtime", () => {
   });
 });
 
+describe("fn:renderPage KaTeX stylesheet", () => {
+  /**
+   * builds a board whose only equation is a run inside a section's lede
+   * @returns the board, already typeset
+   */
+  function equation(): PageData {
+    return page({
+      sections: [
+        {
+          id: "s",
+          label: "S",
+          title: "T",
+          lede: ["so ", { kind: "math", text: "x", typeset: "<span>x</span>" }],
+          blocks: [{ type: "prose", text: "p" }],
+        },
+      ],
+    });
+  }
+
+  it("should carry the stylesheet in the head, ahead of the page's own", () => {
+    // ahead, so the page's rules for the frame an equation sits in win
+    const html = renderPage(equation(), { ...assets, math: ".katex{}" });
+    const head = html.slice(0, html.indexOf("</head>"));
+
+    expect(head.indexOf(".katex{}")).toBeGreaterThan(-1);
+    expect(head.indexOf(".katex{}")).toBeLessThan(head.indexOf(assets.css));
+  });
+
+  it("should refuse an equation when given no stylesheet", () => {
+    expect(() => render(equation())).toThrow(
+      /sets an equation but was given no KaTeX stylesheet/,
+    );
+  });
+
+  it("should carry no stylesheet into a board that sets no equation", () => {
+    const html = renderPage(page(), { ...assets, math: ".katex{}" });
+
+    expect(html).not.toContain(".katex{}");
+  });
+});
+
 describe("fn:renderPage malformed blocks", () => {
   /** builds a board whose blocks, at one level or the other, are not a list. */
   function broken(where: "section" | "disclosure" | "variant"): PageData {

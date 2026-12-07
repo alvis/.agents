@@ -245,6 +245,24 @@ A packed HTML document, embedded in a sandboxed frame.
 
 The author names a path; the builder packs that file's own stylesheets, scripts and images into one document and hands it over as `srcdoc`. The frame runs scripts but is denied `allow-same-origin`, so a prototype behaves like itself while being unable to read the page it sits in. The first viewport is the initial one.
 
+An `embed` is also how a board lets the reader explore an abstract idea; such a demo meets [the demo contract](../presentation.md#an-abstract-idea-is-explored-not-only-told).
+
+### Equations
+
+#### `math`
+
+A display equation, typeset by KaTeX when the board is built.
+
+```json
+{
+  "type": "math",
+  "tex": "B(t) = (1-t)^3 P_0 + 3(1-t)^2 t P_1 + 3(1-t) t^2 P_2 + t^3 P_3",
+  "caption": "A CSS easing curve is this cubic Bézier"
+}
+```
+
+`tex` is the TeX source and `caption` is optional `Rich`. The page carries typeset HTML and MathML, so the equation reads with scripting off and a screen reader speaks it; no KaTeX script reaches the page. A board holding any equation, block or [run](#inline-runs), carries KaTeX's stylesheet and the font families its equations use, inlined; a board holding none carries neither. An equation wider than the column scrolls inside its own box. `scripts/render-page/katex.ts` owns the pinned release, its checksums and the font selection.
+
 ### Source excerpts
 
 #### `code`
@@ -463,6 +481,7 @@ Any field typed `Rich` takes a string, or a list of runs. A run states what a sp
 | `link` | a link; only `http`, `https` and `mailto` are accepted |
 | `source` | a citation naming where the surrounding claim came from |
 | `provenance` | a figure tagged `measured`, `estimated`, `assumed` or `invented` |
+| `math` | an inline equation whose `text` is TeX, typeset as the [`math`](#math) block is |
 
 ```json
 {
@@ -503,6 +522,8 @@ Every refusal names the problem *and* the JSON path it is at, so an author never
 - a `diff` holding none or more than one of `pairs`, `before`/`after` and `panels`, a pair with no text on either side, or `columns` that are not two headings
 - a choice tag outside the closed vocabulary
 - a link whose scheme is not `http`, `https` or `mailto`
+- a `math` block or run whose TeX KaTeX cannot parse, or that uses a command drawing a link, an image or raw markup (`\href`, `\url`, `\includegraphics`, `\htmlClass` and its kin), quoting KaTeX's message
+- a board holding an equation when KaTeX cannot be loaded — no cache and no network, or a checksum that does not match — naming the cache file to delete or the URL to check, because an equation left as TeX is unreadable to the reader the board is for
 - a board that asks a question and carries no `reply`
 - a `choice` or `decision` reached before its case: its section has no `lede`, and no block other than a question, `gate`, `probe`, or `ledger` comes before it where the reader sees it. An open `disclosure` and a `variants` panel count for what follows them; a closed `disclosure` counts only for the questions it holds, because a reader who never opens it sees none of it. The rule is [a board stands alone](../presentation.md#a-board-stands-alone)
 - a run set listing two boards under one `id`, omitting the board being rendered, or giving a board an `href` that leaves the run
@@ -524,6 +545,7 @@ Every refusal names the problem *and* the JSON path it is at, so an author never
 | the diagram graph, node marks, `flow` and `wrap` | `scripts/render-page/diagram/shape.ts` |
 | the `variants` block | `scripts/render-page/types/block.ts` |
 | the run set | `scripts/render-page/types/set.ts` |
+| the `math` block and run, KaTeX release, font selection | `scripts/render-page/types/block.ts`, `scripts/render-page/types/inline.ts`, `scripts/render-page/katex.ts` |
 
 `scripts/render-page/block.ts` is the dispatcher every entry above answers to. Nothing checks the two against each other: a test comparing this file to that one would assert agreement between two checked-in artifacts, which `TST-CORE-13` forbids. Adding a block type therefore means adding its entry here in the same change.
 </shapes>

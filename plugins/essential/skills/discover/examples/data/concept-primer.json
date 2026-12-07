@@ -249,7 +249,7 @@
           "type": "embed",
           "title": "Easing and duration, side by side",
           "src": "./assets/motion-feel/index.html",
-          "alt": "Two panels slide in from the left inside their own frames. The left is fixed at a linear curve over 500 milliseconds. The right takes a curve chosen from linear, ease-in, ease-out and ease-in-out, and a duration set on a slider between 80 and 800 milliseconds, defaulting to ease-out at 220. A Play both button replays them together, and a readout names the current pairing.",
+          "alt": "Two panels slide in from the left inside their own frames. The left is fixed at a linear curve over 500 milliseconds. The right takes a curve chosen from linear, ease-in, ease-out and ease-in-out, and a duration set on a slider between 80 and 800 milliseconds, defaulting to ease-out at 220. A Play both button replays them together; a readout names the current pairing, and a second states how far each panel has travelled 100 milliseconds in — 20% for linear at 500, 63% for ease-out at 220. The colours follow the system's light or dark setting.",
           "chrome": false,
           "viewports": [
             {
@@ -267,6 +267,54 @@
               "width": 1200,
               "height": 420
             }
+          ]
+        },
+        {
+          "type": "prose",
+          "text": [
+            "Each keyword is a cubic Bézier curve whose two inner control points ",
+            {
+              "kind": "math",
+              "text": "P_1"
+            },
+            " and ",
+            {
+              "kind": "math",
+              "text": "P_2"
+            },
+            " are the four numbers in ",
+            {
+              "kind": "code",
+              "text": "cubic-bezier(x1, y1, x2, y2)"
+            },
+            "; the ends are pinned at ",
+            {
+              "kind": "math",
+              "text": "P_0 = (0, 0)"
+            },
+            " and ",
+            {
+              "kind": "math",
+              "text": "P_3 = (1, 1)"
+            },
+            ". Ease-out puts ",
+            {
+              "kind": "math",
+              "text": "P_1"
+            },
+            " at the start of the time axis, which is why it covers most of the distance early:"
+          ]
+        },
+        {
+          "type": "math",
+          "tex": "B(s) = (1-s)^3 P_0 + 3(1-s)^2 s\\, P_1 + 3(1-s) s^2 P_2 + s^3 P_3, \\quad 0 \\le s \\le 1",
+          "caption": [
+            "The x coordinate of ",
+            {
+              "kind": "math",
+              "text": "B(s)"
+            },
+            " is the share of the duration elapsed; the y coordinate is the share of the distance covered."
           ]
         },
         {

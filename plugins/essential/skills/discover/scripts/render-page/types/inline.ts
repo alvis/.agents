@@ -37,6 +37,14 @@ export type Run =
   | { kind: "tie"; text: string; key: string }
   /** a link; only http, https and mailto schemes are accepted */
   | { kind: "link"; text: string; href: string }
+  /**
+   * an equation set inside the sentence, its `text` being the TeX source.
+   *
+   * `typeset` is written by the CLI layer and never by the author: the builder
+   * overwrites it on every math run, so what the page carries is what KaTeX
+   * produced from `text`, or a refusal.
+   */
+  | { kind: "math"; text: string; typeset?: string }
   /** a citation naming where the surrounding claim came from */
   | { kind: "source"; text: string; ref: string }
   /** a figure, tagged with how far the author stands behind it */

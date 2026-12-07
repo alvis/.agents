@@ -20,6 +20,7 @@ import type {
   Viewport,
 } from "./content.ts";
 import type { CodeExcerpt } from "./code.ts";
+import type { DiffPair } from "./diff.ts";
 import type { Rich } from "./inline.ts";
 import type { LedgerGroup } from "./ledger.ts";
 import type { QuestionBlock } from "./question.ts";
@@ -48,16 +49,6 @@ export interface VariantsBlock {
   title?: string;
   /** the alternatives; one alone is a section, not a comparison */
   items: Variant[];
-}
-
-/** one paragraph as it was and as it is; an empty side is an insertion or a removal. */
-export interface DiffPair {
-  /** the paragraph as it was */
-  before: string;
-  /** the paragraph as it is */
-  after: string;
-  /** where the paragraph sits, drawn in the location column */
-  label?: string;
 }
 
 /** the content units a section body can hold in the walking skeleton. */
@@ -223,6 +214,12 @@ export type Block =
    * that describes it rather than to nothing.
    */
   | { type: "mermaid"; title?: string; source: string; alt: string }
+  /**
+   * a display equation, typeset by KaTeX when the board is built: the page
+   * carries HTML and MathML rather than TeX and a script, so it reads with
+   * scripting off. `typeset` is written by the CLI layer, never the author.
+   */
+  | { type: "math"; tex: string; caption?: Rich; typeset?: string }
   /**
    * a hand-authored SVG, inlined as markup from a file beside the data.
    *

@@ -163,11 +163,11 @@ export function acceptPrismRuntime(text: string, origin = "downloaded"): void {
 /**
  * evaluates the bundle and hands back the one function this build wants.
  *
- * the context is bare on purpose: a fresh realm with the language's own
- * built-ins and nothing else, so the bundle cannot read a file, open a socket,
- * or see this process at all. Running third-party source in the builder is the
- * accepted cost of colouring without shipping a parser (D-76), and the digest
- * above plus this context are the two things that bound it.
+ * running third-party source in the builder is the accepted cost of colouring
+ * without shipping a parser (D-76), and the digest above is what bounds it:
+ * only the pinned bytes ever run. The fresh realm only keeps the bundle's
+ * globals apart from this process's; `node:vm` is not a security mechanism,
+ * and code that sets out to can reach this process from inside it.
  * @param source the bundle source
  * @returns the highlighter it published
  */
@@ -215,7 +215,7 @@ export function highlighterOnce(
     process.stderr.write(`${message}\n`);
   },
   load: () => Promise<string> = () =>
-    getVendorRuntime("Prism", PRISM_CDN_URL, PRISM_CACHE, acceptPrismRuntime),
+    getVendorRuntime("Prism runtime", PRISM_CDN_URL, PRISM_CACHE, acceptPrismRuntime),
 ): () => Promise<Highlighter | undefined> {
   let pending: Promise<Highlighter | undefined> | undefined;
 

@@ -84,7 +84,7 @@ describe("fn:renderInline", () => {
 
   it("should refuse an unknown run kind by name", () => {
     expect(() => html([{ kind: "bold", text: "t" }])).toThrow(
-      'text[0].kind: required one of "text", "code", "mark", "dim", "sub", "term", "tie", "link", "source", "provenance", received "bold"',
+      'text[0].kind: required one of "text", "code", "mark", "dim", "sub", "math", "term", "tie", "link", "source", "provenance", received "bold"',
     );
   });
 
@@ -164,5 +164,24 @@ describe("fn:renderInline", () => {
 
   it("should refuse an empty run string, not render an empty span", () => {
     expect(() => html(["a", ""])).toThrow("text[1]: required non-empty string");
+  });
+
+  it("should draw a math run as the markup the builder typeset", () => {
+    expect(html(["so ", { kind: "math", text: "x", typeset: '<span class="katex">x</span>' }])).toBe(
+      'so <span class="math-inline"><span class="katex">x</span></span>',
+    );
+  });
+
+  it("should refuse a math run the builder never typeset, by JSON path", () => {
+    // drawn as nothing it would be a sentence with a hole where the equation was
+    expect(() => html([{ kind: "math", text: "x" }])).toThrow(
+      "text[0].typeset: this equation was never typeset",
+    );
+  });
+
+  it("should refuse a math run with no TeX before reading its markup", () => {
+    expect(() => html([{ kind: "math", text: "", typeset: "<span></span>" }])).toThrow(
+      "text[0].text: required non-empty string",
+    );
   });
 });

@@ -12,7 +12,8 @@
 export { CHOICE_TAGS } from "./types/answer.ts";
 export { PAGE_KINDS } from "./types/page.ts";
 
-export type { Block, DiffPair, Variant, VariantsBlock } from "./types/block.ts";
+export type { Block, Variant, VariantsBlock } from "./types/block.ts";
+export type { DiffPair } from "./types/diff.ts";
 export type { QuestionBlock, Response } from "./types/question.ts";
 export type {
   CodeComment,

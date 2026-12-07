@@ -16,7 +16,7 @@ It is narrower than the [domain explainer](domain-explainer.md) on purpose. An e
 5. Offer a quality checklist for judging the real thing, and a confidence scale so the user can tell you whether the primer worked.
 6. Close with two complete example prompts, written in the taught vocabulary, that an implementer could act on without a meeting.
 
-The demonstration uses the existing embed block: packed HTML in a `srcdoc` frame, sandboxed without same-origin. Keep it small enough to read in one screen and honest about `prefers-reduced-motion` or any other accessibility axis the concept touches — a primer that teaches a technique while ignoring who it excludes has taught the wrong lesson.
+The demonstration is an `embed` meeting [the demo contract](../../presentation.md#an-abstract-idea-is-explored-not-only-told). Stay honest about any accessibility axis the concept itself touches beyond that contract — a primer that teaches a technique while ignoring who it excludes has taught the wrong lesson. Typeset the formula behind the concept, when it has one, with `math`.
 </composition>
 
 ## Interaction instructions

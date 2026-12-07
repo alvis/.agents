@@ -2,13 +2,14 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { RenderError } from "./error.ts";
 import { PRISM_CACHE, PRISM_VERSION } from "./prism.ts";
 import {
   acceptMermaidRuntime,
   CACHE_ROOT,
+  getVendorBytes,
   getVendorRuntime,
   MERMAID_CACHE,
   MERMAID_CDN_URL,
@@ -158,7 +159,58 @@ describe("fn:getVendorRuntime", () => {
     await expect(
       getVendorRuntime("Test", "https://invalid.test/none.js", cache),
     ).rejects.toThrow(
-      /no cached Test runtime at .*absent\.cache\.js, and it could not be downloaded from https:\/\/invalid\.test\/none\.js/,
+      /no cached Test at .*absent\.cache\.js, and it could not be downloaded from https:\/\/invalid\.test\/none\.js/,
     );
+  });
+});
+
+describe("fn:getVendorBytes", () => {
+  it("should return the cached bytes without reaching the network", async () => {
+    const cache = join(await scratch(), "font.woff2");
+    await writeFile(cache, new Uint8Array([0, 255, 128]));
+
+    expect(
+      await getVendorBytes("Test", "https://invalid.test/none.woff2", cache),
+    ).toEqual(new Uint8Array([0, 255, 128]));
+  });
+
+  it("should keep a download byte for byte, with no text patching", async () => {
+    // a font decoded as text would turn every invalid sequence into U+FFFD
+    const cache = join(await scratch(), "nested", "font.woff2");
+    const url = "data:font/woff2;base64,AP+A";
+
+    expect(await getVendorBytes("Test", url, cache)).toEqual(new Uint8Array([0, 255, 128]));
+    expect(new Uint8Array(await readFile(cache))).toEqual(new Uint8Array([0, 255, 128]));
+  });
+
+  it("should validate whichever copy it returns, naming where it came from", async () => {
+    const cache = join(await scratch(), "font.woff2");
+    await writeFile(cache, new Uint8Array([1]));
+    const origins: (string | undefined)[] = [];
+    await getVendorBytes("Test", "https://invalid.test/none.woff2", cache, (_, origin) => {
+      origins.push(origin);
+    });
+
+    expect(origins).toEqual(["cached"]);
+  });
+
+  it("should name both the missing cache and the failed download", async () => {
+    const cache = join(await scratch(), "absent.woff2");
+
+    await expect(
+      getVendorBytes("Test", "https://invalid.test/none.woff2", cache),
+    ).rejects.toThrow(/no cached Test at .*absent\.woff2, and it could not be downloaded/);
+  });
+
+  it("should name the status a CDN answered with instead of the file", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("gone", { status: 404, statusText: "Not Found" })),
+    );
+    const cache = join(await scratch(), "absent.woff2");
+
+    await expect(
+      getVendorBytes("Test", "https://invalid.test/none.woff2", cache),
+    ).rejects.toThrow("https://invalid.test/none.woff2 answered 404 Not Found");
   });
 });

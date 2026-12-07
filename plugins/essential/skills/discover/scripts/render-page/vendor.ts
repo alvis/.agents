@@ -98,12 +98,12 @@ export function acceptMermaidRuntime(text: string, origin = "downloaded"): void 
 /**
  * loads a vendored browser runtime, preferring the copy already on disk.
  *
- * this is the only place that reaches the network, and it reaches it once:
+ * this and `getVendorBytes` are the only callers of the network, and each reaches it once:
  * the cache is what makes a board reproducible offline, so a validated copy
  * is returned without asking the CDN whether a newer one exists. a cached
  * copy that fails validation is fatal rather than silently re-downloaded,
  * because the refusal names the file to delete and the next run then fetches.
- * @param label the runtime's name, used in every message
+ * @param label what the file is, such as "Mermaid runtime", used in every message
  * @param url where a fresh copy is downloaded from when the cache is empty
  * @param cache where the copy is kept between runs
  * @param accept a validator run against whichever copy is returned
@@ -120,22 +120,10 @@ export async function getVendorRuntime(
     accept?.(cached, "cached");
     return cached;
   }
-  let response: Response;
-  try {
-    response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  } catch (error) {
-    throw new RenderError(
-      `no cached ${label} runtime at ${cache}, and it could not be downloaded from ${url}: ${String(error as Error)}`,
-    );
-  }
-  if (!response.ok)
-    throw new RenderError(
-      `no cached ${label} runtime at ${cache}, and ${url} answered ${response.status} ${response.statusText}`,
-    );
-  const patched = patchFffd(await response.text());
+  const patched = patchFffd(await (await download(label, url, cache)).text());
   if (patched.includes(RAW_FFFD))
     throw new RenderError(
-      `U+FFFD survived patching the downloaded ${label} runtime`,
+      `U+FFFD survived patching the downloaded ${label}`,
     );
   accept?.(patched, "downloaded");
   await mkdir(dirname(cache), { recursive: true });
@@ -144,12 +132,76 @@ export async function getVendorRuntime(
 }
 
 /**
+ * loads a vendored binary file, such as a font, preferring the copy on disk.
+ *
+ * the same cache-first contract as `getVendorRuntime`, minus the text patching:
+ * a font is never inlined as source, so there is no encoding for a stray
+ * replacement character to survive, and decoding its bytes as text would
+ * corrupt them.
+ * @param label the file's name, used in every message
+ * @param url where a fresh copy is downloaded from when the cache is empty
+ * @param cache where the copy is kept between runs
+ * @param accept a validator run against whichever copy is returned
+ * @returns the file's bytes
+ */
+export async function getVendorBytes(
+  label: string,
+  url: string,
+  cache: string,
+  accept?: (bytes: Uint8Array, origin?: string) => void,
+): Promise<Uint8Array> {
+  if (await exists(cache)) {
+    const cached = new Uint8Array(await readFile(cache));
+    accept?.(cached, "cached");
+    return cached;
+  }
+  const bytes = new Uint8Array(
+    await (await download(label, url, cache)).arrayBuffer(),
+  );
+  accept?.(bytes, "downloaded");
+  await mkdir(dirname(cache), { recursive: true });
+  await writeFile(cache, bytes);
+  return bytes;
+}
+
+/**
+ * asks the CDN for a file the cache does not hold.
+ *
+ * both loaders share it so a missing cache and a failed download are named the
+ * same way whether the file is source or bytes.
+ * @param label the file's name, used in every message
+ * @param url where the file is downloaded from
+ * @param cache where the copy would have been, named by every refusal
+ * @returns the successful response, body unread
+ */
+async function download(
+  label: string,
+  url: string,
+  cache: string,
+): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  } catch (error) {
+    throw new RenderError(
+      `no cached ${label} at ${cache}, and it could not be downloaded from ${url}: ${String(error as Error)}`,
+    );
+  }
+  if (!response.ok)
+    throw new RenderError(
+      `no cached ${label} at ${cache}, and ${url} answered ${response.status} ${response.statusText}`,
+    );
+
+  return response;
+}
+
+/**
  * loads the Mermaid bundle, preferring the cache, and validates its shape.
  * @returns the bundle JavaScript source
  */
 export const getMermaidRuntime = (): Promise<string> =>
   getVendorRuntime(
-    "Mermaid",
+    "Mermaid runtime",
     MERMAID_CDN_URL,
     MERMAID_CACHE,
     acceptMermaidRuntime,
