@@ -53,6 +53,9 @@ Skills own actions; never delegate work “to” a skill or pass a skill name as
 | Save or reshape local history | [History](history.md) | `coding:commit` or `coding:finalize-commits` |
 | Work with a pull request or stack | [Publication](publication.md) | `coding:pr author\|create\|update\|review\|merge` |
 | Create, update, find, or triage an issue | Selected skill | `coding:issue create\|update\|lookup\|triage` |
+| Triage a backlog into GitHub Projects | Selected skill | `coding:triage` |
+| Deliver a project's next task, an issue, or a problem | Selected skill | `coding:advance` |
+| List, create, link, or set status on a GitHub Project | [GitHub Projects](projects.md) | `coding:triage` or `coding:advance` |
 | Find unused code | Selected skill | `coding:find-unused` |
 | Pause or resume coding work | Selected skill | `essential:handover` or `essential:takeover` |
 

@@ -1,6 +1,6 @@
 ---
 name: issue
-description: "Create, update, find, and triage GitHub issues, and assign the current user to an issue when work on it starts, with repository templates, relevant metadata, bounded title/body retrieval, and evidence-backed investigation. Use for issue reporting, duplicate discovery, backlog triage, or refreshing issue information. Pull-request publication remains owned by coding:pr; implementation fixes remain owned by coding:fix."
+description: "Create, update, find, and triage GitHub issues, singly or in a small automatic batch, and assign the current user when work starts, with repository templates, metadata, bounded retrieval, and evidence-backed investigation. Use for issue reporting, duplicate discovery, issue triage, or refreshing issue information. Backlog triage into projects belongs to coding:triage; PRs to coding:pr; fixes to coding:fix."
 requirements:
   model: routine
   effort: instinctive
