@@ -1,6 +1,6 @@
 # Pattern confirmation section
 
-Use this section inside the work-root `review.md`, after the derived area roll-up. Repeat the pattern block for distinct shared causes or corrective actions. Link detailed findings rather than copying them. Replace illustrative values; leave `Answer: ` blank until the user responds. The workflow lives in [confirmation.md](directions/confirmation.md).
+Use this section inside the work-root `review.mdcx`, after the derived area roll-up. Repeat the pattern block for distinct shared causes or corrective actions. Link detailed findings rather than copying them. Replace illustrative values; leave `Answer: ` blank until the user responds. The workflow lives in [confirmation.md](directions/confirmation.md).
 
 ```markdown
 ## Pattern confirmation

@@ -2,12 +2,26 @@
 set -euo pipefail
 
 # main-agent-only snapshot writer; selection and approval authority stay with
-# directions/approve-plan.md, while state-write enforces every lease-bound write
+# directions/approve-plan.md, while state-write enforces every lease-bound write.
+# Projections are typed state documents committed through one state transaction,
+# which validates them with the graph invariants and writes the work root last.
+# The same transaction appends the approval's nodes to the stream's
+# approvals.mdcx (references/approvals.md), built by state-approvals.ts.
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# fail <message> [exit code]: reports the refusal as JSON; 6 is migration_required.
 fail() {
   jq -cn --arg error "$1" '{status: "error", error: $error}'
-  exit 1
+  exit "${2:-1}"
+}
+
+# fail_transaction <message> <outcome> [exit code]: fail carrying the transaction's
+# JSON outcome as `transaction`, so callers branch on its status instead of the message.
+fail_transaction() {
+  local outcome
+  outcome="$(jq -ce 'objects' <<<"$2" 2>/dev/null)" || fail "$1: ${2:-no outcome}" "${3:-1}"
+  jq -cn --arg error "$1" --argjson transaction "$outcome" '{status: "error", error: $error, transaction: $transaction}'
+  exit "${3:-1}"
 }
 
 hash_file() {
@@ -73,7 +87,7 @@ done
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/essential-approved-plan.XXXXXX")"
 trap 'rm -rf "$staging_dir"' EXIT
 inputs=("$plan_file" "$goal_file" "$state_file" "$remainder_file")
-names=(approved.txt goal.md state.md plan.md)
+names=(approved.txt goal.mdcx state.mdcx plan.mdcx)
 for index in 0 1 2 3; do
   input="${inputs[$index]}"
   name="${names[$index]}"
@@ -88,20 +102,60 @@ for index in 0 1 2 3; do
 done
 plan_file="$staging_dir/approved.txt"
 
-if ! resolved="$("$SCRIPTS_DIR/resolve-state-workspace" --work-id "$work_id")"; then
-  fail "workspace resolution refused: $resolved"
-fi
+# commit_projections <mode> <staged dir>: mode "check" validates the staged set
+# against the overlaid graph without writing; "commit" writes it root-last.
+commit_projections() {
+  local mode="$1" staged="$2" result code=0
+  local args=(--work-dir "$work_dir" --staged "$staged" --check)
+  [[ "$mode" == check ]] || args=(--work-dir "$work_dir" --staged "$staged" --token "$token")
+  result="$("$SCRIPTS_DIR/state-transaction.ts" "${args[@]}")" || code=$?
+  case "$code" in
+    0) transaction="$result" ;;
+    # exit 2 is both a refused set and an unusable invocation; only the first is the projections' fault
+    2)
+      if [[ "$(jq -r '.status // empty' <<<"$result" 2>/dev/null || true)" == invalid ]]; then
+        fail_transaction "approved projections are not a valid state document set" "$result" 2
+      fi
+      fail_transaction "projection transaction could not run" "$result" ;;
+    1) fail_transaction "projection transaction rolled back" "$result" ;;
+    4) fail_transaction "lease lost during the projection transaction" "$result" ;;
+    6) fail_transaction "migration_required" "$result" 6 ;;
+    *) fail_transaction "lease-verified snapshot write refused" "$result" ;;
+  esac
+}
+
+# stage_projections <dir> <name>...: mirrors the named projections under the state root layout.
+stage_projections() {
+  local directory="$1/works/$work_id" name
+  shift
+  mkdir -p "$directory"
+  for name in "$@"; do
+    cp "$staging_dir/$name" "$directory/$name"
+  done
+}
+
+resolve_code=0
+resolved="$("$SCRIPTS_DIR/resolve-state-workspace" --work-id "$work_id")" || resolve_code=$?
+[[ "$resolve_code" -ne 6 ]] || fail "migration_required: workspace resolution refused: $resolved" 6
+[[ "$resolve_code" -eq 0 ]] || fail "workspace resolution refused: $resolved"
 jq -e '.status == "resolved"' <<<"$resolved" >/dev/null || fail "workspace must resolve: $resolved"
 work_dir="$(jq -r '.work_dir' <<<"$resolved")"
 [[ -d "$work_dir" ]] || fail "work stream must be established before saving"
-for required in goal.md state.md; do
-  safe_target "$required"
-  [[ -f "$work_dir/$required" ]] || fail "work stream must contain $required"
-done
+# the charter may not exist yet: bootstrap leaves goal.mdcx to the first approved plan
+safe_target state.mdcx
+[[ -f "$work_dir/state.mdcx" ]] || fail "work stream must contain state.mdcx"
 lease="$("$SCRIPTS_DIR/state-lease" status --work-dir "$work_dir" --token "$token")" || fail "lease status is unavailable"
 jq -e '.status == "held"' <<<"$lease" >/dev/null || fail "a current main-agent lease is required"
+state_root="$(dirname "$(dirname "$work_dir")")"
+# approval nodes name their approver in the state root's actors.mdcx
+[[ -f "$state_root/actors.mdcx" && ! -L "$state_root/actors.mdcx" ]] ||
+  fail "the state root has no actors.mdcx naming the owner who approves; run resolve-state-workspace --bootstrap to create it"
+# The projection set must pass the transaction's checks before any approval
+# evidence is read or written; a refusal after the event intent would strand it.
+stage_projections "$staging_dir/check" goal.mdcx plan.mdcx state.mdcx
+commit_projections check "$staging_dir/check"
 
-safe_target plan.md
+safe_target plan.mdcx
 sha256="$(hash_file "$plan_file")"
 snapshot="artifacts/plan-approvals/$sha256.txt"
 receipt="artifacts/plan-approvals/$sha256.json"
@@ -117,7 +171,7 @@ if [[ -f "$work_dir/$receipt" ]]; then
   ' "$work_dir/$receipt" >/dev/null 2>&1 || fail "immutable approval receipt is invalid"
 fi
 projections='{}'
-for name in goal.md state.md plan.md; do
+for name in goal.mdcx plan.mdcx state.mdcx; do
   safe_target "$name"
   projection_sha256="$(hash_file "$staging_dir/$name")"
   previous_sha256=""
@@ -136,7 +190,7 @@ for name in goal.md state.md plan.md; do
     fi
   done
 done
-old_sha256="$(jq -r '.["plan.md"].previous_sha256' <<<"$projections")"
+old_sha256="$(jq -r '.["plan.mdcx"].previous_sha256' <<<"$projections")"
 
 # Immutable event records serialize approval publication independently of content
 # reuse. A pending event must finish before a later approval can publish.
@@ -164,7 +218,7 @@ for intent_path in "$work_dir"/artifacts/plan-approvals/events/*.json; do
     and (.sha256 | test("^[a-f0-9]{64}$"))
     and (.previous_sha256 | test("^([a-f0-9]{64})?$"))
     and (if has("projections") then
-      (.projections | keys == ["goal.md", "plan.md", "state.md"])
+      (.projections | keys == ["goal.mdcx", "plan.mdcx", "state.mdcx"])
       and (.projections | all(.[];
         (.sha256 | test("^[a-f0-9]{64}$"))
         and (.previous_sha256 | test("^([a-f0-9]{64})?$"))))
@@ -179,7 +233,7 @@ for intent_path in "$work_dir"/artifacts/plan-approvals/events/*.json; do
   fi
   if [[ "$revision" -gt "$latest_revision" ]]; then
     latest_revision="$revision"
-    latest_plan_sha256="$(jq -r '.projections["plan.md"].sha256 // .sha256' "$intent_path")"
+    latest_plan_sha256="$(jq -r '.projections["plan.mdcx"].sha256 // .sha256' "$intent_path")"
   fi
   event_count=$((event_count + 1))
   complete_path="${intent_path%.json}.published.json"
@@ -212,7 +266,7 @@ if [[ -f "$work_dir/$event_intent" ]]; then
     completed_retry=true
     [[ "$old_sha256" == "$latest_plan_sha256" ]] || fail "current plan conflicts with the latest approval publication"
   else
-    for name in goal.md state.md plan.md; do
+    for name in goal.mdcx plan.mdcx state.mdcx; do
       current_hash="$(jq -r --arg name "$name" '.[$name].previous_sha256' <<<"$projections")"
       jq -e --arg name "$name" --arg current "$current_hash" '
         .projections[$name] | .sha256 == $current or .previous_sha256 == $current
@@ -223,6 +277,50 @@ if [[ -f "$work_dir/$event_intent" ]]; then
 elif [[ "$latest_revision" -gt 0 && "$old_sha256" != "$latest_plan_sha256" ]]; then
   fail "current plan conflicts with the latest approval publication"
 fi
+
+approval_revision=$((latest_revision + 1))
+[[ ! -f "$work_dir/$event_intent" ]] || approval_revision="$(jq -r '.revision' "$work_dir/$event_intent")"
+# The receipt's bytes are fixed before any write, so the approval nodes can bind their hash.
+# This save's instant dates its nodes and a receipt it creates; a lost receipt is rebuilt
+# at the instant its first node records, and refused unless its bytes hash as that node binds.
+saved_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+if [[ -f "$work_dir/approvals.mdcx" ]]; then
+  cat "$work_dir/approvals.mdcx" >"$staging_dir/current-approvals.mdcx"
+fi
+if [[ -f "$work_dir/$receipt" ]]; then
+  cat "$work_dir/$receipt" >"$staging_dir/receipt.json"
+else
+  binding=""
+  if [[ -f "$staging_dir/current-approvals.mdcx" ]]; then
+    binding="$("$SCRIPTS_DIR/state-approvals.ts" --receipt-binding "$receipt" --current "$staging_dir/current-approvals.mdcx" 2>"$staging_dir/approvals.err")" ||
+      fail "approval nodes cannot be read: $(cat "$staging_dir/approvals.err")"
+  fi
+  recorded_at="$saved_at"
+  [[ -z "$binding" ]] || recorded_at="$(jq -r '.decidedAt' <<<"$binding")"
+  jq -cn --arg sha256 "$sha256" --arg work_id "$work_id" \
+    --arg source "$first_approval_source" --arg recorded_at "$recorded_at" \
+    '{sha256: $sha256, work_id: $work_id, source: $source, approved_by: "user", recorded_at: $recorded_at}' \
+    >"$staging_dir/receipt.json"
+  bound_hash="$(jq -r '.hash // empty' <<<"${binding:-null}")"
+  if [[ -n "$bound_hash" ]]; then
+    [[ "$(hash_file "$staging_dir/receipt.json")" == "$bound_hash" ]] ||
+      fail "lost receipt $receipt cannot be rebuilt: the approval nodes bind sha256 $bound_hash, which the rebuilt bytes do not match; restore that file from a backup with this hash, then save again"
+  fi
+fi
+safe_target approvals.mdcx
+approvals_args=(--work-id "$work_id" --revision "$approval_revision"
+  --decided-at "$saved_at"
+  --goal-hash "$(jq -r '.["goal.mdcx"].sha256' <<<"$projections")"
+  --plan-hash "$(jq -r '.["plan.mdcx"].sha256' <<<"$projections")"
+  --receipt-uri "$receipt" --receipt-hash "$(hash_file "$staging_dir/receipt.json")")
+if [[ -f "$staging_dir/current-approvals.mdcx" ]]; then
+  approvals_args+=(--current "$staging_dir/current-approvals.mdcx")
+fi
+"$SCRIPTS_DIR/state-approvals.ts" "${approvals_args[@]}" >"$staging_dir/approvals.mdcx" 2>"$staging_dir/approvals.err" ||
+  fail "approval nodes cannot be recorded: $(cat "$staging_dir/approvals.err")"
+# The approval nodes join the set, which is checked again before the first write.
+stage_projections "$staging_dir/check" approvals.mdcx
+commit_projections check "$staging_dir/check"
 
 generated_files='[]'
 if [[ ! -f "$work_dir/$event_intent" ]]; then
@@ -236,12 +334,9 @@ if [[ ! -f "$work_dir/$snapshot" ]]; then
   write_state "$snapshot" --content-file "$plan_file"
 fi
 if [[ ! -f "$work_dir/$receipt" ]]; then
-  receipt_body="$(jq -cn --arg sha256 "$sha256" --arg work_id "$work_id" \
-    --arg source "$first_approval_source" --arg recorded_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{sha256: $sha256, work_id: $work_id, source: $source, approved_by: "user", recorded_at: $recorded_at}')"
-  write_state "$receipt" <<<"$receipt_body"
+  write_state "$receipt" --content-file "$staging_dir/receipt.json"
 fi
-for name in goal.md state.md plan.md; do
+for name in goal.mdcx plan.mdcx state.mdcx; do
   projection_sha256="$(jq -r --arg name "$name" '.[$name].sha256' <<<"$projections")"
   blob="artifacts/plan-approvals/projections/$projection_sha256.txt"
   if [[ ! -f "$work_dir/$blob" ]]; then
@@ -258,19 +353,24 @@ for name in goal.md state.md plan.md; do
 done
 # A completed event is evidence, not permission to roll back execution progress.
 if [[ "$completed_retry" == false ]]; then
-  for name in goal.md state.md plan.md; do
-    projection_sha256="$(jq -r --arg name "$name" '.[$name].sha256' <<<"$projections")"
-    blob="artifacts/plan-approvals/projections/$projection_sha256.txt"
-    if [[ ! -f "$work_dir/$name" ]] || ! cmp -s "$work_dir/$blob" "$work_dir/$name"; then
-      write_state "$name" --content-file "$work_dir/$blob"
+  changed=()
+  for name in goal.mdcx plan.mdcx state.mdcx approvals.mdcx; do
+    if [[ ! -f "$work_dir/$name" ]] || ! cmp -s "$staging_dir/$name" "$work_dir/$name"; then
+      changed+=("$name")
     fi
   done
-  for name in goal.md state.md plan.md; do
+  if [[ "${#changed[@]}" -gt 0 ]]; then
+    stage_projections "$staging_dir/commit" "${changed[@]}"
+    commit_projections commit "$staging_dir/commit"
+    generated_files="$(jq -c --arg root "$state_root" --argjson transaction "$transaction" \
+      '. + [$transaction.written[] | "\($root)/\(.)"]' <<<"$generated_files")"
+  fi
+  for name in goal.mdcx plan.mdcx state.mdcx; do
     expected="$(jq -r --arg name "$name" '.[$name].sha256' <<<"$projections")"
     [[ "$(hash_file "$work_dir/$name")" == "$expected" ]] || fail "saved $name verification failed"
   done
   write_state "$event_complete" --content-file "$work_dir/$event_intent"
 fi
-jq -cn --arg plan_path "$work_dir/plan.md" --arg goal_path "$work_dir/goal.md" --arg state_path "$work_dir/state.md" \
+jq -cn --arg plan_path "$work_dir/plan.mdcx" --arg goal_path "$work_dir/goal.mdcx" --arg state_path "$work_dir/state.mdcx" \
   --arg sha256 "$sha256" --argjson projections "$projections" --argjson generated_files "$generated_files" \
   '{status: (if ($generated_files | length) == 0 then "unchanged" else "saved" end), plan_path:$plan_path, goal_path:$goal_path, state_path:$state_path, sha256:$sha256, projections:$projections, generated_files:$generated_files}'

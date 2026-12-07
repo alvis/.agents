@@ -20,6 +20,7 @@ import {
   createTemporaryDirectory,
   removeTemporaryDirectory,
 } from "../../../scripts/test-support.ts";
+import { example } from "./state-codec/test-support.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
 import type { TestContext } from "vitest";
@@ -41,8 +42,46 @@ interface CheckpointHarnessParams {
 }
 
 const plugin = resolve(import.meta.dirname, "..");
-const event =
-  "2026-09-12T00:00:00Z | status | FIX-VAL | pending → done | verified\n";
+
+/**
+ * a codec-valid journal of the demo stream
+ * @param summaries one event per summary, in order
+ * @returns MDCX source
+ */
+function journal(...summaries: string[]): string {
+  const events = summaries.map(
+    (summary, index) =>
+      `\n:: state:event {at: 2026-09-12T00:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-FIX, summary: ${summary}} #event-1-${index + 1}\n`,
+  );
+  return `---\nkind: state\ntype: journal\nschema: essential.state/v1\nworkId: demo\n---\n# Journal\n${events.join("")}`;
+}
+
+/**
+ * a codec-valid root state of the demo stream
+ * @param nextAction distinguishes revisions
+ * @returns MDCX source
+ */
+function stream(nextAction: string): string {
+  return example("stream")
+    .replaceAll("atlas-billing", "demo")
+    .replace(
+      "nextAction: Publish the contract pull request.",
+      `nextAction: ${nextAction}`,
+    );
+}
+
+/**
+ * a codec-valid overview listing one stream row per Work ID
+ * @param ids streams to list; the example's awaiting question links into the first
+ * @returns MDCX source
+ */
+function overview(...ids: string[]): string {
+  const source = example("overview");
+  const row = /:: state:stream-row .*\n.*\n/.exec(source)![0];
+  return source
+    .replace(row, ids.map((id) => row.replaceAll("atlas-billing", id)).join("\n"))
+    .replaceAll("atlas-billing", ids[0] ?? "demo");
+}
 
 class CheckpointHarness {
   readonly #root: string;
@@ -82,12 +121,9 @@ class CheckpointHarness {
         "git@github.com:Test/Repo.git",
       ]).status,
     ).toBe(0);
-    writeFileSync(join(this.work, "state/journal.md"), "# Journal\n");
-    writeFileSync(
-      join(this.work, "state.md"),
-      "# State\n\nState revision: 1\n",
-    );
-    this.writeOverview("demo");
+    writeFileSync(join(this.work, "state/journal.mdcx"), journal());
+    writeFileSync(join(this.work, "state.mdcx"), stream("Start the work"));
+    this.writeOverview(overview("demo"));
     const lease = this.run(join(installed, "scripts/state-lease"), [
       "acquire",
       "--work-dir",
@@ -140,7 +176,7 @@ class CheckpointHarness {
     ) as {
       hooks: Record<string, { hooks: { command: string }[] }[]>;
     };
-    const command = hooks.hooks[eventName]
+    const command = (hooks.hooks[eventName] ?? [])
       .flatMap((entry) => entry.hooks)
       .find((entry) =>
         entry.command.includes(
@@ -181,11 +217,8 @@ class CheckpointHarness {
     ) as Receipt;
   }
 
-  writeOverview(id: string, before = ""): void {
-    writeFileSync(
-      join(this.stateRoot, "overview.md"),
-      `# Overview\n\n${before}\n## Streams\n\n| Work ID | Phase |\n| --- | --- |\n| ${id} | working |\n`,
-    );
+  writeOverview(source: string): void {
+    writeFileSync(join(this.stateRoot, "overview.mdcx"), source);
   }
 
   run(command: string, args: string[], input = ""): SpawnSyncReturns<string> {
@@ -209,15 +242,15 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       "--token",
       harness.token,
       "--state-target",
-      "journals.md",
+      "journals.mdcx",
     ];
     expect(
-      harness.run(join(plugin, "scripts/state-write"), args, "# History\n")
+      harness.run(join(plugin, "scripts/state-write"), args, example("journals"))
         .status,
     ).toBe(0);
     harness.track();
     expect(
-      harness.run(join(plugin, "scripts/state-write"), args, "# History\n")
+      harness.run(join(plugin, "scripts/state-write"), args, example("journals"))
         .status,
     ).toBe(0);
     expect(harness.readReceipt().generation).toBe(0);
@@ -226,7 +259,10 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       harness.run(
         join(plugin, "scripts/state-write"),
         args,
-        "# Completed history\n",
+        example("journals").replace(
+          "Added the work-stream lease.",
+          "Added and released the work-stream lease.",
+        ),
       ).status,
     ).toBe(0);
 
@@ -237,9 +273,8 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
       decision: "block",
     });
-    harness.write("state/journal.md", `# Journal\n${event}`);
-    harness.write("state.md", "# Reconciled completion\n");
-    harness.writeOverview("demo");
+    harness.write("state/journal.mdcx", journal("Recorded the history"));
+    harness.write("state.mdcx", stream("Reconcile the completion"));
     const acknowledged = harness.checkpoint("complete", "--generation", "3");
     expect(
       acknowledged.status,
@@ -259,7 +294,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
         const work = join(root, "state/works/demo");
         mkdirSync(work, { recursive: true });
         writeFileSync(join(work, "lease.json"), "{}");
-        writeFileSync(join(work, "state.md"), "original state\n");
+        writeFileSync(join(work, "state.mdcx"), "original state\n");
         const before = snapshotHelpDirectory(root);
         const child = spawn(
           join(plugin, "scripts/state-checkpoint.ts"),
@@ -312,7 +347,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       const first = harness.hook("Stop", { turn_id: "first" });
       expect(first.status, first.stderr).toBe(0);
       expect(JSON.parse(first.stdout)).toMatchObject({ decision: "block" });
-      harness.write("state.md", "# Repair in progress\n");
+      harness.write("state.mdcx", stream("Repair in progress"));
       expect(harness.hook("Stop", { turn_id: "first" })).toMatchObject({
         status: 0,
         stdout: "",
@@ -370,9 +405,9 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
       decision: "block",
     });
-    harness.write("state.md", "# Repair started\n");
+    harness.write("state.mdcx", stream("Repair started"));
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
-    harness.write("state/journal.md", `# Journal\n${event}`);
+    harness.write("state/journal.mdcx", journal("Repaired"));
     expect(harness.checkpoint("complete", "--generation", "3")).toMatchObject({
       status: 0,
     });
@@ -390,24 +425,26 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     expect(
       harness.checkpoint("complete", "--generation", String(generation)).status,
     ).not.toBe(0);
-    harness.write("state/journal.md", `# Journal\n${event}`);
-    unlinkSync(join(harness.work, "state.md"));
+    harness.write("state/journal.mdcx", journal("Verified"));
+    unlinkSync(join(harness.work, "state.mdcx"));
     expect(harness.checkpoint("complete", "--generation", "2").status).not.toBe(
       0,
     );
-    harness.write("state.md", "# Reconciled task table\n");
-    harness.writeOverview("another-stream");
+    harness.write("state.mdcx", stream("Reconcile the task table"));
+    harness.writeOverview(overview("another-stream"));
 
     expect(harness.checkpoint("complete", "--generation", "3").status).not.toBe(
       0,
     );
     expect(harness.readReceipt().checkpoint.generation).toBe(0);
-    harness.writeOverview("demo");
+    harness.writeOverview(overview("demo"));
     expect(harness.checkpoint("complete", "--generation", "3")).toMatchObject({
       status: 0,
     });
-    expect(harness.readReceipt().checkpoint.files["state.md"]).toBe(
-      createHash("sha256").update("# Reconciled task table\n").digest("hex"),
+    expect(harness.readReceipt().checkpoint.files["state.mdcx"]).toBe(
+      createHash("sha256")
+        .update(stream("Reconcile the task table"))
+        .digest("hex"),
     );
   });
 
@@ -415,7 +452,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const harness = await createHarness(context);
     harness.track();
     harness.dirty();
-    harness.write("state/journal.md", `# Journal\n${event}`);
+    harness.write("state/journal.mdcx", journal("Verified"));
 
     for (const generation of ["-1", "1.5", "1"]) {
       expect(
@@ -457,10 +494,10 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
 
   it("should ignore unregistered, unchanged, artifact, and failed writes while recording actual canonical changes", async (context) => {
     const harness = await createHarness(context);
-    harness.write("state.md", "# Unregistered state\n");
+    harness.write("state.mdcx", stream("Unregistered state"));
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
     harness.track();
-    harness.write("state.md", "# Unregistered state\n");
+    harness.write("state.mdcx", stream("Unregistered state"));
     harness.write("artifacts/result.txt", "raw evidence\n");
     const failed = harness.run(
       join(plugin, "scripts/state-write"),
@@ -470,15 +507,15 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
         "--token",
         "foreign",
         "--target",
-        "state.md",
+        "state.mdcx",
       ],
-      "must not publish\n",
+      stream("Must not publish"),
     );
     expect(failed.status).not.toBe(0);
     expect(harness.readReceipt().generation).toBe(0);
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
 
-    harness.write("state.md", "# Actual change\n");
+    harness.write("state.mdcx", stream("Actual change"));
 
     expect(harness.readReceipt().generation).toBe(1);
     expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
@@ -486,64 +523,156 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     });
   });
 
-  it("should acknowledge backticked Work IDs only from Streams despite an Awaiting you occurrence", async (context) => {
+  it("should record a write beside a macOS AppleDouble sidecar of a checkpoint record", async (context) => {
     const harness = await createHarness(context);
-    harness.writeOverview(
-      "`demo`",
-      "## Awaiting you\n\n| Work ID | Question |\n| --- | --- |\n| demo | Approve? |\n",
-    );
     harness.track();
-    const generation = harness.dirty();
-    harness.write("state/journal.md", `# Journal\n${event}`);
+    const key = createHash("sha256").update(harness.session).digest("hex");
+    // AppleDouble metadata: a binary header, never a JSON record
+    writeFileSync(join(harness.work, "state/checkpoints", `._${key}.json`), Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]));
 
-    const result = harness.checkpoint(
-      "complete",
-      "--generation",
-      String(generation + 1),
+    harness.write("state.mdcx", stream("Beside a sidecar"));
+
+    expect(harness.readReceipt().generation).toBe(1);
+  });
+
+  it("should bind only the owned stream row, ignoring other streams and other entities linking into the work", async (context) => {
+    const harness = await createHarness(context);
+    harness.writeOverview(overview("demo", "other"));
+    harness.track();
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified"));
+    const first = harness.checkpoint("complete", "--generation", "2");
+    expect(first.status, first.stderr).toBe(0);
+    const owned = harness.readReceipt().checkpoint.overview_row_sha256;
+
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified", "Revised"));
+    harness.writeOverview(
+      overview("demo", "other").replace(
+        "nextAction: Write the per-kind fixtures, state: works/other/",
+        "nextAction: Another stream moved on, state: works/other/",
+      ),
     );
+    expect(harness.checkpoint("complete", "--generation", "4").status).toBe(0);
+    expect(harness.readReceipt().checkpoint.overview_row_sha256).toBe(owned);
 
-    expect(result.status, result.stderr).toBe(0);
-    expect(harness.readReceipt().checkpoint.overview_row_sha256).toBe(
-      createHash("sha256").update("| `demo` | working |").digest("hex"),
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified", "Revised", "Moved"));
+    harness.writeOverview(
+      overview("demo", "other").replace(
+        "nextAction: Write the per-kind fixtures, state: works/demo/",
+        "nextAction: Owned stream moved on, state: works/demo/",
+      ),
+    );
+    expect(harness.checkpoint("complete", "--generation", "6").status).toBe(0);
+    expect(harness.readReceipt().checkpoint.overview_row_sha256).not.toBe(
+      owned,
     );
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
   });
 
+  it("should refuse an ambiguous owned overview row", async (context) => {
+    const harness = await createHarness(context);
+    const source = overview("demo", "other").replace(
+      "state: works/other/state.mdcx",
+      "state: works/demo/state.mdcx",
+    );
+    harness.writeOverview(source);
+    harness.track();
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified"));
+
+    expect(harness.checkpoint("complete", "--generation", "2").status).not.toBe(
+      0,
+    );
+    expect(harness.readReceipt().checkpoint.generation).toBe(0);
+  });
+
+  it("should refuse acknowledgement over a codec-invalid state document", async (context) => {
+    const harness = await createHarness(context);
+    harness.track();
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified"));
+    writeFileSync(
+      join(harness.work, "state.mdcx"),
+      stream("Reconcile").replace("phase: completed", "phase: unknown"),
+    );
+
+    const result = harness.checkpoint("complete", "--generation", "2");
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("schema_violation");
+    expect(harness.readReceipt().checkpoint.generation).toBe(0);
+  });
+
+  for (const [legacy, current, successor] of [
+    ["state.md", "state.mdcx", "missing"],
+    ["state/journal.md", "state/journal.mdcx", "missing"],
+    ["state.md", "state.mdcx", "present"],
+  ] as const) {
+    it(`should exit 6 for a legacy ${legacy} with its successor ${successor} instead of acknowledging it`, async (context) => {
+      const harness = await createHarness(context);
+      harness.track();
+      harness.dirty();
+      harness.write("state/journal.mdcx", journal("Verified"));
+      writeFileSync(join(harness.work, legacy), "# Legacy\n");
+      if (successor === "missing") unlinkSync(join(harness.work, current));
+
+      const result = harness.checkpoint("complete", "--generation", "2");
+
+      expect(result.status).toBe(6);
+      expect(harness.readReceipt().checkpoint.generation).toBe(0);
+    });
+  }
+
+  it("should exit 6 for a legacy overview.md", async (context) => {
+    const harness = await createHarness(context);
+    harness.track();
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified"));
+    writeFileSync(join(harness.stateRoot, "overview.md"), "# Overview\n");
+    unlinkSync(join(harness.stateRoot, "overview.mdcx"));
+
+    const result = harness.checkpoint("complete", "--generation", "2");
+
+    expect(result.status).toBe(6);
+  });
+
   it("should checkpoint appended current journal segments while the index is unchanged", async (context) => {
     const harness = await createHarness(context);
-    const index = "# Journal\n\nCurrent: [001-journal.md](001-journal.md)\n";
-    harness.write("state/journal.md", index);
-    harness.write("state/001-journal.md", "# Events\n");
+    const index = journal("Opened segment 001");
+    harness.write("state/journal.mdcx", index);
+    harness.write("state/001-journal.mdcx", journal());
     harness.track();
-    harness.write("state/001-journal.md", `# Events\n${event}`);
+    harness.write("state/001-journal.mdcx", journal("Verified"));
 
     const result = harness.checkpoint("complete", "--generation", "1");
 
     expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(join(harness.work, "state/journal.md"), "utf8")).toBe(
+    expect(readFileSync(join(harness.work, "state/journal.mdcx"), "utf8")).toBe(
       index,
     );
-    expect(harness.readReceipt().checkpoint.files["state/001-journal.md"]).toBe(
-      createHash("sha256").update(`# Events\n${event}`).digest("hex"),
-    );
+    expect(
+      harness.readReceipt().checkpoint.files["state/001-journal.mdcx"],
+    ).toBe(createHash("sha256").update(journal("Verified")).digest("hex"));
   });
 
   it("should acknowledge a first journal write and subsequent rollover to a new segment", async (context) => {
     const harness = await createHarness(context);
     harness.track();
-    harness.write("state/journal.md", `# Journal\n${event}`);
+    harness.write("state/journal.mdcx", journal("Verified"));
     expect(harness.checkpoint("complete", "--generation", "1")).toMatchObject({
       status: 0,
     });
     harness.dirty();
-    harness.write("state/001-journal.md", `# Continued events\n${event}`);
+    harness.write("state/001-journal.mdcx", journal("Continued"));
 
     const result = harness.checkpoint("complete", "--generation", "3");
 
     expect(result.status, result.stderr).toBe(0);
-    expect(harness.readReceipt().checkpoint.files["state/001-journal.md"]).toBe(
-      createHash("sha256").update(`# Continued events\n${event}`).digest("hex"),
-    );
+    expect(
+      harness.readReceipt().checkpoint.files["state/001-journal.mdcx"],
+    ).toBe(createHash("sha256").update(journal("Continued")).digest("hex"));
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
   });
 
@@ -554,7 +683,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const ttl = 60;
     const before = Math.floor(Date.now() / 1000);
 
-    harness.write("state.md", "# Revised state\n", "--ttl", String(ttl));
+    harness.write("state.mdcx", stream("Revise the state"), "--ttl", String(ttl));
 
     const after = Math.floor(Date.now() / 1000);
     const lease = JSON.parse(
@@ -579,7 +708,7 @@ async function createHarness(
 }
 
 function snapshotHelpDirectory(root: string): unknown[] {
-  return readdirSync(root, { recursive: true })
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
     .sort()
     .map((name) => {
       const path = join(root, name);

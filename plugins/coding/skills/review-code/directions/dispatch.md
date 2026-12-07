@@ -33,14 +33,14 @@ Give the holistic reviewer these inputs, with file paths rather than source cont
 
 - resolved work ID/root, all assigned temporary area paths, and previous area reports when present;
 - parent review ownership and existing companion evidence from `coding:directions/review-evidence.md`, plus exact relevant spec/design/review paths from the mission capsule;
-- immutable base revision, reviewed content/dependency inventory and hashes, applicable standard identities, and canonical `plan_source: state.md`, applicable full `task_id` values and task definitions read directly from `state.md`, and exact reviewed revision/content identities;
+- immutable base revision, reviewed content/dependency inventory and hashes, applicable standard identities, and canonical `plan_source: state.mdcx`, applicable full `task_id` values and task definitions read directly from `state.mdcx`, and exact reviewed revision/content identities;
 - full resolved coverage, retained reports, and the bounded recheck mission: changed inputs, affected findings/areas, and discovered source/test/doc dependency paths;
 - advisory mechanical-scan results and applicable deterministic-check evidence, bound to the checked revision and inputs;
 - specialist scopes and evidence, or the caller's pending handback that must arrive before finalization;
-- [review.md](../templates/review.md) and `coding:directions/review.md`;
+- [review.mdcx](../templates/review.mdcx) and `coding:directions/review.md`;
 - instruction to write only its assigned reports, leave reviewed code and the state root untouched, run no builds/tests/linters, delegate no further, and preserve stable finding IDs/statuses. Keep evidence, plan binding, and reviewed task IDs in each report; return only paths, per-area verdicts/counts, and a short summary for the main agent.
 
-The capsule is sufficient by default. Give `state.md` when alignment is selected or resume/cross-slice evidence requires it; give `state/working.md` only when navigation is otherwise missing. Review each shared input once rather than reopening it for each area.
+The capsule is sufficient by default. Give `state.mdcx` when alignment is selected or resume/cross-slice evidence requires it; give `state/working.mdcx` only when navigation is otherwise missing. Review each shared input once rather than reopening it for each area.
 
 Before dispatch, apply the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes), then classify affected scope through `coding:directions/review-evidence.md`. Documentation-only review uses source inspection and semantic review without local scans or diagnostics; the mechanical requirements below apply to other changes. The main-agent caller runs applicable repository lint/format/naming checks, or reuses their exact-input evidence, and captures diagnostics for style review. It also groups discovered files by owning project, resolves every configured compiler-test discovery glob that applies to each group, then runs the mandatory scanner once per missing/affected project group with that project's root and one repeated pattern argument per resolved compiler glob. Never combine files owned by different test roots in one invocation:
 
@@ -61,38 +61,38 @@ Surface a hard Bun runtime failure. Candidate output enters the local finding re
 - Compare every changed behavior/file with root state's canonical task definition and criteria, materialized specs, approved work decisions/design, and relevant durable docs. Identify omissions, additions, unjustified drift, stale derivations, and missing promotion/sync work.
 - If no approved work contract exists or its current task definitions differ from the review capsule, state that blocker; do not adopt root planning files.
 - Follow an explicit implementation-detail link only for procedure keyed by existing IDs; reject it if it restates/changes IDs, edges, requiredness, targets, or acceptance mappings.
-- Write the assigned report for `reviews/alignment.md`, prefix `ALIGN`.
+- Write the assigned report for `reviews/alignment.mdcx`, prefix `ALIGN`.
 
 ### correctness
 
 - Trace control flow, boundaries, async/resource behavior, errors, operators, arguments, invariants, and failure paths realistic under `coding:standards/universal/rules/gen-safe-04.md`. Do not duplicate alignment, quality, or mechanical findings.
-- Write the assigned report for `reviews/correctness.md`, prefix `CORR`.
+- Write the assigned report for `reviews/correctness.mdcx`, prefix `CORR`.
 
 ### security
 
 - Check injection, authentication/authorization, validation, data/secrets, dependency exposure, CORS/headers, cryptography, and trust boundaries.
-- Write the assigned report for `reviews/security.md`, prefix `SEC`.
+- Write the assigned report for `reviews/security.mdcx`, prefix `SEC`.
 
 ### quality
 
 - Check sibling consistency, non-mechanical redundancy, structure, naming posture, complexity, DRY, error-handling posture, performance, accessibility, and architecture. Route semantic bugs to correctness and plan drift to alignment.
 - Perform the simplification and semantic-proxy passes in `coding:directions/review.md`; apply their area ownership and coverage limits.
-- Write the assigned report for `reviews/quality.md`, prefix `QUAL`.
+- Write the assigned report for `reviews/quality.mdcx`, prefix `QUAL`.
 
 ### testing
 
 - Perform the permanent-test-value pass in `coding:directions/review.md`; check meaningful behavior/edge/failure/integration coverage, assertion strength, per-source coverage, isolation, determinism, fixture/mock ownership, complexity, and redundancy.
-- Write the assigned report for `reviews/testing.md`, prefix `TEST`.
+- Write the assigned report for `reviews/testing.mdcx`, prefix `TEST`.
 
 ### docs
 
 - Check exported API docs, complex-logic explanation, README/API/example/type accuracy, and whether durable architecture/design/spec promotion is required.
-- Write the assigned report for `reviews/docs.md`, prefix `DOCS`.
+- Write the assigned report for `reviews/docs.mdcx`, prefix `DOCS`.
 
 ### style
 
 - Assess the caller's repository lint/format/naming evidence and report naming-policy gaps not already owned by tooling. Request missing or stale required checks from the caller; do not rerun them in the reviewer.
-- Write the assigned report for `reviews/style.md`, prefix `STYL`.
+- Write the assigned report for `reviews/style.mdcx`, prefix `STYL`.
 </areas>
 
 ## Reruns

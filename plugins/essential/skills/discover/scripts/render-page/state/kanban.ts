@@ -1,22 +1,27 @@
-import { streamDetail, summaryOf, taskDetail } from "./detail.ts";
-import { disagrees, drawable, isLeaf, laneOf, TASK_LANES } from "./lane.ts";
+import { streamDetail, taskDetail } from "./detail.ts";
+import { drawable, isLeaf, statusLabel, TASK_LANES } from "./lane.ts";
 import { leadText } from "./lead.ts";
-import { isBlocked, isRetired, says } from "./parse.ts";
+import { isBlocked, isRetired } from "./model.ts";
 import { GRACE_DAYS } from "./read.ts";
 import { readingSection } from "./reading.ts";
 
+import type { Phase } from "../../../../../scripts/state-model.ts";
 import type { Block, DetailedCard, Lane, PageData, Run, Section } from "../types.ts";
-import type { Stream, Task } from "./parse.ts";
+import type { Stream, Task } from "./model.ts";
 import type { Tree } from "./read.ts";
 import type { Scope } from "./scope.ts";
 
-/** the stream lanes, in the order the phase table runs, keyed by phase. */
-const STREAM_LANES = [
-  ["planned", "Planned"],
-  ["working", "Working"],
-  ["reviewing", "Reviewing"],
-  ["completed", "Completed"],
-] as const;
+/** what each phase reads as, one label per phase the state model enumerates */
+const PHASE_LABELS = {
+  planned: "Planned",
+  working: "Working",
+  reviewing: "Reviewing",
+  completed: "Completed",
+  archived: "Archived",
+} as const satisfies Record<Phase, string>;
+
+/** the phases that always have a lane, in pipeline order; any other gets one only when occupied */
+const STREAM_LANES = ["planned", "working", "reviewing", "completed"] as const satisfies readonly Phase[];
 
 /**
  * builds the Kanban of every live stream, one lane per phase.
@@ -29,16 +34,15 @@ const STREAM_LANES = [
  * @returns the page data
  */
 export function streamKanban(tree: Tree, scope: Scope, at: string): PageData {
-  const lanes: Lane[] = STREAM_LANES.map(([phase, label]) => ({
-    label,
-    cards: tree.streams.filter((stream) => says(stream.phase, phase)).map(streamCard),
-  }));
-  const known = new Set<string>(STREAM_LANES.map(([phase]) => phase));
-  const unknown = tree.streams.filter((stream) => !known.has(stream.phase.toLowerCase()));
-  if (unknown.length) lanes.push({ label: "Phase unrecorded", cards: unknown.map(streamCard) });
+  const always: ReadonlySet<string> = new Set(STREAM_LANES);
+  const lanes: Lane[] = Object.entries(PHASE_LABELS).flatMap(([phase, label]) => {
+    const cards = tree.streams.filter((stream) => stream.phase === phase).map(streamCard);
+
+    return cards.length || always.has(phase) ? [{ label, cards }] : [];
+  });
   const open = tree.streams
     .flatMap(drawable)
-    .filter((task) => laneOf(task) !== "done").length;
+    .filter((task) => task.status !== "done").length;
 
   return {
     kind: "project-state",
@@ -78,12 +82,10 @@ export function taskKanban(tree: Tree, scope: Scope, at: string): PageData {
   const stream = tree.streams.find((one) => one.id === scope.stream)!;
   const drawn = drawable(stream);
   const retired = stream.tasks.filter((task) => isRetired(task) && isLeaf(task, stream.tasks)).length;
-  const lanes: Lane[] = TASK_LANES.map(([status, label]) => ({
-    label,
-    cards: drawn.filter((task) => laneOf(task) === status).map(taskCard),
+  const lanes: Lane[] = TASK_LANES.map((status) => ({
+    label: statusLabel(status),
+    cards: drawn.filter((task) => task.status === status).map(taskCard),
   }));
-  const unknown = drawn.filter((task) => laneOf(task) === "");
-  if (unknown.length) lanes.push({ label: "Status unrecorded", cards: unknown.map(taskCard) });
   const blocks: Block[] = [{ type: "kanban", lanes }];
   if (retired)
     blocks.push({
@@ -91,7 +93,7 @@ export function taskKanban(tree: Tree, scope: Scope, at: string): PageData {
       tone: "neutral",
       title: "Retired tasks are not on the lanes",
       lead: `${retired} retired`,
-      text: "Superseded and cancelled tasks were closed by an approved plan revision, so no one has them left to do. Their rows stay in the stream's task table.",
+      text: "Superseded and cancelled tasks were closed by an approved plan revision, so no one has them left to do. They stay recorded in the stream's state.mdcx.",
     });
 
   return {
@@ -102,10 +104,10 @@ export function taskKanban(tree: Tree, scope: Scope, at: string): PageData {
     masthead: {
       eyebrow: "Status",
       headline: `${stream.id}, task by task`,
-      lede: `${scope.reason} A task whose mark and status disagree is drawn as blocked, since that is the cheaper mistake.`,
+      lede: scope.reason,
       meta: [
-        { label: "Phase", value: stream.phase || "unrecorded" },
-        { label: "Done", value: `${drawn.filter((task) => laneOf(task) === "done").length} of ${drawn.length}` },
+        { label: "Phase", value: stream.phase },
+        { label: "Done", value: `${drawn.filter((task) => task.status === "done").length} of ${drawn.length}` },
         { label: "Blocked on", value: stream.blockedOn || "nothing" },
         { label: "Read at", value: at },
       ],
@@ -148,19 +150,14 @@ function statusReading(tree: Tree): Section {
 /**
  * draws one task as a card: its id, what it is, who holds it, and what frees it
  *
- * the card opens onto every column its row holds, since the face has room for
- * four of them
+ * the card opens onto every field the task records, since the face has room
+ * for four of them
  * @param task the task
  * @returns the card
  */
 function taskCard(task: Task): DetailedCard {
-  const runs: Run[] = [{ kind: "code", text: task.id }, " ", summaryOf(task)];
-  const owner = ownerOf(task.owner);
-  if (owner) runs.push({ kind: "sub", text: owner });
-  if (isBlocked(task))
-    runs.push({ kind: "mark", text: task.unblock ? `unblock: ${task.unblock}` : "no unblock: action recorded" });
-  else if (disagrees(task))
-    runs.push({ kind: "mark", text: `marked ${task.mark} but its status says ${task.status}` });
+  const runs: Run[] = [{ kind: "code", text: task.id }, " ", task.task, { kind: "sub", text: task.owner }];
+  if (isBlocked(task)) runs.push({ kind: "mark", text: `unblock: ${task.unblock}` });
 
   return { face: runs, detail: taskDetail(task) };
 }
@@ -177,26 +174,11 @@ function streamCard(stream: Stream): DetailedCard {
   const runs: Run[] = [
     { kind: "code", text: stream.id },
     " ",
-    { kind: "dim", text: `${counted.filter((task) => laneOf(task) === "done").length}/${counted.length} done` },
+    { kind: "dim", text: `${counted.filter((task) => task.status === "done").length}/${counted.length} done` },
   ];
   if (stream.blockedOn) runs.push(" ", { kind: "mark", text: `blocked on: ${stream.blockedOn}` });
   runs.push({ kind: "sub", text: stream.next ? `next: ${leadText(stream.next)}` : "no next action recorded" });
   if (stream.owner) runs.push({ kind: "sub", text: `owner: ${stream.owner}` });
 
   return { face: runs, detail: streamDetail(stream) };
-}
-
-/**
- * picks the name a reader knows an owner cell by
- *
- * the canonical cell carries role, agent, and settings in one line; the agent
- * is who to ask, then the role, and a cell in neither shape is shown whole
- * @param owner the owner cell, verbatim
- * @returns the name to print, empty where the cell is
- */
-function ownerOf(owner: string): string {
-  const agent = /agent:\s*([^;]+)/u.exec(owner)?.[1]?.trim();
-  const role = /role:\s*([^;]+)/u.exec(owner)?.[1]?.trim();
-
-  return agent && !agent.startsWith("unavailable") ? agent : (role ?? owner.trim());
 }

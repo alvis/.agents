@@ -26,7 +26,7 @@ Output (JSON) on status:"resolved":
   durable_root        active workspace root for versioned docs and repo files
   active_workspace    the tree the caller is working in
   state_key           <host>/<path> derived from the remote
-  state_root          $HOME/.agents/states/<state_key>; holds overview.md,
+  state_root          $HOME/.agents/states/<state_key>; holds overview.mdcx,
                       works/, archive/ directly, with no .state level
   work_id             the selected work identity
   work_id_source      argument | environment | workspace | sole_existing
@@ -40,8 +40,16 @@ naming_reference, workspace_label, suggested_work_id, and existing_work_ids —
 every stream on disk under works/ and archive/, to check a proposed ID against
 for collision, never a set of format examples), remote_required (exit 5, with
 remote_candidates; the repository has no usable network remote, so add an
-origin remote and rerun — a name is never guessed), invalid (exit 2, with
-error; includes a state folder that cannot be created or written, naming it).
+origin remote and rerun — a name is never guessed), migration_required (exit 6,
+with work_dir and legacy_paths — legacy Markdown state documents under the
+state root or the selected work directory that no reader accepts; nothing is
+bootstrapped; route them to essential:doctor), invalid (exit 2, with error;
+includes a state folder that cannot be created or written, naming it).
+
+--bootstrap writes the state root's actors.mdcx when it is missing, then
+state.mdcx, state/working.mdcx, and state/journal.mdcx, each validated by the
+state codec before it is written. It writes no charter: planning authors
+goal.mdcx with the user.
 EOF
 }
 
@@ -523,24 +531,100 @@ if [[ -d "$work_dir" ]] && ! stays_in_parent "$work_dir"; then
   invalid "state directory escaped its canonical path: $work_dir"
 fi
 require_safe_directory_component "$work_dir/state"
-require_safe_entrypoint "$work_dir/state/working.md"
-require_safe_entrypoint "$work_dir/state.md"
-require_safe_entrypoint "$work_dir/goal.md"
-require_safe_entrypoint "$work_dir/state/journal.md"
+require_safe_entrypoint "$work_dir/state/working.mdcx"
+require_safe_entrypoint "$work_dir/state.mdcx"
+require_safe_entrypoint "$work_dir/goal.mdcx"
+require_safe_entrypoint "$work_dir/state/journal.mdcx"
+
+# Legacy Markdown state is never read as state. The codec owns the one definition
+# of legacy presence (legacyStatePaths) over the state-root documents outside
+# every stream and the selected stream's own documents.
+if [[ -d "$state_root" ]]; then
+  legacy_paths_json="$(STATE_CODEC="$SCRIPTS_DIR/state-codec.ts" \
+    STATE_ROOT="$state_root" WORK_SCOPE="works/$work_id" bun --eval '
+      const { legacyStatePaths } = await import(process.env.STATE_CODEC);
+      const { STATE_ROOT: root, WORK_SCOPE: scope } = process.env;
+      console.log(JSON.stringify([
+        ...legacyStatePaths(root, ""),
+        ...legacyStatePaths(root, scope),
+      ]));
+    ')" || invalid "cannot classify legacy state documents with the state codec"
+  if [[ "$legacy_paths_json" != "[]" ]]; then
+    jq -n \
+      --arg vcs "$vcs" \
+      --arg active_workspace "$active_workspace" \
+      --arg state_key "$state_key" \
+      --arg state_root "$state_root" \
+      --arg work_id "$work_id" \
+      --arg work_id_source "$work_id_source" \
+      --arg work_dir "$work_dir" \
+      --argjson legacy_paths "$legacy_paths_json" \
+      '{status:"migration_required", vcs:$vcs,
+        durable_root:$active_workspace, active_workspace:$active_workspace,
+        state_key:$state_key, state_root:$state_root,
+        work_id:$work_id, work_id_source:$work_id_source, work_dir:$work_dir,
+        legacy_paths:$legacy_paths,
+        error:"legacy Markdown state is not readable as state; route legacy_paths to essential:doctor"}'
+    exit 6
+  fi
+fi
 
 bootstrap_created=()
 bootstrap_existing=()
-write_bootstrap_file() {
-  local target="$1"
-  local contents="$2"
+# The staging file of the write in flight; an exit or a terminating signal
+# between staging and publication removes it, so no .bootstrap.* file is left.
+bootstrap_temp=""
+trap '[[ -z "$bootstrap_temp" ]] || rm -f -- "$bootstrap_temp"' EXIT
+# create_exclusive <source> <target>: copies source to a target this call
+# creates, for a filesystem that refuses hard links. noclobber opens the target
+# with O_EXCL, so an existing file is never overwritten; the copy is not atomic,
+# so a copy that fails or is killed partway removes the target it created.
+create_exclusive() {
+  (
+    set -C
+    { : >"$2"; } 2>/dev/null || exit 1
+    trap 'rm -f -- "$2"' EXIT
+    set +C
+    cat -- "$1" >"$2" || exit 1
+    trap - EXIT
+  )
+}
 
+# Writes one encoded document, no-clobber and atomic: the bytes land in a temp
+# file beside the target, and a hard link publishes them whole or fails when the
+# target exists, so no reader sees a partial file. Where hard links are refused
+# (WebDAV returns EINVAL), the exclusive create below takes over. The bytes come
+# straight from the encoder's JSON through jq -j, never through a command
+# substitution that would drop the trailing newline.
+write_bootstrap_file() {
+  local index="$1"
+  local relative target verdict linked
+
+  relative="$(jq -r ".[$index].path" <<<"$bootstrap_documents")"
+  target="$state_root/$relative"
   require_safe_entrypoint "$target"
   if [[ -e "$target" ]]; then
     bootstrap_existing+=("$target")
     return
   fi
+  verdict="$(jq -j ".[$index].content" <<<"$bootstrap_documents" |
+    bun "$SCRIPTS_DIR/state-codec.ts" check "$relative" --state-root "$state_root" 2>&1)" ||
+    invalid "bootstrap document is not valid state: $relative: $verdict"
 
-  if (set -o noclobber; printf '%s' "$contents" >"$target") 2>/dev/null; then
+  bootstrap_temp="$(mktemp "$(dirname "$target")/.bootstrap.XXXXXX")" ||
+    invalid "could not stage bootstrap file: $target"
+  linked=0
+  # mktemp creates 0600; the published file keeps the mode a plain create under the umask gives
+  if chmod -- "$(printf '%04o' $(( 0666 & ~0$(umask) )))" "$bootstrap_temp" &&
+      jq -j ".[$index].content" <<<"$bootstrap_documents" >"$bootstrap_temp"; then
+    if ln -- "$bootstrap_temp" "$target" 2>/dev/null ||
+        { [[ ! -e "$target" && ! -L "$target" ]] && create_exclusive "$bootstrap_temp" "$target"; }; then
+      linked=1
+    fi
+  fi
+  rm -f -- "$bootstrap_temp"
+  bootstrap_temp=""
+  if [[ $linked -eq 1 ]]; then
     bootstrap_created+=("$target")
   elif [[ -L "$target" ]]; then
     invalid "state entrypoint became a symlink during bootstrap: $target"
@@ -576,115 +660,20 @@ if [[ $bootstrap -eq 1 ]]; then
   else
     written_under="$(shasum -a 256 "$contract_reference" | cut -c1-8)"
   fi
-  working_contents="# Current focus
-
-- Work ID: \`$work_id\`
-- Updated: \`$bootstrap_timestamp\`
-- Status: Bootstrapped; the charter is not written yet.
-- Working now: Confirm the improvement, outcome, scope, and acceptance evidence.
-- Handback point: First-use bootstrap is complete; discovery has not started.
-
-## Fast paths
-
-- Charter: [goal.md](../goal.md)
-- Specification: [goal.md#specification-provenance](../goal.md#specification-provenance)
-- State: [state.md](../state.md)
-"
-  state_contents="# Work state
-
-- State role: \`root\`
-- Work ID: \`$work_id\`
-- Phase: \`planned\`
-- Updated: \`$bootstrap_timestamp\`
-- Charter: [goal.md](goal.md)
-- Current focus: [working.md](state/working.md)
-- Journal: [journal.md](state/journal.md)
-- Plan source: \`state.md\`
-- Plan revision: \`1\`
-- State revision: \`1\`
-- Written under: \`$written_under\`
-- Next owner: \`PM\`
-- Next action: Confirm the charter in goal.md with the user.
-- Repository revision: Not captured yet.
-- Sync state: Not started.
-- Review state: Not started.
-
-## Status
-
-- Topology: \`linear\`
-- Overall graph: \`GOL → OWN\`
-
-## Tasks
-
-| ID | Mark | Status | Task | Depends on | Required | Acceptance | Owner | Evidence / next action |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GOL | - | planned | Confirm the improvement, outcome, scope, and acceptance evidence. [targets: goal.md] | — | yes | goal.md records the improvement, beneficiaries, outcome, scope, and acceptance evidence. | role: Main agent; agent: unavailable (bootstrap has no runtime identity); planned: model=unavailable, effort=unavailable (resolve before dispatch); observed: not started | Confirm with the user. |
-| OWN | - | planned | Select the next owning skill. [targets: none] | GOL | yes | The next owning skill and handback point are recorded. | role: Main agent; agent: unavailable (bootstrap has no runtime identity); planned: model=unavailable, effort=unavailable (resolve before dispatch); observed: not started | Wait for GOL. |
-
-## Decisions
-
-None recorded.
-
-## Dependencies, blockers, and risks
-
-None known.
-
-## Evidence and validation
-
-None recorded.
-"
-  goal_contents="# Charter
-
-- Work ID: \`$work_id\`
-- Charter: \`absent\`
-- Charter revision: \`1\`
-- Created: \`$bootstrap_timestamp\`
-- State: [state.md](state.md)
-
-## Goal
-
-Pending confirmation of what improves, for whom, the outcome, and acceptance evidence.
-
-## Scope and non-goals
-
-Pending confirmation with the user.
-
-## Success criteria
-
-| ID | Criterion | Acceptance evidence |
-| --- | --- | --- |
-| SC-1 | Pending confirmation with the user. | Pending. |
-
-## Specification provenance
-
-- Source kind: \`pending\`
-- Canonical specification: Pending user confirmation
-- Accepted revision/base: Pending user confirmation
-- Local materialization: Pending user confirmation
-- Materialization receipt: Pending user confirmation
-- Last verification status: \`pending\`
-- Last verified at: Pending user confirmation
-
-## Workspace anchors
-
-- kind: \`$vcs\` · locator: \`$active_workspace\` · revision semantics: commit/change id
-"
-  journal_contents="# Journal
-
-Append-only event log, newest last, never rewritten. Line grammar:
-\`- <ISO-8601> <actor>@<capability_id> rev:<N> <event-type> <subject>: <summary> [evidence: <ref>] [invalidates: <ids>]\`
-with event types \`status|decision|revision|sync|sweep|lease\`.
-
-- $bootstrap_timestamp PM@pm rev:1 status $work_id: bootstrapped, phase \`planned\`
-"
-  write_bootstrap_file "$work_dir/goal.md" "$goal_contents"
-  write_bootstrap_file "$work_dir/state/working.md" "$working_contents"
-  write_bootstrap_file "$work_dir/state.md" "$state_contents"
-  write_bootstrap_file "$work_dir/state/journal.md" "$journal_contents"
-  require_safe_entrypoint "$work_dir/goal.md"
-  require_safe_entrypoint "$work_dir/state/working.md"
-  require_safe_entrypoint "$work_dir/state.md"
-  require_safe_entrypoint "$work_dir/state/journal.md"
+  # The codec encodes typed values, so an ID or hash that reads as a number
+  # stays a string. The encoder lists children first and the stream root last,
+  # so a partial bootstrap never leaves a root that links to missing documents.
+  bootstrap_documents="$(bun "$SCRIPTS_DIR/state-bootstrap.ts" \
+    "$work_id" "$written_under" "$bootstrap_timestamp")" ||
+    invalid "cannot encode bootstrap documents with the state codec"
+  bootstrap_count="$(jq 'length' <<<"$bootstrap_documents")"
+  for ((bootstrap_index = 0; bootstrap_index < bootstrap_count; bootstrap_index++)); do
+    write_bootstrap_file "$bootstrap_index"
+  done
+  for target in ${bootstrap_created[@]+"${bootstrap_created[@]}"} \
+    ${bootstrap_existing[@]+"${bootstrap_existing[@]}"}; do
+    require_safe_entrypoint "$target"
+  done
 fi
 
 created_json="$(jq -n '$ARGS.positional' \

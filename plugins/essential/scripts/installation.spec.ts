@@ -516,5 +516,5 @@ function writeTemplate(pluginRoot: string, name: string): void {
   writeFileSync(join(template, "frontmatter/claude.json"), '{}');
   writeFileSync(join(template, "frontmatter/codex.json"), "{}");
   writeFileSync(join(template, "frontmatter/grok.json"), "{}");
-  writeFileSync(join(template, "base.md"), `# ${name}\n\nApply @essential:directions/lead.md.\n\n## Memory\n\nI retain durable facts in \`<state-root>/memories/${name}/MEMORY.md\` following \`essential:templates/memory.md\`. Claims carry evidence and a last-verified date. I archive stale claims before 150 lines or 20KB, with detail in \`topics/<stable-area>/<specific-subject>.md\`.\n`);
+  writeFileSync(join(template, "base.md"), `# ${name}\n\nApply @essential:directions/lead.md.\n\n## Memory\n\nI retain durable facts in \`<state-root>/memories/${name}/MEMORY.mdcx\` following \`essential:templates/memory.md\`. Claims carry evidence and a last-verified date. I archive stale claims before 150 lines or 20KB, with detail in \`topics/<stable-area>/<specific-subject>.md\`.\n`);
 }

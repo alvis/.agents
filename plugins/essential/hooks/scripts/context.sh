@@ -133,7 +133,7 @@ get_repo_root_documents_context() {
   resolver_status="$(jq -r '.status // empty' <<<"$resolver_payload" 2>/dev/null || true)"
   if [[ "$resolver_status" == "resolved" ]]; then
     work_dir="$(jq -r '.work_dir // empty' <<<"$resolver_payload")"
-    for name in goal.md state/working.md state.md; do
+    for name in goal.mdcx state/working.mdcx state.mdcx; do
       path="$work_dir/$name"
       if [[ -f "$path" ]]; then
         # Work state lives under the home directory, outside the repository, so
@@ -143,6 +143,11 @@ get_repo_root_documents_context() {
         context+="- $rel"$'\n'
       fi
     done
+  elif [[ "$resolver_status" == "migration_required" ]]; then
+    context+="- State needs migration before any reader accepts it; route these legacy Markdown documents to essential:doctor:"$'\n'
+    while IFS= read -r rel; do
+      [[ -n "$rel" ]] && context+="  - $rel"$'\n'
+    done < <(jq -r '.state_root as $root | .legacy_paths[]? | "\($root)/\(.)"' <<<"$resolver_payload")
   elif [[ "$resolver_status" == "remote_required" ]]; then
     context+="- State location is unresolved: the repository needs an origin remote with a network URL."$'\n'
   elif [[ "$resolver_status" == "work_id_required" ]]; then

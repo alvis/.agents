@@ -1,0 +1,35 @@
+---
+kind: state
+type: retrospective
+schema: essential.state/v1
+workId: {{WORK_ID}}
+domain: {{DOMAIN}}
+started: {{STARTED}}
+completed: {{COMPLETED}}
+summary: "{{ONE_SENTENCE_DELIVERED_OUTCOME}}"
+---
+# {{WORKSTREAM_TITLE}}
+
+## Goal and context
+
+{{WHAT_NEEDED_TO_IMPROVE_WHY_IT_MATTERED_AND_THE_STARTING_SITUATION}}
+
+## Delivered work
+
+- {{WHAT_CHANGED_AND_THE_RESULTING_BEHAVIOUR_WITH_ARTIFACT_LINKS}}
+
+## Decisions and departures
+
+- {{MATERIAL_CHOICE_ITS_REASON_AND_A_LINK_TO_THE_AUTHORITATIVE_DECISION}}
+- {{DEPARTURE_FROM_THE_APPROVED_PLAN_OR_SCOPE_AND_ITS_RESOLUTION}}
+
+## Verification and completion
+
+- Validation: {{CHECKS_RESULTS_AND_EXACT_REVISION_OR_INPUTS}}
+- Completion: {{MERGE_OR_ACCEPTANCE_EVIDENCE_AND_DATE}}
+- Durable references: {{DOCUMENTATION_PULL_REQUESTS_OR_PUBLISHED_ARTIFACTS}}
+
+## Follow-ups and lessons
+
+- {{REMAINING_WORK_OWNER_AND_TRACKING_REFERENCE}}
+- {{REUSABLE_LESSON}}

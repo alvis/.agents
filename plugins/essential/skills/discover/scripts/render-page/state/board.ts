@@ -1,10 +1,10 @@
 import { leadRuns, leadText } from "./lead.ts";
 import { ledgerSection } from "./ledger.ts";
-import { isBlocked, isDone, isOpen, isRetired, says } from "./parse.ts";
+import { isBlocked, isDone, isOpen, isRetired } from "./model.ts";
 import { readingSection } from "./reading.ts";
 
 import type { Block, Metric, PageData, Section } from "../types.ts";
-import type { Stream } from "./parse.ts";
+import type { Stream } from "./model.ts";
 import type { Tree } from "./read.ts";
 
 /** the table the blocker section draws, when there is anything to draw. */
@@ -22,10 +22,8 @@ function blockerSection(streams: Stream[]): Section {
         { text: [{ kind: "code" as const, text: stream.id }] },
         { text: [{ kind: "code" as const, text: task.id }] },
         { text: task.task, verdict: "bad" as const },
-        { text: task.owner || "unassigned" },
-        task.unblock
-          ? { text: task.unblock }
-          : { text: "no unblock: action recorded", verdict: "bad" as const },
+        { text: task.owner },
+        { text: task.unblock },
       ],
     })),
   );
@@ -45,7 +43,7 @@ function blockerSection(streams: Stream[]): Section {
             tone: "good",
             title: "No stuck work",
             lead: "Clear",
-            text: "No task in any live stream carries a blocked mark or a blocked status. Everything below is either running or waiting on its turn.",
+            text: "No task in any live stream is blocked. Everything below is either running or waiting on its turn.",
           },
         ],
   };
@@ -57,8 +55,8 @@ function blockerSection(streams: Stream[]): Section {
  * @returns the section
  */
 function progressSection(streams: Stream[]): Section {
-  // a stream with no task table has nothing to measure, and a meter drawn out
-  // of nothing would read as no progress rather than as no record
+  // a stream with no unretired task has nothing to measure, and a meter drawn
+  // out of nothing would read as no progress rather than as no record
   const measured = streams.filter((stream) => stream.tasks.some((task) => !isRetired(task)));
   const blocks: Block[] = measured.length
     ? [{
@@ -67,7 +65,7 @@ function progressSection(streams: Stream[]): Section {
           label: stream.id,
           value: stream.tasks.filter(isDone).length,
           of: stream.tasks.filter((task) => !isRetired(task)).length,
-          note: stream.phase || "phase unrecorded",
+          note: stream.phase,
         })),
       }]
     : [{
@@ -116,7 +114,7 @@ function recentSection(streams: Stream[]): Section {
       {
         type: "timeline",
         items: ordered.map((stream) => ({
-          when: stream.updated || "unrecorded",
+          when: stream.updated,
           title: [
             { kind: "code" as const, text: stream.id },
             " — ",
@@ -131,10 +129,10 @@ function recentSection(streams: Stream[]): Section {
             stream.tasks.some((task) => !isRetired(task)) &&
             stream.tasks.every((task) => isRetired(task) || isDone(task))
               ? ("done" as const)
-              : stream.tasks.some((task) => says(task.status, "working"))
+              : stream.tasks.some((task) => task.status === "working")
                 ? ("active" as const)
                 : ("pending" as const),
-          tags: [stream.phase || "phase unrecorded"],
+          tags: [stream.phase],
         })),
       },
     ],
@@ -172,7 +170,7 @@ export function stateBoard(tree: Tree, at: string): PageData {
     masthead: {
       eyebrow: "Operations",
       headline: "Where every live workstream stands right now",
-      lede: "Blockers first, then what every stream still owes, with each row opening onto the whole of what the table recorded and the record's own gaps stated rather than smoothed over. Archived streams are not here because this never looks in the directory they are in.",
+      lede: "Blockers first, then what every stream still owes, with each row opening onto the whole of what the task records and every stream the board could not read named with its reason. Archived streams are not here because this never looks in the directory they are in.",
       meta,
     },
     sections: [

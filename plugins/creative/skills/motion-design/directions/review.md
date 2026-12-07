@@ -15,7 +15,7 @@ Loaded by `SKILL.md` when the requested action is `review`. Turn conversational 
 ## State gate
 
 <gate>
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential; if unavailable, stop artifact writes and report the missing contract. Also read Essential's `approvals.md` (the approval binding tuple) and `reviews.md`, both in the essential plugin's `references/` directory. Review records land in the plugin-namespaced area `reviews/creative-render.md`. A delegated reviewer returns complete proposed content; the main agent alone writes that area and the `review.md` roll-up. Durable release records promote at completion.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential; if unavailable, stop artifact writes and report the missing contract. Also read Essential's `approvals.md` (the approval binding tuple) and `reviews.md`, both in the essential plugin's `references/` directory. Review records land in the plugin-namespaced area `reviews/creative-render.mdcx`. A delegated reviewer returns complete proposed content; the main agent alone writes that area and the `review.mdcx` roll-up. Durable release records promote at completion.
 </gate>
 
 ## Workflow

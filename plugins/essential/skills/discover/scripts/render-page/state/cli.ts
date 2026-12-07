@@ -27,7 +27,10 @@ const VALUED = ["-o", "--stream", "--session"] as const;
  * one, and `render-page/cli.ts` turns it into a page without knowing where it came
  * from. With `--kanban` it writes the status board instead of the operations
  * board: one stream's tasks when `--stream` names it or this session holds its
- * lease, every live stream otherwise.
+ * lease, every live stream otherwise. Every stream is read through the state
+ * codec; whenever any legacy Markdown state remains — in a stream or at the
+ * state root — the board is still written, then the command exits 6 with the
+ * codec's `migration_required` issues on stderr, as every state command does.
  * @param argv arguments after the script name
  * @param now when the board is being built
  * @param env the environment, read for this session's id when `--session` is absent
@@ -39,7 +42,7 @@ export async function main(
   env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
   const usage =
-    "usage: bun scripts/render-page/state/cli.ts <state-root> -o <board.json> [--kanban [--stream <work-id>] [--session <id>]]";
+    "usage: bun scripts/render-page/state/cli.ts <state-root> -o <board.json> [--kanban [--stream <work-id>] [--session <id>]]\nexit 0 written, 1 refused, 2 usage, 6 migration_required";
   const kanban = argv.includes("--kanban");
   const at = (flag: string): number => argv.indexOf(flag);
   const value = (flag: string): string =>
@@ -87,8 +90,14 @@ export async function main(
     console.error(
       `state/cli.ts: read ${tree.streams.length} live stream${tree.streams.length === 1 ? "" : "s"}, set aside ${tree.excluded.length}`,
     );
+    const migration = [
+      ...tree.legacy,
+      ...[...tree.excluded, ...tree.flagged].flatMap(({ issues }) => issues),
+    ].filter(({ code }) => code === "migration_required");
+    if (!migration.length) return 0;
+    console.error(JSON.stringify({ status: "migration_required", issues: migration }, null, 2));
 
-    return 0;
+    return 6;
   } catch (error) {
     console.error(`state/cli.ts: error: ${(error as Error).message}`);
 

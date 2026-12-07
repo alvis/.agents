@@ -3,6 +3,13 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { encodeDocument } from "../../../../../scripts/state-codec.ts";
+import {
+  createStateTree,
+  edit,
+  example,
+  WORK,
+} from "../../../../../scripts/state-codec/test-support.ts";
 import { readTree } from "./read.ts";
 import {
   fixture,
@@ -10,29 +17,48 @@ import {
   temporaryDirectory,
 } from "../../test-support.ts";
 
+import type { Phase } from "../../../../../scripts/state-model.ts";
+
 /** the moment every case below is read at. */
-const NOW = new Date("2026-08-29T12:00:00Z");
+const NOW = new Date("2026-12-06T12:00:00Z");
 
 /** the tree each case builds its fixtures under. */
 let root: string;
 
 /**
- * writes one workstream's state file
- * @param at where to write it, relative to the tree
+ * encodes a link-free root registry the codec accepts
+ * @param workId the Work ID it records
  * @param phase the lifecycle phase it reports
  * @param updated when it says it was last written
- * @returns nothing
+ * @returns the MDCX source
  */
-async function stream(
-  at: string,
-  phase: string,
-  updated = "2026-08-29T09:00:00Z",
-): Promise<void> {
-  await fixture(
-    root,
-    `${at}/state.md`,
-    `# Work state\n\n- Phase: \`${phase}\`\n- Updated: \`${updated}\`\n`,
-  );
+function registry(workId: string, phase: Phase, updated = "2026-12-06T09:00:00Z"): string {
+  return encodeDocument("stream", {
+    attributes: {
+      schema: "essential.state/v1",
+      workId,
+      role: "root",
+      phase,
+      stateRevision: 1,
+      planRevision: 1,
+      writtenUnder: "afc05d67",
+      syncState: "Synced.",
+      reviewState: "Not started.",
+      updated,
+    },
+    blocks: [],
+  });
+}
+
+/**
+ * writes one workstream's root registry
+ * @param at the stream directory, relative to the tree
+ * @param phase the lifecycle phase it reports
+ * @param updated when it says it was last written
+ * @returns the file's path
+ */
+async function stream(at: string, phase: Phase, updated?: string): Promise<string> {
+  return fixture(root, `${at}/state.mdcx`, registry(at.split("/").at(-1)!, phase, updated));
 }
 
 beforeEach(async () => {
@@ -42,18 +68,13 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  vi.unstubAllEnvs();
   await removeDirectory(root);
 });
 
 describe("fn:readTree", () => {
   it("should name the project by its key under the home state root", async () => {
     const stateRoot = ".agents/states/GitHub.com/Some Org/Some.Project";
-    await fixture(
-      root,
-      `${stateRoot}/works/one/state.md`,
-      "# Work state\n\n- Phase: `working`\n",
-    );
+    await stream(`${stateRoot}/works/one`, "working");
 
     const tree = await readTree(join(root, stateRoot), NOW);
 
@@ -66,11 +87,7 @@ describe("fn:readTree", () => {
     const named = [];
     for (const host of ["github.com", "gitlab.com"]) {
       const stateRoot = `.agents/states/${host}/alvis/presetter`;
-      await fixture(
-        root,
-        `${stateRoot}/works/one/state.md`,
-        "# Work state\n\n- Phase: `working`\n",
-      );
+      await stream(`${stateRoot}/works/one`, "working");
       named.push((await readTree(join(root, stateRoot), NOW)).project);
     }
 
@@ -82,21 +99,35 @@ describe("fn:readTree", () => {
 
   it("should not treat a repository's own .agents/states folder as the home state root", async () => {
     const stateRoot = "repos/.agents/states/github.com/alvis/presetter";
-    await fixture(root, `${stateRoot}/works/one/state.md`, "# Work state\n\n- Phase: `working`\n");
+    await stream(`${stateRoot}/works/one`, "working");
 
     expect((await readTree(join(root, stateRoot), NOW)).project).toBe("presetter");
   });
 
   it("should name a tree outside the home layout by its own folder", async () => {
-    await fixture(
-      root,
-      "Plain Tree/works/one/state.md",
-      "# Work state\n\n- Phase: `working`\n",
-    );
+    await stream("Plain Tree/works/one", "working");
 
-    const tree = await readTree(join(root, "Plain Tree"), NOW);
+    expect((await readTree(join(root, "Plain Tree"), NOW)).project).toBe("plain-tree");
+  });
 
-    expect(tree.project).toBe("plain-tree");
+  it("should read a stream whose registry links into the rest of its graph", () => {
+    const tree = createStateTree();
+
+    return expect(readTree(tree.root, NOW)).resolves.toMatchObject({
+      streams: [{ id: WORK, phase: "completed", tasks: [{ id: "task-LFE" }, { id: "task-JSN" }] }],
+      excluded: [],
+    });
+  });
+
+  it("should validate a stream's history document yet draw no row or task from it", () => {
+    const tree = createStateTree();
+    tree.write(`works/${WORK}/legacy/journal.mdcx`, example("history"));
+
+    return expect(readTree(tree.root, NOW)).resolves.toMatchObject({
+      streams: [{ id: WORK, tasks: [{ id: "task-LFE" }, { id: "task-JSN" }] }],
+      excluded: [],
+      flagged: [],
+    });
   });
 
   it("should read every live workstream, in a fixed order", async () => {
@@ -114,7 +145,7 @@ describe("fn:readTree", () => {
   it("should never look in the archive, whatever it holds", async () => {
     await stream("works/live", "working");
     await stream("archive/retired", "working");
-    await stream("archive/works/retired-too", "working");
+    await fixture(root, "archive/legacy/state.md", "# Work state\n");
 
     const tree = await readTree(root, NOW);
 
@@ -125,98 +156,139 @@ describe("fn:readTree", () => {
   });
 
   it("should keep a finished stream that was touched inside the window", async () => {
-    await stream("works/just-done", "completed", "2026-08-27T12:00:00Z");
+    await stream("works/just-done", "completed", "2026-12-03T12:00:00Z");
 
-    const tree = await readTree(root, NOW);
-
-    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["just-done"]);
+    expect((await readTree(root, NOW)).streams.map(({ id }) => id)).toStrictEqual(["just-done"]);
   });
 
   it("should set aside a finished stream nobody has touched for three days", async () => {
-    await stream("works/long-done", "completed", "2026-07-24T16:10:00Z");
+    await stream("works/long-done", "completed", "2026-12-03T11:59:00Z");
 
     const tree = await readTree(root, NOW);
 
     expect(tree.streams).toStrictEqual([]);
-    expect(tree.excluded).toStrictEqual([
-      {
-        id: "long-done",
-        reason:
-          "completed and last updated 2026-07-24T16:10:00Z, past the 3-day window",
-      },
-    ]);
-  });
-
-  it("should read a phase however the file capitalised it", async () => {
-    // the record's spelling is what the board draws, so the folding belongs
-    // at the comparison: a stream typed `Completed` that nobody has touched
-    // since July sat on the board as live work
-    await stream("works/shouty", "COMPLETED", "2026-07-24T16:10:00Z");
-
-    expect((await readTree(root, NOW)).streams).toStrictEqual([]);
+    expect(tree.excluded).toMatchObject([{ id: "long-done", issues: [] }]);
   });
 
   it("should keep an unfinished stream however old it is", async () => {
     await stream("works/stalled", "working", "2026-01-01T00:00:00Z");
 
-    const tree = await readTree(root, NOW);
-
-    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["stalled"]);
+    expect((await readTree(root, NOW)).streams.map(({ id }) => id)).toStrictEqual(["stalled"]);
   });
 
-  it("should keep a finished stream whose timestamp it cannot read", async () => {
-    // a board that hides a stream because it could not read one line of it
-    // hides exactly the stream somebody needs to go and fix
-    await stream("works/undated", "completed", "last tuesday");
-
-    const tree = await readTree(root, NOW);
-
-    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["undated"]);
-  });
-
-  it("should not follow a state.md linked into the archive", async () => {
-    // the board states its own exclusion as a fact — that it never looks in the
-    // directory archived streams are in — and following a link would make that
-    // untrue while filing the archived work under a live directory's name
+  it("should set aside a legacy state.md as needing migration, and still read the rest", async () => {
     await stream("works/live", "working");
-    await stream("archive/works/retired", "working");
-    await mkdir(join(root, "works", "borrowed"), { recursive: true });
-    await symlink(
-      join(root, "archive", "works", "retired", "state.md"),
-      join(root, "works", "borrowed", "state.md"),
-    );
+    await fixture(root, "works/old/state.md", "# Work state\n\n- Phase: `working`\n");
 
     const tree = await readTree(root, NOW);
 
     expect(tree.streams.map(({ id }) => id)).toStrictEqual(["live"]);
-    expect(tree.excluded).toStrictEqual([
-      {
-        id: "borrowed",
-        reason:
-          "holds a state.md that is a link rather than a file, and a link can point anywhere, including into the archive",
-      },
+    expect(tree.excluded).toMatchObject([
+      { id: "old", issues: [{ code: "migration_required", path: "works/old/state.md" }] },
     ]);
   });
 
-  it("should read a zone-less timestamp the same way wherever it is run", async () => {
-    // `Date.parse` reads a date on its own as UTC but a date and time with no
-    // zone on the end as host-local, so this one tree used to draw a different
-    // board either side of a dateline
-    await stream("works/inside", "completed", "2026-08-26T12:30:00");
-    await stream("works/outside", "completed", "2026-08-26T11:30:00");
-    const was = process.env.TZ;
-    const seen: string[][] = [];
-    try {
-      for (const zone of ["Pacific/Kiritimati", "Pacific/Midway", "UTC"]) {
-        process.env.TZ = zone;
-        seen.push((await readTree(root, NOW)).streams.map(({ id }) => id));
-      }
-    } finally {
-      if (was === undefined) delete process.env.TZ;
-      else process.env.TZ = was;
-    }
+  it("should set aside a registry the codec refuses, with the codec's issue", async () => {
+    await fixture(
+      root,
+      "works/broken/state.mdcx",
+      edit("stream", "phase: completed", "phase: paused").replace(`workId: ${WORK}`, "workId: broken"),
+    );
 
-    expect(seen).toStrictEqual([["inside"], ["inside"], ["inside"]]);
+    const [excluded] = (await readTree(root, NOW)).excluded;
+
+    expect(excluded).toMatchObject({ id: "broken", issues: [{ code: "schema_violation" }] });
+  });
+
+  it("should draw a registry whose links dangle and flag its issues", async () => {
+    // the example registry links its goal and decisions, which this directory lacks
+    await fixture(root, "works/orphan/state.mdcx", edit("stream", `workId: ${WORK}`, "workId: orphan"));
+
+    const tree = await readTree(root, NOW);
+
+    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["orphan"]);
+    expect(tree.excluded).toStrictEqual([]);
+    expect(tree.flagged.map(({ id }) => id)).toStrictEqual(["orphan"]);
+    expect(new Set(tree.flagged[0]!.issues.map(({ code }) => code))).toStrictEqual(
+      new Set(["graph_violation"]),
+    );
+  });
+
+  it("should flag a stream document nothing links to", () => {
+    // the root never links its review roll-up, so only reading the whole stream finds the drift
+    const tree = createStateTree();
+    tree.write(
+      `works/${WORK}/reviews/correctness.mdcx`,
+      `${example("review-area")}\n:: state:finding {severity: P2, status: open, summary: Another finding} #finding-another\n`,
+    );
+
+    return expect(readTree(tree.root, NOW)).resolves.toMatchObject({
+      streams: [{ id: WORK }],
+      flagged: [
+        { id: WORK, issues: [{ code: "invariant_violation", path: `works/${WORK}/review.mdcx` }] },
+      ],
+    });
+  });
+
+  it("should draw a stream beside a legacy document and report it as needing migration", async () => {
+    await stream("works/live", "working");
+    await fixture(root, "works/live/state/plan.md", "# Plan\n");
+
+    const tree = await readTree(root, NOW);
+
+    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["live"]);
+    expect(tree.flagged).toMatchObject([
+      { id: "live", issues: [{ code: "migration_required", path: "works/live/state/plan.md" }] },
+    ]);
+  });
+
+  it("should report legacy state at the state root", async () => {
+    await stream("works/live", "working");
+    await fixture(root, "backlogs.md", "# Backlogs\n");
+
+    expect((await readTree(root, NOW)).legacy).toMatchObject([
+      { code: "migration_required", path: "backlogs.md" },
+    ]);
+  });
+
+  it("should not follow a state.mdcx linked into the archive", async () => {
+    // the board states its own exclusion as a fact — that it never looks in the
+    // directory archived streams are in — and following a link would make that
+    // untrue while filing the archived work under a live directory's name
+    await stream("works/live", "working");
+    const archived = await stream("archive/retired", "working");
+    await mkdir(join(root, "works", "borrowed"), { recursive: true });
+    await symlink(archived, join(root, "works", "borrowed", "state.mdcx"));
+
+    const tree = await readTree(root, NOW);
+
+    expect(tree.streams.map(({ id }) => id)).toStrictEqual(["live"]);
+    expect(tree.excluded).toMatchObject([
+      { id: "borrowed", issues: [{ code: "graph_violation", path: "works/borrowed/state.mdcx" }] },
+    ]);
+  });
+
+  it("should set aside a child mirror sitting where a root registry belongs", async () => {
+    await fixture(
+      root,
+      "works/mirror/state.mdcx",
+      encodeDocument("stream", {
+        attributes: {
+          schema: "essential.state/v1",
+          workId: "mirror",
+          role: "child",
+          parentTask: "task-LFE",
+          stateRevision: 1,
+          updated: "2026-12-06T09:00:00Z",
+        },
+        blocks: [],
+      }),
+    );
+
+    const tree = await readTree(root, NOW);
+
+    expect(tree.streams).toStrictEqual([]);
+    expect(tree.excluded).toMatchObject([{ id: "mirror", issues: [] }]);
   });
 
   it("should say which directory held no state file", async () => {
@@ -226,8 +298,8 @@ describe("fn:readTree", () => {
     const tree = await readTree(root, NOW);
 
     expect(tree.streams.map(({ id }) => id)).toStrictEqual(["real"]);
-    expect(tree.excluded).toStrictEqual([
-      { id: "hollow", reason: "holds no state.md to read" },
+    expect(tree.excluded).toMatchObject([
+      { id: "hollow", issues: [{ code: "graph_violation", path: "works/hollow/state.mdcx" }] },
     ]);
   });
 
@@ -242,9 +314,7 @@ describe("fn:readTree", () => {
   });
 
   it("should refuse a directory that is not a state tree, naming what it looked for", async () => {
-    await expect(readTree(root, NOW)).rejects.toThrow(
-      `no workstreams to read: ${join(root, "works")} is not a directory, so this is not a state tree`,
-    );
+    await expect(readTree(root, NOW)).rejects.toThrow(join(root, "works"));
   });
 });
 

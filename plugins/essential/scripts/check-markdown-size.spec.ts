@@ -74,15 +74,15 @@ describe("work markdown size budgeting", () => {
   it("should exempt only the complete root journal and backlog indexes from the size limit", () => {
     const harness = new Harness();
     // One byte above the existing 16 KiB limit distinguishes exclusion from a passing measurement.
-    const index = harness.bytes("state/journals.md", 16_385);
+    const index = harness.bytes("state/journals.mdcx", 16_385);
     const summary = harness.bytes(
-      "state/journals/essential/2026-09-30-demo.md",
+      "state/journals/essential/2026-09-30-demo.mdcx",
       16_385,
     );
-    const local = harness.bytes("state/works/demo/journals.md", 16_385);
-    const backlogIndex = harness.bytes("state/backlogs.md", 16_385);
+    const local = harness.bytes("state/works/demo/artifacts/journals.md", 16_385);
+    const backlogIndex = harness.bytes("state/backlogs.mdcx", 16_385);
     const backlogItem = harness.bytes(
-      "state/backlogs/backlog-1-demo.md",
+      "state/backlogs/backlog-1-demo.mdcx",
       16_385,
     );
 
@@ -146,7 +146,7 @@ describe("work markdown size budgeting", () => {
     const harness = new Harness();
     const measured = harness.bytes("state/works/eng-421/normal.md", 100);
     const excluded = [
-      harness.bytes("state/works/eng-421/state/working.md", 30_000),
+      harness.bytes("state/works/eng-421/state/working.mdcx", 30_000),
       harness.bytes("docs/README.md", 30_000),
       harness.bytes("plugins/example/SKILL.md", 30_000),
     ];
@@ -161,7 +161,7 @@ describe("work markdown size budgeting", () => {
   it("passes all-excluded input without calling wc", () => {
     const harness = new Harness();
     const result = harness.run(
-      harness.bytes("state/works/eng-421/state/working.md", 30_000),
+      harness.bytes("state/works/eng-421/state/working.mdcx", 30_000),
       harness.bytes("docs/architecture/large.md", 30_000),
     );
     expect(result).toMatchObject({

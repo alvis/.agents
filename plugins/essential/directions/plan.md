@@ -82,7 +82,7 @@ List only items that were in the draft or the request and then removed under [Cu
 
 ### 📍 Working environment
 
-Name the working directory and version-control arrangement, such as a separate jj workspace, Git worktree, or explicitly selected current checkout. For a Git-backed repository, declare proposed working refs as `Branch(es): <names> (git)` or `Bookmark(s): <names> (jj)`. List one or more comma-separated names, plain or individually wrapped in inline code; the VCS marker must match the field. Include every proposed ref when the work spans multiple PRs. Each name must follow [branch naming](../references/naming.md#branch); a repository without Git backing needs neither entry. Distinguish current directories and refs from proposed ones until creation is verified; name the intended base when relevant. Follow [workspace selection](establish-work-stream.md#select-the-workspace) before dependent work. This section is presentation metadata: retain it in immutable approval evidence, omit the entire section from saved root `plan.md`, and keep necessary workspace anchors in their canonical state locations under [approved-plan persistence](approve-plan.md).
+Name the working directory and version-control arrangement, such as a separate jj workspace, Git worktree, or explicitly selected current checkout. For a Git-backed repository, declare proposed working refs as `Branch(es): <names> (git)` or `Bookmark(s): <names> (jj)`. List one or more comma-separated names, plain or individually wrapped in inline code; the VCS marker must match the field. Include every proposed ref when the work spans multiple PRs. Each name must follow [branch naming](../references/naming.md#branch); a repository without Git backing needs neither entry. Distinguish current directories and refs from proposed ones until creation is verified; name the intended base when relevant. Follow [workspace selection](establish-work-stream.md#select-the-workspace) before dependent work. This section is presentation metadata: retain it in immutable approval evidence, omit the entire section from saved root `plan.mdcx`, and keep necessary workspace anchors in their canonical state locations under [approved-plan persistence](approve-plan.md).
 
 ### 🗂️ Tasks
 
@@ -142,12 +142,12 @@ Where the risk warrants it, add only these details to the ingredients above. Ada
 <ownership>
 For a lifecycle-managed work stream, the shared ingredients are distributed without duplication:
 
-- `goal.md` supplies Goal, Requirements, Boundary, and Out of Scope through the charter link;
-- root `state.md` task definitions, assignments, status, and dependency edges supply Tasks and execution order under [the state contract](../references/state.md);
-- root `plan.md` supplies approved Direction and remaining detail; and
-- root status plus links to `decisions/` and `state/journal.md` supply Context.
+- `goal.mdcx` supplies Goal, Requirements, Boundary, and Out of Scope through the charter link;
+- root `state.mdcx` task definitions, assignments, status, and dependency edges supply Tasks and execution order under [the state contract](../references/state.md);
+- root `plan.mdcx` supplies approved Direction and remaining detail; and
+- root status plus links to `decisions/` and `state/journal.mdcx` supply Context.
 
-Non-authoritative detail such as `state/plan.md` may expand an existing task ID, but it cannot redefine any shared ingredient. [Complete-plan reads](../references/state.md#complete-plan-reads) defines ownership across the three canonical files. [Approved-plan persistence](approve-plan.md) preserves unrestricted full approval evidence and bounded projections; current execution belongs in the registry. Never measure or limit the plan presented to the user. Follow the state lifecycle for ownership, revisions, and approval.
+Non-authoritative detail such as `state/plan.mdcx` may expand an existing task ID, but it cannot redefine any shared ingredient. [Complete-plan reads](../references/state.md#complete-plan-reads) defines ownership across the three canonical files. [Approved-plan persistence](approve-plan.md) preserves unrestricted full approval evidence and bounded projections; current execution belongs in the registry. Never measure or limit the plan presented to the user. Follow the state lifecycle for ownership, revisions, and approval.
 </ownership>
 
 ## Act on approval
@@ -159,7 +159,7 @@ Approval of a presented plan authorizes its execution, including the commits and
 ## Revision and verification
 
 <revision>
-When evidence changes the route but Goal, Requirements, Boundary, and Out of Scope remain fixed, the owning workflow may authorize a Direction adjustment without operator approval. Record that adjustment in mutable `state/` detail keyed by existing task IDs, link it from `state.md`, and journal its reason; preserve the approved remainder under [complete-plan reads](../references/state.md#complete-plan-reads). Surface any proposed contract change to its owner before continuing.
+When evidence changes the route but Goal, Requirements, Boundary, and Out of Scope remain fixed, the owning workflow may authorize a Direction adjustment without operator approval. Record that adjustment in mutable `state/` detail keyed by existing task IDs, link it from `state.mdcx`, and journal its reason; preserve the approved remainder under [complete-plan reads](../references/state.md#complete-plan-reads). Surface any proposed contract change to its owner before continuing.
 
 Before handing off, approving, or executing a plan, check these sections in order with emoji prefixes, an explicit improvement and evidenced outcome, and executable scope, dependencies, verification, and stop conditions. Check every assumption's verification task and every issue's corrective task, complete task rows and checkpoint groups, description lengths, Review cells drawn from the [focus codes](#declare-reviews), native delivery settings and their provenance, accurate approved-baseline changes, and task-specific skills. Check that Out of Scope lists only drafted, requested, or explicitly excluded items, each with a disposition, and that material plans list Precedents and a Confirmed architecture or its not-applicable reason. Verify the [direction review](#confirm-the-direction-and-architecture) against the current scope and its explicit user confirmation before treating the execution plan as final. Verify that Current Scenario explains today's behavior and non-delivery consequences, Expected Delivery preserves established commitments, context is current, links resolve, records are directly related, and each record summary is at most 19 words. Semantic quality remains the planner's and reviewer's responsibility; structural guards do not prove it. Hook feedback requires rereading this direction and presenting the corrected plan; an acknowledgement does not resolve rejected plan content.
 </revision>

@@ -4,7 +4,7 @@ Read this when a work stream is anchored by anything beyond one Git/jj workspace
 
 ## Anchor declarations
 
-`goal.md` carries a `## Workspace anchors` list. Each anchor declares:
+`goal.mdcx` carries a `## Workspace anchors` list. Each anchor declares:
 
 - `kind:` `git | jj | media-project | asset-store | requirements-authority`
 - `locator:` how to reach it (repository + revision, application + project and timeline ids, manifest path, authority URL)

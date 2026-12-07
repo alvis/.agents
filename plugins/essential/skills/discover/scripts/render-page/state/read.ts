@@ -2,39 +2,33 @@ import { lstat, readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
-import { parseStream, says } from "./parse.ts";
+import {
+  checkInvariants,
+  describeIssue,
+  legacyStatePaths,
+  loadStateGraph,
+  scopeFiles,
+} from "../../../../../scripts/state-codec.ts";
+import { streamFrom } from "./model.ts";
 
-import type { Stream } from "./parse.ts";
+import type { StateIssue } from "../../../../../scripts/state-codec.ts";
+import type { Stream } from "./model.ts";
 
 /** how long after finishing a stream stays on the board, in days. */
 export const GRACE_DAYS = 3;
 
-/** a date and time with nothing on the end saying which zone they are in. */
-const ZONELESS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
-
-/**
- * reads a recorded timestamp as a moment.
- *
- * `Date.parse` reads a date on its own as UTC but a date and time with no zone
- * on the end as host-local, so one tree put a stream on the board in one
- * timezone and off it in another. The date-only rule is the one worth keeping,
- * so a zone-less time is read the same way.
- * @param updated the timestamp as the file records it
- * @returns the moment, or NaN where the line cannot be read as one
- */
-function stampedAt(updated: string): number {
-  const stamp = updated.trim();
-  const zoneless = ZONELESS.exec(stamp);
-
-  return Date.parse(zoneless ? `${zoneless[1]}T${zoneless[2]}Z` : stamp);
-}
-
-/** one stream the board deliberately does not show, and why. */
-export interface Excluded {
+/** one stream the board remarks on, and what it says. */
+export interface Remark {
   /** the directory it was found in */
   id: string;
   /** the sentence the board prints for it */
   reason: string;
+}
+
+/** one stream the board deliberately does not show, why, and the codec issues behind it. */
+export interface Excluded extends Remark {
+  /** the issues the codec refused its graph with, empty where it decoded but is set aside */
+  issues: readonly StateIssue[];
 }
 
 /** who holds one live stream's main-agent lease, and until when. */
@@ -55,10 +49,133 @@ export interface Tree {
   streams: Stream[];
   /** the ones it read and set aside, each with its reason */
   excluded: Excluded[];
+  /** the drawn streams whose record still carries codec issues, each with them */
+  flagged: Excluded[];
+  /** legacy Markdown state at the state root, outside every stream */
+  legacy: StateIssue[];
   /** the leases held on the streams it draws */
   leases: Lease[];
   /** the lease files it found and could not read, each with its reason */
-  leaseProblems: Excluded[];
+  leaseProblems: Remark[];
+}
+
+/**
+ * reads every live workstream out of a state root.
+ *
+ * only `works/` is ever enumerated. Archived streams are excluded by their
+ * location and nothing else — there is no name to match, no flag to read and
+ * no rule that could be written wrongly, because the code never looks in the
+ * directory they are in. Each stream is read through the state codec as a
+ * whole — every state document in its directory, linked or not — and its
+ * cross-document invariants are checked. A stream whose root `state.mdcx`
+ * decodes is drawn, with every remaining issue of its record flagged beside
+ * it; one whose root does not decode — a legacy `state.md` that needs
+ * migration, a symbolic link, a schema violation — is set aside with every
+ * issue the codec gave, so one broken stream never hides the others. A stream
+ * is dropped for one other reason: it says it is `completed` and has not been
+ * touched for three days. Legacy Markdown state at the state root is reported
+ * too, though the board draws none of it.
+ * @param stateDir the state root, which holds `works/` directly
+ * @param now when the board is being built, which the grace window is measured
+ *   against
+ * @returns the streams to draw and the ones set aside
+ */
+export async function readTree(stateDir: string, now: Date): Promise<Tree> {
+  const stateRoot = resolve(stateDir);
+  const works = join(stateRoot, "works");
+  const entries = await readdir(works, { withFileTypes: true }).catch(() => {
+    throw new Error(
+      `no workstreams to read: ${works} is not a directory, so this is not a state tree`,
+    );
+  });
+
+  const streams: Stream[] = [];
+  const excluded: Excluded[] = [];
+  const flagged: Excluded[] = [];
+  const leases: Lease[] = [];
+  const leaseProblems: Remark[] = [];
+  // sorted, because a board built twice from one tree must be the same board,
+  // and readdir order is the filesystem's business rather than a promise
+  const found = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const entry of found) {
+    const read = readStream(stateRoot, entry);
+    if (!("stream" in read)) {
+      excluded.push(read);
+      continue;
+    }
+    if (read.stream.phase === "completed" && !withinGrace(read.stream, now)) {
+      excluded.push({
+        id: entry,
+        reason: `completed and last updated ${read.stream.updated}, past the ${GRACE_DAYS}-day window`,
+        // set aside for its age, not its record; legacy state still has to reach the exit code
+        issues: read.issues.filter(({ code }) => code === "migration_required"),
+      });
+      continue;
+    }
+    streams.push(read.stream);
+    if (read.issues.length)
+      flagged.push({ id: entry, reason: describe(read.issues), issues: read.issues });
+    const lease = await readLease(join(works, entry, "lease.json"), entry);
+    if (typeof lease === "string") leaseProblems.push({ id: entry, reason: lease });
+    else if (lease) leases.push(lease);
+  }
+
+  return {
+    project: projectOf(stateDir),
+    streams,
+    excluded,
+    flagged,
+    legacy: legacyStatePaths(stateRoot, "").map((path) => ({
+      code: "migration_required",
+      path,
+      message: `${path} is a legacy Markdown state document; migrate it to ${path}cx`,
+    })),
+    leases,
+    leaseProblems,
+  };
+}
+
+/**
+ * reads one whole stream through the state codec: every state document in its
+ * directory, whatever links to it, and the invariants across them
+ * @param stateRoot the absolute state root
+ * @param id the stream's directory under `works/`
+ * @returns the stream with its record's remaining issues, or the exclusion saying why its root did not decode
+ */
+function readStream(
+  stateRoot: string,
+  id: string,
+): { stream: Stream; issues: StateIssue[] } | Excluded {
+  const directory = `works/${id}`;
+  const path = `${directory}/state.mdcx`;
+  const { entries } = scopeFiles(stateRoot, directory);
+  // the root is always an entry, so a directory without one says so
+  const rooted = entries.includes(path) || entries.includes(`${directory}/state.md`);
+  const graph = loadStateGraph(stateRoot, rooted ? entries : [...entries, path]);
+  const issues = [...graph.issues, ...checkInvariants(graph)];
+  const document = graph.documents.get(path);
+  const stream = document?.kind === "stream" ? streamFrom(id, document) : undefined;
+  if (stream) return { stream, issues };
+  if (document)
+    return { id, reason: `${path} is a child mirror rather than a root registry`, issues };
+
+  return { id, reason: describe(issues), issues };
+}
+
+/**
+ * says what is wrong with a stream's record in one sentence
+ * @param issues the codec's issues
+ * @returns the issues, led by the need to migrate where legacy state remains
+ */
+function describe(issues: readonly StateIssue[]): string {
+  const described = issues.map(describeIssue).join("; ");
+
+  return issues.some(({ code }) => code === "migration_required")
+    ? `needs migration to MDCX before it can be read: ${described}`
+    : described;
 }
 
 /**
@@ -92,95 +209,18 @@ function projectOf(stateDir: string): string {
  * @returns true where it should stay on the board
  */
 function withinGrace(stream: Stream, now: Date): boolean {
-  const updated = stampedAt(stream.updated);
-  // an unreadable timestamp keeps the stream: a board that hides a stream
-  // because it could not read one line of it is a board that hides exactly the
-  // stream someone needs to go and fix
-  if (Number.isNaN(updated)) return true;
-
-  return now.getTime() - updated <= GRACE_DAYS * 24 * 60 * 60 * 1000;
-}
-
-/**
- * reads every live workstream out of a state root.
- *
- * only `works/` is ever enumerated. Archived streams are excluded by their
- * location and nothing else — there is no name to match, no flag to read and
- * no rule that could be written wrongly, because the code never looks in the
- * directory they are in. A `state.md` that is a link rather than a file is not
- * read for the same reason: following one would let a live directory name
- * archived work back onto a board that states its own exclusion as a fact.
- * A stream is dropped from the board for one other reason: it says it is
- * `completed` and has not been touched for three days.
- * @param stateDir the state root, which holds `works/` directly
- * @param now when the board is being built, which the grace window is measured
- *   against
- * @returns the streams to draw and the ones set aside
- */
-export async function readTree(stateDir: string, now: Date): Promise<Tree> {
-  const works = join(stateDir, "works");
-  const entries = await readdir(works, { withFileTypes: true }).catch(() => {
-    throw new Error(
-      `no workstreams to read: ${works} is not a directory, so this is not a state tree`,
-    );
-  });
-
-  const streams: Stream[] = [];
-  const excluded: Excluded[] = [];
-  const leases: Lease[] = [];
-  const leaseProblems: Excluded[] = [];
-  // sorted, because a board built twice from one tree must be the same board,
-  // and readdir order is the filesystem's business rather than a promise
-  const found = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-  for (const entry of found) {
-    const file = join(works, entry, "state.md");
-    const linked = await lstat(file)
-      .then((stats) => !stats.isFile())
-      .catch(() => false);
-    if (linked) {
-      excluded.push({
-        id: entry,
-        reason: "holds a state.md that is a link rather than a file, and a link can point anywhere, including into the archive",
-      });
-      continue;
-    }
-    const text = await readFile(file, "utf8").catch(() => "");
-    if (!text) {
-      excluded.push({ id: entry, reason: "holds no state.md to read" });
-      continue;
-    }
-    const stream = parseStream(entry, text);
-    if (says(stream.phase, "completed") && !withinGrace(stream, now)) {
-      excluded.push({
-        id: entry,
-        reason: `completed and last updated ${stream.updated || "at an unrecorded time"}, past the ${GRACE_DAYS}-day window`,
-      });
-      continue;
-    }
-    streams.push(stream);
-    const lease = await readLease(join(works, entry, "lease.json"), entry);
-    if (typeof lease === "string") leaseProblems.push({ id: entry, reason: lease });
-    else if (lease) leases.push(lease);
-  }
-
-  return {
-    project: projectOf(stateDir),
-    streams,
-    excluded,
-    leases,
-    leaseProblems,
-  };
+  // the codec admits only a UTC ISO-8601 instant, so this parse is never host-local
+  return now.getTime() - Date.parse(stream.updated) <= GRACE_DAYS * 24 * 60 * 60 * 1000;
 }
 
 /**
  * reads who holds one stream's lease.
  *
- * only the holder and the expiry are taken; the token digest beside them is
- * never read, because nothing here has any use for it. A link is refused for
- * the same reason a linked `state.md` is: it can point anywhere, and a lease
+ * a lease is JSON written by the lease script rather than a state document, so
+ * it is read here rather than through the codec. Only the holder and the
+ * expiry are taken; the token digest beside them is never read, because
+ * nothing here has any use for it. A link is refused for the same reason the
+ * codec refuses a linked `state.mdcx`: it can point anywhere, and a lease
  * borrowed from another stream would put this session inside the wrong one.
  * @param file the lease file
  * @param stream the stream it sits in

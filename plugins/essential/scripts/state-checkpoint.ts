@@ -2,6 +2,7 @@
 /**
  * records owned material work and its journal/table checkpoint for Stop recovery
  * keeps ownership explicit; reads and failed/no-op actions create no obligation
+ * every state document it acknowledges is decoded through the state codec
  */
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -22,6 +23,19 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
+
+import {
+  decodeDocument,
+  describeIssue,
+  entitiesOf,
+  isLegacyStatePath,
+  kindForPath,
+  legacyPredecessor,
+  resolveLink,
+} from "./state-codec.ts";
+
+import type { DecodedDocument, DecodeResult } from "./state-codec.ts";
+import type { DocumentKind } from "./state-model.ts";
 
 type Action =
   | "track"
@@ -70,6 +84,19 @@ interface CheckpointParams {
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SCHEMA = "state-checkpoint/v1";
+
+/** a legacy Markdown state document stands where an acknowledged document belongs */
+class MigrationRequired extends Error {
+  /**
+   * names the legacy document
+   * @param legacy state-root-relative `.md` path
+   */
+  constructor(legacy: string) {
+    super(
+      `migration_required: ${legacy} is a legacy Markdown state document; route it to essential:doctor`,
+    );
+  }
+}
 
 function main(): void {
   const args = process.argv.slice(2);
@@ -155,7 +182,7 @@ function runOwnerAction(action: Action, options: CheckpointParams): object {
     rejectSymlinks(folder);
     const records = existsSync(folder)
       ? readdirSync(folder)
-          .filter((p) => p.endsWith(".json"))
+          .filter((p) => /^[0-9a-f]{64}\.json$/.test(p))
           .map((p) =>
             loadRecord(
               work,
@@ -169,10 +196,11 @@ function runOwnerAction(action: Action, options: CheckpointParams): object {
               record.lease_token_sha256 === lease.tokenHash,
           )
       : [];
-    if (records.length === 0) return { status: "untracked" };
-    if (records.length !== 1)
+    const [owner, ...others] = records;
+    if (!owner) return { status: "untracked" };
+    if (others.length)
       throw new Error("one runtime session must own this lease's checkpoint");
-    session = records[0].session_id;
+    session = owner.session_id;
   }
   const runtimeSession = requireString(session, "--session");
   let record = loadRecord(work, runtimeSession);
@@ -234,30 +262,23 @@ function runOwnerAction(action: Action, options: CheckpointParams): object {
     const journal = relative(work, resolveJournalPath(work));
     const targets = [
       ...new Set([
-        "state/journal.md",
+        "state/journal.mdcx",
         journal,
-        "state.md",
+        "state.mdcx",
         ...record.targets,
         ...options.files,
       ]),
     ].sort();
     const hashes: Record<string, string> = {};
     for (const target of targets) {
-      hashes[target] = requireString(
-        readFileHash(resolveWorkPath(work, target)),
-        `checkpoint file ${target}`,
-      );
+      hashes[target] = hashBytes(readCheckpointFile(work, target));
     }
     if (hashes[journal] === record.journal_before) {
       throw new Error(
         "append the material event to the journal before completing its checkpoint",
       );
     }
-    const overview = readFileSync(
-      requireRegularFile(join(work, "..", "..", "overview.md")),
-      "utf8",
-    );
-    const rows = readOverviewRows(overview, record.work_id);
+    const rows = readOverviewRows(work);
     if (rows.length !== 1)
       throw new Error(
         "refresh the owned stream's unique overview row before completing",
@@ -265,7 +286,7 @@ function runOwnerAction(action: Action, options: CheckpointParams): object {
     record.checkpoint = {
       generation: record.generation,
       files: hashes,
-      overview_row_sha256: hashBytes(rows[0]),
+      overview_row_sha256: hashBytes(JSON.stringify(rows[0])),
     };
   }
   saveRecord(work, token, record, options.ttlSeconds);
@@ -485,50 +506,78 @@ function resolveJournalPath(work: string): string {
   const state = join(work, "state");
   rejectSymlinks(state);
   const segments = (existsSync(state) ? readdirSync(state) : [])
-    .filter((name) => name.endsWith(".md") && /^\d+-journal[-.]/i.test(name))
+    .filter((name) => /^\d+-journal\.mdcx$/.test(name))
     .sort(
       (left, right) =>
         parseInt(left, 10) - parseInt(right, 10) || left.localeCompare(right),
     );
-  return resolveWorkPath(work, `state/${segments.at(-1) ?? "journal.md"}`);
+  return resolveWorkPath(work, `state/${segments.at(-1) ?? "journal.mdcx"}`);
 }
 
-function readOverviewRows(text: string, workId: string): string[] {
-  const rows: string[] = [];
-  let fence = "";
-  let isStreams = false;
-  let sections = 0;
-  // follow the overview contract's visible Streams table, excluding examples
-  for (const line of text.replace(/<!--[\s\S]*?(?:-->|$)/g, "").split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = "";
-      continue;
-    }
-    if (marker) {
-      fence = marker;
-      continue;
-    }
-    if (/^( {4}|\t|\s*>)/.test(line)) continue;
-    const heading = /^ {0,3}##\s+(.+?)(?:\s+#+)?\s*$/.exec(line)?.[1];
-    if (heading) {
-      isStreams = heading.toLowerCase() === "streams";
-      if (isStreams) sections += 1;
-      continue;
-    }
-    if (
-      isStreams &&
-      /^\s*\|/.test(line) &&
-      line
-        .split("|")[1]
-        ?.trim()
-        .replace(/^`+|`+$/g, "") === workId
-    )
-      rows.push(line);
-  }
-  if (sections !== 1)
-    throw new Error("overview requires one visible Streams section");
-  return rows;
+/**
+ * reads the overview's stream rows whose state link names this work's root
+ * @param work absolute work directory under `<state-root>/works/`
+ * @returns the owned rows; other entity types never count
+ */
+function readOverviewRows(work: string): readonly object[] {
+  const stateRoot = dirname(dirname(work));
+  const root = `works/${work.split(sep).at(-1)}/state.mdcx`;
+  const source = readStateBytes(stateRoot, "overview.mdcx").toString("utf8");
+  const overview = requireDecoded(
+    decodeDocument(source, "overview", "overview.mdcx"),
+  );
+  return entitiesOf(overview, "stream-row").filter(
+    (row) =>
+      resolveLink("overview.mdcx", String(row.attributes.state))?.target ===
+      root,
+  );
+}
+
+/**
+ * reads one work-relative checkpoint file, decoding it when it is a state document
+ * @param work absolute work directory
+ * @param target work-relative path
+ * @returns the file's bytes
+ */
+function readCheckpointFile(work: string, target: string): Buffer {
+  resolveWorkPath(work, target);
+  const stateRoot = dirname(dirname(work));
+  const path = relative(stateRoot, join(work, target)).split(sep).join("/");
+  const bytes = readStateBytes(stateRoot, path);
+  const kind = kindForPath(path);
+  if (kind) requireDecoded(decodeDocument(bytes.toString("utf8"), kind, path));
+  return bytes;
+}
+
+/**
+ * reads a required state-root file, refusing a legacy Markdown state document
+ * @param stateRoot absolute state root
+ * @param path state-root-relative path
+ * @returns the file's bytes
+ */
+function readStateBytes(stateRoot: string, path: string): Buffer {
+  const absolute = requireRegularFile(join(stateRoot, path));
+  const legacy = isLegacyStatePath(path)
+    ? path
+    : legacyPredecessor(stateRoot, path);
+  if (legacy) throw new MigrationRequired(legacy);
+  if (!existsSync(absolute)) throw new Error(`missing checkpoint file ${path}`);
+  return readFileSync(absolute);
+}
+
+/**
+ * unwraps a codec verdict, refusing an invalid state document
+ * @param result the codec's decode result
+ * @returns the decoded document
+ */
+function requireDecoded<Kind extends DocumentKind>(
+  result: DecodeResult<Kind>,
+): DecodedDocument<Kind> {
+  if (result.status === "invalid")
+    throw new Error(
+      `invalid state document: ${result.issues.map(describeIssue).join("; ")}`,
+    );
+  return result.document;
 }
 
 function resolveWorkPath(work: string, target: string): string {
@@ -618,5 +667,5 @@ try {
 } catch (error) {
   // invalid evidence is diagnostic, never an invented owned obligation.
   console.error(`state-checkpoint: ${(error as Error).message}`);
-  process.exitCode = 1;
+  process.exitCode = error instanceof MigrationRequired ? 6 : 1;
 }

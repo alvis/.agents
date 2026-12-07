@@ -35,10 +35,10 @@ Turn a request into an approved plan that runs from the overview down to subtask
    - When no installed researcher covers a domain the work touches, run the plan direction's precedent search yourself and write the brief in the same layout under `artifacts/research/briefs/essential/<scope-slug>.md`.
    - Run `essential:deep-research` only for an unknown that only outside sources can settle, such as a library's behavior or a regulation, and only when its answer changes scope, architecture, or a data contract, or the row is `blocking`.
    - Research is preliminary: stop at sufficient evidence under `essential:references/working-attitude.md`, not when every source is read.
-3. **Discover.** Pass every brief row to `essential:discover` as starting evidence, keeping its ID, kind, and source; discover persists its ledger under its own contract, so never write `state/discovery.md` here. Run it in `plan` mode when the plan direction requires a direction board, otherwise in the mode its workflow selects for the open rows. Rows already `resolved` by evidence become context, never questions. Finish when every material unknown is resolved, deferred with an owner, or blocking. When an answer raises a research question that would change the plan, return to step 2 for that question alone.
+3. **Discover.** Pass every brief row to `essential:discover` as starting evidence, keeping its ID, kind, and source; discover persists its ledger under its own contract, so never write `state/discovery.mdcx` here. Run it in `plan` mode when the plan direction requires a direction board, otherwise in the mode its workflow selects for the open rows. Rows already `resolved` by evidence become context, never questions. Finish when every material unknown is resolved, deferred with an owner, or blocking. When an answer raises a research question that would change the plan, return to step 2 for that question alone.
 4. **Decompose.** Write the plan in the plan direction's headings and order, at three levels:
-   - **Overview** — Goal, Requirements, Boundary, and Out of Scope, which approval in step 5 projects into `goal.md`.
-   - **Milestones** — parent tasks in `state.md`, each an independently reviewable deliverable with its own acceptance evidence, ordered by `Depends on`.
+   - **Overview** — Goal, Requirements, Boundary, and Out of Scope, which approval in step 5 projects into `goal.mdcx`.
+   - **Milestones** — parent tasks in `state.mdcx`, each an independently reviewable deliverable with its own acceptance evidence, ordered by `Depends on`.
    - **Subtasks** — leaf tasks `<PARENT>01` to `<PARENT>99` under one milestone, each one owner and one coherent change with its own check. `essential:references/state-format.md` allows one child level, so a subtask that needs its own subtasks becomes a milestone.
 
    Every deferred unknown becomes an `EXPLORE` subtask or a numbered assumption with its verification task. Brief Precedents go under Context's **Precedents**.
@@ -47,7 +47,7 @@ Turn a request into an approved plan that runs from the overview down to subtask
    1. Research and discover the `--scope` work alone (steps 2–3), at the depth its risk warrants. A tiny addition still gets a researcher pass and an open-row check; it skips only what its risk does not need.
    2. Raise the change-control `proposals/` child as `open`.
    3. Decompose the new work into milestones and subtasks (step 4), then present the complete revised plan with every row's Change mark against the last approved plan, as the plan direction's Tasks section requires — never only the delta.
-   4. On approval, persist the revision under `essential:directions/approve-plan.md`, then complete change control's revision bookkeeping: `Plan revision: N+1`, the `state/revisions.md` entry, and superseded or cancelled rows. Mark the proposal `accepted` (`essential:references/overviews.md`).
+   4. On approval, persist the revision under `essential:directions/approve-plan.md`, then complete change control's revision bookkeeping: `Plan revision: N+1`, the `state/revisions.mdcx` entry, and superseded or cancelled rows. Mark the proposal `accepted` (`essential:references/overviews.md`).
 
 <IMPORTANT>
 - Never add a task to an approved plan without passing it through steps 2–5 at the depth its risk warrants.
@@ -63,7 +63,7 @@ Turn a request into an approved plan that runs from the overview down to subtask
 - Every material unknown is resolved, deferred with an owner, or blocking.
 - Every subtask has exactly one milestone parent, and no subtask has children.
 - The plan passes the checks in the plan direction's revision and verification section.
-- A re-entry produced an `accepted` `proposals/` child, a full revised plan with Change marks, and a `state/revisions.md` entry, never an unrecorded row.
+- A re-entry produced an `accepted` `proposals/` child, a full revised plan with Change marks, and a `state/revisions.mdcx` entry, never an unrecorded row.
 </verification>
 
 ## Completion

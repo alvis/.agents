@@ -19,7 +19,7 @@ Finished execution lands in phase `reviewing`, never straight in a terminal stat
 
 1. For coding work, propose the pull request(s) through [coding:pr create](../../coding/skills/pr/SKILL.md) and record their references. For non-coding work, record the reviewed deliverables and the person whose explicit acceptance is required.
 2. Set phase `reviewing` and add `- Blocked on: <reviewer, CI, or accepter>` so whoever resumes can check the submission without rediscovering it.
-3. Reconcile the stream's `overview.md` row.
+3. Reconcile the stream's `overview.mdcx` row.
 
 `reviewing` requires every required executable leaf to be `done` **and** the applicable submission recorded. Such a stream is not resumable — there is no next task to hand anyone — and it is not a mere index marker either: it holds the one-stream-at-a-time slot until its verdict arrives.
 </finish>

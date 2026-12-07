@@ -40,7 +40,7 @@ function temporaryRoot(): string {
 }
 
 function memory(name: string): string {
-  return `\n## Memory\n\nI retain durable repository knowledge in \`<state-root>/memories/${name}/MEMORY.md\`. I follow \`essential:templates/memory.md\`. Current facts carry evidence and a last-verified date. Sources override memory; I archive old claims before 150 lines or 20KB. I move detail to \`topics/<stable-area>/<specific-subject>.md\`.\n`;
+  return `\n## Memory\n\nI retain durable repository knowledge in \`<state-root>/memories/${name}/MEMORY.mdcx\`. I follow \`essential:templates/memory.md\`. Current facts carry evidence and a last-verified date. Sources override memory; I archive old claims before 150 lines or 20KB. I move detail to \`topics/<stable-area>/<specific-subject>.md\`.\n`;
 }
 
 function stateSystemAccess(document: string): Record<string, string> {
@@ -240,7 +240,7 @@ describe("agent stitching", () => {
   it("should keep the state-root memory section on every harness", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent");
-    const path = "<state-root>/memories/test-agent/MEMORY.md";
+    const path = "<state-root>/memories/test-agent/MEMORY.mdcx";
 
     expect(stitchAgentDefinition(template)).toContain(path);
     expect(stitchCodexAgentDefinition(template)).toContain(path);
@@ -275,7 +275,7 @@ describe("agent stitching", () => {
     [
       "legacy memory path",
       "# Test agent\n\n## Memory\n\nI retain durable facts in `.claude/agent-memory/test-agent/MEMORY.md` following `essential:templates/memory.md`. Claims carry evidence and a last-verified date. I archive stale claims before 150 lines or 20KB, with detail in `topics/<stable-area>/<specific-subject>.md`.\n",
-      "<state-root>/memories/test-agent/MEMORY.md",
+      "<state-root>/memories/test-agent/MEMORY.mdcx",
     ],
     [
       "fixed routing",

@@ -30,13 +30,13 @@ Coherence Mandate: every edit must produce one continuous, deliberate work — r
 
 <inputs>
 - **Required**: a failure to fix — an error message, failing check, review finding, or a specifier (file, directory, or pattern) to diagnose.
-- **Optional**: `--area=test|lint|type|review|impl|fixtures|refactor` to skip auto-detection; `--note=...` for focus guidance; `--plan=PATH` to pin the active root `state.md` plan contract for post-review fixes; `--from-composite` when invoked from a composite workflow.
+- **Optional**: `--area=test|lint|type|review|impl|fixtures|refactor` to skip auto-detection; `--note=...` for focus guidance; `--plan=PATH` to pin the active root `state.mdcx` plan contract for post-review fixes; `--from-composite` when invoked from a composite workflow.
 </inputs>
 
 ## State gate
 
 <state>
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work root first. The main-agent caller follows `essential:directions/establish-work-stream.md`: preserve an explicit user Work-ID override; otherwise select or derive the identity contextually, reuse a candidate only when its charter already owns the requested outcome, and rerun the resolver with the selected ID after `work_id_required`; never ask the user merely to approve an identifier. When delegated, start from the mission capsule's resolved Work ID/root and relevant review/spec/design paths; if the resolver instead returns `work_id_required`, return its payload to the main agent without asking the user. Read `state/working.md` only when navigation is missing. Never write main-agent-owned work pointers or overview files. Before editing, read the work item's root `state.md` to verify the assigned task's definition, dependencies, requiredness, targets, acceptance mapping, owner, and next action. Load linked child/detail bodies only when the assigned fix needs their procedure, evidence, or spec/design contract, or when resolving a contradiction or dependency; unrelated children need no read. Retain `plan_source: state.md` and the assigned full `task_id`. Reject any explicit or delegated plan identity that does not match. Do not guess another plan.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work root first. The main-agent caller follows `essential:directions/establish-work-stream.md`: preserve an explicit user Work-ID override; otherwise select or derive the identity contextually, reuse a candidate only when its charter already owns the requested outcome, and rerun the resolver with the selected ID after `work_id_required`; never ask the user merely to approve an identifier. When delegated, start from the mission capsule's resolved Work ID/root and relevant review/spec/design paths; if the resolver instead returns `work_id_required`, return its payload to the main agent without asking the user. Read `state/working.mdcx` only when navigation is missing. Never write main-agent-owned work pointers or overview files. Before editing, read the work item's root `state.mdcx` to verify the assigned task's definition, dependencies, requiredness, targets, acceptance mapping, owner, and next action. Load linked child/detail bodies only when the assigned fix needs their procedure, evidence, or spec/design contract, or when resolving a contradiction or dependency; unrelated children need no read. Retain `plan_source: state.mdcx` and the assigned full `task_id`. Reject any explicit or delegated plan identity that does not match. Do not guess another plan.
 </state>
 
 ## Standards
@@ -57,7 +57,7 @@ Select standards for the artifact being corrected. Test corrections use `testing
    In steps 3-4, modify only test files, mock files, fixtures, and test support files — never the source code under test.
    </IMPORTANT>
 
-5. **Validate.** Run `coding:test for-bug-fix --phase=after` once the `impl` fix is in place, then cover the full test suite, linter, and type checker across the affected scope under [deterministic-check evidence](../../directions/validation.md#reuse-deterministic-check-evidence). Execute missing, failed or invalidated checks; retain bound unchanged passes. After a correction, reassess dependent checks rather than restarting all successful work. Continue until every required check has current passing evidence or a concrete blocker remains, then report the blocker instead of looping. For each failure, record its root cause, the systemic cause that allowed it, the assumption that proved wrong, and prevention. Return attempt outcome, executed/reused evidence, and a requested task-status delta to the main agent; do not edit task state directly. Re-read `state.md` and require the plan definition to remain unchanged before requesting `done`.
+5. **Validate.** Run `coding:test for-bug-fix --phase=after` once the `impl` fix is in place, then cover the full test suite, linter, and type checker across the affected scope under [deterministic-check evidence](../../directions/validation.md#reuse-deterministic-check-evidence). Execute missing, failed or invalidated checks; retain bound unchanged passes. After a correction, reassess dependent checks rather than restarting all successful work. Continue until every required check has current passing evidence or a concrete blocker remains, then report the blocker instead of looping. For each failure, record its root cause, the systemic cause that allowed it, the assumption that proved wrong, and prevention. Return attempt outcome, executed/reused evidence, and a requested task-status delta to the main agent; do not edit task state directly. Re-read `state.mdcx` and require the plan definition to remain unchanged before requesting `done`.
 </workflow>
 
 ## Verification
@@ -77,7 +77,7 @@ Report the area (detected or specified), issues found and fixed, files modified,
 
 ```yaml
 task_id: <full executable task ID>
-plan_source: state.md
+plan_source: state.mdcx
 attempt: pass|fail|partial
 requested_status: done|failed|blocked
 evidence: []

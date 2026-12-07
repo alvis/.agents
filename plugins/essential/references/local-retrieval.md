@@ -29,7 +29,7 @@ Every collection is named `<prefix>-<suffix>`, where `<prefix>` is the `prefix` 
 | `code` | Source, tests and shell scripts (`ts`, `tsx`, `js`, `py`, `go`, `rs`, `sh`, `bash`, and extension-less files in `scripts/` folders) at the default-branch tip | Artifact: open the file for exact behaviour |
 | `streams` | Live work-stream records under the state root's `works/` | Execution state: authoritative only for its own stream |
 | `history` | Journals and archived streams | Decision history: what was decided, not what is current |
-| `memory` | `overview.md`, `environment.md`, `traps.md`, backlogs | Memory: dated hints to re-verify before relying on them |
+| `memory` | `overview.mdcx`, `environment.mdcx`, `traps.mdcx`, backlogs | Memory: dated hints to re-verify before relying on them |
 | `notion` | The Notion mirror, when the state root has one | Contract as last synced: check the sync receipt's date |
 
 Skill and agent Markdown inside plugins is not in `docs`. Find it with `rg` over the checkout.

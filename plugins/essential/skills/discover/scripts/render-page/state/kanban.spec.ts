@@ -3,24 +3,24 @@ import { describe, expect, it } from "vitest";
 import { streamKanban, taskKanban } from "./kanban.ts";
 import { renderPage } from "../page.ts";
 
-import type { Stream, Task } from "./parse.ts";
+import type { Stream, Task, TaskStatus } from "./model.ts";
 import type { Tree } from "./read.ts";
 import type { Block, DetailedCard, LedgerFact, PageData, Rich } from "../types.ts";
 
 /** the read time every board below prints. */
 const AT = "2026-08-29 12:00Z";
 
-/** a planned task, which every case adjusts to the row it needs. */
+/** a planned task, as a decoded task block maps onto the board. */
 const TASK: Task = {
   id: "AAA",
-  mark: "-",
   status: "planned",
-  task: "Write the parser [targets: parse.ts]",
-  owner: "role: Generalist engineer; agent: Ada; planned: model=x",
-  depends: "—",
-  required: "yes",
-  acceptance: "SC-1",
-  evidence: "wait",
+  task: "Write the reader",
+  targets: ["read.ts"],
+  owner: "Generalist engineer (ada)",
+  depends: [],
+  required: true,
+  acceptance: ["goal.mdcx#sc-1"],
+  evidence: [],
   unblock: "",
 };
 
@@ -29,13 +29,11 @@ const STREAM: Stream = {
   id: "alpha",
   claimed: "",
   phase: "working",
-  phaseKey: "Phase",
   updated: "2026-08-29T09:00:00Z",
   owner: "Ada",
-  next: "finish the parser",
+  next: "finish the reader",
   blockedOn: "",
   tasks: [TASK],
-  malformed: 0,
 };
 
 /**
@@ -48,6 +46,8 @@ function tree(streams: Partial<Stream>[] = [{}]): Tree {
     project: "sample",
     streams: streams.map((stream) => ({ ...STREAM, ...stream })),
     excluded: [],
+    flagged: [],
+    legacy: [],
     leases: [],
     leaseProblems: [],
   };
@@ -56,20 +56,12 @@ function tree(streams: Partial<Stream>[] = [{}]): Tree {
 /**
  * builds a task over the default one
  * @param id the task's id
- * @param mark the glyph in its mark column
- * @param status the word in its status column
- * @param evidence its evidence column
+ * @param status its status
+ * @param unblock what frees it, which only a blocked task records
  * @returns the task
  */
-function task(id: string, mark: string, status: string, evidence = ""): Task {
-  return {
-    ...TASK,
-    id,
-    mark,
-    status,
-    evidence,
-    unblock: /unblock:\s*(.+)$/u.exec(evidence)?.[1] ?? "",
-  };
+function task(id: string, status: TaskStatus, unblock = ""): Task {
+  return { ...TASK, id, status, unblock };
 }
 
 /**
@@ -160,15 +152,15 @@ function cardText(data: PageData, id: string): string {
 
 describe("fn:taskKanban", () => {
   const STREAM_TASKS = [
-    task("API", "-", "planned"),
-    task("API01", "✓", "done"),
-    task("API02", "⧗", "working"),
-    task("API03", "⧗", "working"),
-    task("MIG", "X", "failed", "attempt: 1; retry: smaller batches"),
-    task("DOC", "!", "blocked"),
-    task("VAL", "-", "planned"),
-    task("OLD", "↪", "superseded"),
-    task("CUT", "⊘", "cancelled"),
+    task("API", "planned"),
+    task("API01", "done"),
+    task("API02", "working"),
+    task("API03", "working"),
+    task("MIG", "failed"),
+    task("DOC", "blocked", "ask payments"),
+    task("VAL", "planned"),
+    task("OLD", "superseded"),
+    task("CUT", "cancelled"),
   ];
   const STREAM_TASKS_BOARD = taskKanban(tree([{ tasks: STREAM_TASKS }]), { stream: "alpha", reason: "named" }, AT);
 
@@ -183,18 +175,8 @@ describe("fn:taskKanban", () => {
     });
   });
 
-  it("should count a task blocked when its mark and status disagree", () => {
-    const board = taskKanban(
-      tree([{ tasks: [task("AAA", "!", "working"), task("BBB", "⧗", "done"), task("CCC", "✓", "working")] }]),
-      { stream: "alpha", reason: "named" },
-      AT,
-    );
-
-    expect(lanes(board).Blocked).toEqual(["AAA", "BBB", "CCC"]);
-  });
-
-  it("should not count a task as done while its mark and status disagree", () => {
-    const tasks = [task("AAA", "✓", "done"), task("BBB", "⧗", "done")];
+  it("should count only done leaves as done on both boards", () => {
+    const tasks = [task("AAA", "done"), task("BBB", "working")];
     const board = taskKanban(tree([{ tasks }]), { stream: "alpha", reason: "named" }, AT);
     const streams = streamKanban(tree([{ tasks }]), { stream: "", reason: "no session" }, AT);
 
@@ -203,17 +185,10 @@ describe("fn:taskKanban", () => {
     expect(streams.masthead.meta).toContainEqual({ label: "Open tasks", value: "1" });
   });
 
-  it("should name a task's agent, else its role, else the owner cell as written", () => {
-    const owned = (owner: string): Task => ({ ...task("AAA", "-", "planned"), owner });
-    const board = taskKanban(
-      tree([{ tasks: [owned("role: Tester; agent: unavailable (no runtime)"), { ...owned("Kai at payments"), id: "BBB" }] }]),
-      { stream: "alpha", reason: "named" },
-      AT,
-    );
+  it("should name who holds a task on its card", () => {
+    const board = taskKanban(tree(), { stream: "alpha", reason: "named" }, AT);
 
-    expect(cardText(board, "AAA")).toContain("Tester");
-    expect(cardText(board, "AAA")).not.toContain("unavailable");
-    expect(cardText(board, "BBB")).toContain("Kai at payments");
+    expect(cardText(board, "AAA")).toContain("Generalist engineer (ada)");
   });
 
   it("should name a board read from a tree with no project after the stream alone", () => {
@@ -222,27 +197,8 @@ describe("fn:taskKanban", () => {
     expect(board.id).toBe("project-status-alpha");
   });
 
-  it("should say what unblocks a blocked task, or that nothing is recorded", () => {
-    const board = taskKanban(
-      tree([{ tasks: [task("AAA", "!", "blocked", "unblock: ask payments"), task("BBB", "!", "blocked")] }]),
-      { stream: "alpha", reason: "named" },
-      AT,
-    );
-
-    expect(cardText(board, "AAA")).toContain("ask payments");
-    expect(cardText(board, "BBB")).toContain("no unblock: action recorded");
-  });
-
-  it("should draw a task whose status it does not know in a lane of its own", () => {
-    const board = taskKanban(
-      tree([{ tasks: [task("AAA", "?", "paused")] }]),
-      { stream: "alpha", reason: "named" },
-      AT,
-    );
-
-    expect(Object.entries(lanes(board)).find(([, ids]) => ids.includes("AAA"))?.[0]).not.toMatch(
-      /^(Planned|Working|Blocked|Failed|Done)$/u,
-    );
+  it("should say what unblocks a blocked task on its card", () => {
+    expect(cardText(STREAM_TASKS_BOARD, "DOC")).toContain("ask payments");
   });
 
   it("should count the retired tasks it leaves off the lanes", () => {
@@ -254,34 +210,37 @@ describe("fn:taskKanban", () => {
     expect(callouts).toEqual([expect.objectContaining({ lead: "2 retired" })]);
   });
 
-  it("should open a task card onto every field its row records", () => {
+  it("should open a task card onto every field the task records", () => {
     const board = taskKanban(
-      tree([{ tasks: [{ ...task("AAA", "!", "blocked", "unblock: ask payments"), depends: "BBB", acceptance: "SC-2" }] }]),
+      tree([
+        {
+          tasks: [
+            {
+              ...task("AAA", "blocked", "ask payments"),
+              depends: ["BBB"],
+              acceptance: ["goal.mdcx#sc-2"],
+              evidence: ["tried twice"],
+            },
+          ],
+        },
+      ]),
       { stream: "alpha", reason: "named" },
       AT,
     );
 
     expect(detailOf(board, "AAA")).toEqual({
-      title: "AAA: Write the parser",
+      title: "AAA: Write the reader",
       facts: {
-        Lane: "Blocked",
         Status: "blocked",
-        Mark: "!",
-        Owner: "role: Generalist engineer; agent: Ada; planned: model=x",
-        Targets: "parse.ts",
+        Owner: "Generalist engineer (ada)",
+        Targets: "read.ts",
         "Depends on": "BBB",
         Required: "yes",
-        Acceptance: "SC-2",
-        Evidence: "unblock: ask payments",
+        Acceptance: "goal.mdcx#sc-2",
+        Evidence: "tried twice",
         Unblock: "ask payments",
       },
     });
-  });
-
-  it("should say in a task's detail why a disagreeing row is in Blocked", () => {
-    const board = taskKanban(tree([{ tasks: [task("AAA", "⧗", "done")] }]), { stream: "alpha", reason: "named" }, AT);
-
-    expect(detailOf(board, "AAA").facts.Lane).toBe("Blocked: marked ⧗ but its status says done");
   });
 
   it("should render to a page", () => {
@@ -314,10 +273,20 @@ describe("fn:streamKanban", () => {
     expect(cardText(BOARD, "beta")).toContain("done blocked on: reviewer sign-off");
   });
 
-  it("should draw a stream with no recorded phase in a lane of its own", () => {
-    const board = streamKanban(tree([{ id: "alpha", phase: "" }]), { stream: "", reason: "no session" }, AT);
+  it("should give an archived stream left in works/ a lane only while one is there", () => {
+    const board = streamKanban(
+      tree([{ id: "alpha" }, { id: "omega", phase: "archived" }]),
+      { stream: "", reason: "no session" },
+      AT,
+    );
 
-    expect(Object.keys(lanes(board))).toHaveLength(5);
+    expect(lanes(board)).toEqual({
+      Planned: [],
+      Working: ["alpha"],
+      Reviewing: [],
+      Completed: [],
+      Archived: ["omega"],
+    });
   });
 
   it("should say which lease it could not read", () => {
@@ -348,7 +317,7 @@ describe("fn:streamKanban", () => {
       tree([
         {
           blockedOn: "reviewer sign-off",
-          tasks: [task("AAA", "✓", "done"), task("BBB", "⧗", "working"), task("CCC", "!", "blocked", "unblock: ask payments")],
+          tasks: [task("AAA", "done"), task("BBB", "working"), task("CCC", "blocked", "ask payments")],
         },
       ]),
       { stream: "", reason: "no session" },
@@ -358,14 +327,14 @@ describe("fn:streamKanban", () => {
     expect(detailOf(board, "alpha")).toEqual({
       title: "alpha",
       facts: {
-        Phase: "working (from the Phase header)",
+        Phase: "working",
         Updated: "2026-08-29T09:00:00Z",
         "Next owner": "Ada",
-        "Next action": "finish the parser",
+        "Next action": "finish the reader",
         "Blocked on": "reviewer sign-off",
         Tasks: "1 of 3 done: 1 working, 1 blocked",
-        BBB: "Write the parser · Working",
-        CCC: "Write the parser · Blocked: ask payments",
+        BBB: "Write the reader · Working",
+        CCC: "Write the reader · Blocked: ask payments",
       },
     });
   });

@@ -23,7 +23,7 @@ Produce accurate package documentation from code. This skill owns package `readm
 - Never invent API behavior: every claim must trace to package metadata, exports, entry points, scripts, configuration, or relevant source/tests.
 - Reject a missing project root, unreadable source, or a request to document a different package without changing the selector.
 - Only the main agent writes root `README.md` or `docs/**`. A delegated run returns a source-backed patch proposal and verification evidence without editing tracked documentation.
-- When `goal.md` selects an external specification authority, tracked documentation cites only its canonical external URL. Reject the state root, `spec/`, transport-mirror, absolute-path, and `file://` references to that specification. Ordinary links among tracked documents remain allowed.
+- When `goal.mdcx` selects an external specification authority, tracked documentation cites only its canonical external URL. Reject the state root, `spec/`, transport-mirror, absolute-path, and `file://` references to that specification. Ordinary links among tracked documents remain allowed.
 </boundaries>
 
 ## Inputs
@@ -37,7 +37,7 @@ Produce accurate package documentation from code. This skill owns package `readm
 ## State gate
 
 <state>
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. The main-agent caller follows `essential:directions/establish-work-stream.md`: preserve an explicit user Work-ID override; otherwise select or derive the identity contextually, reuse a candidate only when its charter already owns the requested outcome, and rerun the resolver with the selected ID after `work_id_required`; never ask the user merely to approve an identifier. When delegated, start from the mission capsule's resolved Work ID/root and exact source, specification, and design paths; if the resolver instead returns `work_id_required`, return its payload to the main agent without asking the user. Read `state/working.md` only when navigation is missing, and `state.md` only for resume, cross-slice dependency, or alignment work. Never write main-agent-owned work pointers or overview files.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. The main-agent caller follows `essential:directions/establish-work-stream.md`: preserve an explicit user Work-ID override; otherwise select or derive the identity contextually, reuse a candidate only when its charter already owns the requested outcome, and rerun the resolver with the selected ID after `work_id_required`; never ask the user merely to approve an identifier. When delegated, start from the mission capsule's resolved Work ID/root and exact source, specification, and design paths; if the resolver instead returns `work_id_required`, return its payload to the main agent without asking the user. Read `state/working.mdcx` only when navigation is missing, and `state.mdcx` only for resume, cross-slice dependency, or alignment work. Never write main-agent-owned work pointers or overview files.
 </state>
 
 ## Workflow

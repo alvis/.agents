@@ -370,7 +370,7 @@
             "The decision, in plain words: keep the instruction where every agent sees it. The saving is one read in one measured scenario, while the cost falls on writing standards, specifications and designs — work the measurement never looked at. The record calls that ",
             { "kind": "mark", "text": "optimizing the metric against the goal" },
             ". ",
-            { "kind": "source", "text": "Decision and Measurement", "ref": "<state-root>/works/plugin-context-slimming/decisions/do-not-rebind-working-attitude.md" }
+            { "kind": "source", "text": "Decision and Measurement", "ref": "<state-root>/works/plugin-context-slimming/decisions/do-not-rebind-working-attitude.mdcx" }
           ]
         },
         {
@@ -569,7 +569,7 @@
   "sources": [
     { "label": "ADR-2: Resolve installed plugins from their declared marketplace", "ref": "docs/architecture/decisions/harness/adr-2-declared-marketplace-plugin-resolution.md" },
     { "label": "ADR-1: Resolve installed plugins through a projected harness adapter", "ref": "docs/architecture/decisions/superseded/harness/adr-1-installed-plugin-resolution.md" },
-    { "label": "L1 · do not rebind working-attitude.md", "ref": "<state-root>/works/plugin-context-slimming/decisions/do-not-rebind-working-attitude.md" },
+    { "label": "L1 · do not rebind working-attitude.md", "ref": "<state-root>/works/plugin-context-slimming/decisions/do-not-rebind-working-attitude.mdcx" },
     { "label": "L2 · the superseded first version", "ref": "<state-root>/works/plugin-context-slimming/decisions/superseded/working-attitude-binding.md" },
     { "label": "The resolver each plugin carries", "ref": "scripts/plugin-root" },
     { "label": "One hook that calls it", "ref": "plugins/coding/hooks/hooks.json" }

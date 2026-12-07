@@ -7,9 +7,9 @@ Use this after [completion evidence](stream-completion.md) is recorded. Retrospe
 ## Author the retrospective
 
 <retrospective>
-Stage a regular UTF-8 file from [the journal template](../templates/journal.md). Record the delivered outcome, starting context, material changes and decisions, deviations, revision-bound validation, landing evidence, and owned follow-ups. Omit optional sections with no substantive content. Link authoritative decisions and durable artifacts instead of copying their contracts; use stable PR, commit, and document references that survive work-directory archival.
+Stage a regular UTF-8 file from [the retrospective template](../templates/state/journals/retrospective.mdcx), replacing every `{{…}}` placeholder. Record the delivered outcome, starting context, material changes and decisions, deviations, revision-bound validation, landing evidence, and owned follow-ups. Omit optional sections with no substantive content. Link authoritative decisions and durable artifacts instead of copying their contracts; use stable PR, commit, and document references that survive work-directory archival.
 
-The front matter identifies the workstream, its primary codebase domain, start date, completion timestamp, and one-line outcome summary. Reuse an established domain where it fits; name it using [the slug convention](../references/naming.md#slugs). Use the completion timestamp recorded in the receipt, never the publication time. `summary` is a single-line scalar; double-quoted strings use JSON-compatible escaping. A retrospective is historical context, never current validity or a substitute for the completion receipt.
+The front matter's `workId`, `domain`, `started`, `completed`, and `summary` identify the workstream, its primary codebase domain, start date, completion timestamp, and one-line outcome summary. Reuse an established domain where it fits; name it using [the slug convention](../references/naming.md#slugs). Use the completion timestamp recorded in the receipt, never the publication time. `summary` is a single-line scalar; double-quoted strings use JSON-compatible escaping. A retrospective is historical context, never current validity or a substitute for the completion receipt.
 </retrospective>
 
 ## Publish under the held lease

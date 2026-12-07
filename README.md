@@ -8,7 +8,7 @@ Everything in this marketplace is built around one observation: **long-running A
 
 | Kind | Question it answers | Lives in |
 | --- | --- | --- |
-| Contract | What are we trying to make now? | `goal.md` charters, canonical specs |
+| Contract | What are we trying to make now? | `goal.mdcx` charters, canonical specs |
 | Decision | Why this, and what replaced the old choice? | decision records, ADRs |
 | Execution state | What is happening right now? | Work state under `~/.agents/states/<host>/<path>/` |
 | Evidence | What was verified, against which exact inputs? | task evidence, reviews, receipts |
@@ -26,9 +26,9 @@ Five rules are constitutional:
 Practical consequences you will see day to day:
 
 - **Work state is an operational projection, not the record of record.** It is working memory — rich, continuously persisted, and not byte-reconstructible — held outside every checkout at `~/.agents/states/<host>/<path>/`, named from the repository remote ([ADR-3](docs/architecture/decisions/state/adr-3-home-state-root.md)), so every clone, worktree, and workspace shares one view of the work. Every state change, discovery, and decision is stored immediately in the journal and its owning state file; accepted decisions, approvals, and published artifact identities also live in versioned `docs/` and external anchors (issue, PR, Notion) via promotion records. The projection becomes disposable only after durable promotion and closure.
-- **Completed work stays completed.** When a decision or spec change invalidates a finished task, its row keeps `✓ done` and gains `validity: stale (<reason>)`; new remediation tasks carry the rework. The system recomputes only what the changed truth touched instead of restarting everything — and history is never falsified.
+- **Completed work stays completed.** When a decision or spec change invalidates a finished task, its task block keeps `status: done` and gains `validity: {state: stale, reason: …}`; new remediation tasks carry the rework. The system recomputes only what the changed truth touched instead of restarting everything — and history is never falsified.
 - **Approvals bind to exact revisions.** "Approved" names the artifact, its hash or immutable revision, the reviewer, and the scope. An approval of v7 never silently carries to v8.
-- **Concurrency is technical, not social.** One coordinator per work stream holds an on-disk lease (`state-lease`); state writes are atomic and bump a monotonic `State revision`; an append-only journal records causality so drift between tables is settled by evidence, not guesswork. A small read-only `state-doctor` catches structural defects (cycles, dangling dependencies, contradictory statuses) without ever judging prose.
+- **Concurrency is technical, not social.** One coordinator per work stream holds an on-disk lease (`state-lease`); state writes are atomic and bump a monotonic `stateRevision`; an append-only journal records causality so drift between the state documents is settled by evidence, not guesswork. A small read-only `state-doctor` catches structural defects (cycles, dangling dependencies, contradictory statuses) without ever judging prose.
 - **Context is revealed progressively.** Small hook payloads carry shared and audience-specific instructions. Claude and Codex inject them natively; Grok receives bootstrap instructions, and OpenCode V1 uses its context adapter. Contracts load on demand at the moment they matter, so agents spend context on your work, not on ceremony.
 
 ## Install
@@ -110,11 +110,11 @@ The source and manually maintained projection boundaries are documented in [Harn
 
 A work stream is born, executes, and retires through one continuous discipline:
 
-1. **Bootstrap.** The main agent selects a stable Work ID from task context and existing charters, the resolver derives the state root from the repository remote, and a no-clobber bootstrap creates the charter (`goal.md`), state (`state.md`), focus pointer (`state/working.md`), and journal.
-2. **Charter.** `goal.md` owns the goal, scope, and numbered success criteria (`SC-1`…) with expected evidence — so status churn can never drift the definition of done. It also declares the stream's workspace anchors (a git worktree by default; media projects and asset stores for production work).
+1. **Bootstrap.** The main agent selects a stable Work ID from task context and existing charters, the resolver derives the state root from the repository remote, and a no-clobber bootstrap creates the charter (`goal.mdcx`), state (`state.mdcx`), focus pointer (`state/working.mdcx`), and journal.
+2. **Charter.** `goal.mdcx` owns the goal, scope, and numbered success criteria (`SC-1`…) with expected evidence — so status churn can never drift the definition of done. It also declares the stream's workspace anchors (a git worktree by default; media projects and asset stores for production work).
 3. **Lease.** The coordinator acquires the stream's on-disk lease before any state write. Two sessions can never both believe they own a stream; an expired lease yields only to an explicit, journaled takeover.
-4. **Specify and plan.** Specs carry provenance and approval binds to exact content; plans are task tables with stable three-letter IDs, explicit dependency graphs, and per-task acceptance.
-5. **Execute.** Every status change is journaled first, then reconciled into the tables ("append first, reconcile second"). Workers return evidence with their `capability_id`; only the lease holder writes state.
+4. **Specify and plan.** Specs carry provenance and approval binds to exact content; plans are typed task blocks with stable three-letter IDs, explicit dependency graphs, and per-task acceptance.
+5. **Execute.** Every status change is journaled first, then reconciled into the state documents ("append first, reconcile second"). Workers return evidence with their `capability_id`; only the lease holder writes state.
 6. **Decide.** Decisions record what they supersede, affect, invalidate, and preserve. Acceptance triggers a blast-radius sweep that marks stale work and spawns remediation, journaled as one sweep.
 7. **Review and approve.** Seven canonical review areas; every approval carries the full binding tuple. Spec freshness is re-checked at named moments (before planning, each dispatch batch, review, completion).
 8. **Pause and resume.** `essential:handover` persists everything into the state root and refreshes the cross-tree overview; `essential:takeover` resumes from those on-disk files, checks the lease, and drives streams to their success criteria. [Essential's doctor skill](plugins/essential/skills/doctor/SKILL.md) owns structural diagnosis.
@@ -128,7 +128,7 @@ A work stream is born, executes, and retires through one continuous discipline:
 | 2. Discover | Run `/essential:discover` for blind spots, references, or a disposable prototype. | Discovery records evidence separately from its marked `DSC01`-style task graph and says whether the work is ready for a decision. |
 | 3. Decide | When material alternatives need a choice, `/essential:discover` presents them on an options board that converges under its [decide contract](plugins/essential/skills/discover/directions/decide.md). | After approval, the main agent records the decision with its causal metadata and invokes the selected next owner itself. Do not invoke that owner a second time. |
 | 4. Specify | If no prior decision handoff already invoked it, run `/specification:spec-code` with one explicit local, inline, or Notion source and a capability slug. | Approve the exact specification content, confirmed by direct comparison. A transport mirror is never the authored source. |
-| 5. Plan | Run `/specification:plan-code` against that specification. | Approve the task definitions and dependency graph recorded in `state.md` before implementation; changing them later requires reapproval. |
+| 5. Plan | Run `/specification:plan-code` against that specification. | Approve the task definitions and dependency graph recorded in `state.mdcx` before implementation; changing them later requires reapproval. |
 | 6. Implement | Run `/specification:implement-code --defer-publication` when you want the manual save/finalize/publish stops shown below; use `/coding:write-code` directly only for a non-specification coding task. | Execute only dependency-ready leaf task IDs using target-native tests. Child writers return status evidence; the coordinator alone reconciles work state. |
 | 7. Document | Let implementation invoke `/coding:document` when public behavior, configuration, operations, or developer workflow changed. | Documentation finishes before review and save-manifest sealing. |
 | 8. Review, lint, and repair | Let implementation run review, fixes, touched-scope lint, and final target-native checks. | All findings block closure. A correction reruns affected tests/reviews. |
@@ -168,8 +168,8 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 ## Work state and recovery
 
 - `~/.agents/states/<host>/<path>/works/<work-id>/` is coordination memory — an operational projection rather than a record of record. It lives outside every checkout, keyed by the repository remote, so every clone, worktree, and workspace resolves to the same streams, and it is self-contained: state, decisions, specification, and `artifacts/` sit together under that one directory.
-- `working.md` is the short current-focus pointer; `state.md` is the complete lifecycle, plan, task graph, and evidence index; `state/journal.md` is the append-only causal record the tables are views over.
-- Tasks use stable IDs (`LFE`, `LFE01`) that are never renamed or reused. [Essential's task contract](plugins/essential/references/state-format.md#task-identity-and-tables) defines statuses, validity, and how approved revisions retain replaced or removed work.
+- `working.mdcx` is the short current-focus pointer; `state.mdcx` is the complete lifecycle, plan, task graph, and evidence index; `state/journal.mdcx` is the append-only causal record the other state documents are views over.
+- Tasks use stable IDs (`LFE`, `LFE01`) that are never renamed or reused. [Essential's task contract](plugins/essential/references/state-format.md#task-identity) defines statuses, validity, and how approved revisions retain replaced or removed work.
 - To pause, run `/essential:handover`; to resume, `/essential:takeover`. The pause writes nothing but state, so it always completes — a stream whose code is still an uncommitted working copy is paused and resumed like any other.
 - Active state is not byte-reconstructible: back up `~/.agents/states/` until durable promotion and closure. A repository without a network remote has no state root; the resolver asks for one instead of guessing.
 - Handover and takeover write only under the state root (and the active tree's `docs/` at promotion). A continuation file anywhere else — `/tmp`, `.local/`, the repo root — is a bug, including when output is too large for a response.
@@ -286,8 +286,8 @@ Only the main agent names persistent teammates. It chooses one of the three shor
 ## Completion checklist
 
 - The work ID, repository, and authoritative specification source are unambiguous.
-- Specification approval names the exact specification content; plan and review track task definitions directly from `state.md`, with reapproval on any change.
-- Every stable task ID and edge in `state.md` is accounted for, with no cycle or contradictory parent roll-up, and every required executable leaf is `✓ done` with current validity.
+- Specification approval names the exact specification content; plan and review track task definitions directly from `state.mdcx`, with reapproval on any change.
+- Every stable task ID and edge in `state.mdcx` is accounted for, with no cycle or contradictory parent roll-up, and every required executable leaf has `status: done` with current validity.
 - Target-native tests, lint, type checks, and builds pass where applicable.
 - Canonical review artifacts have no outstanding findings; approvals carry their full binding tuples.
 - Notion reconciliation and verification completed when the specification is Notion-backed.

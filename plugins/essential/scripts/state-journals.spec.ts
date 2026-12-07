@@ -1,437 +1,312 @@
 import { spawnSync } from "node:child_process";
 import {
-  lstatSync,
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import type { SpawnSyncReturns } from "node:child_process";
+import { decodeDocument, encodeDocument, entitiesOf } from "./state-codec.ts";
+import { createStateTree, WORK } from "./state-codec/test-support.ts";
+
+import type { DocumentKind } from "./state-model.ts";
 
 interface Summary {
-  id: string;
-  domain: string;
-  completed: string;
-  summary: string;
+  readonly id: string;
+  readonly domain: string;
+  readonly completed: string;
+  readonly summary: string;
+  readonly started?: string;
 }
 
 const script = resolve(import.meta.dirname, "state-journals.ts");
 const lease = resolve(import.meta.dirname, "state-lease");
-const originalOverview = `# Project overview\n\n## Streams\n\n| Work ID | Phase |\n| --- | --- |\n| active | working |\n\n## Recently landed\n\nOld history\n\n## Awaiting you\n\n| Work ID | Question |\n| --- | --- |\n| active | Keep this question? |\n`;
+/** the fixture stream's own retrospective; the example tree already holds `state-lease`'s */
 const current: Summary = {
-  id: "demo",
+  id: WORK,
   domain: "essential",
-  completed: "2026-09-30T12:00:00Z",
+  started: "2026-12-02",
+  completed: "2026-12-06T09:00:00Z",
   summary: "Preserve completed work.",
 };
 
+function retrospective(summary: Summary): string {
+  return encodeDocument("retrospective", {
+    attributes: {
+      schema: "essential.state/v1",
+      workId: summary.id,
+      domain: summary.domain,
+      started: summary.started ?? "2026-09-01",
+      completed: summary.completed,
+      summary: summary.summary,
+    },
+    blocks: [{ prose: `# ${summary.id}` }],
+  } as never);
+}
+
+function target(summary: Summary): string {
+  return `journals/${summary.domain}/${summary.completed.slice(0, 10)}-${summary.id}.mdcx`;
+}
+
+function decode<Kind extends DocumentKind>(path: string, kind: Kind) {
+  const result = decodeDocument(readFileSync(path, "utf8"), kind, path);
+  if (result.status !== "decoded") throw new Error(JSON.stringify(result.issues));
+  return result.document;
+}
+
+function snapshot(root: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name !== "lease.json")
+        files[relative(root, path)] = readFileSync(path, "utf8");
+    }
+  };
+  walk(root);
+  return files;
+}
+
+/** the example state tree, whose stream is completed and leased, plus a retrospective outside it */
 class JournalHarness {
-  readonly root: string;
   readonly state: string;
   readonly work: string;
   readonly input: string;
   readonly token: string;
 
-  constructor() {
-    this.root = realpathSync(mkdtempSync(join(tmpdir(), "state-journals-")));
-    onTestFinished(() => rmSync(this.root, { recursive: true, force: true }));
-    this.state = join(this.root, "state");
-    this.work = join(this.state, "works/demo");
-    this.input = join(this.root, "summary.md");
-    mkdirSync(this.work, { recursive: true });
-    writeFileSync(
-      join(this.work, "state.md"),
-      "# State\n\n- Phase: `completed`\n\n## Completion receipt\n\n- Completed at: 2026-09-30T12:00:00Z\n- Landing evidence: merged commit abc123\n",
+  constructor(phase = "completed") {
+    const tree = createStateTree();
+    const inputs = realpathSync(mkdtempSync(join(tmpdir(), "state-journals-")));
+    onTestFinished(() => rmSync(inputs, { recursive: true, force: true }));
+    this.state = tree.root;
+    this.work = join(this.state, `works/${WORK}`);
+    this.input = join(inputs, "summary.mdcx");
+    tree.write(
+      `works/${WORK}/state.mdcx`,
+      tree.read(`works/${WORK}/state.mdcx`).replace("phase: completed", `phase: ${phase}`),
     );
-    writeFileSync(join(this.state, "overview.md"), originalOverview);
-    writeFileSync(this.input, summaryText(current));
+    writeFileSync(this.input, retrospective(current));
     const acquired = spawnSync(
       "/bin/bash",
-      [
-        lease,
-        "acquire",
-        "--work-dir",
-        this.work,
-        "--capability",
-        "pm",
-        "--session",
-        "test",
-      ],
+      [lease, "acquire", "--work-dir", this.work, "--capability", "pm", "--session", "test"],
       { encoding: "utf8" },
     );
     expect(acquired.status, acquired.stderr).toBe(0);
     this.token = (JSON.parse(acquired.stdout) as { token: string }).token;
   }
 
-  publish(...args: string[]): SpawnSyncReturns<string> {
+  publish(...args: string[]) {
     const token = args.includes("--token") ? [] : ["--token", this.token];
-    return spawnSync(
+    const result = spawnSync(
       "bun",
-      [
-        script,
-        "publish",
-        "--work-dir",
-        this.work,
-        ...token,
-        "--summary-file",
-        this.input,
-        ...args,
-      ],
-      { encoding: "utf8", timeout: 10000 },
+      [script, "publish", "--work-dir", this.work, ...token, "--summary-file", this.input, ...args],
+      { encoding: "utf8", timeout: 60_000 },
     );
+    return {
+      status: result.status,
+      payload: JSON.parse(result.stdout || "{}") as Record<string, unknown>,
+    };
   }
 
-  seed(summary: Summary, content = summaryText(summary)): string {
-    const path = join(this.state, summaryPath(summary));
+  seed(summary: Summary, content = retrospective(summary)): string {
+    const path = join(this.state, target(summary));
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, content);
     return path;
   }
+
+  index() {
+    return decode(join(this.state, "journals.mdcx"), "journals");
+  }
+
+  overview() {
+    return decode(join(this.state, "overview.mdcx"), "overview");
+  }
 }
 
-describe("cmd:state-journals", () => {
-  it("should execute the documented command directly without changing state for help", () => {
+// each publication spawns state-write, the codec, and the checkpoint recorder per document
+const PUBLISH_TIMEOUT = 90_000;
+
+describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
+  it.each(["-h", "--help"])("prints usage for %s without writing", (flag) => {
     const harness = new JournalHarness();
-    const before = snapshot(harness.root);
-
-    const result = spawnSync(script, ["--help"], {
-      cwd: harness.root,
-      encoding: "utf8",
-    });
-
-    expect(result.status, String(result.error ?? result.stderr)).toBe(0);
-    expect(result.stdout).toBe("");
-    expect(result.stderr.length).toBeGreaterThan(0);
-    expect(snapshot(harness.root)).toEqual(before);
-  });
-
-  it("should update one owned summary without duplicating its history entry", () => {
-    const harness = new JournalHarness();
-    expect(harness.publish().status).toBe(0);
-    const updated = { ...current, summary: "Revised completion details." };
-    writeFileSync(harness.input, summaryText(updated));
-
-    expect(harness.publish().status).toBe(0);
-
-    expect(
-      readFileSync(join(harness.state, summaryPath(updated)), "utf8"),
-    ).toBe(summaryText(updated));
-    expect(
-      readFileSync(join(harness.state, "journals.md"), "utf8")
-        .split("\n")
-        .filter((line) => line.startsWith("- ")),
-    ).toEqual([entry(updated)]);
-    expect(readFileSync(join(harness.state, "overview.md"), "utf8")).toBe(
-      originalOverview.replace("Old history", entry(updated)),
-    );
-  });
-
-  it("should group domains alphabetically and retain all history while showing five recent entries", () => {
-    const harness = new JournalHarness();
-    const history: Summary[] = [
-      {
-        id: "zulu",
-        domain: "coding",
-        completed: "2026-09-29T12:00:00Z",
-        summary: "Tie after alpha.",
-      },
-      {
-        id: "alpha",
-        domain: "coding",
-        completed: "2026-09-29T12:00:00Z",
-        summary: "Tie before zulu.",
-      },
-      {
-        id: "later",
-        domain: "web",
-        completed: "2026-09-30T13:00:00Z",
-        summary: "Later on the same day.",
-      },
-      {
-        id: "old",
-        domain: "coding",
-        completed: "2026-09-01T01:00:00Z",
-        summary: "Retained oldest.",
-      },
-      {
-        id: "middle",
-        domain: "web",
-        completed: "2026-09-28T01:00:00Z",
-        summary: "Fifth recent entry.",
-      },
-    ];
-    const paths = history.map((summary) => harness.seed(summary));
-    const before = paths.map((path) => readFileSync(path));
-
-    const result = harness.publish();
-
-    expect(result.status, result.stdout).toBe(0);
-    const index = readFileSync(join(harness.state, "journals.md"), "utf8");
-    expect(index.split("\n").filter((line) => line.startsWith("## "))).toEqual([
-      "## coding",
-      "## essential",
-      "## web",
-    ]);
-    expect(index.split("\n").filter((line) => line.startsWith("- "))).toEqual(
-      [history[1], history[0], history[3], current, history[2], history[4]].map(
-        entry,
-      ),
-    );
-    expect(readFileSync(join(harness.state, "overview.md"), "utf8")).toBe(
-      originalOverview.replace(
-        "Old history",
-        [history[2], current, history[1], history[0], history[4]]
-          .map(entry)
-          .join("\n"),
-      ),
-    );
-    expect(paths.map((path) => readFileSync(path))).toEqual(before);
-  });
-
-  it.each(["summary", "summary and index"])(
-    "should recover after publishing only %s and remain idempotent",
-    (partial) => {
-      const harness = new JournalHarness();
-      harness.seed(current);
-      if (partial === "summary and index")
-        writeFileSync(
-          join(harness.state, "journals.md"),
-          `# Journals\n\n## essential\n\n${entry(current)}\n`,
-        );
-
-      expect(harness.publish().status).toBe(0);
-      const paths = [summaryPath(current), "journals.md", "overview.md"].map(
-        (path) => join(harness.state, path),
-      );
-      const before = paths.map((path) => readFileSync(path));
-      expect(harness.publish().status).toBe(0);
-
-      expect(paths.map((path) => readFileSync(path))).toEqual(before);
-      expect(
-        readFileSync(paths[1], "utf8")
-          .split("\n")
-          .filter((line) => line.startsWith("- ")),
-      ).toEqual([entry(current)]);
-    },
-  );
-
-  it.each([
-    "work-id: other",
-    "domain: ../escape",
-    "completed: 2026-02-30T12:00:00Z",
-    "started: 2026-10-01",
-  ])(
-    "should reject invalid identity or dates (%s) before changing history",
-    (field) => {
-      const harness = new JournalHarness();
-      const key = field.slice(0, field.indexOf(":"));
-      writeFileSync(
-        harness.input,
-        summaryText(current).replace(new RegExp(`^${key}:.*$`, "m"), field),
-      );
-      const before = snapshot(harness.state);
-
-      expect(harness.publish().status).not.toBe(0);
-
-      expect(snapshot(harness.state)).toEqual(before);
-    },
-  );
-
-  it("should accept a start date matching the completion's local calendar date", () => {
-    const harness = new JournalHarness();
-    const localCompletion = {
-      ...current,
-      completed: "2026-09-30T00:30:00+02:00",
-    };
-    const authored = summaryText(localCompletion).replace(
-      "started: 2026-09-01",
-      "started: 2026-09-30",
-    );
-    writeFileSync(harness.input, authored);
-
-    const result = harness.publish();
-
-    expect(result.status, result.stdout || result.stderr).toBe(0);
-    expect(
-      readFileSync(join(harness.state, summaryPath(localCompletion)), "utf8"),
-    ).toBe(authored);
-    expect(readFileSync(join(harness.state, "overview.md"), "utf8")).toBe(
-      originalOverview.replace("Old history", entry(localCompletion)),
-    );
-  });
-
-  it.each(["domain", "date"])(
-    "should reject an existing owned record under a conflicting %s",
-    (conflict) => {
-      const harness = new JournalHarness();
-      harness.seed({
-        ...current,
-        ...(conflict === "domain"
-          ? { domain: "coding" }
-          : { completed: "2026-09-29T12:00:00Z" }),
-      });
-      const before = snapshot(harness.state);
-
-      expect(harness.publish().status).not.toBe(0);
-
-      expect(snapshot(harness.state)).toEqual(before);
-    },
-  );
-
-  it.each(["missing", "expired", "foreign"])(
-    "should refuse a %s lease without output changes",
-    (kind) => {
-      const harness = new JournalHarness();
-      const path = join(harness.work, "lease.json");
-      if (kind === "missing") rmSync(path);
-      if (kind === "expired") {
-        const record = JSON.parse(readFileSync(path, "utf8")) as Record<
-          string,
-          unknown
-        >;
-        writeFileSync(path, JSON.stringify({ ...record, expires_at_epoch: 0 }));
-      }
-      const before = snapshot(harness.state);
-
-      expect(
-        harness.publish(...(kind === "foreign" ? ["--token", "wrong"] : []))
-          .status,
-      ).not.toBe(0);
-
-      expect(snapshot(harness.state)).toEqual(before);
-    },
-  );
-
-  it.each(["working", "receipt missing"])(
-    "should reject completion without evidence (%s)",
-    (kind) => {
-      const harness = new JournalHarness();
-      writeFileSync(
-        join(harness.work, "state.md"),
-        kind === "working"
-          ? "- Phase: working\n\n## Completion receipt\n\nEvidence\n"
-          : "- Phase: completed\n",
-      );
-      const before = snapshot(harness.state);
-      expect(harness.publish().status).not.toBe(0);
-      expect(snapshot(harness.state)).toEqual(before);
-    },
-  );
-
-  it("should preserve malformed existing history instead of overwriting it", () => {
-    const harness = new JournalHarness();
-    harness.seed(current, "---\nwork-id: demo\n---\nUnrecoverable metadata\n");
     const before = snapshot(harness.state);
-    expect(harness.publish().status).not.toBe(0);
+    const result = spawnSync(script, [flag], { encoding: "utf8" });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("usage:");
     expect(snapshot(harness.state)).toEqual(before);
   });
 
-  it.each([
-    "input symlink",
-    "input directory",
-    "destination symlink",
-    "destination directory",
-    "domain symlink",
-    "overview symlink",
-  ])(
-    "should refuse unsafe files (%s) without touching their referents",
-    (kind) => {
-      const harness = new JournalHarness();
-      const victim = join(harness.root, "victim");
-      writeFileSync(victim, summaryText(current));
-      const destination = join(harness.state, summaryPath(current));
-      if (kind.startsWith("input")) {
-        rmSync(harness.input);
-        if (kind === "input symlink") symlinkSync(victim, harness.input);
-        else mkdirSync(harness.input);
-      } else if (kind === "domain symlink") {
-        mkdirSync(join(harness.state, "journals"));
-        symlinkSync(harness.root, join(harness.state, "journals/essential"));
-      } else if (kind === "overview symlink") {
-        rmSync(join(harness.state, "overview.md"));
-        symlinkSync(victim, join(harness.state, "overview.md"));
-      } else {
-        mkdirSync(dirname(destination), { recursive: true });
-        if (kind === "destination symlink") symlinkSync(victim, destination);
-        else mkdirSync(destination);
-      }
-      const before = snapshot(harness.root);
-      expect(harness.publish().status).not.toBe(0);
-      expect(snapshot(harness.root)).toEqual(before);
-    },
-  );
-
-  it.each(["-h", "--help"])("should display %s without writes", (flag) => {
+  it("publishes the retrospective, its index entry, and its landed entry as valid documents", () => {
     const harness = new JournalHarness();
-    const before = snapshot(harness.root);
-    const result = harness.publish(flag);
-    expect(result).toMatchObject({ status: 0, stdout: "" });
-    expect(result.stderr.length).toBeGreaterThan(0);
-    expect(snapshot(harness.root)).toEqual(before);
-  });
-
-  it("should preserve authored bytes and refresh only recent history", () => {
-    const harness = new JournalHarness();
-    const authored = readFileSync(harness.input);
     const result = harness.publish();
 
-    expect(result.status, result.stderr || result.stdout).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      generated_files: expect.arrayContaining([
-        join(harness.state, summaryPath(current)),
-        join(harness.state, "journals.md"),
-        join(harness.state, "overview.md"),
-      ]),
+    expect(result).toMatchObject({
+      status: 0,
+      payload: { status: "published", work_id: WORK, target: target(current), entries: 2 },
     });
-    expect(readFileSync(join(harness.state, summaryPath(current)))).toEqual(
-      authored,
+    expect(readFileSync(join(harness.state, target(current)), "utf8")).toBe(
+      retrospective(current),
     );
-    expect(readFileSync(join(harness.state, "overview.md"), "utf8")).toBe(
-      originalOverview.replace("Old history", entry(current)),
-    );
+    expect(entitiesOf(harness.index(), "journal-entry")).toEqual([
+      expect.objectContaining({
+        ref: `journal-2026-12-06-${WORK}`,
+        attributes: expect.objectContaining({ path: target(current), domain: "essential" }),
+      }),
+      expect.objectContaining({ ref: "journal-2026-12-01-state-lease" }),
+    ]);
+    const overview = harness.overview();
+    expect(entitiesOf(overview, "landed").map(({ attributes }) => attributes.entry)).toEqual([
+      `journals.mdcx#journal-2026-12-06-${WORK}`,
+      "journals.mdcx#journal-2026-12-01-state-lease",
+    ]);
+    // every non-landed block survives the refresh
+    expect(entitiesOf(overview, "awaiting")).toHaveLength(1);
+    expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
+  });
+
+  it("republishes one stream without duplicating its history", () => {
+    const harness = new JournalHarness();
+    harness.publish();
+    writeFileSync(harness.input, retrospective({ ...current, summary: "Revised." }));
+    harness.publish();
+
     expect(
-      readFileSync(join(harness.state, "journals.md"), "utf8")
-        .split("\n")
-        .filter((line) => line.startsWith("- ")),
-    ).toEqual([entry(current)]);
+      entitiesOf(harness.index(), "journal-entry").filter(
+        ({ attributes }) => attributes.path === target(current),
+      ),
+    ).toEqual([
+      expect.objectContaining({ attributes: expect.objectContaining({ summary: "Revised." }) }),
+    ]);
+    expect(entitiesOf(harness.overview(), "landed")).toHaveLength(2);
+  });
+
+  it("keeps all history in the index, grouped by domain, and only five landed entries", () => {
+    const harness = new JournalHarness();
+    for (let day = 1; day <= 6; day += 1)
+      harness.seed({
+        id: `old-${day}`,
+        domain: day % 2 ? "web" : "coding",
+        completed: `2026-09-0${day}T12:00:00Z`,
+        summary: `Old ${day}.`,
+      });
+    harness.publish();
+
+    const entries = entitiesOf(harness.index(), "journal-entry");
+    expect(entries.map(({ attributes }) => attributes.domain)).toEqual([
+      "coding", "coding", "coding", "essential", "essential", "web", "web", "web",
+    ]);
+    expect(entitiesOf(harness.overview(), "landed").map(({ ref }) => ref)).toEqual([
+      `landed-${WORK}`, "landed-state-lease", "landed-old-6", "landed-old-5", "landed-old-4",
+    ]);
+  });
+
+  it.each([
+    ["missing", (harness: JournalHarness) => rmSync(join(harness.work, "lease.json"))],
+    ["foreign", () => undefined],
+  ])("refuses a %s lease without writing", (_name, prepare) => {
+    const harness = new JournalHarness();
+    prepare(harness);
+    const before = snapshot(harness.state);
+    const result = harness.publish(..._name === "foreign" ? ["--token", "wrong"] : []);
+
+    expect(result.status).toBe(1);
+    expect(result.payload).toMatchObject({ status: "error" });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("refuses a stream that has not completed", () => {
+    const harness = new JournalHarness("reviewing");
+
+    expect(harness.publish().payload).toMatchObject({ code: "incomplete_work" });
+  });
+
+  it.each([
+    ["overview.md", "overview"],
+    [`works/${WORK}/state.md`, "stream root"],
+    [`works/${WORK}/state/working.md`, "unstaged stream document"],
+    ["journals/essential/2026-01-01-legacy.md", "retrospective"],
+  ])("refuses legacy %s (%s) as migration_required with exit 6, without writing", (legacy) => {
+    const harness = new JournalHarness();
+    mkdirSync(dirname(join(harness.state, legacy)), { recursive: true });
+    writeFileSync(join(harness.state, legacy), "# legacy\n");
+    const before = snapshot(harness.state);
+
+    expect(harness.publish()).toMatchObject({
+      status: 6,
+      payload: { code: "migration_required" },
+    });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("refuses the publication when an unstaged document of the stream breaks the graph, without writing", () => {
+    const harness = new JournalHarness();
+    writeFileSync(join(harness.work, "review.mdcx"), "not mdcx\n");
+    const before = snapshot(harness.state);
+
+    expect(harness.publish()).toMatchObject({
+      status: 1,
+      payload: { code: "invalid_state" },
+    });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("rolls the index back when a later document of the publication fails to write", () => {
+    const harness = new JournalHarness();
+    const domain = join(harness.state, "journals/essential");
+    const index = readFileSync(join(harness.state, "journals.mdcx"), "utf8");
+    const overview = readFileSync(join(harness.state, "overview.mdcx"), "utf8");
+
+    // journals.mdcx is written first; the retrospective's folder then refuses the write
+    chmodSync(domain, 0o555);
+    let result: ReturnType<JournalHarness["publish"]>;
+    try {
+      result = harness.publish();
+    } finally {
+      chmodSync(domain, 0o755);
+    }
+
+    expect(result).toMatchObject({ status: 1, payload: { code: "write_failed" } });
+    expect(readFileSync(join(harness.state, "journals.mdcx"), "utf8")).toBe(index);
+    expect(readFileSync(join(harness.state, "overview.mdcx"), "utf8")).toBe(overview);
+    expect(existsSync(join(harness.state, target(current)))).toBe(false);
+  });
+
+  it("preserves malformed existing history instead of overwriting it", () => {
+    const harness = new JournalHarness();
+    const path = harness.seed({ ...current, id: "broken" }, "not mdcx\n");
+    const before = snapshot(harness.state);
+
+    expect(harness.publish().payload).toMatchObject({ code: "invalid_history" });
+    expect(readFileSync(path, "utf8")).toBe("not mdcx\n");
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("refuses a republication that moves the stream's domain or date", () => {
+    const harness = new JournalHarness();
+    harness.seed({ ...current, domain: "coding" });
+
+    expect(harness.publish().payload).toMatchObject({ code: "identity_conflict" });
+  });
+
+  it.each([
+    ["a start after completion", { ...current, started: "2026-12-07" }],
+    ["another stream's retrospective", { ...current, id: "other" }],
+  ])("refuses %s", (_name, summary) => {
+    const harness = new JournalHarness();
+    writeFileSync(harness.input, retrospective(summary));
+
+    expect(harness.publish().payload).toMatchObject({ code: "invalid_summary" });
   });
 });
-
-function summaryText(summary: Summary): string {
-  return `---\nwork-id: ${summary.id}\ndomain: ${summary.domain}\nstarted: 2026-09-01\ncompleted: ${summary.completed}\nsummary: ${JSON.stringify(summary.summary)}\n---\n\n# Retrospective\n\nAuthored detail with **formatting**.\n`;
-}
-
-function summaryPath(summary: Summary): string {
-  return `journals/${summary.domain}/${summary.completed.slice(0, 10)}-${summary.id}.md`;
-}
-
-function entry(summary: Summary): string {
-  return `- ${summary.completed.slice(0, 10)} — [\`${summary.id}\`](${summaryPath(summary)}): ${summary.summary}`;
-}
-
-function snapshot(root: string): unknown[] {
-  return readdirSync(root)
-    .sort()
-    .map((name) => {
-      const path = join(root, name);
-      const stat = lstatSync(path);
-      return [
-        name,
-        stat.mode,
-        stat.isFile()
-          ? readFileSync(path)
-          : stat.isDirectory()
-            ? snapshot(path)
-            : null,
-      ];
-    });
-}

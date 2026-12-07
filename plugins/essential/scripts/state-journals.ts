@@ -1,20 +1,38 @@
 #!/usr/bin/env bun
-/** publishes completed-work retrospectives and their derived history views */
+/**
+ * publishes a completed stream's retrospective and refreshes its derived history
+ * views — the `journals.mdcx` index and the overview's recently-landed entries —
+ * all read and written through the state codec
+ */
 
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
+import {
+  decodeDocument,
+  describeIssue,
+  encodeDocument,
+  entitiesOf,
+  isLegacyStatePath,
+  legacyPredecessor,
+} from "./state-codec.ts";
+import { commitStateTransaction } from "./state-transaction.ts";
+
+import type { DecodedDocument } from "./state-codec.ts";
+import type { DocumentKind } from "./state-model.ts";
+
+/** one retrospective and where it is filed */
 interface Summary {
-  workId: string;
-  domain: string;
-  started: string;
-  completed: string;
-  summary: string;
-  file: Buffer;
-  target: string;
+  readonly workId: string;
+  readonly domain: string;
+  readonly started: string;
+  readonly completed: string;
+  readonly summary: string;
+  /** the retrospective's bytes, published verbatim */
+  readonly file: Buffer;
+  /** state-root-relative path */
+  readonly target: string;
 }
 
 class PublicationError extends Error {
@@ -28,8 +46,14 @@ class PublicationError extends Error {
 
 const USAGE =
   "usage: bun state-journals.ts publish --work-dir ABS --token TOKEN --summary-file ABS\n";
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-const FIELDS = ["work-id", "domain", "started", "completed", "summary"];
+const HEADER = { schema: "essential.state/v1" } as const;
+// the overview shows only the most recent landings; journals.mdcx keeps all
+const RECENT_LIMIT = 5;
+/** failure codes with their own exit code; every other failure exits 1 */
+const EXIT_CODES: Readonly<Record<string, number>> = {
+  usage: 2,
+  migration_required: 6,
+};
 
 function main(): void {
   try {
@@ -53,7 +77,7 @@ function main(): void {
     process.stdout.write(
       `${JSON.stringify({ status: "error", code, error: message })}\n`,
     );
-    process.exitCode = code === "usage" ? 2 : 1;
+    process.exitCode = EXIT_CODES[code] ?? 1;
   }
 }
 
@@ -62,7 +86,8 @@ function fail(code: string, message: string): never {
 }
 
 function parseCommand():
-  { workDir: string; token: string; summaryFile: string } | undefined {
+  | { workDir: string; token: string; summaryFile: string }
+  | undefined {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
     process.stderr.write(USAGE);
@@ -89,89 +114,50 @@ function parseCommand():
   };
 }
 
-function validateSlug(value: string, label: string): void {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value))
-    fail("invalid_summary", `${label} must be a safe slug`);
+/**
+ * decodes one document or fails with the given code
+ * @param source document bytes
+ * @param kind kind its location binds
+ * @param path state-root-relative path, for messages
+ * @param code failure code on refusal
+ * @returns the decoded document
+ */
+function decode<Kind extends DocumentKind>(
+  source: Buffer | string,
+  kind: Kind,
+  path: string,
+  code: string,
+): DecodedDocument<Kind> {
+  const text = source.toString();
+  if (typeof source !== "string" && !Buffer.from(text, "utf8").equals(source))
+    fail(code, `${path} must be UTF-8`);
+  const result = decodeDocument(text, kind, path);
+  if (result.status === "invalid")
+    fail(code, result.issues.map(describeIssue).join("; "));
+  return result.document;
 }
 
-function validateDate(value: string, label: string): void {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
-    fail("invalid_summary", `${label} must be YYYY-MM-DD`);
-  const date = new Date(`${value}T00:00:00Z`);
-  if (
-    !Number.isFinite(date.valueOf()) ||
-    date.toISOString().slice(0, 10) !== value
-  )
-    fail("invalid_summary", `${label} is not a real date`);
-}
-
-function validateTimestamp(value: string): void {
-  const match =
-    /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(
-      value,
-    );
-  if (!match)
-    fail("invalid_summary", "completed must be an ISO timestamp with timezone");
-  validateDate(match[1], "completed date");
-  const [, , hours, minutes, seconds, zone] = match;
-  if (+hours > 23 || +minutes > 59 || +seconds > 59)
-    fail("invalid_summary", "completed has an invalid time");
-  if (zone !== "Z") {
-    const [zoneHours, zoneMinutes] = zone.slice(1).split(":").map(Number);
-    if (zoneHours > 23 || zoneMinutes > 59)
-      fail("invalid_summary", "completed has an invalid timezone");
-  }
-  if (!Number.isFinite(Date.parse(value)))
-    fail("invalid_summary", "completed is not a real timestamp");
-}
-
-function parseScalar(raw: string): string {
-  const value = raw.trim();
-  if (value.startsWith('"') && value.endsWith('"')) {
-    try {
-      const decoded: unknown = JSON.parse(value);
-      if (typeof decoded === "string") return decoded;
-    } catch {
-      fail("invalid_summary", "invalid quoted frontmatter value");
-    }
-    fail("invalid_summary", "frontmatter value must be a string");
-  }
-  if (value.startsWith("'") && value.endsWith("'"))
-    return value.slice(1, -1).replaceAll("''", "'");
-  return value;
-}
-
+/**
+ * reads a retrospective and checks its own consistency
+ * @param file retrospective bytes
+ * @param target where it is or will be filed, when known
+ * @returns the summary
+ */
 function parseSummary(file: Buffer, target = ""): Summary {
-  const source = file.toString("utf8");
-  if (!Buffer.from(source, "utf8").equals(file))
-    fail("invalid_summary", "summary must be UTF-8");
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source);
-  if (!match) fail("invalid_summary", "summary needs YAML frontmatter");
-  const fields = new Map<string, string>();
-  for (const line of match[1].split(/\r?\n/)) {
-    const field = /^([a-z-]+):[ \t]*(.*)$/.exec(line);
-    if (!field || !FIELDS.includes(field[1]) || fields.has(field[1]))
-      fail("invalid_summary", "summary has malformed or duplicate frontmatter");
-    fields.set(field[1], parseScalar(field[2]));
-  }
-  if (fields.size !== FIELDS.length)
-    fail("invalid_summary", "summary is missing required frontmatter");
-  const [workId, domain, started, completed, summary] = FIELDS.map((key) =>
-    fields.get(key)!,
-  );
-  validateSlug(workId, "work-id");
-  validateSlug(domain, "domain");
-  validateDate(started, "started");
-  validateTimestamp(completed);
-  if (
-    !summary ||
-    /[\r\n\u0000-\u001f]/.test(summary) ||
-    summary !== summary.trim()
-  )
-    fail("invalid_summary", "summary must be one nonempty line");
-  if (started > completed.slice(0, 10))
+  const { attributes } = decode(file, "retrospective", target, "invalid_summary");
+  const completed = String(attributes.completed);
+  const summary = {
+    workId: String(attributes.workId),
+    domain: String(attributes.domain),
+    started: String(attributes.started),
+    completed,
+    summary: String(attributes.summary),
+    file,
+    target: `journals/${attributes.domain}/${completed.slice(0, 10)}-${attributes.workId}.mdcx`,
+  };
+  if (summary.started > completed.slice(0, 10))
     fail("invalid_summary", "started must not follow completed");
-  return { workId, domain, started, completed, summary, file, target };
+  return summary;
 }
 
 function inspectPath(
@@ -199,23 +185,39 @@ function inspectPath(
   return true;
 }
 
-function readCompletion(workDir: string): void {
-  const statePath = join(workDir, "state.md");
-  inspectPath(statePath, "file", true);
-  const state = readFileSync(statePath, "utf8");
-  if ((state.match(/^- Phase: `?completed`?[ \t]*$/gm) ?? []).length !== 1)
+/**
+ * fails when a legacy Markdown sibling stands where a state document belongs
+ * @param stateRoot absolute state root
+ * @param path state-root-relative `.mdcx` path
+ */
+function refuseLegacy(stateRoot: string, path: string): void {
+  const legacy = legacyPredecessor(stateRoot, path);
+  if (legacy)
+    fail(
+      "migration_required",
+      `${legacy} is a legacy Markdown state document; route it to essential:doctor`,
+    );
+}
+
+/**
+ * requires a completed stream root that records its completion
+ * @param stateRoot absolute state root
+ * @param workId stream identity
+ */
+function readCompletion(stateRoot: string, workId: string): void {
+  const path = `works/${workId}/state.mdcx`;
+  refuseLegacy(stateRoot, path);
+  inspectPath(join(stateRoot, path), "file", true);
+  const root = decode(
+    readFileSync(join(stateRoot, path)),
+    "stream",
+    path,
+    "invalid_state",
+  );
+  if (root.attributes.role !== "root" || root.attributes.phase !== "completed")
     fail("incomplete_work", "workstream phase must be completed");
-  const receipt =
-    /^## Completion receipt[ \t]*\r?\n([\s\S]*?)(?=^#{1,2} |$(?![\s\S]))/m.exec(
-      state,
-    )?.[1];
-  if (
-    !receipt ||
-    !receipt
-      .split(/\r?\n/)
-      .some((line) => line.trim() && !/^(?:<!--|#)/.test(line.trim()))
-  )
-    fail("incomplete_work", "workstream needs a nonempty Completion receipt");
+  if (!entitiesOf(root, "completion").length)
+    fail("incomplete_work", "workstream needs a completion entity");
 }
 
 function readExistingSummaries(stateRoot: string): Summary[] {
@@ -224,21 +226,33 @@ function readExistingSummaries(stateRoot: string): Summary[] {
   const summaries: Summary[] = [];
   const ids = new Set<string>();
   for (const domain of readdirSync(journalRoot).sort()) {
-    validateSlug(domain, "existing domain");
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(domain))
+      fail("invalid_history", `unexpected journal domain: ${domain}`);
     const folder = join(journalRoot, domain);
     inspectPath(folder, "directory", true);
     for (const name of readdirSync(folder).sort()) {
-      if (!name.endsWith(".md"))
-        fail("invalid_history", `unexpected journal entry: ${name}`);
       const target = `journals/${domain}/${name}`;
+      if (isLegacyStatePath(target))
+        fail(
+          "migration_required",
+          `${target} is a legacy Markdown retrospective; route it to essential:doctor`,
+        );
+      if (!name.endsWith(".mdcx"))
+        fail("invalid_history", `unexpected journal entry: ${name}`);
       const path = join(stateRoot, target);
       inspectPath(path, "file", true);
-      const summary = parseSummary(readFileSync(path), target);
-      const expected = `${summary.completed.slice(0, 10)}-${summary.workId}.md`;
-      if (summary.domain !== domain || name !== expected)
+      let summary: Summary;
+      try {
+        summary = parseSummary(readFileSync(path), target);
+      } catch (error) {
+        if (error instanceof PublicationError)
+          fail("invalid_history", error.message);
+        throw error;
+      }
+      if (summary.target !== target)
         fail(
           "invalid_history",
-          `summary path differs from frontmatter: ${target}`,
+          `summary path differs from its attributes: ${target}`,
         );
       if (ids.has(summary.workId))
         fail("invalid_history", `duplicate work-id: ${summary.workId}`);
@@ -249,10 +263,6 @@ function readExistingSummaries(stateRoot: string): Summary[] {
   return summaries;
 }
 
-function formatLine(summary: Summary): string {
-  return `- ${summary.completed.slice(0, 10)} — [\`${summary.workId}\`](${summary.target}): ${summary.summary}`;
-}
-
 function compareRecent(left: Summary, right: Summary): number {
   return (
     Date.parse(right.completed) - Date.parse(left.completed) ||
@@ -260,68 +270,87 @@ function compareRecent(left: Summary, right: Summary): number {
   );
 }
 
-function renderIndex(summaries: Summary[]): string {
-  const domains = [
-    ...new Set(summaries.map((summary) => summary.domain)),
-  ].sort();
-  return `# Workstream journals\n${domains
-    .map((domain) => {
-      const lines = summaries
-        .filter((item) => item.domain === domain)
-        .sort(compareRecent)
-        .map(formatLine);
-      return `\n## ${domain}\n\n${lines.join("\n")}\n`;
-    })
-    .join("")}`;
+/**
+ * the stable ref of a retrospective's index entry
+ * @param summary retrospective
+ * @returns `journal-<date>-<work-id>`
+ */
+function entryRef(summary: Summary): string {
+  return `journal-${summary.completed.slice(0, 10)}-${summary.workId}`;
 }
 
-function updateOverview(source: string, lines: string[]): string {
-  const masked = source.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) =>
-    comment.replace(/[^\r\n]/g, " "),
+/**
+ * encodes the complete domain-grouped index
+ * @param summaries every retrospective
+ * @returns journals.mdcx source
+ */
+function renderIndex(summaries: readonly Summary[]): string {
+  const domains = [...new Set(summaries.map(({ domain }) => domain))].sort();
+  return encodeDocument("journals", {
+    attributes: HEADER,
+    blocks: [
+      { prose: "# Journals" },
+      ...domains.flatMap((domain) => [
+        { prose: `## ${domain}` },
+        ...summaries
+          .filter((summary) => summary.domain === domain)
+          .sort(compareRecent)
+          .map((summary) => ({
+            type: "journal-entry" as const,
+            ref: entryRef(summary),
+            attributes: {
+              domain,
+              completed: summary.completed,
+              path: summary.target,
+              summary: summary.summary,
+            },
+          })),
+      ]),
+    ],
+  });
+}
+
+/**
+ * replaces the overview's landed entries with the most recent retrospectives,
+ * keeping every other block, and the landed section's position, as decoded
+ * @param overview decoded overview
+ * @param recent most recent retrospectives, newest first
+ * @returns overview.mdcx source
+ */
+function updateOverview(
+  overview: DecodedDocument<"overview">,
+  recent: readonly Summary[],
+): string {
+  const landed = recent.map((summary) => ({
+    type: "landed" as const,
+    ref: `landed-${summary.workId}`,
+    attributes: { entry: `journals.mdcx#${entryRef(summary)}` },
+    body: summary.summary,
+  }));
+  const blocks = overview.blocks;
+  const first = blocks.findIndex(
+    (block) => "type" in block && block.type === "landed",
   );
-  const sourceLines = source.match(/.*(?:\r?\n|$)/g)?.filter(Boolean) ?? [];
-  const maskedLines = masked.match(/.*(?:\r?\n|$)/g)?.filter(Boolean) ?? [];
-  let offset = 0;
-  let fence = "";
-  const headings: {
-    start: number;
-    body: number;
-    level: number;
-    title: string;
-  }[] = [];
-  for (let index = 0; index < maskedLines.length; index++) {
-    const line = maskedLines[index];
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = "";
-    } else if (marker) fence = marker;
-    else {
-      const heading =
-        /^ {0,3}(#{1,2})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*\r?\n?$/.exec(line);
-      if (heading)
-        headings.push({
-          start: offset,
-          body: offset + sourceLines[index].length,
-          level: heading[1].length,
-          title: heading[2].trim(),
-        });
-    }
-    offset += sourceLines[index].length;
-  }
-  const recent = headings.filter(
-    (heading) => heading.level === 2 && heading.title === "Recently landed",
+  const kept = blocks.filter(
+    (block) => !("type" in block && block.type === "landed"),
   );
-  if (recent.length > 1)
-    fail("invalid_overview", "overview has duplicate Recently landed sections");
-  const body = `\n${lines.length ? `${lines.join("\n")}\n` : ""}\n`;
-  if (!recent.length)
-    return `${source}${source.endsWith("\n") ? "\n" : "\n\n"}## Recently landed\n${body}`;
-  const heading = recent[0];
-  const next = headings.find(
-    (candidate) =>
-      candidate.start > heading.start && candidate.level <= heading.level,
-  );
-  return `${source.slice(0, heading.body)}${body}${source.slice(next?.start ?? source.length)}`;
+  const position =
+    first < 0
+      ? kept.length
+      : blocks.slice(0, first).filter(
+          (block) => !("type" in block && block.type === "landed"),
+        ).length;
+  const section = first < 0 ? [{ prose: "## Recently landed" }] : [];
+
+  return encodeDocument("overview", {
+    attributes: overview.attributes,
+    blocks: [
+      ...kept.slice(0, position),
+      ...section,
+      ...landed,
+      ...kept.slice(position),
+    ],
+  });
 }
 
 function checkLease(workDir: string, token: string): void {
@@ -341,22 +370,44 @@ function checkLease(workDir: string, token: string): void {
     fail("invalid_lease", "a live matching lease is required");
 }
 
-function writeState(
+/**
+ * publishes the retrospective and both indexes as one state transaction, so a
+ * failed write rolls the others back and the stream's graph is checked first
+ * @param workDir absolute work directory holding the lease
+ * @param token plaintext lease token
+ * @param documents state-root-relative path → content
+ */
+function commitPublication(
   workDir: string,
   token: string,
-  target: string,
-  content: Buffer | string,
+  documents: ReadonlyMap<string, string>,
 ): void {
-  const result = spawnSync(
-    join(SCRIPT_DIR, "state-write"),
-    ["--work-dir", workDir, "--token", token, "--state-target", target],
-    { input: content, encoding: "utf8" },
-  );
-  if (result.status !== 0)
-    fail(
-      "write_failed",
-      `state-write failed for ${target} (exit ${result.status ?? "signal"})`,
-    );
+  const outcome = commitStateTransaction({
+    workDirectory: workDir,
+    token,
+    documents,
+  });
+  switch (outcome.status) {
+    case "committed":
+      return;
+    case "migration_required":
+    case "invalid":
+      fail(
+        outcome.status === "invalid" ? "invalid_state" : outcome.status,
+        outcome.issues.map(describeIssue).join("; "),
+      );
+    case "lease_lost":
+      fail("invalid_lease", `lease lost writing ${outcome.failed}`);
+    case "rolled_back":
+      fail(
+        "write_failed",
+        `state-write failed for ${outcome.failed}; ${
+          outcome.unrestored.length
+            ? `unrestored: ${outcome.unrestored.join(", ")}`
+            : "earlier writes were rolled back"
+        }`,
+      );
+  }
 }
 
 function preparePublication(
@@ -364,12 +415,20 @@ function preparePublication(
   workId: string,
   summary: Summary,
 ): { index: string; overview: string; entries: number } {
-  const overviewPath = join(stateRoot, "overview.md");
+  refuseLegacy(stateRoot, "overview.mdcx");
+  refuseLegacy(stateRoot, "journals.mdcx");
+  const overviewPath = join(stateRoot, "overview.mdcx");
   inspectPath(overviewPath, "file", true);
-  inspectPath(join(stateRoot, "journals.md"), "file", false);
+  inspectPath(join(stateRoot, "journals.mdcx"), "file", false);
   inspectPath(join(stateRoot, "journals"), "directory", false);
   inspectPath(join(stateRoot, "journals", summary.domain), "directory", false);
   inspectPath(join(stateRoot, summary.target), "file", false);
+  const overview = decode(
+    readFileSync(overviewPath),
+    "overview",
+    "overview.mdcx",
+    "invalid_overview",
+  );
   const existing = readExistingSummaries(stateRoot);
   const prior = existing.find((item) => item.workId === workId);
   if (
@@ -387,8 +446,8 @@ function preparePublication(
   return {
     index: renderIndex(summaries),
     overview: updateOverview(
-      readFileSync(overviewPath, "utf8"),
-      [...summaries].sort(compareRecent).slice(0, 5).map(formatLine),
+      overview,
+      [...summaries].sort(compareRecent).slice(0, RECENT_LIMIT),
     ),
     entries: summaries.length,
   };
@@ -405,7 +464,8 @@ function publish(
   inspectPath(summaryFile, "file", true);
   const workDir = realpathSync(workDirInput);
   const workId = basename(workDir);
-  validateSlug(workId, "work directory ID");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(workId))
+    fail("invalid_summary", "work directory ID must be a safe slug");
   const worksRoot = dirname(workDir);
   if (basename(worksRoot) !== "works")
     fail("unsafe_path", "work-dir must be <state-root>/works/<work-id>");
@@ -413,20 +473,24 @@ function publish(
   const summary = parseSummary(readFileSync(summaryFile));
   if (summary.workId !== workId)
     fail("invalid_summary", "summary work-id differs from selected workstream");
-  summary.target = `journals/${summary.domain}/${summary.completed.slice(0, 10)}-${summary.workId}.md`;
-  readCompletion(workDir);
+  readCompletion(stateRoot, workId);
   checkLease(workDir, token);
   const publication = preparePublication(stateRoot, workId, summary);
-  checkLease(workDir, token);
-  writeState(workDir, token, summary.target, summary.file);
-  writeState(workDir, token, "journals.md", publication.index);
-  writeState(workDir, token, "overview.md", publication.overview);
+  commitPublication(
+    workDir,
+    token,
+    new Map([
+      [summary.target, summary.file.toString("utf8")],
+      ["journals.mdcx", publication.index],
+      ["overview.mdcx", publication.overview],
+    ]),
+  );
   return {
     status: "published",
     work_id: workId,
     target: summary.target,
     entries: publication.entries,
-    generated_files: [summary.target, "journals.md", "overview.md"].map(
+    generated_files: [summary.target, "journals.mdcx", "overview.mdcx"].map(
       (target) => join(stateRoot, target),
     ),
   };

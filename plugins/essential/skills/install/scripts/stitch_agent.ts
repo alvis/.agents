@@ -350,7 +350,7 @@ export function validateAgentContract(
       "agent body must contain exactly one ## Memory section",
     );
   const memory = sections[0]?.[1] ?? "";
-  const expected = `<state-root>/memories/${String(sources.metadata.name)}/MEMORY.md`;
+  const expected = `<state-root>/memories/${String(sources.metadata.name)}/MEMORY.mdcx`;
   if (!memory.includes(expected))
     throw new AgentTemplateError(
       `Memory section must name exact path ${expected}`,

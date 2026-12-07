@@ -6,10 +6,10 @@ Read this once per work stream, alongside the state lifecycle. It defines what k
 
 | Kind | Question it answers | Carried by |
 | --- | --- | --- |
-| Contract | What are we trying to make now? | `goal.md`, canonical specs, briefs |
+| Contract | What are we trying to make now? | `goal.mdcx`, canonical specs, briefs |
 | Decision | Why this, and what replaced the old choice? | `decisions/`, ADRs, product/production decision records |
-| Execution state | What is happening right now? | `state.md`, `state/*.md`, overviews |
-| Evidence | What was verified, against which exact inputs? | task Evidence cells, `reviews/*.md`, receipts |
+| Execution state | What is happening right now? | `state.mdcx`, `state/*.mdcx`, overviews |
+| Evidence | What was verified, against which exact inputs? | task `evidence` attributes, `reviews/*.mdcx`, receipts |
 | Artifact | What was actually produced? | outputs identified by revision or hash |
 | Memory | What reusable lesson may help future work? | agent memory (`templates/memory.md`) |
 
@@ -27,7 +27,7 @@ The state root is the **operational projection** of the work — the richest vie
 
 ## Validity
 
-Validity is a dimension orthogonal to task status: `current` (default, unwritten), `stale`, or `unknown`. A `✓ done` row is terminal history and never flips back; when reality invalidates its result, append `validity: stale (<reason or superseding id>)` to its Evidence cell and add new remediation tasks with new IDs. Recompute only what the changed truth touched — never restart everything, never falsify history.
+Validity is a dimension orthogonal to task status: `current` (default, unwritten), `stale`, or `unknown`. A `done` task is terminal history and never flips back; when reality invalidates its result, set its `validity` to `stale` with the reason or superseding id, in the typed form [state-format.md](state-format.md#task-identity) owns, and add new remediation tasks with new IDs. Recompute only what the changed truth touched — never restart everything, never falsify history.
 
 ## Capability identity
 
