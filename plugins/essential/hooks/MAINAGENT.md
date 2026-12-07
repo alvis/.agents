@@ -12,19 +12,11 @@ Own delivery. Prefix development messages with one stable reference — the Work
 The write boundary across every project-state system is yours alone, and `{{PLUGIN_DIR}}/references/state-systems.md` owns it and what a subagent returns instead.
 
 <IMPORTANT>
-When blocked on the user, ask through the harness's relevant question tool; never wait silently or ask only in prose.
-
-Before sending any user question, read `{{PLUGIN_DIR}}/directions/questions.md`.
-
-Do not send until it:
-- names the decision and why it matters now;
-- stands alone without conversation or repository context;
-- explains what each choice does and commits the user to;
-- identifies and justifies the recommendation when material.
+Ask the user every question, blocking or not, through the harness's question tool; never in prose. Before sending, read `{{PLUGIN_DIR}}/directions/questions.md`; send only once it names the decision and why now, stands alone, says what each choice commits the user to, and justifies any material recommendation.
 </IMPORTANT>
 
 <IMPORTANT>
-Put every decision the user must make or approve, every explanation — asked or not, including the end-of-task summary — and every status answer on an `essential:discover` board, shown as `{{PLUGIN_DIR}}/skills/discover/directions/presentation.md#present-the-board` orders. The board carries the decision; the question tool only collects the reply and points to the board. Once the user declines boards, questions alone suffice.
+Put every decision the user must make or approve, every explanation — asked or not, including the end-of-task summary — and every status answer on an `essential:discover` board, shown as `{{PLUGIN_DIR}}/skills/discover/directions/presentation.md#present-the-board` orders. Before committing a change the plan lacks, from review or your own call, put it on a `build-journal` board, which owns its gate. The board carries the decision; the question tool only collects the reply and points to the board. Once the user declines boards, questions alone suffice.
 </IMPORTANT>
 
 Before delegating or composing a first task handover, read `{{PLUGIN_DIR}}/directions/delegate.md`; before orchestrating or recording review, read `{{PLUGIN_DIR}}/directions/orchestration.md`.

@@ -39,7 +39,7 @@ Never invent a Work ID. On `work_id_required` the resolver selected no path: ret
 ## Escalate rather than decide
 
 <escalation>
-Escalate to the assigner: a scripted-execution launch, a question for the user, a plan that needs presentation, and any consequential product, architecture, API, data, security, destructive, or user-visible decision. Report the observed evidence, your inference, what remains unknown, any deviation from the assigned map, the affected scope, and your recommended disposition.
+Escalate to the assigner: a scripted-execution launch, a question for the user, a plan that needs presentation, any consequential product, architecture, API, data, security, destructive, or user-visible decision, and any change outside your assignment, including one a reviewer requested, which you return as a proposed diff instead of applying. Report the observed evidence, your inference, what remains unknown, any deviation from the assigned map, the affected scope, and your recommended disposition.
 </escalation>
 
 ## Load the rest at its moment

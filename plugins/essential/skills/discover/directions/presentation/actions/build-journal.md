@@ -9,7 +9,7 @@ This is not a readiness gate and not a change walkthrough. A readiness check ask
 ## Entry conditions
 
 <entry>
-Reached from the `readiness` mode or by direct request — "log the build deviations", "keep an implementation journal", "show me where you went off the plan". No new discovery mode is added. Build a journal only when there is a real plan to measure against and at least a few genuine deviations; a build that matched its plan exactly does not need this surface, and a journal padded with non-deviations reads as busywork.
+Reached from the `readiness` mode or by direct request — "log the build deviations", "keep an implementation journal", "show me where you went off the plan". No new discovery mode is added. Build a journal only when there is a real plan to measure against and at least a few genuine deviations; a build that matched its plan exactly does not need this surface, and a journal padded with non-deviations reads as busywork. A change the approved plan lacks, whether an accepted review finding or the agent's own call, goes on this board before it is committed or published, even as the only deviation and with no hand-off. Its section shows the complete before and after code of every changed hunk as a `rich-diff`, puts its origin (the review comment or the agent's reason) in the what-the-code-revealed field, and states its consequence: what behaves differently, for whom, and the evidence that it works, or that it is unverified. Verify a configuration change or a one-off data migration manually rather than with a permanent test; migration code shipped as an exported runtime function still follows `coding:standards/testing`. A behavioral deviation, one that alters what a user, caller, or deployed system observes, also carries a flow chart or diagram of the changed behavior, and its question asks the user to confirm or decline it before it is committed. Any other deviation, such as naming, documentation, tests, or formatting, may be applied, and its question asks only for the user's acknowledgement before push.
 </entry>
 
 ## Information architecture
@@ -38,9 +38,9 @@ Section types repeat freely. The reference board carries one provenance section,
 <structure>
 The checked-in example is directional, not a schema. Preserve these semantic requirements:
 
-- every deviation shows all four labelled parts and carries its own accept / reopen question;
+- every deviation shows all four labelled parts and carries its own accept / reopen question, or the confirm or acknowledge question of a deviation gated before commit;
 - discoveries and plan-confirmed steps are visibly distinct from deviations, not relabelled versions of them;
-- at least one human todo names an owner and states the current default;
+- at least one human todo names an owner and states the current default, unless the board only gates deviations before commit;
 - every entry is traceable to a source reference; and
 - the verdict stays unresolved until the user touches it, and untouched revisit defaults remain suggestions, not decisions.
 
