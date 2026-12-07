@@ -1,0 +1,5 @@
+#!/usr/bin/env bun
+// launches the type-checked migration in ./migrate-state.ts; see it for usage and exit codes
+import { main } from "./migrate-state.ts";
+
+process.exit(main(process.argv.slice(2)));
