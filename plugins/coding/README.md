@@ -29,6 +29,8 @@ Two mechanisms make saves and publication safe around AI-driven edits:
 | `coding:commit` | All history mutation: scoped saves, split/absorb, stacking, reordering. |
 | `coding:finalize-commits` | Isolated per-commit QA before publishing a stack. |
 | `coding:issue` | Create, update, find, and triage GitHub issues with repository templates, bounded search, and code-linked evidence. |
+| `coding:triage` | Backlog triage across repositories: investigate issues through `coding:issue`, file them under GitHub Projects, and launch delivery. |
+| `coding:advance` | Deliver a project's next unblocked task, an issue, or a problem from discovery boards to merge-ready PRs. |
 | `coding:pr` | Create or update PRs initially as drafts, promote approved surfaces to ready for review, publish external reviews, and merge linear stacks through explicit subcommands. |
 | `coding:setup-project` | Project/monorepo scaffolding when structure is missing. |
 | `coding:cleanup` | Evidence-based retirement of stale branches, worktrees, and work dirs. |
