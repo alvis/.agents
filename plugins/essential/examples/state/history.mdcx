@@ -1,0 +1,34 @@
+---
+kind: state
+type: history
+schema: essential.state/v1
+workId: atlas-billing
+source: {uri: ../journal.md, hash: ac64efed47aadebdd63b87c6e8fe4165cfd7ebc0de0a93c85f87569b49048422}
+migratedAt: 2026-12-04T09:00:00Z
+---
+# Journal history
+
+Legacy content with no live home. Nothing here is edited after the migration.
+
+:: state:event {verification: unverified, unmet: [capability, eventType], at: 2026-12-03T09:10:00Z, actor: PM, capability: "PM@orchestration", eventType: deviation, subject: task-LFE, summary: Fixtures moved ahead of the codec, origin: {line: 14}} #event-14
+  A near-valid event whose capability and event type the schema refuses.
+
+:: state:trap {verification: unverified, unmet: [verifiedAt, evidence], symptom: bun test hangs, cause: The docs dev server holds port 4000, action: Stop the dev server first, origin: {line: 18, legacyPosition: 1}} #trap-01
+  A trap the legacy text never verified.
+
+:: state:decision {verification: unverified, unmet: [created, provenance], headline: Keep JSON Schema beside Zod, owner: Tech lead, status: rejected, origin: {line: 20}} #decision-json-schema
+  A legacy decision header with no creation time or provenance.
+
+:: state:pr-check {pullRequest: 219, check: ci/test, conclusion: failure, url: "https://github.com/example/repository/actions/runs/7001", observedAt: 2026-12-03T08:12:00Z, origin: {line: 22}} #check-219-1
+  Unit tests failed on an empty document.
+
+:: state:sync-run {system: linear, item: DOC-412, from: In Progress, to: In Review, outcome: moved, at: 2026-12-03T12:00:00Z, origin: {line: 24}} #sync-1
+
+:: state:direction {topic: scope, by: ../../../actors.mdcx#owner, at: 2026-12-02, atPrecision: day, origin: {line: 26}} #direction-1
+  Validate the schema before building the codec.
+
+:: state:direction {topic: scope, by: ../../../actors.mdcx#owner, at: 2026-12-03T10:00:00Z, supersedes: ["#direction-1"], origin: {line: 28}} #direction-2
+  Build the codec alongside the schema.
+
+:: state:raw {reason: off-grammar, intended: event, at: 2026-12-02, atPrecision: day, actor: tech-lead, origin: {line: 9}} #raw-9
+  2026-12-02 tried JSON Schema first, too slow to keep in sync, switching to Zod

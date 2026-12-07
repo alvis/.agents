@@ -1,0 +1,14 @@
+---
+kind: state
+type: change
+schema: essential.state/v1
+headline: Vendored Zod with contextual-markdown
+owner: Tech lead
+created: 2026-12-05T18:00:00Z
+provenance: [Coordinator directive 2026-12-05]
+status: applied
+proposal: ../proposals/zod-only.mdcx
+---
+# Vendored Zod with contextual-markdown
+
+:: state:deviation {against: {uri: plugins/essential/scripts/vendor, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0}} #deviation-bundle

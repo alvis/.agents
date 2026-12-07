@@ -1,0 +1,9 @@
+---
+kind: state
+type: traps
+schema: essential.state/v1
+---
+# Traps
+
+:: state:trap {symptom: jj leaves a new file untracked, cause: Files over 1 MiB exceed the snapshot limit, action: Minify the bundle or raise snapshot.max-new-file-size, verifiedAt: 2026-12-05T20:00:00Z, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]} #trap-jj-large-file
+  Seen with the unminified vendor bundle.

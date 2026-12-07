@@ -1,0 +1,10 @@
+---
+kind: state
+type: plan-detail
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Plan detail
+
+:: state:task-detail #task-LFE
+  Split the model by document family.

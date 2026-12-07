@@ -1,0 +1,10 @@
+---
+kind: state
+type: discovery
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Discovery
+
+:: state:observation {observedAt: 2026-12-05T15:00:00Z, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]} #obs-template-literal-holes
+  Template literal number holes accept -1 and 01.

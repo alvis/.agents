@@ -1,0 +1,16 @@
+---
+kind: state
+type: decision
+schema: essential.state/v1
+headline: Generate JSON Schema from TypeScript
+owner: Tech lead
+created: 2026-12-05T18:00:00Z
+provenance: [Coordinator directive 2026-12-05]
+status: superseded
+supersededBy: zod-only.mdcx
+affects: [plugins/essential/scripts/state-model.ts]
+effectiveFrom: 2026-12-05
+---
+# Generate JSON Schema from TypeScript
+
+Superseded by the Zod-only decision.

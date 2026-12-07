@@ -1,0 +1,9 @@
+---
+kind: state
+type: review
+schema: essential.state/v1
+updated: 2026-12-06T08:00:00Z
+---
+# Review
+
+:: state:area-summary {path: reviews/correctness.mdcx, open: 1, fixed: 1, acknowledged: 1, deferred: 0, skipped: 0, closed: 2, outstanding: 1} #correctness

@@ -1,0 +1,11 @@
+---
+kind: state
+type: unresolved
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Unresolved
+
+:: state:question {text: Should HTML comments be legal prose?, owner: ../../../actors.mdcx#owner, waitingSince: 2026-12-05T12:00:00Z, awaitingUser: true} #q-1
+
+:: state:question {text: Does the vendor bundle need minification?, owner: ../../../actors.mdcx#tech-lead, waitingSince: 2026-12-05T20:00:00Z, awaitingUser: false, resolvedAt: 2026-12-05T21:00:00Z, answer: Yes to stay under the jj limit} #q-2

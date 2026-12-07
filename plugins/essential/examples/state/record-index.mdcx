@@ -1,0 +1,12 @@
+---
+kind: state
+type: record-index
+schema: essential.state/v1
+records: decisions
+lastReconciled: 2026-12-05T23:00:00Z
+---
+# Decisions
+
+:: state:record-row {path: decisions/zod-only.mdcx} #zod-only
+
+:: state:record-row {path: decisions/json-schema.mdcx} #json-schema

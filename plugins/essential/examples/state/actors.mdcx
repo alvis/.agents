@@ -1,0 +1,19 @@
+---
+kind: state
+type: actors
+schema: essential.state/v1
+updated: 2026-12-04T08:00:00Z
+---
+# Actors
+
+:: state:preamble #preamble-purpose
+  Everyone who can approve, own an open question, or give a direction in this state root.
+
+:: state:actor {party: human, name: Repository owner, authority: "Approves charters, plans, and risk acceptance"} #owner
+  The only actor who may approve a charter or a plan.
+
+:: state:actor {party: agent, capability: "essential:takeover", role: Tech lead} #tech-lead
+  Drives a work stream between approvals; may request an approval, never grant one.
+
+:: state:actor {party: unknown, name: Unrecorded approver} #unrecorded
+  Stands in where a legacy file recorded an approval without its approver. Only a node with an origin may link here.

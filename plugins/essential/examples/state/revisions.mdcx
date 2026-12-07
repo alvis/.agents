@@ -1,0 +1,9 @@
+---
+kind: state
+type: revisions
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Revisions
+
+:: state:revision {at: 2026-12-05T18:00:00Z, what: Dropped JSON Schema, why: Zod is the only schema, approval: ../approvals.mdcx#approval-plan-1} #plan-1

@@ -1,0 +1,11 @@
+---
+kind: state
+type: journal
+schema: essential.state/v1
+workId: atlas-billing
+---
+# Journal
+
+:: state:event {at: 2026-12-05T18:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-LFE, summary: Started the contract} #event-7-1
+
+:: state:event {at: 2026-12-06T09:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-LFE, summary: Finished the contract, evidence: ["../state.mdcx#ev-contract-tests"], invalidates: []} #event-7-2

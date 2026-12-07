@@ -1,0 +1,13 @@
+---
+kind: state
+type: retrospective
+schema: essential.state/v1
+workId: state-lease
+domain: essential
+started: 2026-11-28
+completed: 2026-12-01T09:00:00Z
+summary: Added the work-stream lease.
+---
+# State lease
+
+The lease keeps one writer per stream. Contention tests caught a stale-holder race early.

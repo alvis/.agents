@@ -1,0 +1,13 @@
+---
+kind: state
+type: design
+schema: essential.state/v1
+headline: Document-local refs
+owner: Tech lead
+created: 2026-12-05T18:00:00Z
+provenance: [Coordinator directive 2026-12-05]
+status: draft
+---
+# Document-local refs
+
+Cross-document links are relative paths with a fragment.

@@ -1,0 +1,26 @@
+---
+kind: state
+type: overview
+schema: essential.state/v1
+updated: 2026-12-05T23:50:47Z
+stateSystems: {documentation: configured, operational: configured, externalSpecification: none}
+---
+# Project overview
+
+:: state:preamble #preamble-goal
+  Keep every work stream resumable from disk.
+
+## Streams
+
+:: state:stream-row {phase: working, headline: Typed state contract, nextAction: Write the per-kind fixtures, state: works/atlas-billing/state.mdcx, location: {path: /Users/example/workspace, tree: jj}, documentations: [{title: State model, path: plugins/essential/references/state-model.md}, {capability: "coding:document", pendingPublication: true}]} #stream-atlas-billing
+  Layer 1 of the typed state dashboard.
+
+## Awaiting you
+
+:: state:awaiting {question: works/atlas-billing/state/unresolved.mdcx#q-1, waitingSince: 2026-12-05T12:00:00Z} #awaiting-atlas-billing
+  Should HTML comments be legal prose?
+
+## Recently landed
+
+:: state:landed {entry: journals.mdcx#journal-2026-12-01-state-lease} #landed-state-lease
+  The work-stream lease.

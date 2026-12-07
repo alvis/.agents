@@ -1,0 +1,19 @@
+---
+kind: state
+type: review-area
+schema: essential.state/v1
+area: correctness
+reviewedAt: 2026-12-06T08:00:00Z
+reviewedRevision: 7
+reviewedTasks: [../state.mdcx#task-LFE]
+taskDefinitionHash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0
+reviewer: {identity: "coding:review-code", authority: Delegated correctness review}
+---
+# Correctness
+
+:: state:finding {severity: P1, status: fixed, summary: Locators were unbound, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]} #finding-unbound-locator
+  Locators now require a revision or hash.
+
+:: state:finding {severity: P2, status: acknowledged, summary: HTML comments are rejected, rationale: Strict prose until decided, owner: Tech lead, recheck: When layer 2 renders prose} #finding-html-comments
+
+:: state:finding {severity: P1, status: open, summary: Cross-entity invariants are unchecked} #finding-cross-entity
