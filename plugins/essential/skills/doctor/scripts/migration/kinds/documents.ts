@@ -177,7 +177,8 @@ const SPECS: readonly GenericKind<DocumentKind>[] = [
   },
   { kind: "plan", derive: streamId, fields: { "work id": text("workId") }, extract: planApproval, facts: tableRows(TABLE_ROWS.plan) },
   { kind: "plan-detail", derive: streamId, fields: { "work id": text("workId") } },
-  { kind: "revisions", derive: streamId, fields: { "work id": text("workId") }, extract: revisions, legacyIds: legacyRevisionIds },
+  // `- Plan revision 2: …` leads a revisions file as a revision bullet, never a header field
+  { kind: "revisions", derive: streamId, fields: { "work id": text("workId") }, rows: /revision\s*\d+/i, extract: revisions, legacyIds: legacyRevisionIds },
   { kind: "unresolved", derive: streamId, fields: { "work id": text("workId") }, extract: unresolved, legacyIds: legacyQuestionIds },
   { kind: "decision", fields: DECISION_FIELDS, extract: recordHeadline, facts: RECORD_FACTS },
   { kind: "proposal", fields: RECORD_FIELDS, extract: recordHeadline, facts: RECORD_FACTS },

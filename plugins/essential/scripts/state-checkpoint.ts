@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * records owned material work and its journal/table checkpoint for Stop recovery
  * keeps ownership explicit; reads and failed/no-op actions create no obligation

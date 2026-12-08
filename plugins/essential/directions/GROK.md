@@ -9,7 +9,7 @@ Grok Build only. Before starting a task, responding, or asking a question, load 
 2. Use `main` for the session talking to the user; use `subagent` for a spawned session carrying a delegated assignment. Run the loader in the session's working directory. Bun must be available, as required by `essential:install`:
 
    ```bash
-   bun run "<absolute path to this plugin>/scripts/context.ts" --audience main --prompt '<current task or delegated assignment>' --receipt '<receipt returned by the previous call>'
+   bun --install=force run "<absolute path to this plugin>/scripts/context.ts" --audience main --prompt '<current task or delegated assignment>' --receipt '<receipt returned by the previous call>'
    ```
 
    Replace `main` with `subagent` in a spawned session. Omit `--receipt` only on the first call or when the prior receipt is unavailable. Shell-quote the prompt and receipt as literal arguments. Do not reproduce discovery or the file loop manually.

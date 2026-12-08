@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * records a user's plan approval as approval nodes in the stream's
  * `approvals.mdcx`, through the state codec, so `save-approved-plan` never

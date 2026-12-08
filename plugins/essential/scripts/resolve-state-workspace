@@ -541,7 +541,7 @@ require_safe_entrypoint "$work_dir/state/journal.mdcx"
 # every stream and the selected stream's own documents.
 if [[ -d "$state_root" ]]; then
   legacy_paths_json="$(STATE_CODEC="$SCRIPTS_DIR/state-codec.ts" \
-    STATE_ROOT="$state_root" WORK_SCOPE="works/$work_id" bun --eval '
+    STATE_ROOT="$state_root" WORK_SCOPE="works/$work_id" bun --install=force --eval '
       const { legacyStatePaths } = await import(process.env.STATE_CODEC);
       const { STATE_ROOT: root, WORK_SCOPE: scope } = process.env;
       console.log(JSON.stringify([
@@ -608,7 +608,7 @@ write_bootstrap_file() {
     return
   fi
   verdict="$(jq -j ".[$index].content" <<<"$bootstrap_documents" |
-    bun "$SCRIPTS_DIR/state-codec.ts" check "$relative" --state-root "$state_root" 2>&1)" ||
+    bun --install=force "$SCRIPTS_DIR/state-codec.ts" check "$relative" --state-root "$state_root" 2>&1)" ||
     invalid "bootstrap document is not valid state: $relative: $verdict"
 
   bootstrap_temp="$(mktemp "$(dirname "$target")/.bootstrap.XXXXXX")" ||
@@ -652,19 +652,12 @@ if [[ $bootstrap -eq 1 ]]; then
   ensure_safe_directory_component "$work_dir"
   ensure_safe_directory_component "$work_dir/state"
   bootstrap_timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-  # Provenance stamp: short hash of the contract this bootstrap follows.
-  # Provenance only, never authority — the current contracts always judge.
-  contract_reference="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/references/state.md"
-  if command -v sha256sum >/dev/null 2>&1; then
-    written_under="$(sha256sum "$contract_reference" | cut -c1-8)"
-  else
-    written_under="$(shasum -a 256 "$contract_reference" | cut -c1-8)"
-  fi
   # The codec encodes typed values, so an ID or hash that reads as a number
-  # stays a string. The encoder lists children first and the stream root last,
-  # so a partial bootstrap never leaves a root that links to missing documents.
-  bootstrap_documents="$(bun "$SCRIPTS_DIR/state-bootstrap.ts" \
-    "$work_id" "$written_under" "$bootstrap_timestamp")" ||
+  # stays a string; state-bootstrap.ts stamps the contract revision itself. The
+  # encoder lists children first and the stream root last, so a partial
+  # bootstrap never leaves a root that links to missing documents.
+  bootstrap_documents="$(bun --install=force "$SCRIPTS_DIR/state-bootstrap.ts" \
+    "$work_id" "$bootstrap_timestamp")" ||
     invalid "cannot encode bootstrap documents with the state codec"
   bootstrap_count="$(jq 'length' <<<"$bootstrap_documents")"
   for ((bootstrap_index = 0; bootstrap_index < bootstrap_count; bootstrap_index++)); do

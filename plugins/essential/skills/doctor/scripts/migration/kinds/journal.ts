@@ -229,6 +229,19 @@ interface ParsedLine {
 }
 
 /**
+ * reads the event time each grammar line of a legacy journal records; prose and off-grammar bullets record none
+ * @param source the journal's text
+ * @returns each grammar line's `at` as written, with its 1-based line, in file order
+ */
+export function legacyEventTimes(source: string): { readonly at: string; readonly line: number }[] {
+  return source.split(/\r?\n/).flatMap((text, index) => {
+    const parsed = text.startsWith("- ") ? parseLine(text) : undefined;
+
+    return parsed ? [{ at: parsed.at, line: index + 1 }] : [];
+  });
+}
+
+/**
  * splits one grammar line into its parts
  * @param line the legacy line
  * @returns the parts, or nothing when the line does not follow the grammar

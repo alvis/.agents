@@ -88,8 +88,8 @@ The evidence ledger uses these fields:
    - **Design within the block vocabulary.** Section order, block choice, and the shape of each block are yours to design for the content at hand — approach it like a design lead, not a form-filler. The boards under `examples/data/` are the working catalogue of what the blocks can be asked to do. Where a card carries a real decision with alternatives, render the option set with reasons and a badged recommendation — never a bare accept. Then render the board, which is self-contained and makes no network request:
 
    ```bash
-   bun run scripts/render-page/cli.ts <timestamped-board>.json -o <timestamped-board>.html   # one board
-   bun run scripts/render-page/cli.ts --set run.json -o <dir>        # a set, cross-linked
+   bun --install=force run scripts/render-page/cli.ts <timestamped-board>.json -o <timestamped-board>.html   # one board
+   bun --install=force run scripts/render-page/cli.ts --set run.json -o <dir>        # a set, cross-linked
    ```
 
    Present the rendered file as [presentation](directions/presentation.md#present-the-board) orders. Capture the user's answers and section annotations in the page's single generated prompt and transfer them back to the ledger.

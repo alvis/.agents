@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * the typed-MDCX state codec: every state reader and writer decodes, encodes,
  * walks, and checks state documents through this module. `scripts/state-model.ts`

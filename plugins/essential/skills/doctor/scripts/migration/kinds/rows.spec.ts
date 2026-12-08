@@ -261,6 +261,29 @@ describe("op:rowExtractors", () => {
     expect(history && entitiesOf(history, "raw")).toEqual([]);
   });
 
+  it("should type a leading `Plan revision <n> / charter revision <n>: …` bullet as a revision, never as a header field", () => {
+    const { run, history } = convert(
+      "revisions",
+      "works/lantern-index/state/revisions.md",
+      "# Revisions\n\n- Work ID: `lantern-index`\n- Plan revision 2 / charter revision 2: explicit user approval replaces the shelf list with paged views.\n",
+    );
+
+    expect(run).toMatchObject({ status: "converted", unexplained: [] });
+    expect(run.status === "converted" && run.input.attributes).toMatchObject({ workId: "lantern-index", origin: expect.not.objectContaining({ original: expect.anything() }) });
+    expect(history && entitiesOf(history, "revision")).toEqual([
+      expect.objectContaining({
+        ref: "plan-2",
+        attributes: expect.objectContaining({ what: "Plan revision 2 / charter revision 2: explicit user approval replaces the shelf list with paged views." }),
+      }),
+    ]);
+  });
+
+  it("should keep a leading key with no revision number as a header field of a revisions file", () => {
+    const { run } = convert("revisions", "works/lantern-index/state/revisions.md", "# Revisions\n\n- Plan revision: `2`\n");
+
+    expect(run.status === "converted" && run.input.attributes).toMatchObject({ origin: { original: { "Plan revision": "2" } } });
+  });
+
   it("should keep a live row typed in history, its links from the history path, when the root refuses", () => {
     const { run, history } = convert(
       "unresolved",

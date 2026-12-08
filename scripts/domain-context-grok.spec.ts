@@ -312,7 +312,7 @@ function createSandbox(audience: "main" | "subagent" = "main"): Sandbox {
   writeFileSync(join(pluginRoot, "hooks/MAINAGENT.md"), "fixture-main\n");
   writeFileSync(join(pluginRoot, "hooks/SUBAGENT.md"), "fixture-child\n");
   const essentialRoot = dependencyRoot;
-  const command = `bun run ${join(essentialRoot, "scripts/context.ts")} --audience ${audience} --prompt /fixture:build`;
+  const command = `bun --install=force run ${join(essentialRoot, "scripts/context.ts")} --audience ${audience} --prompt /fixture:build`;
   const plugins = [
     { name: "essential", path: essentialRoot, enabled: true, scope: "project" },
     { name: "fixture", path: pluginRoot, enabled: true, scope: "project" },

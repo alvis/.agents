@@ -153,6 +153,8 @@ export interface GenericKind<Kind extends DocumentKind> {
   readonly derive?: (document: LegacyDocument) => Record<string, unknown>;
   /** the leading `- Key: value` list is content rows, never a header */
   readonly headerless?: true;
+  /** a leading `- Key: value` bullet whose key matches is a content row `extract` types, never a header field */
+  readonly rows?: RegExp;
   /** types the entities the kind recognizes and marks their lines */
   readonly extract?: (extraction: Extraction) => void;
   /** parity: the ids the legacy text names, scanned independently of `extract` */
@@ -208,6 +210,20 @@ function frontMatterLines(lines: readonly string[]): number {
 }
 
 /**
+ * the leading `- Key: value` bullets the kind reads as its header
+ * @param spec the kind's table
+ * @param markdown the read file
+ * @returns the header entries, without any the kind types as content rows
+ */
+function headerEntries<Kind extends DocumentKind>(spec: GenericKind<Kind>, markdown: LegacyMarkdown): readonly MetadataEntry[] {
+  const { headerless, rows } = spec;
+
+  if (headerless) return [];
+
+  return rows ? markdown.metadata.filter((entry) => !rows.test(entry.key.replace(/\*/g, ""))) : markdown.metadata;
+}
+
+/**
  * maps the header onto root attributes
  * @param spec the kind's table
  * @param extraction what the mapping writes; navigation fields go to its history
@@ -236,7 +252,7 @@ function mapHeader<Kind extends DocumentKind>(spec: GenericKind<Kind>, extractio
   }
   if (closing) coverage.mark(1, closing);
 
-  for (const entry of spec.headerless ? [] : markdown.metadata) {
+  for (const entry of headerEntries(spec, markdown)) {
     const key = entry.key.replace(/\*/g, "").trim();
     const text = (entry.value || entry.raw).trim();
 
@@ -431,7 +447,7 @@ function extractionSides(extraction: Extraction): Pick<SideOutputs, "approvals" 
 function unconvertibleGeneric<Kind extends DocumentKind>(spec: GenericKind<Kind>, extraction: Extraction, title: Title | undefined, unmet: readonly string[]): Conversion<Kind> {
   const { document, markdown, coverage, history } = extraction;
   const { schema: _schema, ...attributes } = extraction.attributes;
-  const header = spec.headerless ? [] : markdown.metadata;
+  const header = headerEntries(spec, markdown);
   const first = header[0]?.line ?? title?.line ?? 1;
   const last = Math.max(first, header.at(-1)?.line ?? first, frontMatterLines(markdown.lines));
   const slug = headingSlug(posix.basename(document.path, ".md"));

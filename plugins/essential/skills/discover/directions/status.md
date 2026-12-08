@@ -8,8 +8,8 @@ Use this mode only when the request names it, as `/discover status` does; any ot
 3. Generate the board data, then render it, with both paths in a collision-safe OS temporary directory:
 
    ```bash
-   bun run scripts/render-page/state/cli.ts <state-root> --kanban --session <runtime-session-id> [--stream <work-id>] -o <dir>/<timestamped>-status.json
-   bun run scripts/render-page/cli.ts <dir>/<timestamped>-status.json -o <dir>/<timestamped>-status.html
+   bun --install=force run scripts/render-page/state/cli.ts <state-root> --kanban --session <runtime-session-id> [--stream <work-id>] -o <dir>/<timestamped>-status.json
+   bun --install=force run scripts/render-page/cli.ts <dir>/<timestamped>-status.json -o <dir>/<timestamped>-status.html
    ```
 
    The reader checks every state document of each `works/<id>/` stream through `essential:scripts/state-codec.ts`, invariants included. It draws each stream whose root `state.mdcx` decodes and flags the rest of its record's issues beside it; it sets aside, with the codec's issues, a stream whose root does not decode. When legacy Markdown state remains anywhere it reads, it still writes the board, then exits 6 under the [state exit policy](../../../references/state.md) and prints `{status: "migration_required", issues}` on stderr; render the board and report those paths as needing migration.

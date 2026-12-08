@@ -2,4 +2,4 @@
 set -euo pipefail
 
 SCRIPT_DIRECTORY="$(cd "$(dirname "$0")" && pwd)"
-exec bun run "$SCRIPT_DIRECTORY/uninstall.ts" "$@"
+exec bun --install=force run "$SCRIPT_DIRECTORY/uninstall.ts" "$@"

@@ -11,8 +11,8 @@ import { renderRun } from "./run.ts";
  */
 export async function main(argv = Bun.argv.slice(2)): Promise<number> {
   const usage =
-    "usage: bun scripts/render-page/cli.ts <data.json> -o <out.html>\n" +
-    "       bun scripts/render-page/cli.ts --set <run.json> -o <out-dir>";
+    "usage: bun --install=force scripts/render-page/cli.ts <data.json> -o <out.html>\n" +
+    "       bun --install=force scripts/render-page/cli.ts --set <run.json> -o <out-dir>";
   const set = argv.indexOf("--set");
   const rest = set === -1 ? argv : argv.filter((_, index) => index !== set);
   const output = rest.indexOf("-o");
