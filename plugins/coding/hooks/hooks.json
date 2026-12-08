@@ -62,6 +62,19 @@
           {
             "type": "command",
             "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-close\" || { echo \"pr close hook unavailable\" >&2; exit 2; }"
+          },
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-skill\" || { echo \"pr skill hook unavailable\" >&2; exit 2; }"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.+__pull_request_create|mcp__.+__pull_request_merge",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-skill\" || { echo \"pr skill hook unavailable\" >&2; exit 2; }"
           }
         ]
       },

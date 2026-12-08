@@ -1,0 +1,418 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import { describe, expect, it, onTestFinished } from "vitest";
+
+import { classifyPrSkill, runsPublication } from "./validate-pr-skill.ts";
+
+import type { SpawnSyncReturns } from "node:child_process";
+
+import type { PublicationCall } from "./validate-pr-skill.ts";
+
+interface HookResult {
+  readonly decision?: string;
+  readonly hookSpecificOutput?: {
+    readonly hookEventName: string;
+    readonly permissionDecision: string;
+    readonly permissionDecisionReason: string;
+  };
+  readonly reason?: string;
+}
+
+const pluginRoot = resolve(import.meta.dirname, "../..");
+const skillFile = join(pluginRoot, "skills/pr/SKILL.md");
+const sessionId = "0f1e2d3c-session";
+const agentId = "a5441f4b2e1e565d9";
+
+// Claude records, shaped as real Claude Code transcript lines
+const claudeSkillCall = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_1", name: "Skill", input: { skill: "coding:pr", args: "create" } }] } };
+const claudeSkillResult = (isError: boolean, id = "toolu_1") => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, ...(isError ? { is_error: true } : {}), content: isError ? "Skill refused by a hook" : "Launching skill: coding:pr" }] } });
+const claudeOtherSkill = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_2", name: "Skill", input: { skill: "coding:commit" } }] } };
+const claudeSlash = { type: "user", message: { role: "user", content: "<command-message>coding:pr</command-message>\n<command-name>/coding:pr</command-name>\n<command-args>create</command-args>" } };
+const claudeMention = { type: "user", message: { role: "user", content: "Run gh pr create; the hook wants <command-name>/coding:pr</command-name> first." } };
+const claudeAgentPrompt = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "toolu_3", name: "Agent", input: { prompt: "<command-name>/coding:pr</command-name> and Skill coding:pr" } }] } };
+const claudeDenial = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_4", is_error: true, content: "Pull-request publication refused: invoke the Skill tool with `coding:pr`" }] } };
+// Codex rollout records
+const codexSkillMessage = (name: string, path: string) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: `<skill>\n<name>${name}</name>\n<path>${path}</path>\n# Pull Requests\n</skill>` }] } });
+const codexShell = (cmd: string, workdir = "/work/app") => ({ type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "call_1", arguments: JSON.stringify({ cmd, workdir }) } });
+const codexShellArray = (command: readonly string[], workdir = "/work/app") => ({ type: "response_item", payload: { type: "function_call", name: "shell", call_id: "call_3", arguments: JSON.stringify({ command, workdir }) } });
+const codexUnreadableCall = { type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "call_4", arguments: `{"cmd":"cat ${skillFile}"` } };
+const codexDenial = { type: "response_item", payload: { type: "function_call_output", call_id: "call_2", output: `Pull-request publication refused: read the whole skill with \`cat '${skillFile}'\`` } };
+
+/**
+ * creates a temporary directory that is removed when the current test finishes
+ * @returns the directory
+ */
+function createRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), "pr-skill-gate-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+/**
+ * writes a JSONL transcript
+ * @param records the transcript records, in order
+ * @param name file name, relative to the root
+ * @param root directory to write under, a fresh one by default
+ * @returns the transcript path
+ */
+function transcript(records: readonly unknown[], name = "main.jsonl", root = createRoot()): string {
+  const path = join(root, name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, records.map((record) => `${JSON.stringify(record)}\n`).join(""));
+  return path;
+}
+
+/**
+ * builds a PreToolUse call with defaults for a Claude shell publication
+ * @param overrides the fields under test
+ * @returns the call
+ */
+function call(overrides: Partial<PublicationCall>): PublicationCall {
+  return {
+    harness: "claude",
+    toolName: "Bash",
+    command: "gh pr create --fill",
+    transcriptPath: undefined,
+    sessionId,
+    agentId: undefined,
+    ...overrides,
+  };
+}
+
+describe("fn:runsPublication", () => {
+  it.each([
+    "gh pr create --fill",
+    "gh pr merge 12 --squash",
+    "gh -R acme/app pr create --draft",
+    "gh --repo=acme/app pr merge 12",
+    "rtk gh pr create --fill",
+    "rtk proxy gh pr merge 12",
+    "env GH_TOKEN=x gh pr create",
+    "command gh pr merge 12",
+    "bash -c 'gh pr create --fill'",
+    "FOO=1 /opt/homebrew/bin/gh pr merge 12",
+    "cd repo && gh pr create",
+    "sudo gh pr merge 12",
+    "echo 12 | xargs gh pr merge",
+    'bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-create.ts" --repo acme/app --draft --title t --body-file -',
+    "bun run plugins/coding/scripts/gh-pr-merge.ts 12 --rebase",
+    "./plugins/coding/scripts/gh-pr-merge.ts 12",
+    "cat <<EOF | gh pr create --body-file -\nbody\nEOF",
+    "gh pr create --title \"$(git log -1 --format=%s)\"",
+    "gh pr new --fill",
+    "gh pr -R acme/app create --fill",
+    "gh pr --repo acme/app merge 12",
+    "gh pr --repo=acme/app merge 12",
+    "gh -R acme/app pr -Racme/app new",
+    "gh stack merge 3 --yes --merge-method squash",
+    "gh stack submit --auto",
+    "gh pr create --title t --body -h",
+    "gh pr merge 12 --subject --help",
+    "bash -lc 'gh pr create --fill'",
+    "sh -ec 'gh pr merge 12'",
+    "gh \\\npr create --fill",
+    "gh pr \\\n  merge 12 --squash",
+    "cat <<EOF | gh pr \\\n  new --body-file -\nbody\nEOF",
+  ])("should treat %s as a publication", (command) => {
+    expect(runsPublication(command)).toBe(true);
+  });
+
+  it.each([
+    "gh pr view 12",
+    "gh pr close 12",
+    "gh pr create --help",
+    "gh pr merge -h",
+    "gh pr merge 12 --help",
+    "gh pr new --help",
+    "gh stack merge --help",
+    "gh stack view --json",
+    "gh pr --repo acme/app view 12",
+    "git status",
+    "rg 'gh pr create' plugins | head",
+    "echo 'gh pr merge 12'",
+    'git commit -m "docs: explain gh pr create"',
+    "git add plugins/coding/scripts/gh-pr-merge.ts",
+    "grep -n gh-pr-create.ts plugins/coding/skills/pr/directions/create-update.md",
+    "git commit -F - <<'EOF'\nfeat(coding): gate gh pr create\nEOF",
+  ])("should leave %s alone", (command) => {
+    expect(runsPublication(command)).toBe(false);
+  });
+});
+
+describe("fn:classifyPrSkill", () => {
+  describe("Claude transcripts", () => {
+    it.each([
+      ["a Skill tool call", [claudeOtherSkill, claudeSkillCall]],
+      ["a /coding:pr command", [claudeSlash]],
+      ["a Skill call whose result succeeded", [claudeSkillCall, claudeSkillResult(false)]],
+      [
+        "a retried Skill call after a refused one",
+        [claudeSkillCall, claudeSkillResult(true), { ...claudeSkillCall, message: { ...claudeSkillCall.message, content: [{ ...claudeSkillCall.message.content[0]!, id: "toolu_9" }] } }, claudeSkillResult(false, "toolu_9")],
+      ],
+    ])("should leave a publication to the harness after %s", async (_, records) => {
+      const decision = await classifyPrSkill(call({ transcriptPath: transcript(records) }), pluginRoot);
+      expect(decision.decision).toBe("ignore");
+    });
+
+    it.each([
+      ["no load", [claudeOtherSkill]],
+      ["a mention in a user message", [claudeMention]],
+      ["a mention in a subagent prompt", [claudeAgentPrompt]],
+      ["an earlier denial of its own", [claudeDenial]],
+      ["a Skill call whose result is an error", [claudeSkillCall, claudeSkillResult(true)]],
+      ["a /coding:pr record marked as a sidechain", [{ ...claudeSlash, isSidechain: true }]],
+    ])("should refuse a publication after %s", async (_, records) => {
+      const decision = await classifyPrSkill(call({ transcriptPath: transcript(records) }), pluginRoot);
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain("invoke the Skill tool with `coding:pr`");
+    });
+
+    it("should skip a partly flushed final line", async () => {
+      const path = transcript([claudeSkillCall]);
+      writeFileSync(path, `${readFileSync(path, "utf8")}{"type":"assistant","message":{"content":[{"name":"Skill","input":{"skill":"coding:pr"`);
+      expect((await classifyPrSkill(call({ transcriptPath: path }), pluginRoot)).decision).toBe("ignore");
+    });
+
+    it("should accept a load from the calling subagent's own transcript", async () => {
+      const main = transcript([claudeOtherSkill]);
+      transcript([claudeSkillCall], `${sessionId}/subagents/agent-${agentId}.jsonl`, dirname(main));
+      expect((await classifyPrSkill(call({ transcriptPath: main, agentId }), pluginRoot)).decision).toBe("ignore");
+    });
+
+    it("should accept a subagent publication once the main session loaded the skill", async () => {
+      const main = transcript([claudeSkillCall]);
+      expect((await classifyPrSkill(call({ transcriptPath: main, agentId }), pluginRoot)).decision).toBe("ignore");
+    });
+
+    it("should refuse a subagent publication when neither transcript loads the skill", async () => {
+      const main = transcript([claudeOtherSkill]);
+      transcript([claudeMention], `${sessionId}/subagents/agent-${agentId}.jsonl`, dirname(main));
+      const decision = await classifyPrSkill(call({ transcriptPath: main, agentId }), pluginRoot);
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain("invoke the Skill tool with `coding:pr`");
+    });
+
+    it("should not count a subagent prompt that begins with the /coding:pr command record", async () => {
+      const main = transcript([claudeOtherSkill]);
+      const prompt = { ...claudeSlash, isSidechain: true, agentId };
+      transcript([prompt, { ...prompt, isSidechain: false }], `${sessionId}/subagents/agent-${agentId}.jsonl`, dirname(main));
+      expect((await classifyPrSkill(call({ transcriptPath: main, agentId }), pluginRoot)).decision).toBe("deny");
+    });
+
+    it("should fail closed when the subagent transcript is missing", async () => {
+      const main = transcript([claudeOtherSkill]);
+      const decision = await classifyPrSkill(call({ transcriptPath: main, agentId }), pluginRoot);
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain(`agent-${agentId}.jsonl`);
+      expect(decision.reason).toContain("Restore transcript access");
+    });
+
+    it("should fail closed when a subagent identifier is not a path component", async () => {
+      const main = transcript([claudeOtherSkill]);
+      const decision = await classifyPrSkill(call({ transcriptPath: main, agentId: "../escape" }), pluginRoot);
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain("Restore transcript access");
+    });
+  });
+
+  describe("Codex rollouts", () => {
+    it.each([
+      ["an injected skill message by name", [codexSkillMessage("coding:pr", "/elsewhere/SKILL.md")]],
+      ["an injected skill message by path", [codexSkillMessage("pr", skillFile)]],
+      ["a cat of the skill file", [codexShell(`cat '${skillFile}'`)]],
+      ["a sed print of the skill file by a relative path", [codexShell("sed -n '1,400p' skills/pr/SKILL.md", pluginRoot)]],
+      ["a read behind a cd", [codexShell(`cd /tmp && head -n 500 ${skillFile}`)]],
+      ["a shell call that reads the skill file as an array", [codexShellArray(["cat", skillFile])]],
+      ["a shell call that reads the skill file through a login shell", [codexShellArray(["bash", "-lc", `cat '${skillFile}'`])]],
+    ])("should leave a publication to the harness after %s", async (_, records) => {
+      const decision = await classifyPrSkill(
+        call({ harness: "codex", toolName: "Bash", transcriptPath: transcript(records, "rollout.jsonl") }),
+        pluginRoot,
+      );
+      expect(decision.decision).toBe("ignore");
+    });
+
+    it("should accept a read through a symbolic link to the skill file", async () => {
+      const link = join(createRoot(), "linked-SKILL.md");
+      symlinkSync(skillFile, link);
+      const decision = await classifyPrSkill(
+        call({ harness: "codex", transcriptPath: transcript([codexShell(`cat ${link}`)], "rollout.jsonl") }),
+        pluginRoot,
+      );
+      expect(decision.decision).toBe("ignore");
+    });
+
+    it.each([
+      ["no load", [codexShell("git status")]],
+      ["an echo of the skill path", [codexShell(`echo ${skillFile}`)]],
+      ["an in-place sed edit", [codexShell(`sed -i '' s/a/b/ ${skillFile}`)]],
+      ["a long-form in-place sed edit", [codexShell(`sed --in-place s/a/b/ ${skillFile}`)]],
+      ["a shell call whose arguments are not JSON", [codexUnreadableCall]],
+      ["a read inside a command the splitter cannot read", [codexShell(`cat ${skillFile} # skill`)]],
+      ["another skill", [codexSkillMessage("coding:commit", "/x/skills/commit/SKILL.md")]],
+      ["an earlier denial of its own", [codexDenial]],
+    ])("should refuse a publication after %s", async (_, records) => {
+      const decision = await classifyPrSkill(
+        call({ harness: "codex", toolName: "Bash", transcriptPath: transcript(records, "rollout.jsonl") }),
+        pluginRoot,
+      );
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain(`cat '${skillFile}'`);
+    });
+
+    it("should read only the rollout Codex supplies for a subagent", async () => {
+      const rollout = transcript([codexShell(`cat ${skillFile}`)], "rollout.jsonl");
+      expect((await classifyPrSkill(call({ harness: "codex", transcriptPath: rollout, agentId }), pluginRoot)).decision).toBe(
+        "ignore",
+      );
+    });
+  });
+
+  it.each(["mcp__t3-code__pull_request_create", "mcp__t3-code__pull_request_merge", "mcp__t3_code__pull_request_merge"])(
+    "should gate the %s tool",
+    async (toolName) => {
+      const refused = await classifyPrSkill(
+        call({ toolName, command: undefined, transcriptPath: transcript([claudeOtherSkill]) }),
+        pluginRoot,
+      );
+      const allowed = await classifyPrSkill(
+        call({ toolName, command: undefined, transcriptPath: transcript([claudeSkillCall]) }),
+        pluginRoot,
+      );
+      expect([refused.decision, allowed.decision]).toEqual(["deny", "ignore"]);
+    },
+  );
+
+  it.each([
+    ["the harness supplied no transcript", undefined],
+    ["the transcript is missing", "/nonexistent/session.jsonl"],
+  ])("should fail closed when %s", async (_, transcriptPath) => {
+    for (const harness of ["claude", "codex"] as const) {
+      const decision = await classifyPrSkill(call({ harness, transcriptPath }), pluginRoot);
+      expect(decision.decision).toBe("deny");
+      expect(decision.reason).toContain("Restore transcript access");
+    }
+  });
+
+  it("should fail closed when the transcript is a directory", async () => {
+    const decision = await classifyPrSkill(call({ transcriptPath: createRoot() }), pluginRoot);
+    expect(decision.decision).toBe("deny");
+    expect(decision.reason).toContain("Restore transcript access");
+  });
+
+  it.each([
+    ["a command that publishes nothing", call({ command: "gh pr view 12" })],
+    ["an MCP tool that publishes nothing", call({ toolName: "mcp__t3-code__pull_request_read", command: undefined })],
+    ["a lookalike MCP tool", call({ toolName: "mcp__t3-code__pull_request_create_draft", command: undefined })],
+    ["any Grok call, whose skill record is unverified", call({ harness: "grok", toolName: "mcp__t3-code__pull_request_merge" })],
+  ])("should pass %s through without reading a transcript", async (_, input) => {
+    expect((await classifyPrSkill({ ...input, transcriptPath: "/nonexistent/session.jsonl" }, pluginRoot)).decision).toBe(
+      "ignore",
+    );
+  });
+
+  it("should refuse a shell call that carries no command", async () => {
+    const decision = await classifyPrSkill(call({ command: undefined }), pluginRoot);
+    expect(decision.decision).toBe("deny");
+  });
+});
+
+describe("native hook registration", () => {
+  const harnessCases = [
+    {
+      harness: "claude",
+      tool: "Bash",
+      field: "command",
+      roots: { CLAUDE_PLUGIN_ROOT: pluginRoot },
+      recovery: "invoke the Skill tool with `coding:pr`",
+    },
+    {
+      harness: "codex",
+      tool: "Bash",
+      field: "command",
+      roots: { PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_ROOT: "/stale-grok", CLAUDE_PLUGIN_ROOT: "/stale-claude" },
+      recovery: `cat '${skillFile}'`,
+    },
+  ] as const;
+
+  it.each(harnessCases)("should emit the $harness denial from its native registration", ({ tool, field, roots, recovery }) => {
+    const path = transcript([claudeOtherSkill]);
+    const input = { tool_name: tool, tool_input: { [field]: "gh pr merge 12 --squash" }, transcript_path: path };
+    const result = runNativeHook(JSON.stringify(input), roots);
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining(recovery),
+    });
+  });
+
+  it("should stay silent once the skill is loaded, reading camel-case Claude fields", () => {
+    const path = transcript([claudeSkillCall]);
+    const input = { toolName: "Bash", toolInput: { command: "gh pr create --fill" }, transcriptPath: path };
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("should gate the T3 pull-request tools through the MCP registration", () => {
+    const input = { tool_name: "mcp__t3-code__pull_request_create", tool_input: { title: "t" }, session_id: sessionId };
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot }, "mcp__");
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain(
+      "Restore transcript access",
+    );
+  });
+
+  it("should leave a Grok publication unenforced", () => {
+    const input = { tool_name: "run_terminal_command", tool_input: { command: "gh pr create" } };
+    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: "/stale" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("should stay silent on an unrelated command", () => {
+    const result = runNativeHook(JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" } }), {
+      CLAUDE_PLUGIN_ROOT: pluginRoot,
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it("should deny input that is not JSON", () => {
+    const result = runNativeHook("not json", { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
+  });
+
+  it("should block when the native registration points to an unavailable hook", () => {
+    const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "gh pr create" } });
+    expect(runNativeHook(input, { PLUGIN_ROOT: createRoot() }).status).toBe(2);
+    expect(runNativeHook(input, {}).status).toBe(2);
+  });
+});
+
+/**
+ * runs the coding plugin's registered skill-gate command with only the given harness roots
+ * @param input hook input JSON
+ * @param roots plugin-root variables of the harness under test
+ * @param matcherPrefix selects the registration whose matcher starts with it
+ * @returns the hook process result
+ */
+function runNativeHook(input: string, roots: Readonly<Record<string, string>>, matcherPrefix = "Bash"): SpawnSyncReturns<string> {
+  const manifest = JSON.parse(readFileSync(join(pluginRoot, "hooks/hooks.json"), "utf8")) as {
+    hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> };
+  };
+  const command = manifest.hooks.PreToolUse.filter((group) => group.matcher.startsWith(matcherPrefix))
+    .flatMap((group) => group.hooks)
+    .map((hook) => hook.command)
+    .find((candidate) => candidate.includes("/hooks/scripts/validate-pr-skill"));
+  if (command === undefined) throw new Error(`missing native skill-gate command for ${matcherPrefix}`);
+  return spawnSync("bash", ["-c", command], {
+    encoding: "utf8",
+    env: { ...process.env, CLAUDE_PLUGIN_ROOT: "", GROK_PLUGIN_ROOT: "", PLUGIN_ROOT: "", ...roots },
+    input,
+  });
+}
