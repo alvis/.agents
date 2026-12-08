@@ -9,17 +9,21 @@
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { CLOSE_FLAGS, parseArgs, value } from "../../scripts/gh/args.ts";
 import {
+  ASSIGNMENT,
+  findGhInvocation,
+  ghCommandAtPosition,
+  ghCommandText,
   hookEnvelope,
   parseShellWords,
   splitShellSegments,
   unwrapCommand,
 } from "../../scripts/gh/guard.ts";
 
-import type { GuardDecision } from "../../scripts/gh/guard.ts";
+import type { GuardDecision, GhInvocation } from "../../scripts/gh/guard.ts";
 
 /** a pull request's identity and how many files it still changes */
 export interface PullChanges {
@@ -37,29 +41,12 @@ export type PullChangesReader = (
   cwd: string,
 ) => PullChanges;
 
-/** one close found in a shell command */
-interface CloseInvocation {
-  /** the arguments after `close`, with any repository flag given before `pr` */
-  readonly argv: readonly string[];
-  /** where the close starts among the segment's words */
-  readonly index: number;
-  /** whether it runs the coding drop-in, the only close that takes `--force` */
-  readonly viaDropIn: boolean;
-}
-
 const DROP_IN = "gh-pr-close.ts";
-// shell keywords and launchers that run the command after them, so a close behind one still runs
-const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
+const CLOSE = ["close"];
 // matches every spelling this guard governs, so any other command skips parsing
-const CLOSE_TEXT = /\bpr\s+close\b|gh-pr-close\.ts/u;
-// a close at a command position, behind any assignments, launchers, and their flags, for a command the segment splitter cannot read
-const CLOSE_AT_COMMAND = new RegExp(
-  String.raw`(?:^|[\n;&|(\x60]|\$\(|-c\s+['"])\s*(?:(?:[A-Za-z_]\w*=\S*|-\S+|\d\S*|(?:\S*\/)?(?:${LAUNCHERS.join("|").replace("{", "\\{")}))\s+)*` +
-    String.raw`(?:\S*\/)?(?:gh\s+(?:(?:-R\s*|--repo[=\s])\S+\s+)*pr\s+close\b|(?:bun\s+(?:run\s+)?)?\S*gh-pr-close\.ts\b)`,
-  "u",
-);
-// a leading shell assignment such as `FOO=1`, which still leaves the close at the command position
-const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+const CLOSE_TEXT = ghCommandText("pr", CLOSE);
+// a close at a command position, for a command the segment splitter cannot read
+const CLOSE_AT_COMMAND = ghCommandAtPosition("pr", CLOSE);
 // an assignment that silently changes which repository gh closes in
 const TARGET_ASSIGNMENT = /^GH_(?:REPO|HOST)=/u;
 // an env option that runs the close in another directory
@@ -120,7 +107,7 @@ export function classifyPrCloseCommand(
       directory = directory !== null && unwrapped.length === 2 && target !== "-" && !/[$`~]/u.test(target!) ? resolve(directory, target!) : null;
       continue;
     }
-    const invocation = findClose(unwrapped);
+    const invocation = findGhInvocation(unwrapped, "pr", CLOSE);
     if (invocation === null) continue;
     if (!unwrapped.slice(0, invocation.index).every((word) => ASSIGNMENT.test(word)))
       return {
@@ -174,55 +161,6 @@ export function createPullChangesReader(pluginRoot: string, timeoutMs = READ_TIM
 }
 
 /**
- * finds `gh [-R <repo>] pr close …` at any word, or a run of the coding close
- * drop-in, so a launcher or loop keyword in front of either cannot hide it
- * @param words one unwrapped simple command
- * @returns the close, or null when the command runs none
- */
-function findClose(words: readonly string[]): CloseInvocation | null {
-  for (let index = 0; index < words.length; index += 1) {
-    const program = basename(words[index]!);
-    if (program === DROP_IN) {
-      const start = index - (words[index - 1] === "run" && words[index - 2] === "bun" ? 2 : words[index - 1] === "bun" ? 1 : 0);
-      if (runsDropIn(words.slice(0, start))) return { argv: words.slice(index + 1), index: start, viaDropIn: true };
-      continue;
-    }
-    if (program !== "gh") continue;
-    // gh accepts the repository flag before the `pr` group too
-    const repository: string[] = [];
-    let next = index + 1;
-    while (next < words.length && words[next] !== "pr") {
-      const word = words[next]!;
-      if (word === "-R" || word === "--repo") {
-        repository.push("--repo", words[next + 1] ?? "");
-        next += 2;
-      } else if (word.startsWith("--repo=")) {
-        repository.push(word);
-        next += 1;
-      } else if (word.startsWith("-R")) {
-        repository.push("--repo", word.slice(2));
-        next += 1;
-      } else break;
-    }
-    if (words[next] === "pr" && words[next + 1] === "close")
-      return { argv: [...words.slice(next + 2), ...repository], index, viaDropIn: false };
-  }
-  return null;
-}
-
-/**
- * tells whether the words before the drop-in run it, rather than name it as a
- * file for a reader such as `grep` or `git add`
- * @param before the words before the drop-in or its `bun` launcher
- * @returns true when nothing but assignments precede it, or when the nearest word that is not a flag is a launcher
- */
-function runsDropIn(before: readonly string[]): boolean {
-  if (before.every((word) => ASSIGNMENT.test(word))) return true;
-  const launcher = before.findLast((word) => !/^[-\d]/u.test(word));
-  return launcher !== undefined && LAUNCHERS.includes(basename(launcher));
-}
-
-/**
  * checks one close
  * @param invocation the close
  * @param pluginRoot resolved coding plugin root
@@ -231,7 +169,7 @@ function runsDropIn(before: readonly string[]): boolean {
  * @returns the refusal, or null when the close may run
  */
 function checkClose(
-  invocation: CloseInvocation,
+  invocation: GhInvocation,
   pluginRoot: string,
   cwd: string | null,
   readChanges: PullChangesReader,

@@ -10,6 +10,110 @@ export interface GuardDecision {
   readonly reason: string;
 }
 
+/** one `gh <group> <subcommand>` or coding `gh-<group>-<subcommand>.ts` drop-in run found in a simple command */
+export interface GhInvocation {
+  /** the arguments after the subcommand, with any repository flag given before the group */
+  readonly argv: readonly string[];
+  /** where the invocation starts among the command's words */
+  readonly index: number;
+  /** whether it runs the coding drop-in rather than gh itself */
+  readonly viaDropIn: boolean;
+}
+
+// shell keywords and launchers that run the command after them, so a gh command behind one still runs
+const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
+// a leading shell assignment such as `FOO=1`, which still leaves the command at the command position
+export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+
+/**
+ * matches every spelling of the given `gh <group>` subcommands, so any other command skips parsing
+ * @param group the gh command group, such as `pr`
+ * @param subcommands the subcommands, such as `close`
+ * @returns a pattern over the raw command text
+ */
+export function ghCommandText(group: string, subcommands: readonly string[]): RegExp {
+  const names = subcommands.join("|");
+  return new RegExp(String.raw`\b${group}\s+(?:${names})\b|gh-${group}-(?:${names})\.ts`, "u");
+}
+
+/**
+ * matches a `gh <group>` subcommand at a command position, behind any assignments, launchers, and their flags, for a command the segment splitter cannot read
+ * @param group the gh command group, such as `pr`
+ * @param subcommands the subcommands, such as `close`
+ * @returns a pattern over the raw command text
+ */
+export function ghCommandAtPosition(group: string, subcommands: readonly string[]): RegExp {
+  const names = subcommands.join("|");
+  return new RegExp(
+    String.raw`(?:^|[\n;&|(\x60]|\$\(|-c\s+['"])\s*(?:(?:[A-Za-z_]\w*=\S*|-\S+|\d\S*|(?:\S*\/)?(?:${LAUNCHERS.join("|").replace("{", "\\{")}))\s+)*` +
+      String.raw`(?:\S*\/)?(?:gh\s+(?:(?:-R\s*|--repo[=\s])\S+\s+)*${group}\s+(?:${names})\b|(?:bun\s+(?:run\s+)?)?\S*gh-${group}-(?:${names})\.ts\b)`,
+    "u",
+  );
+}
+
+/**
+ * finds `gh [-R <repo>] <group> <subcommand> …` at any word, or a run of the coding
+ * `gh-<group>-<subcommand>.ts` drop-in, so a launcher or loop keyword in front of either cannot hide it
+ * @param words one unwrapped simple command
+ * @param group the gh command group, such as `pr`
+ * @param subcommands the subcommands to find
+ * @returns the first invocation, or null when the command runs none
+ */
+export function findGhInvocation(words: readonly string[], group: string, subcommands: readonly string[]): GhInvocation | null {
+  const dropIn = new RegExp(`^gh-${group}-([a-z]+)\\.ts$`, "u");
+  for (let index = 0; index < words.length; index += 1) {
+    const program = basename(words[index]!);
+    const dropInSubcommand = dropIn.exec(program)?.[1];
+    if (dropInSubcommand !== undefined && subcommands.includes(dropInSubcommand)) {
+      const start = index - (words[index - 1] === "run" && words[index - 2] === "bun" ? 2 : words[index - 1] === "bun" ? 1 : 0);
+      if (runsDropIn(words.slice(0, start))) return { argv: words.slice(index + 1), index: start, viaDropIn: true };
+      continue;
+    }
+    if (program !== "gh") continue;
+    // gh accepts the repository flag before the group too
+    const repository: string[] = [];
+    let next = index + 1;
+    while (next < words.length && words[next] !== group) {
+      const word = words[next]!;
+      if (word === "-R" || word === "--repo") {
+        repository.push("--repo", words[next + 1] ?? "");
+        next += 2;
+      } else if (word.startsWith("--repo=")) {
+        repository.push(word);
+        next += 1;
+      } else if (word.startsWith("-R")) {
+        repository.push("--repo", word.slice(2));
+        next += 1;
+      } else break;
+    }
+    const subcommand = words[next + 1];
+    if (words[next] === group && subcommand !== undefined && subcommands.includes(subcommand))
+      return { argv: [...words.slice(next + 2), ...repository], index, viaDropIn: false };
+  }
+  return null;
+}
+
+/**
+ * tells whether the words before a drop-in run it, rather than name it as a
+ * file for a reader such as `grep` or `git add`
+ * @param before the words before the drop-in or its `bun` launcher
+ * @returns true when nothing but assignments precede it, or when the nearest word that is not a flag is a launcher
+ */
+function runsDropIn(before: readonly string[]): boolean {
+  if (before.every((word) => ASSIGNMENT.test(word))) return true;
+  const launcher = before.findLast((word) => !/^[-\d]/u.test(word));
+  return launcher !== undefined && LAUNCHERS.includes(basename(launcher));
+}
+
+/**
+ * returns the last path component of a word, without importing a runtime path module
+ * @param word a program or path
+ * @returns the text after the last slash
+ */
+function basename(word: string): string {
+  return word.slice(word.lastIndexOf("/") + 1);
+}
+
 /**
  * strips the env, command, rtk, and one literal shell -c wrappers from a parsed command
  * @param input words of one simple command
