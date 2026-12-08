@@ -7,7 +7,7 @@ Use this mode when the unknown is where work already in flight actually stands. 
 2. Render the dashboard in one pass, from the skill directory:
 
    ```bash
-   bun run ../../scripts/render-state-dashboard.ts <path> [--output <file>]
+   bun --install=force run ../../scripts/render-state-dashboard.ts <path> [--output <file>]
    ```
 
    It decodes every state document of the scope and whatever those link to (for a state root, its own documents and every live stream; for a stream directory, every document in it; else the named document), checks graph safety and the cross-document invariants, and writes a self-contained HTML dashboard. It prints `{"status":"rendered","output":<file>}`; without `--output` the file lands in a fresh temporary directory.

@@ -4,12 +4,13 @@
  * (an in-process throw would be caught: state-write's transaction and the guarded
  * commit both treat a thrown write as a failed one and roll it back)
  *
- * usage: bun crash-runner.ts <json { fixture, run, scope, step?, operation?, nth }>
+ * usage: bun --install=force crash-runner.ts <json { fixture, run, scope, step?, operation?, nth }>
  * @module
  */
 
 import { join } from "node:path";
 
+import { stateContractRevision } from "../../../../scripts/state-bootstrap.ts";
 import { applyMigration, stateLeases } from "./apply.ts";
 import { verifyBackup } from "./backup.ts";
 import { registry } from "./kinds/index.ts";
@@ -26,7 +27,7 @@ import type { FileMutation } from "./writer.ts";
 // this module runs as its own process, where vitest does not resolve, so the parked fixture's runs live here rather than in test-support
 
 /** the real kinds, parity, and sweep journal */
-export const realDependencies: PlanDependencies = { registry, parity: unexplainedFacts, appendSweepEvent };
+export const realDependencies: PlanDependencies = { registry, parity: unexplainedFacts, appendSweepEvent, contractRevision: stateContractRevision() };
 
 /** the parked fixture's scopes: its live stream, its parked stream's archive scope, and the global scope */
 export const PARKED_SCOPES = ["works/lantern-index", "archive/harbor-sketch", ""] as const;

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { encodeDocument } from "../../../../scripts/state-codec.ts";
 import { registry } from "./kinds/index.ts";
 import { appendSweepEvent } from "./kinds/journal.ts";
-import { FIXTURE_ROOT, PLANNED_AT } from "./kinds/test-support.ts";
+import { CONTRACT_REVISION, FIXTURE_ROOT, PLANNED_AT } from "./kinds/test-support.ts";
 import { unexplainedFacts } from "./parity.ts";
 import { planMigration, reportOf, retainedPath } from "./plan.ts";
 import { scratch } from "./test-support.ts";
@@ -44,7 +44,7 @@ function planSyntheticRoot(edit: (stateRoot: string) => void = () => undefined, 
     stateRoot,
     backupDir,
     plannedAt: PLANNED_AT,
-    dependencies: { registry, parity: unexplainedFacts, appendSweepEvent },
+    dependencies: { registry, parity: unexplainedFacts, appendSweepEvent, contractRevision: CONTRACT_REVISION },
   });
 }
 
@@ -135,5 +135,18 @@ describe("op:planMigration", () => {
       reason: "dangling_evidence",
       issues: [expect.stringContaining("works/harbor-sketch/state.mdcx")],
     });
+  });
+
+  it("should plan a stream whose root header omits fields the completion derives, though its journal moves evidence into that root", () => {
+    const completed = planSyntheticRoot((stateRoot) => {
+      const path = join(stateRoot, "works/lantern-index/state.md");
+      const omitted = /^- (?:Updated|Written under|Sync state): .*\n/gm;
+
+      writeFileSync(path, readFileSync(path, "utf8").replace(omitted, ""));
+    }, "plan-history-derived");
+    const scope = scopeOf(completed, "lantern-index");
+
+    expect(scope?.verdict).toEqual({ status: "ready" });
+    expect(scope?.sources.find(({ path }) => path === "works/lantern-index/state.md")?.residue.filter(({ reason }) => reason === "derived_field")).toHaveLength(3);
   });
 });

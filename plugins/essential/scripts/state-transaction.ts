@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * commits a staged set of typed state documents for one work stream: every
  * document is decoded and the whole stream, overlaid with the staged set, is

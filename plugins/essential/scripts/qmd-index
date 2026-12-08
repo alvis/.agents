@@ -10,4 +10,4 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 0
 fi
 
-exec bun "$SCRIPTS_DIR/qmd-index.ts" "$@"
+exec bun --install=force "$SCRIPTS_DIR/qmd-index.ts" "$@"

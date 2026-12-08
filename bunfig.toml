@@ -1,0 +1,3 @@
+# vitest resolves versioned imports through Bun, whose auto-install an ancestor node_modules disables unless forced: plugins/essential/references/state-model.md#runtime
+[install]
+auto = "force"

@@ -29,6 +29,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { stateContractRevision } from "../../../scripts/state-bootstrap.ts";
 import { applyMigration, LEASE_LEDGER, stateLeases } from "./migration/apply.ts";
 import { ActorsInvalid } from "./migration/actors.ts";
 import { assertBackupLocation, BackupRefused, defaultStatesParent, storePlan } from "./migration/backup.ts";
@@ -43,7 +44,7 @@ import { guardedFiles, leaseHeartbeat } from "./migration/writer.ts";
 import type { ApplySession } from "./migration/apply.ts";
 import type { PlanDependencies } from "./migration/plan.ts";
 
-const dependencies: PlanDependencies = { registry, parity: unexplainedFacts, appendSweepEvent };
+const dependencies: PlanDependencies = { registry, parity: unexplainedFacts, appendSweepEvent, contractRevision: stateContractRevision() };
 
 const USAGE = `usage:
   migrate-state plan --state-dir <root> [--backup-dir <dir>] [--planned-at <instant>]

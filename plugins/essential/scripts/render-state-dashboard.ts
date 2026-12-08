@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * renders the state dashboard of a state root, a stream directory, or one state
  * document in a single parse, validate, and render pass

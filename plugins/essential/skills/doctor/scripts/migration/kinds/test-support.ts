@@ -43,6 +43,9 @@ export const FIXTURE_ROOT = fileURLToPath(
 /** the fixed plan clock specs convert under */
 export const PLANNED_AT = "2026-01-15T12:00:00Z";
 
+/** the state contract revision specs migrate under, an eight-hex stamp like the bootstrap writes */
+export const CONTRACT_REVISION = "c0de5eed";
+
 /** what a spec may override in a {@link context} */
 export interface ContextOptions {
   /** every legacy document of the scope; the first one decides the default scope */
@@ -50,6 +53,7 @@ export interface ContextOptions {
   readonly scope?: MigrationScope;
   readonly stateRoot?: string;
   readonly plannedAt?: string;
+  readonly contractRevision?: string;
   readonly migrates?: ConvertContext["migrates"];
   readonly retainedPath?: ConvertContext["retainedPath"];
 }
@@ -101,6 +105,7 @@ export function context(options: ContextOptions = {}): ConvertContext {
     retainedPath:
       options.retainedPath ?? ((path) => retainedPath(scope, path) ?? path),
     plannedAt: options.plannedAt ?? PLANNED_AT,
+    contractRevision: options.contractRevision ?? CONTRACT_REVISION,
   };
 }
 

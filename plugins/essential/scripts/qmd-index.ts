@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /** keeps this repository's prefixed qmd collections current, and degrades to `unavailable` instead of failing */
 
 import { Database } from "bun:sqlite";

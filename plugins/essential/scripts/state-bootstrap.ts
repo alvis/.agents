@@ -1,14 +1,19 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * builds the first-use documents of a new work stream, and of its state root
  * when it has no `actors.mdcx` yet, through the state codec, so
  * `resolve-state-workspace --bootstrap` never hand-writes MDCX.
  *
- * As a command, `state-bootstrap.ts <work-id> <written-under> <timestamp>`
- * prints `[{path, content}]`: the state root's `actors.mdcx`, then the stream's
- * children before its root, with each path relative to the state root. The
- * caller writes each no-clobber, so an existing `actors.mdcx` is kept.
+ * As a command, `state-bootstrap.ts <work-id> <timestamp>` stamps the
+ * documents with {@link stateContractRevision} and prints `[{path, content}]`:
+ * the state root's `actors.mdcx`, then the stream's children before its root,
+ * with each path relative to the state root. The caller writes each
+ * no-clobber, so an existing `actors.mdcx` is kept.
  */
+
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { encodeDocument } from "./state-codec.ts";
 
@@ -31,6 +36,17 @@ export interface BootstrapDocument {
 }
 
 const header = { schema: "essential.state/v1" } as const;
+
+/**
+ * names the state contract this plugin writes under; provenance only, never authority, since the current contracts always judge
+ * @returns the first eight hex digits of the SHA-256 of `references/state.md`
+ */
+export function stateContractRevision(): string {
+  return createHash("sha256")
+    .update(readFileSync(join(import.meta.dirname, "../references/state.md")))
+    .digest("hex")
+    .slice(0, 8);
+}
 
 /**
  * encodes the state root's actors, then the stream root, its working mirror, and its journal for a new stream
@@ -181,16 +197,14 @@ function streamDocument(input: BootstrapInput): string {
 }
 
 if (import.meta.main) {
-  const [workId, writtenUnder, timestamp, ...rest] = process.argv.slice(2);
+  const [workId, timestamp, ...rest] = process.argv.slice(2);
 
-  if (!workId || !writtenUnder || !timestamp || rest.length) {
-    process.stderr.write(
-      "usage: state-bootstrap.ts <work-id> <written-under> <timestamp>\n",
-    );
+  if (!workId || !timestamp || rest.length) {
+    process.stderr.write("usage: state-bootstrap.ts <work-id> <timestamp>\n");
     process.exit(2);
   }
 
   process.stdout.write(
-    `${JSON.stringify(bootstrapDocuments({ workId, writtenUnder, timestamp }))}\n`,
+    `${JSON.stringify(bootstrapDocuments({ workId, writtenUnder: stateContractRevision(), timestamp }))}\n`,
   );
 }

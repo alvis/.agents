@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 // launches the type-checked migration in ./migrate-state.ts; see it for usage and exit codes
 import { main } from "./migrate-state.ts";
 

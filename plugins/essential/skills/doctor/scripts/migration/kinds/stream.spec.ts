@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { decodeDocument, encodeDocument, entitiesOf } from "../../../../../scripts/state-codec.ts";
 import { streamMigration } from "./stream.ts";
-import { context, fixture, legacy, runMigration } from "./test-support.ts";
+
+import type { Residue } from "../contract.ts";
+import { CONTRACT_REVISION, context, fixture, legacy, runMigration } from "./test-support.ts";
 
 /**
  * converts one fixture stream file and decodes its history document
@@ -17,6 +19,38 @@ function convertStream(path: string) {
 
   return { conversion, history: decoded?.status === "decoded" ? decoded.document : undefined };
 }
+
+/** a legacy root's header fields as live roots wrote them, by key */
+const HEADER: Readonly<Record<string, string>> = {
+  "State role": "`root`",
+  "Work ID": "`beacon-sweep`",
+  Phase: "`working`",
+  Updated: "`2026-03-02T09:00:00Z`",
+  "Plan revision": "`1`",
+  "State revision": "`4`",
+  "Written under": "`5e7caba3`",
+  "Sync state": "Not required; no external specification.",
+  "Review state": "Not started.",
+};
+
+/**
+ * writes a legacy stream root whose header lacks the named fields
+ * @param omit header keys the root never states
+ * @param rest Markdown after the header
+ * @returns the root at `works/beacon-sweep/state.md`
+ */
+function rootWithout(omit: readonly string[], rest = ""): ReturnType<typeof legacy> {
+  const fields = Object.entries(HEADER).filter(([key]) => !omit.includes(key));
+
+  return legacy("works/beacon-sweep/state.md", `# Work state\n${fields.map(([key, value]) => `- ${key}: ${value}`).join("\n")}\n${rest}`);
+}
+
+/**
+ * the derived-field residue of a conversion
+ * @param residue the conversion's residue
+ * @returns each derived field's locator and detail
+ */
+const derived = (residue: readonly Residue[]): Residue[] => residue.filter(({ reason }) => reason === "derived_field");
 
 describe("op:streamMigration", () => {
   it("should convert a stream root with its tasks and their evidence", () => {
@@ -225,5 +259,146 @@ describe("op:streamMigration", () => {
         }),
       }),
     ]);
+  });
+});
+
+describe("op:streamMigration root header completion", () => {
+  it("should fill an unstated sync and review state with the unrecorded value, reporting each", () => {
+    const run = runMigration(streamMigration, rootWithout(["Sync state", "Review state"]));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ syncState: "unrecorded", reviewState: "unrecorded" });
+    expect(derived(run.residue)).toEqual([
+      expect.objectContaining({ path: "works/beacon-sweep/state.md", locator: "L2-L8", field: "syncState" }),
+      expect.objectContaining({ path: "works/beacon-sweep/state.md", locator: "L2-L8", field: "reviewState" }),
+    ]);
+  });
+
+  it("should take an unstated role and Work ID from the root file's place, reporting each", () => {
+    const run = runMigration(streamMigration, rootWithout(["State role", "Work ID"]));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ role: "root", workId: "beacon-sweep" });
+    expect(derived(run.residue).map(({ field }) => field)).toEqual(["role", "workId"]);
+  });
+
+  it("should take an unstated phase from the Status section of a header split by a blank line", () => {
+    const document = legacy(
+      "works/beacon-sweep/state.md",
+      `${rootWithout(["Phase", "Plan revision", "State revision"]).source}\n- Plan revision: 1\n- State revision: 24\n\n## Status\n\n- Phase: \`running\`\n- Current focus: verification\n`,
+    );
+    const run = runMigration(streamMigration, document);
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ phase: "working", origin: { original: { phase: "running" } } });
+    expect(derived(run.residue)).toEqual([expect.objectContaining({ locator: "L14", field: "phase", values: ["running"] })]);
+  });
+
+  it("should stamp an unstated Written under with the contract revision the migration writes under", () => {
+    const run = runMigration(streamMigration, rootWithout(["Written under"]));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ writtenUnder: CONTRACT_REVISION });
+    expect(derived(run.residue)).toEqual([expect.objectContaining({ field: "writtenUnder" })]);
+  });
+
+  it("should take an unstated Updated from the latest event time the stream's journal records", () => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- 2026-03-02T10:00:00Z lead@pm rev:4 status task-B2: Done\n- 2026-03-01T08:00:00Z lead@pm rev:3 status task-B1: Done\n- 2026-03-03 lead closing: archived on 2026-12-31T00:00:00Z\n",
+    );
+    const run = runMigration(streamMigration, root, context({ documents: [root, journal] }));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ updated: "2026-03-02T10:00:00Z" });
+    expect(derived(run.residue)).toEqual([expect.objectContaining({ field: "updated", values: ["2026-03-02T10:00:00Z"] })]);
+  });
+
+  it("should respell a latest event time written with a +00:00 offset as the same UTC instant, quoting the legacy spelling", () => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- 2026-03-01T08:00:00Z lead@pm rev:3 status task-B1: Done\n- 2026-03-02T10:00:00.507332+00:00 lead@pm rev:4 status task-B2: Done\n",
+    );
+    const run = runMigration(streamMigration, root, context({ documents: [root, journal] }));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ updated: "2026-03-02T10:00:00.507332Z" });
+    expect(derived(run.residue)).toEqual([expect.objectContaining({ field: "updated", values: ["2026-03-02T10:00:00.507332+00:00"] })]);
+  });
+
+  it("should leave an unstated Updated absent when the journal's latest event time carries a non-UTC offset, never falling back to an earlier one", () => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- 2026-03-02T09:00:00Z lead@pm rev:3 status task-B1: Done\n- 2026-03-02T11:30:00+02:00 lead@pm rev:4 status task-B2: Done\n",
+    );
+    const conversion = streamMigration.convert(root, context({ documents: [root, journal] }));
+
+    expect(conversion.status).toBe("unconvertible");
+    expect(conversion.history?.input.blocks).toContainEqual(
+      expect.objectContaining({ type: "stream", attributes: expect.objectContaining({ unmet: ["updated"] }) }),
+    );
+  });
+
+  it("should leave an unstated Updated absent when a zoneless event time may be the latest, whatever the host's zone", () => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- 2026-03-02T09:00:00Z lead@pm rev:3 status task-B1: Done\n- 2026-03-01T22:00 lead@pm rev:4 status task-B2: Done\n",
+    );
+    const conversion = streamMigration.convert(root, context({ documents: [root, journal] }));
+
+    expect(conversion.status).toBe("unconvertible");
+    expect(conversion.history?.input.blocks).toContainEqual(
+      expect.objectContaining({ type: "stream", attributes: expect.objectContaining({ unmet: ["updated"] }) }),
+    );
+  });
+
+  it.each([
+    ["a bare day", "2026-03-01"],
+    ["a basic offset", "2026-03-02T10:00:00+0200"],
+    ["a lowercase zone designator", "2026-03-02T10:00:00z"],
+  ])("should leave an unstated Updated absent when %s may be the latest event time", (_, at) => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      `# Journal\n\n- 2026-03-02T09:00:00Z lead@pm rev:3 status task-B1: Done\n- ${at} lead@pm rev:4 status task-B2: Done\n`,
+    );
+    const conversion = streamMigration.convert(root, context({ documents: [root, journal] }));
+
+    expect(conversion.status).toBe("unconvertible");
+    expect(conversion.history?.input.blocks).toContainEqual(
+      expect.objectContaining({ type: "stream", attributes: expect.objectContaining({ unmet: ["updated"] }) }),
+    );
+  });
+
+  it("should order past a zoneless event time no zone could make the latest", () => {
+    const root = rootWithout(["Updated"]);
+    const journal = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- 2026-03-01T08:00 lead@pm rev:3 status task-B1: Done\n- 2026-03-02T10:00:00Z lead@pm rev:4 status task-B2: Done\n",
+    );
+    const run = runMigration(streamMigration, root, context({ documents: [root, journal] }));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ updated: "2026-03-02T10:00:00Z" });
+  });
+
+  it("should quote the phase of a completed stream with no completion section as a legacy completion", () => {
+    const run = runMigration(streamMigration, legacy("archive/beacon-sweep/state.md", rootWithout([]).source.replace("`working`", "`completed`")));
+
+    expect(run.status === "converted" && entitiesOf(run.document, "completion")).toEqual([
+      expect.objectContaining({ attributes: expect.objectContaining({ state: "legacy", quote: "Phase: `completed`" }) }),
+    ]);
+  });
+
+  it("should link only the criteria the legacy charter defines, keeping a cell that cites a removed one", () => {
+    const goal = fixture("works/lantern-index/goal.md");
+    const root = legacy(
+      "works/lantern-index/state.md",
+      fixture("works/lantern-index/state.md").source.replace("| SC-1, SC-2 |", "| SC-1, SC-4 |"),
+    );
+    const run = runMigration(streamMigration, root, context({ documents: [root, goal] }));
+
+    expect(run.status === "converted" && entitiesOf(run.document, "task").find(({ ref }) => ref === "task-IDX02")?.attributes).toMatchObject({
+      acceptance: ["goal.mdcx#sc-1"],
+      origin: { original: { acceptance: "SC-1, SC-4" } },
+    });
+    expect(run.residue).toContainEqual(expect.objectContaining({ reason: "invalid_value", field: "acceptance", values: ["SC-4"] }));
   });
 });

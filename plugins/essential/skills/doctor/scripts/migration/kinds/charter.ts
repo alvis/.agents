@@ -863,11 +863,7 @@ export const charterMigration: KindMigration<"charter"> = {
   kind: "charter",
   convert,
   legacyFacts: (document): ParityFacts => ({
-    ids: [...new Set(document.source.split(/\r?\n/).flatMap((line) => {
-      const id = CRITERION_ROW.exec(line)?.[1];
-
-      return id ? [`criterion:sc-${id}`] : [];
-    }))],
+    ids: legacyCriteria(document.source).map((ref) => `criterion:${ref}`),
     statuses: [],
     edges: [],
     evidence: [],
@@ -881,3 +877,20 @@ export const charterMigration: KindMigration<"charter"> = {
     links: [],
   }),
 };
+
+/**
+ * reads the success criteria a legacy charter's criterion rows define, independently of `convert`'s table parser
+ * @param source the legacy charter's text
+ * @returns each defined criterion's ref, `sc-<n>`, once, in file order
+ */
+export function legacyCriteria(source: string): string[] {
+  return [
+    ...new Set(
+      source.split(/\r?\n/).flatMap((line) => {
+        const id = CRITERION_ROW.exec(line)?.[1];
+
+        return id ? [`sc-${id}`] : [];
+      }),
+    ),
+  ];
+}

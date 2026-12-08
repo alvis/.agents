@@ -10,6 +10,7 @@
 import { posix } from "node:path";
 
 import { TaskAttributes } from "../../../../../scripts/state-model/stream.ts";
+import { legacyCriteria } from "./charter.ts";
 import { headingSlug } from "./coverage.ts";
 
 import type { EntityBlockInput } from "../../../../../scripts/state-codec.ts";
@@ -255,21 +256,28 @@ function rowFacts(row: TableRow): string[] {
 }
 
 /**
- * the charter success criteria an acceptance cell names, as links from the task's document
+ * the charter success criteria an acceptance cell names; only a charter that migrates has criteria to link,
+ * and only those its legacy rows define, so a cited criterion a later charter revision removed is dropped
  * @param acceptance the row's Acceptance cell
  * @param context the scope's converter context
  * @param from state-root-relative path of the document the task lands in
- * @returns one charter link per `SC-<n>` the cell names
+ * @returns one charter link from the task's document per defined `SC-<n>` the cell names, and each cited id the migrating charter does not define
  */
-function criteriaOf(acceptance: string, context: ConvertContext, from: string): string[] {
-  const charter = posix.relative(
-    posix.dirname(from),
-    `${context.scope}/goal.mdcx`,
-  );
+function criteriaOf(
+  acceptance: string,
+  context: ConvertContext,
+  from: string,
+): { readonly linked: string[]; readonly dropped: string[] } {
+  const path = `${context.scope}/goal.md`;
+  const charter = context.migrates(path) ? context.documents.get(path) : undefined;
+  const defined = new Set(charter ? legacyCriteria(charter.source) : []);
+  const link = posix.relative(posix.dirname(from), `${context.scope}/goal.mdcx`);
+  const cited = [...acceptance.matchAll(/\bSC-(\d+)\b/g)].map(([id, n]) => ({ id: id!, ref: `sc-${n}` }));
 
-  return [...acceptance.matchAll(/\bSC-(\d+)\b/g)].map(
-    ([, n]) => `${charter}#sc-${n}`,
-  );
+  return {
+    linked: cited.filter(({ ref }) => defined.has(ref)).map(({ ref }) => `${link}#${ref}`),
+    dropped: charter ? cited.filter(({ ref }) => !defined.has(ref)).map(({ id }) => id) : [],
+  };
 }
 
 /**
@@ -278,22 +286,25 @@ function criteriaOf(acceptance: string, context: ConvertContext, from: string): 
  * @param state the row's typed status and its legacy words
  * @param state.status the typed status, when the words map to one
  * @param state.legacy the legacy status words
- * @param droppedEdges whether any dependency was dropped
+ * @param dropped what the mapping dropped
+ * @param dropped.edges whether any dependency was dropped
+ * @param dropped.criteria whether any cited criterion was dropped
  * @param lossy whether the owner cell lost detail in the mapping
  * @returns each cell whose typed form differs from its words
  */
 function originalCells(
   row: TableRow,
   { status, legacy }: { readonly status?: string; readonly legacy: string },
-  droppedEdges: boolean,
+  dropped: { readonly edges: boolean; readonly criteria: boolean },
   lossy: boolean,
-): { readonly status?: string; readonly dependsOn?: string; readonly owner?: string } {
+): { readonly status?: string; readonly dependsOn?: string; readonly acceptance?: string; readonly owner?: string } {
   return {
     ...(status !== undefined &&
       legacy.toLowerCase().replace(/^[^\p{L}]+/u, "") !== status && {
         status: legacy,
       }),
-    ...(droppedEdges && { dependsOn: cell(row, "Depends on") }),
+    ...(dropped.edges && { dependsOn: cell(row, "Depends on") }),
+    ...(dropped.criteria && { acceptance: cell(row, "Acceptance") }),
     ...(lossy && { owner: cell(row, "Owner") }),
   };
 }
@@ -325,7 +336,7 @@ function rowAttributes(
   const kept = dependencies.filter((to) => live.has(to));
   const dropped = dependencies.filter((to) => !live.has(to));
   const evidenceRef = `ev-task-${id.toLowerCase()}`;
-  const original = originalCells(row, { status, legacy }, dropped.length > 0, lossy);
+  const original = originalCells(row, { status, legacy }, { edges: dropped.length > 0, criteria: criteria.dropped.length > 0 }, lossy);
   const statusFields =
     status === "blocked" && /\bunblock:/i.test(evidenceText)
       ? { unblock: evidenceText.replace(/^.*?\bunblock:\s*/i, "") }
@@ -339,7 +350,7 @@ function rowAttributes(
     targets,
     dependsOn: kept.map((to) => `task-${to}`),
     required,
-    acceptance: context.migrates(`${context.scope}/goal.md`) ? criteria : [],
+    acceptance: criteria.linked,
     owner,
     ...(status === "done" && evidenceText && { evidence: [`#${evidenceRef}`] }),
     ...statusFields,
@@ -356,6 +367,7 @@ function rowAttributes(
     status,
     evidenceText,
     dropped,
+    droppedCriteria: criteria.dropped,
     evidenceRef,
     attributes,
     body,
@@ -501,7 +513,7 @@ function retainedLocator(scope: RowScope): { readonly uri: string; readonly hash
  */
 function placeLiveTask(placement: RowPlacement, scope: RowScope): void {
   const { row, id } = placement;
-  const { status, evidenceText, dropped, evidenceRef, attributes, body } = placement.mapping;
+  const { status, evidenceText, dropped, droppedCriteria, evidenceRef, attributes, body } = placement.mapping;
   const { document, result } = scope;
 
   result.tasks.push({
@@ -534,7 +546,19 @@ function placeLiveTask(placement: RowPlacement, scope: RowScope): void {
       locator: `L${row.line}`,
       reason: "invalid_value",
       detail: `task ${id} depends on ${dropped.join(", ")}, which are not live tasks; the cell stays in origin.original.dependsOn`,
+      field: "dependsOn",
+      values: dropped,
       facts: dropped.map((to) => `depends:task:${id}->task:${to}`),
+    });
+
+  if (droppedCriteria.length)
+    result.residue.push({
+      path: document.path,
+      locator: `L${row.line}`,
+      reason: "invalid_value",
+      detail: `task ${id} accepts against ${droppedCriteria.join(", ")}, which the charter does not define; the cell stays in origin.original.acceptance`,
+      field: "acceptance",
+      values: droppedCriteria,
     });
 }
 

@@ -42,7 +42,7 @@ export async function main(
   env: Record<string, string | undefined> = process.env,
 ): Promise<number> {
   const usage =
-    "usage: bun scripts/render-page/state/cli.ts <state-root> -o <board.json> [--kanban [--stream <work-id>] [--session <id>]]\nexit 0 written, 1 refused, 2 usage, 6 migration_required";
+    "usage: bun --install=force scripts/render-page/state/cli.ts <state-root> -o <board.json> [--kanban [--stream <work-id>] [--session <id>]]\nexit 0 written, 1 refused, 2 usage, 6 migration_required";
   const kanban = argv.includes("--kanban");
   const at = (flag: string): number => argv.indexOf(flag);
   const value = (flag: string): string =>

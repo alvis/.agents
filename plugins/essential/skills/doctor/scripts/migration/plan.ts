@@ -95,6 +95,8 @@ export interface PlanDependencies {
   readonly registry: MigrationRegistry;
   readonly parity: ParityCheck;
   readonly appendSweepEvent: AppendSweepEvent;
+  /** the state contract revision a root that never recorded `Written under` is stamped with, from `stateContractRevision` in `state-bootstrap.ts` */
+  readonly contractRevision: string;
 }
 
 /** what one plan is made from */
@@ -991,6 +993,7 @@ export function planMigration(options: PlanOptions): MigrationPlan {
         migrates,
         retainedPath: (path) => retainedPath(scope, path) ?? path,
         plannedAt: options.plannedAt,
+        contractRevision: options.dependencies.contractRevision,
       };
       const { converted, verdict } = convertScope(scope, documents, context, options);
 

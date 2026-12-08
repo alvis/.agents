@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --install=force
 /**
  * publishes a completed stream's retrospective and refreshes its derived history
  * views — the `journals.mdcx` index and the overview's recently-landed entries —
@@ -45,7 +45,7 @@ class PublicationError extends Error {
 }
 
 const USAGE =
-  "usage: bun state-journals.ts publish --work-dir ABS --token TOKEN --summary-file ABS\n";
+  "usage: bun --install=force state-journals.ts publish --work-dir ABS --token TOKEN --summary-file ABS\n";
 const HEADER = { schema: "essential.state/v1" } as const;
 // the overview shows only the most recent landings; journals.mdcx keeps all
 const RECENT_LIMIT = 5;

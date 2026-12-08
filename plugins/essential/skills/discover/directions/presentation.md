@@ -145,9 +145,9 @@ The presentation flow is always the same: write the data into the session worksp
 
 ```bash
 # one board
-bun run scripts/render-page/cli.ts <timestamped-board>.json -o <timestamped-board>.html
+bun --install=force run scripts/render-page/cli.ts <timestamped-board>.json -o <timestamped-board>.html
 # a whole run, every board carrying the same set list
-bun run scripts/render-page/cli.ts --set <run>.json -o <dir>
+bun --install=force run scripts/render-page/cli.ts --set <run>.json -o <dir>
 ```
 
 A run file names each board's data, its output, and the label and blurb the set list shows for it. Set each user-specific board's output to its timestamped filename before rendering so the renderer derives matching cross-links; do not rename outputs afterward. The set block appears in every board's drawer, not only on a hub, and stays hidden below two entries — so a single-board run shows nothing and the author does nothing differently.

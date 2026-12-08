@@ -18,7 +18,7 @@ import { StateRoot, stream } from "../test-support.ts";
 import { realDependencies } from "./crash-runner.ts";
 import { storePlan } from "./backup.ts";
 import { appendSweepEvent } from "./kinds/journal.ts";
-import { FIXTURE_ROOT } from "./kinds/test-support.ts";
+import { CONTRACT_REVISION, FIXTURE_ROOT } from "./kinds/test-support.ts";
 import { planMigration, sha256 } from "./plan.ts";
 import { leaseHeartbeat } from "./writer.ts";
 
@@ -61,6 +61,7 @@ export const fakeDependencies: PlanDependencies = {
   registry: fakeRegistry,
   parity: () => [],
   appendSweepEvent,
+  contractRevision: CONTRACT_REVISION,
 };
 
 /**

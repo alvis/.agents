@@ -2,7 +2,10 @@
  * the stream migration (option E): `works/<id>/state.md` and its
  * `state/<name>.md` children. The header and the task table become the live
  * stream document; content with no live home goes to the file's history
- * document. A file whose header the schema refuses (a phase outside `Phase`, a
+ * document. A root file's header is completed before the schema judges it:
+ * each required value the file never stated is derived from recorded evidence
+ * or set to the schema's explicit unrecorded value, and reported as a
+ * `derived_field` residue; a value no evidence supplies stays absent. A file whose header the schema refuses (a phase outside `Phase`, a
  * child without `State revision`) yields history only: the header as an
  * unverified stream node, and its tasks and prose in their own types. Files
  * under `state/` that declare no `State role` (sync receipts, PR monitors,
@@ -25,6 +28,7 @@ import {
   UNRECORDED,
   UNRECORDED_ACTOR,
 } from "./coverage.ts";
+import { legacyEventTimes } from "./journal.ts";
 import { convertTaskTable, isTaskTable, legacyTaskFacts, statusFact } from "./tasks.ts";
 
 import type { EntityBlockInput, ProseBlock } from "../../../../../scripts/state-codec.ts";
@@ -64,6 +68,9 @@ const RECOMPUTED_KEYS = new Set([
   "local graphs",
 ]);
 
+/** a stream root file, `works/<id>/state.md` or `archive/<id>/state.md`, capturing the Work ID its folder names; a `state/<name>.md` child never matches */
+const ROOT_FILE = /^(?:works|archive)\/([^/]+)\/state\.md$/;
+
 /** text a header value spells to say it holds nothing */
 const PLACEHOLDER = /^(?:none\.?|—|-|n\/a)$/i;
 
@@ -97,6 +104,12 @@ interface Header {
   readonly original: Record<string, string>;
   /** entries kept out of the attributes, with the raw reason each takes */
   readonly unmapped: readonly { entry: MetadataEntry; reason: "recomputed-field" | "unmapped-field" }[];
+  /** the line the phase came from, which a legacy completion quotes */
+  readonly phase?: MetadataEntry;
+  /** required values the file never stated and the completion filled, one residue each */
+  readonly derived: readonly Residue[];
+  /** required values no recorded evidence supplies, each naming the evidence it lacks */
+  readonly gaps: readonly string[];
 }
 
 /** legacy stage words the board mapped onto `Phase`; the word itself stays in `origin.original.phase`, and `parked` has no mapping, so it stays a plan item */
@@ -135,19 +148,177 @@ interface HeaderMapping {
   readonly attributes: Record<string, unknown>;
   readonly original: Record<string, string>;
   readonly unmapped: Header["unmapped"][number][];
+  phase?: MetadataEntry;
+}
+
+/** what completing a root header reads besides the header itself */
+interface RootEvidence {
+  readonly document: LegacyDocument;
+  readonly context: ConvertContext;
+  readonly markdown: LegacyMarkdown;
+  /** the Work ID the root's folder names */
+  readonly workId: string;
 }
 
 /**
- * maps the leading `- Key: value` entries onto the stream root's attributes
+ * maps a stream file's header onto root attributes, completing a root file's required values the file never stated
+ * @param document the legacy file
  * @param markdown the read file
- * @returns attributes as written (the schema judges them), changed legacy values, and entries with no attribute
+ * @param context the scope's converter context
+ * @returns the header the schema judges
  */
-function headerOf(markdown: LegacyMarkdown): Header {
+function streamHeader(document: LegacyDocument, markdown: LegacyMarkdown, context: ConvertContext): Header {
   const mapping: HeaderMapping = { attributes: { schema: "essential.state/v1" }, original: {}, unmapped: [] };
+  const workId = ROOT_FILE.exec(document.path)?.[1];
 
   for (const entry of markdown.metadata) mapStreamField(entry, markdown, mapping);
 
-  return mapping;
+  // the completion extends the mapping, its phase included, so it runs before the header is read off it
+  const completion =
+    workId !== undefined && (mapping.attributes.role ?? "root") === "root"
+      ? completeRoot(mapping, { document, context, markdown, workId })
+      : { derived: [], gaps: [] };
+
+  return { ...mapping, ...completion };
+}
+
+/**
+ * fills each required root value the header never stated from recorded evidence, or with the
+ * schema's explicit unrecorded value, never inventing one; a value no evidence supplies stays absent
+ * @param mapping the mapped header, which the completion extends
+ * @param evidence the file, its scope, and the Work ID its folder names
+ * @returns one residue per filled value, and the values left absent with the evidence each lacks
+ */
+function completeRoot(mapping: HeaderMapping, evidence: RootEvidence): Pick<Header, "derived" | "gaps"> {
+  const { document, context, markdown, workId } = evidence;
+  const first = markdown.metadata[0]?.line ?? 1;
+  const header = `L${first}-L${markdown.metadata.at(-1)?.line ?? first}`;
+  const derived: Residue[] = [];
+  const fill = (name: string, label: string, value: unknown, source: string, legacy?: string): void => {
+    mapping.attributes[name] = value;
+    derived.push({
+      path: document.path,
+      locator: header,
+      reason: "derived_field",
+      detail: `header states no ${label}; ${name} is ${String(value)}, from ${source}`,
+      field: name,
+      ...(legacy !== undefined && { values: [legacy] }),
+    });
+  };
+  const absent = (name: string): boolean => mapping.attributes[name] === undefined;
+
+  if (absent("role")) fill("role", "State role", "root", "the file's place at the stream root");
+  if (absent("workId")) fill("workId", "Work ID", workId, "the stream's folder name");
+  if (absent("phase")) {
+    const status = statusPhase(markdown);
+
+    if (status) {
+      mapStreamField(status, markdown, mapping);
+      derived.push({
+        path: document.path,
+        locator: `L${status.line}`,
+        reason: "derived_field",
+        detail: `header states no Phase; phase is ${String(mapping.attributes.phase)}, from the Status section's Phase line`,
+        field: "phase",
+        values: [status.value],
+      });
+    }
+  }
+  if (absent("syncState")) fill("syncState", "Sync state", UNRECORDED, "the schema's unrecorded value");
+  if (absent("reviewState")) fill("reviewState", "Review state", UNRECORDED, "the schema's unrecorded value");
+  if (absent("writtenUnder")) fill("writtenUnder", "Written under", context.contractRevision, "the state contract revision the migration rewrites it under");
+
+  if (!absent("updated")) return { derived, gaps: [] };
+
+  const journal = document.path.replace(/state\.md$/, "state/journal.md");
+  const latest = latestEvent(context.documents.get(journal)?.source ?? "");
+  // `+00:00` names the same UTC instant `Z` does, so only that offset is respelled; any other offset is no UTC instant and leaves `updated` absent
+  const time = latest && legacyTime(latest.at.replace(/\+00:00$/, "Z"));
+
+  if (!latest) return { derived, gaps: [`updated: the header states no Updated and ${journal} records no event time`] };
+
+  if (!time || time.atPrecision !== undefined)
+    return {
+      derived,
+      gaps: [`updated: the header states no Updated and the event time ${journal} records that may be the latest, ${latest.at} at L${latest.line}, is no second-precision UTC instant`],
+    };
+
+  fill("updated", "Updated", time.at, `the latest event time in ${journal} L${latest.line}, written ${latest.at}`, latest.at);
+
+  return { derived, gaps: [] };
+}
+
+/**
+ * reads the `- Phase:` item of a root's Status section, for a header that states none
+ * @param markdown the read file
+ * @returns the item as a header field, or nothing
+ */
+function statusPhase(markdown: LegacyMarkdown): MetadataEntry | undefined {
+  const item = markdown.lists
+    .filter((list) => /^status$/i.test(list.path.at(-1) ?? ""))
+    .flatMap((list) => list.items)
+    .find((candidate) => /^phase:/i.test(candidate.text));
+
+  return (
+    item && {
+      key: "Phase",
+      value: item.text.replace(/^phase:\s*/i, "").trim(),
+      raw: item.raw.replace(/^phase:\s*/i, "").trim(),
+      links: item.links,
+      line: item.range.start,
+    }
+  );
+}
+
+/** an ISO-8601 time that names its zone, so its instant never depends on the host's */
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** an ISO-8601 day or wall time that names no zone */
+const ZONELESS_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/;
+
+/** a stamp that opens with an ISO-8601 calendar day, whatever follows it */
+const DATED = /^\d{4}-\d{2}-\d{2}/;
+
+/** an hour in milliseconds */
+const HOUR = 3_600_000;
+
+/**
+ * the latest instant a zoneless time may name: UTC offsets reach −12:00, so a wall time may fall up to 12 h after its
+ * reading as UTC, and a bare day runs a further 24 h past its own midnight
+ * @param match the time's {@link ZONELESS_TIME} match
+ * @returns the bound in epoch milliseconds, read without the host's zone
+ */
+function zonelessBound([, day, time]: RegExpExecArray): number {
+  return Date.parse(`${day!}T${time ?? "00:00"}Z`) + (time ? 12 : 36) * HOUR;
+}
+
+/**
+ * finds the latest event time a legacy journal's grammar lines record, whatever its spelling; the caller takes it
+ * only as a second-precision UTC instant, so an earlier exact stamp never understates a later one, and a zoneless
+ * stamp that may be the latest is returned so the caller blocks instead of guessing its zone
+ * @param source the journal's text
+ * @returns the time as written with its line, or nothing when no grammar line records an ISO-8601 time
+ */
+function latestEvent(source: string): { readonly at: string; readonly line: number } | undefined {
+  const events = legacyEventTimes(source);
+  const zoned = events
+    .filter(({ at }) => ZONED_TIME.test(at) && !Number.isNaN(Date.parse(at)))
+    .reduce<{ readonly at: string; readonly line: number } | undefined>(
+      (latest, event) => (latest && Date.parse(latest.at) >= Date.parse(event.at) ? latest : event),
+      undefined,
+    );
+  const after = zoned ? Date.parse(zoned.at) : -Infinity;
+  const ambiguous = events.find(({ at }) => {
+    const match = ZONELESS_TIME.exec(at);
+
+    if (match) return zonelessBound(match) >= after;
+
+    // a dated stamp in any other spelling (a basic offset, a lowercase `z`, an hour-only offset) has no instant
+    // to compare, so it may be the latest and blocks rather than letting an earlier stamp stand in for it
+    return DATED.test(at) && !(ZONED_TIME.test(at) && !Number.isNaN(Date.parse(at)));
+  });
+
+  return ambiguous ?? zoned;
 }
 
 /**
@@ -194,6 +365,7 @@ function mapStreamField(entry: MetadataEntry, markdown: LegacyMarkdown, mapping:
 
   switch (key.toLowerCase()) {
     case "phase":
+      mapping.phase = entry;
       // option-E Q1: a parked stream migrates into archive/<id>, where it is archived
       setField(
         mapping,
@@ -386,17 +558,16 @@ function convertTaskTables(input: {
 }
 
 /**
- * the completion block an archived stream needs when its body has none; a parked stream archived by the migration has only its phase words to quote
- * @param markdown the read file
+ * the completion block a completed or archived stream needs when its body has none; such a stream, a parked one archived by the migration among them, has only its phase words to quote
  * @param header the mapped header
  * @param blocks the stream blocks placed so far
  * @returns the legacy completion block, or nothing
  */
-function legacyCompletion(markdown: LegacyMarkdown, header: Header, blocks: readonly StreamBlock[]): StreamBlock[] {
-  const phase = markdown.metadata.find((entry) => /^phase$/i.test(entry.key.replace(/\*/g, "").trim()));
+function legacyCompletion(header: Header, blocks: readonly StreamBlock[]): StreamBlock[] {
+  const { phase } = header;
+  const finished = header.attributes.phase === "archived" || header.attributes.phase === "completed";
 
-  if (header.attributes.phase !== "archived" || !phase || blocks.some((block) => "type" in block && block.type === "completion"))
-    return [];
+  if (!finished || !phase || blocks.some((block) => "type" in block && block.type === "completion")) return [];
 
   return [
     {
@@ -449,7 +620,7 @@ function convertLive(input: {
         : block,
     );
   blocks.push(...tables.blocks);
-  blocks.push(...legacyCompletion(markdown, header, blocks));
+  blocks.push(...legacyCompletion(header, blocks));
 
   coverage.rawRest(history, "unmapped-section", "stream content with no stream attribute or entity");
 
@@ -464,7 +635,7 @@ function convertLive(input: {
       } as never,
       blocks,
     },
-    residue: [...residue, ...history.residue],
+    residue: [...residue, ...history.residue, ...header.derived],
     ...(output && { history: output }),
   };
 }
@@ -488,14 +659,15 @@ export function placeStreamHistory(input: {
   readonly coverage: Coverage;
 }): string {
   const { document, context, markdown, history, coverage } = input;
-  const header = headerOf(markdown);
+  const header = streamHeader(document, markdown, context);
   const verdict = ROOT_SCHEMA.safeParse(header.attributes);
   const unmet = verdict.success
     ? undefined
     : ([...new Set(verdict.error.issues.map((issue) => String(issue.path[0] ?? "role")))] as [string, ...string[]]);
   const role = String(header.attributes.role ?? "root");
+  const lacking = header.gaps.length ? ` (${header.gaps.join("; ")})` : "";
   const why = unmet
-    ? `the ${role} stream header refuses ${unmet.join(", ")}`
+    ? `the ${role} stream header refuses ${unmet.join(", ")}${lacking}`
     : `the ${role} stream header sits in a file of another kind`;
   const first = markdown.metadata[0]?.line ?? 1;
   const last = markdown.metadata.at(-1)?.line ?? first;
@@ -716,7 +888,7 @@ function convert(document: LegacyDocument, context: ConvertContext): Conversion<
   if (refused) return refused;
 
   const markdown = readLegacyMarkdown(document);
-  const header = headerOf(markdown);
+  const header = streamHeader(document, markdown, context);
   const workId = /^(?:works|archive)\/([^/]+)\//.exec(document.path)?.[1];
   const history = new HistoryBuilder(document, context, workId);
   const coverage = new Coverage(markdown);
@@ -732,7 +904,7 @@ function convert(document: LegacyDocument, context: ConvertContext): Conversion<
     placeStreamBody(markdown, history, coverage, why);
     coverage.rawRest(history, "unmapped-section", `stream text no node type fits; ${why}`);
 
-    return { status: "unconvertible", residue: history.residue, ...withHistory(history) };
+    return { status: "unconvertible", residue: [...history.residue, ...header.derived], ...withHistory(history) };
   }
 
   return convertLive({ document, context, markdown, header, history, coverage });

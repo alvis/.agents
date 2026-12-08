@@ -42,9 +42,11 @@ export type ResidueReason =
   /** a link to a document that will not exist as MDCX */
   | "unresolved_link"
   /** a whole file no kind migration accepts: ad hoc notes, AppleDouble metadata */
-  | "unsupported_document";
+  | "unsupported_document"
+  /** a schema-required value the legacy file never stated, filled from recorded evidence or the schema's explicit unrecorded value */
+  | "derived_field";
 
-/** legacy content the schema cannot carry: reported, retained verbatim, never dropped silently */
+/** what a migration reports beyond the plain mapping: legacy content the schema cannot carry, retained verbatim and never dropped silently, or a value it filled that the legacy file never stated */
 export interface Residue {
   /** state-root-relative legacy path */
   readonly path: string;
@@ -53,6 +55,10 @@ export interface Residue {
   readonly reason: ResidueReason;
   /** one sentence for the migration report */
   readonly detail: string;
+  /** the attribute the residue concerns: the field a derivation filled, or the property that lost a legacy value */
+  readonly field?: string;
+  /** the legacy values the residue concerns, as written: the values the property lost, or the spelling a derived value was read from */
+  readonly values?: readonly string[];
   /** parity facts this residue accounts for, so their loss is explained */
   readonly facts?: readonly string[];
   /** the node the content went to instead; absent when it stays only in the retained legacy file */
@@ -125,6 +131,8 @@ export interface ConvertContext {
   readonly retainedPath: (legacyPath: string) => string;
   /** ISO-8601 instant the plan was made; the only clock a converter may read */
   readonly plannedAt: string;
+  /** the state contract revision the migration rewrites documents against, as a root's `writtenUnder` spells it */
+  readonly contractRevision: string;
 }
 
 /** a converter's result for one legacy document */

@@ -45,11 +45,13 @@ function isInsideBunPackage(importer: string): boolean {
 }
 
 export default {
-  // Bun auto-installs a versioned import only when no `node_modules` directory
-  // sits above the importing file, and vite's default cache directory is
-  // `node_modules/.vite` at the root. keeping the cache in the OS temporary
-  // directory leaves the checkout free of `node_modules`, so the scripts run
-  // from it the same way they run from an installed plugin.
+  // Bun auto-installs a versioned import only when forced or when no
+  // `node_modules` directory sits above the importing file. the root
+  // `bunfig.toml` forces it for this runner, and every Essential entry point
+  // forces it itself (plugins/essential/references/state-model.md#runtime).
+  // vite's default cache directory is `node_modules/.vite` at the root, so the
+  // cache lives in the OS temporary directory instead, leaving a script that
+  // does not force auto-install runnable from the checkout.
   cacheDir: join(tmpdir(), "agents-vitest-cache"),
   plugins: [
     {

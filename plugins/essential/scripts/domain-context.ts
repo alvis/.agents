@@ -327,7 +327,7 @@ function acknowledgeGrokLoader(
     if (declaredAudience !== audience) return;
     const validation = spawnSync(
       "bun",
-      [...args, "--verify-output", result.output_for_prompt],
+      ["--install=force", ...args, "--verify-output", result.output_for_prompt],
       { cwd, encoding: "utf8" },
     );
     if (validation.status !== 0) return;
@@ -539,6 +539,7 @@ function contextLoaderArguments(command: unknown): string[] | undefined {
     if (words.at(0) === "proxy") words.shift();
   }
   if (words.shift() !== "bun") return undefined;
+  if (words[0] === "--install=force") words.shift();
   if (words[0] === "run") words.shift();
   if (!isAbsolute(words[0] ?? "") || !words[0].endsWith("/scripts/context.ts"))
     return undefined;
