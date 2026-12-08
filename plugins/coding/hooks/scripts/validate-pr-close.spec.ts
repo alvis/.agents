@@ -71,6 +71,13 @@ describe("fn:classifyPrCloseCommand", () => {
     ["gh --repo=acme/app pr close 12", "12 --repo=acme/app", { repo: "acme/app" }],
     ["gh -Racme/app pr close 12", "12 --repo acme/app", { repo: "acme/app" }],
     ["gh pr close 12 -R acme/app", "12 -R acme/app", { repo: "acme/app" }],
+    ["gh pr -R acme/app close 12", "12 --repo acme/app", { repo: "acme/app" }],
+    ["gh pr --repo=acme/app close 12", "12 --repo=acme/app", { repo: "acme/app" }],
+    ["gh pr --repo acme/app close 12", "12 --repo acme/app", { repo: "acme/app" }],
+    ["bash -lc 'gh pr close 12'", "12", {}],
+    ["sh -ec 'gh pr close 12'", "12", {}],
+    ["gh \\\npr close 12", "12", {}],
+    ["gh pr \\\nclose 12", "12", {}],
     ["rtk gh pr close 12", "12", {}],
     ["bash -c 'gh pr close 12'", "12", {}],
     ["FOO=1 /opt/homebrew/bin/gh pr close 12", "12", {}],
@@ -168,7 +175,9 @@ describe("fn:classifyPrCloseCommand", () => {
     "time gh pr close 12 # tidy",
     "env GH_REPO=acme/app gh pr close 12 # x",
     "bash -c 'gh pr close 12' # x",
-  ])("should refuse a close behind a launcher or keyword in a command it cannot split: %s", (command) => {
+    "bash -lc 'gh pr close 12' # x",
+    "gh -R acme/app pr \\\nclose 12 # x",
+  ])("should refuse a close at a command position in a command it cannot split: %s", (command) => {
     const { decision, reads } = classify(command, { "12": 0 });
     expect(decision.decision).toBe("deny");
     expect(reads).toEqual([]);

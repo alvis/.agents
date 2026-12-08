@@ -24,6 +24,12 @@ export interface GhInvocation {
 const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
 // a leading shell assignment such as `FOO=1`, which still leaves the command at the command position
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+// whitespace between words, including a backslash-newline line continuation
+const GAP = String.raw`(?:\s|\\\n)+`;
+// repository flags gh accepts around a command group, each followed by its gap
+const REPOSITORY_FLAGS = String.raw`(?:(?:-R(?:\s|\\\n)*|--repo(?:=|${GAP}))\S+${GAP})*`;
+// a shell's `-c` flag, alone or ending a run of short flags such as `-lc`
+const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/u;
 
 /**
  * matches every spelling of the given `gh <group>` subcommands, so any other command skips parsing
@@ -33,7 +39,7 @@ export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
  */
 export function ghCommandText(group: string, subcommands: readonly string[]): RegExp {
   const names = subcommands.join("|");
-  return new RegExp(String.raw`\b${group}\s+(?:${names})\b|gh-${group}-(?:${names})\.ts`, "u");
+  return new RegExp(String.raw`\b${group}${GAP}${REPOSITORY_FLAGS}(?:${names})\b|gh-${group}-(?:${names})\.ts`, "u");
 }
 
 /**
@@ -45,14 +51,14 @@ export function ghCommandText(group: string, subcommands: readonly string[]): Re
 export function ghCommandAtPosition(group: string, subcommands: readonly string[]): RegExp {
   const names = subcommands.join("|");
   return new RegExp(
-    String.raw`(?:^|[\n;&|(\x60]|\$\(|-c\s+['"])\s*(?:(?:[A-Za-z_]\w*=\S*|-\S+|\d\S*|(?:\S*\/)?(?:${LAUNCHERS.join("|").replace("{", "\\{")}))\s+)*` +
-      String.raw`(?:\S*\/)?(?:gh\s+(?:(?:-R\s*|--repo[=\s])\S+\s+)*${group}\s+(?:${names})\b|(?:bun\s+(?:run\s+)?)?\S*gh-${group}-(?:${names})\.ts\b)`,
+    String.raw`(?:^|[\n;&|(\x60]|\$\(|-[A-Za-z]*c\s+['"])\s*(?:(?:[A-Za-z_]\w*=\S*|-\S+|\d\S*|(?:\S*\/)?(?:${LAUNCHERS.join("|").replace("{", "\\{")}))${GAP})*` +
+      String.raw`(?:\S*\/)?(?:gh${GAP}${REPOSITORY_FLAGS}${group}${GAP}${REPOSITORY_FLAGS}(?:${names})\b|(?:bun\s+(?:run\s+)?)?\S*gh-${group}-(?:${names})\.ts\b)`,
     "u",
   );
 }
 
 /**
- * finds `gh [-R <repo>] <group> <subcommand> …` at any word, or a run of the coding
+ * finds `gh [-R <repo>] <group> [-R <repo>] <subcommand> …` at any word, or a run of the coding
  * `gh-<group>-<subcommand>.ts` drop-in, so a launcher or loop keyword in front of either cannot hide it
  * @param words one unwrapped simple command
  * @param group the gh command group, such as `pr`
@@ -70,27 +76,40 @@ export function findGhInvocation(words: readonly string[], group: string, subcom
       continue;
     }
     if (program !== "gh") continue;
-    // gh accepts the repository flag before the group too
-    const repository: string[] = [];
-    let next = index + 1;
-    while (next < words.length && words[next] !== group) {
-      const word = words[next]!;
-      if (word === "-R" || word === "--repo") {
-        repository.push("--repo", words[next + 1] ?? "");
-        next += 2;
-      } else if (word.startsWith("--repo=")) {
-        repository.push(word);
-        next += 1;
-      } else if (word.startsWith("-R")) {
-        repository.push("--repo", word.slice(2));
-        next += 1;
-      } else break;
-    }
-    const subcommand = words[next + 1];
-    if (words[next] === group && subcommand !== undefined && subcommands.includes(subcommand))
-      return { argv: [...words.slice(next + 2), ...repository], index, viaDropIn: false };
+    // gh accepts the repository flag before the group and before its subcommand
+    const beforeGroup = readRepositoryFlags(words, index + 1);
+    if (words[beforeGroup.next] !== group) continue;
+    const beforeSubcommand = readRepositoryFlags(words, beforeGroup.next + 1);
+    const subcommand = words[beforeSubcommand.next];
+    if (subcommand !== undefined && subcommands.includes(subcommand))
+      return { argv: [...words.slice(beforeSubcommand.next + 1), ...beforeGroup.flags, ...beforeSubcommand.flags], index, viaDropIn: false };
   }
   return null;
+}
+
+/**
+ * reads a run of `-R <repo>`, `-R<repo>`, `--repo <repo>`, and `--repo=<repo>` flags
+ * @param words one unwrapped simple command
+ * @param start the first word to inspect
+ * @returns the index of the first word that is not a repository flag, and the flags read, in `--repo` form
+ */
+function readRepositoryFlags(words: readonly string[], start: number): { readonly next: number; readonly flags: readonly string[] } {
+  const flags: string[] = [];
+  let next = start;
+  while (next < words.length) {
+    const word = words[next]!;
+    if (word === "-R" || word === "--repo") {
+      flags.push("--repo", words[next + 1] ?? "");
+      next += 2;
+    } else if (word.startsWith("--repo=")) {
+      flags.push(word);
+      next += 1;
+    } else if (word.startsWith("-R")) {
+      flags.push("--repo", word.slice(2));
+      next += 1;
+    } else break;
+  }
+  return { next, flags };
 }
 
 /**
@@ -115,7 +134,7 @@ function basename(word: string): string {
 }
 
 /**
- * strips the env, command, rtk, and one literal shell -c wrappers from a parsed command
+ * strips the env, command, rtk, and one literal shell `-c` (or `-lc`-style) wrappers from a parsed command
  * @param input words of one simple command
  * @returns the words of the command those wrappers run, or ["command-query"] for command -v
  */
@@ -176,7 +195,7 @@ export function unwrapCommand(input: readonly string[]): readonly string[] {
       words = words[1] === "proxy" ? words.slice(2) : words.slice(1);
       changed = true;
     }
-    if (["bash", "sh", "zsh"].includes(words[0] ?? "") && words[1] === "-c") {
+    if (["bash", "sh", "zsh"].includes(words[0] ?? "") && SHELL_COMMAND_FLAG.test(words[1] ?? "")) {
       if (words.length !== 3) throw new Error("ambiguous shell wrapper");
       words = [...parseShellWords(words[2]!)];
       changed = true;
@@ -197,7 +216,8 @@ export function parseShellWords(command: string): readonly string[] {
   let escaped = false;
   for (const character of command) {
     if (escaped) {
-      current += character;
+      // a backslash-newline continues the line and joins no character
+      if (character !== "\n") current += character;
       escaped = false;
       continue;
     }
