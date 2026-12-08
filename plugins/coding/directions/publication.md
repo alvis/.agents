@@ -3,7 +3,7 @@
 <purpose>
 Read this before authoring, creating, updating, reviewing, or merging a pull request or stack.
 
-`coding:pr create|update` exclusively owns branch publication, pull-request bases, and CI. `coding:pr merge` owns merging and merges stacks bottom-up. Creating or updating a pull request must use those skills, never hand-written `git`, `jj`, or `gh` publication commands.
+`coding:pr create|update` exclusively owns branch publication, pull-request bases, and CI. `coding:pr merge` owns merging and merges stacks bottom-up. Creating or updating a pull request must use those skills, never hand-written `git`, `jj`, or `gh` publication commands. A coding PreToolUse hook refuses to create or merge a pull request until the session has loaded `coding:pr`; [the compatibility matrix](../../../COMPATIBILITY.md) owns which commands and tools it covers in each harness.
 
 The selected `coding:pr` action owns publication review and closure. Reuse applicable independent evidence under [review ownership and evidence](review-evidence.md), but always verify the actual head and base, all discussions and dispositions, required authorization, [applicable local exact-revision parity](validation.md#classify-documentation-only-changes), and hosted CI. No current independent evidence means no approval.
 

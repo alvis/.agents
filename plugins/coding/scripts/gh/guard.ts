@@ -20,6 +20,9 @@ export interface GhInvocation {
   readonly viaDropIn: boolean;
 }
 
+/** the native harness running a hook */
+export type Harness = "claude" | "codex" | "grok";
+
 // shell keywords and launchers that run the command after them, so a gh command behind one still runs
 const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
 // a leading shell assignment such as `FOO=1`, which still leaves the command at the command position
@@ -29,7 +32,17 @@ const GAP = String.raw`(?:\s|\\\n)+`;
 // repository flags gh accepts around a command group, each followed by its gap
 const REPOSITORY_FLAGS = String.raw`(?:(?:-R(?:\s|\\\n)*|--repo(?:=|${GAP}))\S+${GAP})*`;
 // a shell's `-c` flag, alone or ending a run of short flags such as `-lc`
-const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/u;
+export const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/u;
+
+/**
+ * names the harness from its native plugin-root variable, which takes precedence over the Claude compatibility alias
+ * @returns the running harness
+ */
+export function hookHarness(): Harness {
+  if (process.env.PLUGIN_ROOT) return "codex";
+  if (process.env.GROK_PLUGIN_ROOT) return "grok";
+  return "claude";
+}
 
 /**
  * matches every spelling of the given `gh <group>` subcommands, so any other command skips parsing
@@ -61,7 +74,7 @@ export function ghCommandAtPosition(group: string, subcommands: readonly string[
  * finds `gh [-R <repo>] <group> [-R <repo>] <subcommand> …` at any word, or a run of the coding
  * `gh-<group>-<subcommand>.ts` drop-in, so a launcher or loop keyword in front of either cannot hide it
  * @param words one unwrapped simple command
- * @param group the gh command group, such as `pr`
+ * @param group the gh command group, such as `pr` or `stack`
  * @param subcommands the subcommands to find
  * @returns the first invocation, or null when the command runs none
  */
@@ -347,9 +360,7 @@ export function splitShellSegments(command: string): readonly ShellSegment[] {
  * @returns one line of hook output
  */
 export function hookEnvelope(decision: GuardDecision): string {
-  const isGrok =
-    Boolean(process.env.GROK_PLUGIN_ROOT) && !process.env.PLUGIN_ROOT;
-  if (isGrok) {
+  if (hookHarness() === "grok") {
     return `${JSON.stringify({ decision: decision.decision === "deny" ? "deny" : "allow", reason: decision.reason })}\n`;
   }
   return `${JSON.stringify({
