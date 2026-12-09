@@ -108,10 +108,16 @@ describe.skipIf(claude === undefined)(
       return completed;
     }
 
+    // the CLI also lists its own built-in plugins (`<name>@builtin`), which no
+    // isolated config can remove; every other entry is compared exactly.
     function enabledByPlugin(
       plugins: readonly InstalledPlugin[],
     ): Record<string, boolean> {
-      return Object.fromEntries(plugins.map((item) => [item.id, item.enabled]));
+      return Object.fromEntries(
+        plugins
+          .filter((item) => !item.id.endsWith("@builtin"))
+          .map((item) => [item.id, item.enabled]),
+      );
     }
 
     it("should install react and gate disabling on its dependencies", async () => {
