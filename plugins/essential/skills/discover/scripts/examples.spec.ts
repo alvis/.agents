@@ -137,7 +137,7 @@ function vocabularyOf(node: unknown, into: Record<string, Set<string>>): void {
   for (const value of Object.values(record)) vocabularyOf(value, into);
 }
 
-/** renders the whole example set once and returns each board's HTML. */
+/** renders the whole example set and returns each board's HTML. */
 async function renderExamples(): Promise<Record<string, string>> {
   const out = await temporaryDirectory();
   try {
@@ -165,13 +165,19 @@ async function usedVocabulary(): Promise<Record<string, Set<string>>> {
   return into;
 }
 
+// rendered at load rather than per test: one render takes about two seconds
+// alone, several times that under a parallel full run, and file loading is not
+// bound by the test timeout. Every assertion reads the first render; the
+// determinism test compares it with the second, independent one
+const boards = await renderExamples();
+const again = await renderExamples();
+
 describe("the example board set", () => {
   it("should render every board the run declares", async () => {
     const declared = readRun(await readFile(RUN, "utf8"), RUN).boards.map(
       ({ out }) => basename(out),
     );
 
-    const boards = await renderExamples();
     const rendered = Object.keys(boards).map((file) => basename(file));
 
     expect(rendered.sort()).toEqual(declared.sort());
@@ -179,40 +185,33 @@ describe("the example board set", () => {
       expect(html, file).toMatch(/^<!doctype html>/u);
   });
 
-  it("should render the same bytes twice, from two directories", async () => {
+  it("should render the same bytes twice, from two directories", () => {
     // a rendered board is reviewable only where a diff that shows a change is
     // a change. Nothing in the render path reads a clock today, but three
     // formatters run as subprocesses and the output directory is handed in,
     // so a stamp, a random id or a leaked path would all land here. The two
     // renders go to two temporary directories, which is why the comparison is
     // by name: a directory that reached the bytes shows up as a difference
-    const [first, second] = [await renderExamples(), await renderExamples()];
-    const named = (boards: Record<string, string>): Map<string, string> =>
-      new Map(
-        Object.entries(boards).map(([file, html]) => [basename(file), html]),
-      );
-    const before = named(first);
-    const after = named(second);
+    const named = (set: Record<string, string>): Map<string, string> =>
+      new Map(Object.entries(set).map(([file, html]) => [basename(file), html]));
+    const before = named(boards);
+    const after = named(again);
 
     expect([...after.keys()]).toStrictEqual([...before.keys()]);
     for (const [name, html] of before) expect(after.get(name), name).toBe(html);
   });
 
-  it("should fetch nothing over the network, in any board", async () => {
-    const boards = await renderExamples();
-
+  it("should fetch nothing over the network, in any board", () => {
     for (const [file, html] of Object.entries(boards))
       expect(fetchedRemotely(html), file).toEqual([]);
   });
 
-  it("should emit no presentation marker on any board", async () => {
+  it("should emit no presentation marker on any board", () => {
     // `directions/presentation/coverage.md` used to require a
     // `data-presentation-pattern` on every demonstration and named a template
     // test that read them; the test does not exist and the renderer stopped
     // emitting them, so the document said both things at once. It now says
     // there are none, and this is what holds that sentence true
-    const boards = await renderExamples();
-
     for (const [file, html] of Object.entries(boards))
       expect(html.includes("data-presentation-pattern"), file).toBe(false);
   });
@@ -248,7 +247,6 @@ describe("the example board set", () => {
         if (into.block.has(sheet.type))
           drawn[index]!.add(basename(board.out));
     }
-    const boards = await renderExamples();
     for (const [index, sheet] of SHEETS.entries()) {
       const carrying = Object.entries(boards)
         .filter(([, html]) => html.includes(sheet.marker))
