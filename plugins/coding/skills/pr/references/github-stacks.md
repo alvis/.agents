@@ -145,7 +145,7 @@ gh stack link --base "$DESTINATION" --remote "$REMOTE" \
   "$BOTTOM_BOOKMARK" "$NEXT_BOOKMARK" "$TOP_BOOKMARK" || exit $?
 ```
 
-The command may create missing PRs, repair bases, and add members; its additive membership behavior never removes members. Omit `--open` to preserve draft creation. Because it creates no local tracking, verify grouping through the paginated Stacks REST projection and verify every PR with `gh pr view`.
+The command may create missing PRs, repair bases, and add members; its additive membership behavior never removes members. Never add `--open`: the coding hook refuses it here as on `submit`, because readiness comes only from the review loop. Because it creates no local tracking, verify grouping through the paginated Stacks REST projection and verify every PR with `gh pr view`.
 
 ### Plain Git repositories
 
@@ -168,7 +168,7 @@ gh stack view --json >"$STACK_VIEW_REPORT" || exit $?
 STACK_VIEW_JSON=$(jq -c '.' "$STACK_VIEW_REPORT") || exit $?
 ```
 
-`submit --auto` skips the editor and creates new PRs as drafts. Add `--open` only when ready-for-review state was requested. Submission pushes branches, creates or updates PRs and their bases, and creates or updates GitHub grouping. It is non-atomic: a later branch push or PR update can fail after earlier branches or PRs changed. Preserve the pre-operation remote head and PR map, then verify every branch, PR base, draft state, and grouping so partial effects are reported exactly.
+`submit --auto` skips the editor and creates new PRs as drafts; the coding hook refuses `submit` without `--auto`, whose editor defaults new PRs to ready. Never add `--open`: the hook refuses it, because readiness comes only from the review loop. Submission pushes branches, creates or updates PRs and their bases, and creates or updates GitHub grouping. It is non-atomic: a later branch push or PR update can fail after earlier branches or PRs changed. Preserve the pre-operation remote head and PR map, then verify every branch, PR base, draft state, and grouping so partial effects are reported exactly.
 
 ## Update and synchronize
 

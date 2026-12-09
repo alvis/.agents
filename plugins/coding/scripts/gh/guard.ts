@@ -18,7 +18,12 @@ export interface GhInvocation {
   readonly index: number;
   /** whether it runs the coding drop-in rather than gh itself */
   readonly viaDropIn: boolean;
+  /** the drop-in's path as the command spells it, or undefined when gh itself runs */
+  readonly script: string | undefined;
 }
+
+/** which spellings of a command a command-position pattern matches */
+export type CommandForm = "both" | "gh" | "drop-in";
 
 /** the native harness running a hook */
 export type Harness = "claude" | "codex" | "grok";
@@ -31,6 +36,8 @@ export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 const GAP = String.raw`(?:\s|\\\n)+`;
 // repository flags gh accepts around a command group, each followed by its gap
 const REPOSITORY_FLAGS = String.raw`(?:(?:-R(?:\s|\\\n)*|--repo(?:=|${GAP}))\S+${GAP})*`;
+// quotes and backslashes the shell removes from inside a word, so `"ready"`, `re""ady`, and `re\ady` all run `ready`
+const QUOTING = String.raw`["'\\]*`;
 // a shell's `-c` flag, alone or ending a run of short flags such as `-lc`
 export const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/u;
 
@@ -52,20 +59,35 @@ export function hookHarness(): Harness {
  */
 export function ghCommandText(group: string, subcommands: readonly string[]): RegExp {
   const names = subcommands.join("|");
-  return new RegExp(String.raw`\b${group}${GAP}${REPOSITORY_FLAGS}(?:${names})\b|gh-${group}-(?:${names})\.ts`, "u");
+  return new RegExp(
+    String.raw`\b${unquoted(group)}${GAP}${REPOSITORY_FLAGS}${QUOTING}(?:${subcommands.map(unquoted).join("|")})(?!\w)|gh-${group}-(?:${names})\.ts`,
+    "u",
+  );
+}
+
+/**
+ * spells a word as the shell may write it, with quotes or backslashes around and between its characters
+ * @param word a command word made of letters
+ * @returns a pattern matching each spelling
+ */
+function unquoted(word: string): string {
+  return `${[...word].join(QUOTING)}${QUOTING}`;
 }
 
 /**
  * matches a `gh <group>` subcommand at a command position, behind any assignments, launchers, and their flags, for a command the segment splitter cannot read
  * @param group the gh command group, such as `pr`
  * @param subcommands the subcommands, such as `close`
+ * @param form whether gh itself, the coding drop-in, or both count
  * @returns a pattern over the raw command text
  */
-export function ghCommandAtPosition(group: string, subcommands: readonly string[]): RegExp {
-  const names = subcommands.join("|");
+export function ghCommandAtPosition(group: string, subcommands: readonly string[], form: CommandForm = "both"): RegExp {
+  const viaGh = String.raw`${QUOTING}${unquoted("gh")}${GAP}${REPOSITORY_FLAGS}${unquoted(group)}${GAP}${REPOSITORY_FLAGS}${QUOTING}(?:${subcommands.map(unquoted).join("|")})(?!\w)`;
+  const viaDropIn = String.raw`(?:bun\s+(?:run\s+)?)?\S*gh-${group}-(?:${subcommands.join("|")})\.ts\b`;
+  const forms = { both: [viaGh, viaDropIn], gh: [viaGh], "drop-in": [viaDropIn] }[form];
   return new RegExp(
     String.raw`(?:^|[\n;&|(\x60]|\$\(|-[A-Za-z]*c\s+['"])\s*(?:(?:[A-Za-z_]\w*=\S*|-\S+|\d\S*|(?:\S*\/)?(?:${LAUNCHERS.join("|").replace("{", "\\{")}))${GAP})*` +
-      String.raw`(?:\S*\/)?(?:gh${GAP}${REPOSITORY_FLAGS}${group}${GAP}${REPOSITORY_FLAGS}(?:${names})\b|(?:bun\s+(?:run\s+)?)?\S*gh-${group}-(?:${names})\.ts\b)`,
+      String.raw`(?:\S*\/)?(?:${forms.join("|")})`,
     "u",
   );
 }
@@ -85,7 +107,8 @@ export function findGhInvocation(words: readonly string[], group: string, subcom
     const dropInSubcommand = dropIn.exec(program)?.[1];
     if (dropInSubcommand !== undefined && subcommands.includes(dropInSubcommand)) {
       const start = index - (words[index - 1] === "run" && words[index - 2] === "bun" ? 2 : words[index - 1] === "bun" ? 1 : 0);
-      if (runsDropIn(words.slice(0, start))) return { argv: words.slice(index + 1), index: start, viaDropIn: true };
+      if (runsDropIn(words.slice(0, start)))
+        return { argv: words.slice(index + 1), index: start, viaDropIn: true, script: words[index] };
       continue;
     }
     if (program !== "gh") continue;
@@ -95,7 +118,12 @@ export function findGhInvocation(words: readonly string[], group: string, subcom
     const beforeSubcommand = readRepositoryFlags(words, beforeGroup.next + 1);
     const subcommand = words[beforeSubcommand.next];
     if (subcommand !== undefined && subcommands.includes(subcommand))
-      return { argv: [...words.slice(beforeSubcommand.next + 1), ...beforeGroup.flags, ...beforeSubcommand.flags], index, viaDropIn: false };
+      return {
+        argv: [...words.slice(beforeSubcommand.next + 1), ...beforeGroup.flags, ...beforeSubcommand.flags],
+        index,
+        viaDropIn: false,
+        script: undefined,
+      };
   }
   return null;
 }

@@ -12,7 +12,7 @@ argument-hint: "<resolve|checkout|author|verify|create|update|review|stack|merge
 <purpose>
 When running a `jj` operation, follow `coding:directions/jj.md`; its stacked-review repair route precedes `coding:pr update` publication.
 
-Before any script call, set `CODING_PR_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md`. This works in all three harnesses; not every harness exposes a plugin-root variable to ordinary shell calls.
+Before any script call, set `CODING_PR_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md`, in the same shell command as that call. This works in all three harnesses; not every harness exposes a plugin-root variable to ordinary shell calls, and the coding hook trusts the `gh-pr-create.ts` and `gh-pr-ready.ts` drop-ins only at this plugin's own path, reading the variable only from an assignment that stands alone in the command that runs them.
 
 Route every remote pull-request operation through one explicit subcommand. Local history mutation remains owned by `coding:commit`; local pre-commit review remains owned by `coding:review-code`. After creating or adopting a PR, or when asked to watch or babysit one, load [monitor.md](directions/monitor.md) and keep its watcher through landing, paused while a user decision is pending; a watcher wake resumes its recorded create/update/review owner, not a new publication subcommand.
 

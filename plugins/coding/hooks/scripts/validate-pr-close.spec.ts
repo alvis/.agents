@@ -78,6 +78,8 @@ describe("fn:classifyPrCloseCommand", () => {
     ["sh -ec 'gh pr close 12'", "12", {}],
     ["gh \\\npr close 12", "12", {}],
     ["gh pr \\\nclose 12", "12", {}],
+    ['gh pr "close" 12', "12", {}],
+    ["gh 'pr' cl''ose 12", "12", {}],
     ["rtk gh pr close 12", "12", {}],
     ["bash -c 'gh pr close 12'", "12", {}],
     ["FOO=1 /opt/homebrew/bin/gh pr close 12", "12", {}],
