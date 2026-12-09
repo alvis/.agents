@@ -1,0 +1,8 @@
+{
+  "name": "maths",
+  "version": "0.1.0",
+  "description": "Experimental research-grade mathematics: conjecture, derivation, computation, inference, and verification, each result recorded in a checked claim ledger",
+  "author": {
+    "name": "Alvis"
+  }
+}

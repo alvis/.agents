@@ -33,6 +33,7 @@ describe("native domain context delivery", () => {
     "coding",
     "governance",
     "creative",
+    "maths",
     "react",
     "web",
     "client",
