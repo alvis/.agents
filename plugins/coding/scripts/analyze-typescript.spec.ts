@@ -15,10 +15,15 @@ import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { analyze, run } from "./analyze-typescript.ts";
+import { analyzePackage } from "./analyze-typescript/parser.ts";
 
 const analyzer = resolve(import.meta.dirname, "analyze-typescript.ts");
 // bounds pathological inputs while allowing cold parser dependency resolution
 const processTimeoutMs = 30_000;
+// runs the package parser in this worker, so a test pays neither the CLI's nor
+// the parser's process start; the CLI and parser-process boundaries keep
+// their own tests
+const inProcessParser = { loadParser: async () => ({ analyzePackage }) };
 
 describe("cmd:analyze-typescript", () => {
   it.each([false, true])(
@@ -64,7 +69,7 @@ describe("cmd:analyze-typescript", () => {
       }
     },
   );
-  it("should keep callback settlement through captured executable bodies advisory", () => {
+  it("should keep callback settlement through captured executable bodies advisory", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function captured() { return new Promise<void>((resolve, reject) => { const done = () => resolve(); done(); reject(new RangeError()); }); }
@@ -117,7 +122,7 @@ console.log(JSON.stringify(await Promise.all([captured, getter, constructor, hoi
           "RangeError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -149,7 +154,7 @@ console.log(JSON.stringify(await Promise.all([captured, getter, constructor, hoi
 
   it(
     "should complete deeply nested fulfilled awaits within the CLI execution budget",
-    () => {
+    async () => {
       // This modest source depth exposes repeated subtree traversal without stressing parser recursion.
       const expression = Array.from({ length: 32 }).reduce<string>(
         (inner) => `await Promise.resolve(${inner})`,
@@ -170,7 +175,7 @@ console.log(JSON.stringify(await nested()));`,
           status: runtime.status,
           outcome: JSON.parse(runtime.stdout),
         }).toEqual({ status: 0, outcome: 7 });
-        const result = runAnalyzer(fixture, ["selected.ts"]);
+        const result = await runAnalyzer(fixture, ["selected.ts"]);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual(
           expect.objectContaining({
@@ -191,7 +196,7 @@ console.log(JSON.stringify(await nested()));`,
     processTimeoutMs * 2,
   );
 
-  it("should treat callback alias settlement before direct rejection as advisory", () => {
+  it("should treat callback alias settlement before direct rejection as advisory", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function settled() { return new Promise<void>((resolve, reject) => { const done = resolve; done(); reject(new RangeError()); }); }`,
@@ -206,7 +211,7 @@ console.log(JSON.stringify(await settled().then(() => "fulfilled", error => erro
         status: runtime.status,
         outcome: JSON.parse(runtime.stdout),
       }).toEqual({ status: 0, outcome: "fulfilled" });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -224,7 +229,7 @@ console.log(JSON.stringify(await settled().then(() => "fulfilled", error => erro
     }
   });
 
-  it("should stop error evidence after a definitely rejecting await", () => {
+  it("should stop error evidence after a definitely rejecting await", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid
  * @throws {TypeError} when rejected */
@@ -240,7 +245,7 @@ console.log(JSON.stringify(await stopped().then(() => "fulfilled", error => erro
         status: runtime.status,
         outcome: JSON.parse(runtime.stdout),
       }).toEqual({ status: 0, outcome: "TypeError" });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -258,7 +263,7 @@ console.log(JSON.stringify(await stopped().then(() => "fulfilled", error => erro
     }
   });
 
-  it("should retain errors from nested awaits while evaluating returned expressions", () => {
+  it("should retain errors from nested awaits while evaluating returned expressions", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export async function nested() { return (await Promise.reject(new RangeError()), undefined); }`,
@@ -273,7 +278,7 @@ console.log(JSON.stringify(await nested().then(() => "fulfilled", error => error
         status: runtime.status,
         outcome: JSON.parse(runtime.stdout),
       }).toEqual({ status: 0, outcome: "RangeError" });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({ error_documentation_candidates: [] }),
@@ -283,7 +288,7 @@ console.log(JSON.stringify(await nested().then(() => "fulfilled", error => error
     }
   });
 
-  it("should retain rejecting evaluation in concise async arrow returns", () => {
+  it("should retain rejecting evaluation in concise async arrow returns", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export const concise = async () => (await Promise.reject(new RangeError()), undefined);`,
@@ -298,7 +303,7 @@ console.log(JSON.stringify(await concise().then(() => "fulfilled", error => erro
         status: runtime.status,
         outcome: JSON.parse(runtime.stdout),
       }).toEqual({ status: 0, outcome: "RangeError" });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({ error_documentation_candidates: [] }),
@@ -308,7 +313,7 @@ console.log(JSON.stringify(await concise().then(() => "fulfilled", error => erro
     }
   });
 
-  it("should retain rejecting nested operands while evaluating an outer await", () => {
+  it("should retain rejecting nested operands while evaluating an outer await", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export async function nestedOperand() { return await Promise.resolve(await Promise.reject(new RangeError())); }`,
@@ -323,7 +328,7 @@ console.log(JSON.stringify(await nestedOperand().then(() => "fulfilled", error =
         status: runtime.status,
         outcome: JSON.parse(runtime.stdout),
       }).toEqual({ status: 0, outcome: "RangeError" });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({ error_documentation_candidates: [] }),
@@ -333,7 +338,7 @@ console.log(JSON.stringify(await nestedOperand().then(() => "fulfilled", error =
     }
   });
 
-  it("should evaluate returned comma values and awaited completion before attributing errors", () => {
+  it("should evaluate returned comma values and awaited completion before attributing errors", async () => {
     const fixture = createFixture({
       "selected.ts": `declare function unknownError(): unknown;
 /** @throws {RangeError} when rejected */
@@ -360,7 +365,7 @@ console.log(JSON.stringify(await Promise.all([comma, fulfilledAwait, rejectedAwa
         status: 0,
         outcomes: ["RangeError", "fulfilled", "RangeError"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -388,13 +393,13 @@ console.log(JSON.stringify(await Promise.all([comma, fulfilledAwait, rejectedAwa
     }
   });
 
-  it("should decline predicate reuse when the predicate parameter has no binding", () => {
+  it("should decline predicate reuse when the predicate parameter has no binding", async () => {
     const fixture = createFixture({
       "selected.ts": `export type Guard = (value: unknown) => missing is string;
 export function select(check: (item: unknown) => missing is string): void {}`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -407,7 +412,7 @@ export function select(check: (item: unknown) => missing is string): void {}`,
     }
   });
 
-  it("should distinguish predicate parameter positions and this bindings", () => {
+  it("should distinguish predicate parameter positions and this bindings", async () => {
     const fixture = createFixture({
       "selected.ts": `export type FirstGuard = (first: unknown, second: unknown) => first is string;
 export type ReceiverGuard = (this: unknown, value: unknown) => this is string;
@@ -415,7 +420,7 @@ export function second(check: (first: unknown, second: unknown) => second is str
 export function argument(check: (this: unknown, value: unknown) => value is string): void {}`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -428,13 +433,13 @@ export function argument(check: (this: unknown, value: unknown) => value is stri
     }
   });
 
-  it("should reuse type predicates with renamed bound parameters", () => {
+  it("should reuse type predicates with renamed bound parameters", async () => {
     const fixture = createFixture({
       "selected.ts": `export type Guard = (value: unknown) => value is string;
 export function select(check: (item: unknown) => item is string): void {}`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -451,7 +456,7 @@ export function select(check: (item: unknown) => item is string): void {}`,
     }
   });
 
-  it("should select reachable conditional error values before attributing thrown and rejected identities", () => {
+  it("should select reachable conditional error values before attributing thrown and rejected identities", async () => {
     const fixture = createFixture({
       "selected.ts": `class DeadError extends Error { kind = "dead" as const; }
 class LiveError extends Error { kind = "live" as const; }
@@ -491,7 +496,7 @@ console.log(JSON.stringify(await Promise.all([thrownFalse, thrownTrue, rejected,
           "LiveError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -516,7 +521,7 @@ console.log(JSON.stringify(await Promise.all([thrownFalse, thrownTrue, rejected,
     }
   });
 
-  it("should invalidate callbacks before destructuring defaults invoke overwritten bindings", () => {
+  it("should invalidate callbacks before destructuring defaults invoke overwritten bindings", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function arrayDefault() { return new Promise<unknown>((resolve, reject) => { let other; [reject, other = reject(new RangeError())] = [resolve, undefined]; }); }
@@ -540,7 +545,7 @@ console.log(JSON.stringify(await Promise.all([arrayDefault, objectDefault, prior
         status: 0,
         outcomes: ["fulfilled", "fulfilled", "RangeError", "RangeError"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -559,7 +564,7 @@ console.log(JSON.stringify(await Promise.all([arrayDefault, objectDefault, prior
     }
   });
 
-  it("should exclude unreachable conditional errors and preserve reachable branch evidence", () => {
+  it("should exclude unreachable conditional errors and preserve reachable branch evidence", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function skippedIf() { if (false) throw new RangeError(); }
@@ -600,7 +605,7 @@ console.log(JSON.stringify(await Promise.all([skippedIf, takenIf, skippedElse, t
           "RangeError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -623,7 +628,7 @@ console.log(JSON.stringify(await Promise.all([skippedIf, takenIf, skippedElse, t
     }
   });
 
-  it("should invalidate overwritten executor callbacks without losing prior settlement", () => {
+  it("should invalidate overwritten executor callbacks without losing prior settlement", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function rejectOverwritten() { return new Promise<unknown>((resolve, reject) => { reject = resolve; reject(new RangeError()); }); }
@@ -655,7 +660,7 @@ console.log(JSON.stringify(await Promise.all([rejectOverwritten, resolveOverwrit
           "fulfilled",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -677,7 +682,7 @@ console.log(JSON.stringify(await Promise.all([rejectOverwritten, resolveOverwrit
     }
   });
 
-  it("should keep uncertain conditions advisory and invalidate destructured executor callback writes", () => {
+  it("should keep uncertain conditions advisory and invalidate destructured executor callback writes", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function unknownIf() { if (1 === 2) throw new RangeError(); }
@@ -718,7 +723,7 @@ console.log(JSON.stringify(await Promise.all([unknownIf, unknownTernary, destruc
           "RangeError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -744,7 +749,7 @@ console.log(JSON.stringify(await Promise.all([unknownIf, unknownTernary, destruc
     }
   });
 
-  it("should keep conditional catch reachability and later throw reachability advisory", () => {
+  it("should keep conditional catch reachability and later throw reachability advisory", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function shortCircuit() { false && (() => { throw new RangeError(); })(); }
@@ -791,7 +796,7 @@ console.log(JSON.stringify(await Promise.all([shortCircuit, uncertainReturn, ski
           "RangeError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -815,7 +820,7 @@ console.log(JSON.stringify(await Promise.all([shortCircuit, uncertainReturn, ski
     }
   });
 
-  it("should invalidate redeclared executor callbacks including hoisted replacements", () => {
+  it("should invalidate redeclared executor callbacks including hoisted replacements", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function variableReplacement() { return new Promise<unknown>((resolve, reject) => { var reject = resolve; reject(new RangeError()); }); }
@@ -837,7 +842,7 @@ console.log(JSON.stringify(await Promise.all([variableReplacement, hoistedReplac
         status: 0,
         outcomes: ["fulfilled", "fulfilled", "RangeError"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -858,7 +863,7 @@ console.log(JSON.stringify(await Promise.all([variableReplacement, hoistedReplac
     }
   });
 
-  it("should exclude unreachable catch errors and keep guarded rethrows advisory", () => {
+  it("should exclude unreachable catch errors and keep guarded rethrows advisory", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function empty() { try {} catch { throw new RangeError(); } }
@@ -875,7 +880,7 @@ console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "retu
         status: 0,
         output: '["returned","RangeError"]\n',
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -900,7 +905,7 @@ console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "retu
 
   it.each([false, true])(
     "should prune unreadable Git-ignored directories while retaining negated peers with configuration %s",
-    (configured: boolean) => {
+    async (configured: boolean) => {
       const fixture = createFixture({
         ".gitignore": "cache/\npeers/*\n!peers/kept.ts\n",
         ...(configured
@@ -922,7 +927,7 @@ console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "retu
         });
         expect(initialized.status, initialized.stderr).toBe(0);
         chmodSync(resolve(fixture, "cache"), 0o000);
-        const result = runAnalyzer(fixture, ["selected.ts"]);
+        const result = await runAnalyzer(fixture, ["selected.ts"]);
 
         expect(result.exitCode, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual(
@@ -949,7 +954,7 @@ console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "retu
     },
   );
 
-  it("should distinguish uncertain catch reachability from awaited and returned rejections", () => {
+  it("should distinguish uncertain catch reachability from awaited and returned rejections", async () => {
     const fixture = createFixture({
       "selected.ts": `function dependency() { throw new RangeError(); }
 /** @throws {TypeError} when dependency fails */
@@ -969,7 +974,7 @@ console.log(JSON.stringify(await Promise.all([indirect, awaited, returned].map(a
         status: 0,
         output: '["TypeError","TypeError","RangeError"]\n',
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -988,7 +993,7 @@ console.log(JSON.stringify(await Promise.all([indirect, awaited, returned].map(a
     }
   });
 
-  it("should keep unreachable and uncertain catch paths distinct through no-ops and fulfilled awaits", () => {
+  it("should keep unreachable and uncertain catch paths distinct through no-ops and fulfilled awaits", async () => {
     const fixture = createFixture({
       "selected.ts": `function dependency() { throw new RangeError(); }
 /** @throws {TypeError} when invalid */
@@ -1012,7 +1017,7 @@ console.log(JSON.stringify(await Promise.all([noops, declaration, fulfilled, con
         status: 0,
         output: '["returned","returned","returned","returned","returned"]\n',
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -1036,7 +1041,7 @@ console.log(JSON.stringify(await Promise.all([noops, declaration, fulfilled, con
     }
   });
 
-  it("should require review when catch destructuring throws before the handler body", () => {
+  it("should require review when catch destructuring throws before the handler body", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function destructured() { try { throw null; } catch ({ message }) { throw new RangeError(); } }
@@ -1055,7 +1060,7 @@ console.log(JSON.stringify(await Promise.all([destructured, executor, settled].m
         status: 0,
         output: '["TypeError","TypeError","RangeError"]\n',
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -1074,7 +1079,7 @@ console.log(JSON.stringify(await Promise.all([destructured, executor, settled].m
     }
   });
 
-  it("should exclude errors after definite returns in bodies and finalizers", () => {
+  it("should exclude errors after definite returns in bodies and finalizers", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function body() { return; throw new RangeError(); }
@@ -1097,7 +1102,7 @@ console.log(JSON.stringify([body(), finalizer(), switchReturn(), loopBreak(), la
         status: 0,
         output: "[true,true,true,true,true]\n",
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1121,7 +1126,7 @@ console.log(JSON.stringify([body(), finalizer(), switchReturn(), loopBreak(), la
     }
   });
 
-  it("should distinguish async and generator executor errors from explicit outer rejection", () => {
+  it("should distinguish async and generator executor errors from explicit outer rejection", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function asyncThrow() { return new Promise<void>(async () => { throw new RangeError(); }); }
@@ -1154,7 +1159,7 @@ setTimeout(() => console.log(JSON.stringify({ outcomes, detached })), 25);`,
           detached: ["RangeError"],
         },
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1176,7 +1181,7 @@ setTimeout(() => console.log(JSON.stringify({ outcomes, detached })), 25);`,
     }
   });
 
-  it("should review replacement promise finalizers while preserving benign finalization", () => {
+  it("should review replacement promise finalizers while preserving benign finalization", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function thrown() { return Promise.reject(new RangeError()).finally(() => { throw new TypeError(); }); }
@@ -1200,7 +1205,7 @@ console.log(JSON.stringify(await Promise.all([thrown(), rejected(), benign(), ca
         status: 0,
         output: ["TypeError", "TypeError", "RangeError", "TypeError"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1222,7 +1227,7 @@ console.log(JSON.stringify(await Promise.all([thrown(), rejected(), benign(), ca
     }
   });
 
-  it("should preserve absent finalizers and review unknown or argument-bearing handlers", () => {
+  it("should preserve absent finalizers and review unknown or argument-bearing handlers", async () => {
     const fixture = createFixture({
       "selected.ts": `declare const external: () => void;
 /** @throws {RangeError} when rejected */
@@ -1257,7 +1262,7 @@ console.log(JSON.stringify(await Promise.all([absent(), nullish(), ordinary(), d
           "RangeError",
         ],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1276,22 +1281,26 @@ console.log(JSON.stringify(await Promise.all([absent(), nullish(), ordinary(), d
     }
   });
 
-  it("should report compiler option and inherited configuration failures", () => {
-    const results = [
+  it("should report compiler option and inherited configuration failures", async () => {
+    const results = [];
+    for (const configuration of [
       { compilerOptions: { target: "not-a-target" } },
       { extends: "./missing-config.json" },
-    ].map((configuration) => {
+    ]) {
       const fixture = createFixture({
         "tsconfig.json": JSON.stringify(configuration),
         "selected.ts": "export const value = 1;",
       });
       try {
-        const result = runAnalyzer(fixture, ["selected.ts"]);
-        return { exitCode: result.exitCode, report: JSON.parse(result.stdout) };
+        const result = await runAnalyzer(fixture, ["selected.ts"]);
+        results.push({
+          exitCode: result.exitCode,
+          report: JSON.parse(result.stdout),
+        });
       } finally {
         rmSync(fixture, { recursive: true, force: true });
       }
-    });
+    }
 
     expect(results).toEqual([
       expect.objectContaining({
@@ -1319,7 +1328,7 @@ console.log(JSON.stringify(await Promise.all([absent(), nullish(), ordinary(), d
     ]);
   });
 
-  it("should respect executor first settlement when later errors cannot reject", () => {
+  it("should respect executor first settlement when later errors cannot reject", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function resolvedThenThrown() { return new Promise<void>((resolve) => { resolve(); throw new RangeError(); }); }
@@ -1341,7 +1350,7 @@ console.log(JSON.stringify(await Promise.all([resolvedThenThrown(), rejectedFirs
         status: 0,
         outcomes: ["fulfilled", "RangeError", "fulfilled", "RangeError"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1363,7 +1372,7 @@ console.log(JSON.stringify(await Promise.all([resolvedThenThrown(), rejectedFirs
     }
   });
 
-  it("should preserve executor settlement when later rejects or finalizers replace throws", () => {
+  it("should preserve executor settlement when later rejects or finalizers replace throws", async () => {
     const fixture = createFixture({
       "selected.ts": `/**
  * @throws {RangeError} when first rejected
@@ -1391,7 +1400,7 @@ console.log(JSON.stringify(await Promise.all([firstWins(), replaced(), resolved(
         status: 0,
         outcomes: ["RangeError", "TypeError", "fulfilled"],
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1419,7 +1428,7 @@ console.log(JSON.stringify(await Promise.all([firstWins(), replaced(), resolved(
     }
   });
 
-  it("should review uncertain executor control flow and ignore unreachable rejection", () => {
+  it("should review uncertain executor control flow and ignore unreachable rejection", async () => {
     const fixture = createFixture({
       "selected.ts": `declare function notify(): void;
 /** @throws {RangeError} when rejected */
@@ -1434,7 +1443,7 @@ export function arithmetic() { return new Promise<void>((resolve, reject) => { c
 export function unknownNamespace() { throw new RangeError(); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1464,7 +1473,7 @@ export function unknownNamespace() { throw new RangeError(); }`,
     }
   });
 
-  it("should report errors replaced by an abrupt finally completion", () => {
+  it("should report errors replaced by an abrupt finally completion", async () => {
     const fixture = createFixture({
       "selected.ts": `/**
  * @throws {RangeError} when invalid
@@ -1484,7 +1493,7 @@ try { replaced(); } catch (error) { console.log(error.constructor.name); }`,
         status: 0,
         output: "TypeError\n",
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1507,7 +1516,7 @@ try { replaced(); } catch (error) { console.log(error.constructor.name); }`,
     }
   });
 
-  it("should compare documented error aliases by symbol after storing an instance", () => {
+  it("should compare documented error aliases by symbol after storing an instance", async () => {
     const fixture = createFixture({
       "errors.ts": "export class InputError extends Error {}",
       "selected.ts": `import { InputError as ValidationError } from './errors';
@@ -1520,7 +1529,7 @@ export function qualified() { const error = new failures.InputError(); throw err
 export function unrelated() { class InputError extends Error {} throw new InputError(); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1538,14 +1547,14 @@ export function unrelated() { class InputError extends Error {} throw new InputE
     }
   });
 
-  it("should distinguish explicit this parameters from ordinary callable arguments", () => {
+  it("should distinguish explicit this parameters from ordinary callable arguments", async () => {
     const fixture = createFixture({
       "selected.ts": `export type Callback = (this: string, value: number) => void;
 export const ordinary: (receiver: string, value: number) => void = () => {};
 export const matching: (this: string, item: number) => void = () => {};`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1563,14 +1572,14 @@ export const matching: (this: string, item: number) => void = () => {};`,
     }
   });
 
-  it("should resolve nested parenthesized members and review unresolved computed keys", () => {
+  it("should resolve nested parenthesized members and review unresolved computed keys", async () => {
     const fixture = createFixture({
       "selected.ts": `export const first: { value: (string) } = null!;
 export const second: { value: string } = null!;
 export const unresolved: { [missing]: number } = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1588,7 +1597,7 @@ export const unresolved: { [missing]: number } = null!;`,
     }
   });
 
-  it("should avoid local rejection claims for cyclic unresolved and non-Promise values", () => {
+  it("should avoid local rejection claims for cyclic unresolved and non-Promise values", async () => {
     const fixture = createFixture({
       "tsconfig.json": JSON.stringify({ compilerOptions: { noLib: true } }),
       "selected.ts": `declare const receiver: { reject(error: unknown): unknown; execute(): unknown };
@@ -1606,7 +1615,7 @@ export function absentPromise() { return Promise.reject(new RangeError()); }
 export function absentConstructor() { throw new MissingError(); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1631,7 +1640,7 @@ export function absentConstructor() { throw new MissingError(); }`,
     }
   });
 
-  it("should ignore named pipes and slash-scoped exclusions outside Git", () => {
+  it("should ignore named pipes and slash-scoped exclusions outside Git", async () => {
     const fixture = createFixture({
       "selected.ts": "export const first: { value: string } = null!;",
       "nested/ignored.ts": "export const peer: { value: string } = null!;",
@@ -1642,7 +1651,7 @@ export function absentConstructor() { throw new MissingError(); }`,
         encoding: "utf8",
       });
       expect(pipe.status, pipe.stderr).toBe(0);
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1814,33 +1823,7 @@ console.log(JSON.stringify(await analyze({ repositoryRoot: process.argv[3], file
     }
   });
 
-  it("should support importing the package parser for embedded analysis", () => {
-    const fixture = createFixture({ "selected.ts": "export const value = 1;" });
-    const driver = createFixture({
-      "run.ts": `import { analyzePackage } from ${JSON.stringify(resolve(import.meta.dirname, "analyze-typescript/parser.ts"))};
-console.log(JSON.stringify(analyzePackage(${JSON.stringify({ root: fixture, repository_root: fixture, files: [resolve(fixture, "selected.ts")], selected_files: [resolve(fixture, "selected.ts")] })})));`,
-    });
-    try {
-      const result = spawnSync(
-        "bun",
-        ["--install=force", resolve(driver, "run.ts")],
-        { encoding: "utf8", timeout: processTimeoutMs },
-      );
-
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual({
-        reuse_candidates: [],
-        extraction_proposals: [],
-        error_documentation_candidates: [],
-        diagnostics: [],
-      });
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-      rmSync(driver, { recursive: true, force: true });
-    }
-  });
-
-  it("should identify documented constructor property and anonymous callback owners", () => {
+  it("should identify documented constructor property and anonymous callback owners", async () => {
     const fixture = createFixture({
       "selected.ts": `export class Operation {
   /** @throws {RangeError} when invalid */
@@ -1854,7 +1837,7 @@ declare function consume(callback: () => void): void;
 consume(/** @throws {RangeError} when invalid */ () => {});`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1880,14 +1863,14 @@ consume(/** @throws {RangeError} when invalid */ () => {});`,
     }
   });
 
-  it("should preserve type-query identity through parenthesized annotations", () => {
+  it("should preserve type-query identity through parenthesized annotations", async () => {
     const fixture = createFixture({
       "selected.ts": `export const value = { id: 'item' };
 export const first: ({ value: typeof value }) = null!;
 export const second: { value: typeof value } = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1905,7 +1888,7 @@ export const second: { value: typeof value } = null!;`,
     }
   });
 
-  it("should retain dynamic-scope type identities for review without inventing shared contracts", () => {
+  it("should retain dynamic-scope type identities for review without inventing shared contracts", async () => {
     const fixture = createFixture({
       "selected.ts": `declare const container: object;
 with (container) {
@@ -1917,7 +1900,7 @@ with (container) {
 }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2009,7 +1992,7 @@ with (container) {
     }
   });
 
-  it("should preserve wrapped local rejections through omitted promise handlers", () => {
+  it("should preserve wrapped local rejections through omitted promise handlers", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function caught(): Promise<never> { return (Promise.reject(new RangeError()) as Promise<never>).catch(); }
@@ -2019,7 +2002,7 @@ export function chained(): Promise<never> { return Promise.reject(new RangeError
 export async function awaited(): Promise<never> { return await (Promise.reject(new RangeError())!); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2033,7 +2016,7 @@ export async function awaited(): Promise<never> { return await (Promise.reject(n
     }
   });
 
-  it("should accept imported constructor aliases and keep union error identities advisory", () => {
+  it("should accept imported constructor aliases and keep union error identities advisory", async () => {
     const fixture = createFixture({
       "errors.ts": "export class InputError extends Error {}",
       "selected.ts": `import { InputError as ValidationError } from './errors';
@@ -2043,7 +2026,7 @@ export function alias(): never { throw new ValidationError(); }
 export function union(error: RangeError | TypeError): never { throw error; }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2126,7 +2109,7 @@ export function union(error: RangeError | TypeError): never { throw error; }`,
     }
   });
 
-  it("should interpret unbraced and unspecified error tags without inventing implementation evidence", () => {
+  it("should interpret unbraced and unspecified error tags without inventing implementation evidence", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws RangeError when rejected */
 export const direct = () => Promise.reject(new RangeError());
@@ -2140,7 +2123,7 @@ export declare function external(): void;
 export function empty(): void {}`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2203,7 +2186,7 @@ export function empty(): void {}`,
     ]);
   });
 
-  it("should resolve nested generic references and retain unknown arguments for review", () => {
+  it("should resolve nested generic references and retain unknown arguments for review", async () => {
     const fixture = createFixture({
       "selected.ts": `export interface Item { id: string }
 export const first: { values: Array<Item> } = null!;
@@ -2211,7 +2194,7 @@ export const second: { values: Array<Item> } = null!;
 export const unknown: { values: Array<Missing> } = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2239,7 +2222,7 @@ export const unknown: { values: Array<Missing> } = null!;`,
     }
   });
 
-  it("should distinguish executor throws from caught and unknown rejections", () => {
+  it("should distinguish executor throws from caught and unknown rejections", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function thrown(): Promise<void> { return new Promise(() => { throw new RangeError(); }); }
@@ -2266,7 +2249,7 @@ export function external(): Promise<void> { return new Promise(executor); }`,
         status: 0,
         output: "fulfilled\n",
       });
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2306,7 +2289,7 @@ export function external(): Promise<void> { return new Promise(executor); }`,
       "selected.ts": "export const value = 1;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = runAnalyzerProcess(fixture, ["selected.ts"]);
 
       expect(result.exitCode).toBe(1);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2325,7 +2308,7 @@ export function external(): Promise<void> { return new Promise(executor); }`,
     }
   });
 
-  it("should require consistent generic bindings and honor constraints and defaults", () => {
+  it("should require consistent generic bindings and honor constraints and defaults", async () => {
     const fixture = createFixture({
       "selected.ts": `export type Pair<T extends string> = { left: T; right: T };
 export type Defaulted<T = string> = { ready: boolean };
@@ -2336,7 +2319,7 @@ export const constrained: { left: number; right: number } = null!;
 export const defaulted: { ready: boolean } = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2366,7 +2349,7 @@ export const defaulted: { ready: boolean } = null!;`,
     }
   });
 
-  it("should distinguish awaited catches and conditional finalizer rejection paths", () => {
+  it("should distinguish awaited catches and conditional finalizer rejection paths", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export async function consumed(): Promise<void> { try { await Promise.reject(new RangeError()); } catch {} }
@@ -2380,7 +2363,7 @@ export function conditional(flag: boolean): Promise<never> { return flag ? Promi
 export function overridden(): void { try { throw new RangeError(); } finally { const nested = () => { return; }; return; } }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2410,7 +2393,7 @@ export function overridden(): void { try { throw new RangeError(); } finally { c
     }
   });
 
-  it("should respect Git ignore negation when counting package peers", () => {
+  it("should respect Git ignore negation when counting package peers", async () => {
     const declaration = "export const item: { value: string } = null!;";
     const fixture = createFixture({
       ".gitignore": "*.ts\n!selected.ts\n!retained.ts\n",
@@ -2424,7 +2407,7 @@ export function overridden(): void { try { throw new RangeError(); } finally { c
       });
       expect(initialized.status, initialized.stderr).toBe(0);
 
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2448,7 +2431,7 @@ export function overridden(): void { try { throw new RangeError(); } finally { c
     }
   });
 
-  it("should preserve rejection evidence when handlers are nullable unions", () => {
+  it("should preserve rejection evidence when handlers are nullable unions", async () => {
     const fixture = createFixture({
       "tsconfig.json": JSON.stringify({
         compilerOptions: { strictNullChecks: true },
@@ -2459,7 +2442,7 @@ export function caught(handler: null | undefined): Promise<never> { return Promi
 export function chained(handler: null | undefined): Promise<void> { return Promise.reject(new RangeError()).then(() => {}, handler); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2470,13 +2453,13 @@ export function chained(handler: null | undefined): Promise<void> { return Promi
     }
   });
 
-  it("should match the complete merged interface rather than one declaration fragment", () => {
+  it("should match the complete merged interface rather than one declaration fragment", async () => {
     const fixture = createFixture({
       "selected.ts":
         "export interface Shared { value: string }; export interface Shared { extra: number }; export const partial: { value: string } = null!; export const complete: { value: string; extra: number } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2498,7 +2481,7 @@ export function chained(handler: null | undefined): Promise<void> { return Promi
     }
   });
 
-  it("should distinguish unique symbols used as computed property names", () => {
+  it("should distinguish unique symbols used as computed property names", async () => {
     const fixture = createFixture({
       "selected.ts":
         "const key: unique symbol = Symbol(); export const item: { [key]: string } = null!;",
@@ -2506,7 +2489,7 @@ export function chained(handler: null | undefined): Promise<void> { return Promi
         "const key: unique symbol = Symbol(); export const item: { [key]: string } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2517,7 +2500,7 @@ export function chained(handler: null | undefined): Promise<void> { return Promi
     }
   });
 
-  it("should preserve local rejection evidence with absent catch and then handlers", () => {
+  it("should preserve local rejection evidence with absent catch and then handlers", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function caught(): Promise<never> { return Promise.reject(new RangeError()).catch(undefined); }
@@ -2525,7 +2508,7 @@ export function caught(): Promise<never> { return Promise.reject(new RangeError(
 export function chained(): Promise<void> { return Promise.reject(new RangeError()).then(() => {}, undefined); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2536,7 +2519,7 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
     }
   });
 
-  it("should analyze deeply nested object types within the normal process budget", () => {
+  it("should analyze deeply nested object types within the normal process budget", async () => {
     const nested = Array.from({ length: 24 }).reduce<string>(
       (value) => `{ nested: ${value} }`,
       "string",
@@ -2545,7 +2528,7 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
       "selected.ts": `export const first: ${nested} = null!; export const second: ${nested} = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2559,7 +2542,7 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
     }
   });
 
-  it("should flush a large JSON report before the CLI exits", () => {
+  it("should flush a large JSON report before the CLI exits", async () => {
     const imports = Array.from(
       { length: 6000 },
       (_, index) =>
@@ -2567,7 +2550,7 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
     ).join("\n");
     const fixture = createFixture({ "selected.ts": imports });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout).diagnostics).toHaveLength(6000);
@@ -2576,13 +2559,13 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
     }
   });
 
-  it("should report an unresolved dependency used only as a callee", () => {
+  it("should report an unresolved dependency used only as a callee", async () => {
     const fixture = createFixture({
       "selected.ts":
         "import { call } from './missing'; export function caller(): void { call(); }",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({
@@ -2599,7 +2582,7 @@ export function chained(): Promise<void> { return Promise.reject(new RangeError(
     }
   });
 
-  it("should reject error documentation borrowed from a promise created outside the function", () => {
+  it("should reject error documentation borrowed from a promise created outside the function", async () => {
     const fixture = createFixture({
       "promise.ts": "export const imported = Promise.reject(new RangeError());",
       "selected.ts": `import { imported } from './promise';
@@ -2618,7 +2601,7 @@ export function factory() {
 }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2645,7 +2628,7 @@ export function factory() {
     }
   });
 
-  it("should resolve configured import paths to a shared symbol", () => {
+  it("should resolve configured import paths to a shared symbol", async () => {
     const fixture = createFixture({
       "tsconfig.json": JSON.stringify({
         compilerOptions: {
@@ -2660,7 +2643,7 @@ export function factory() {
         "import type { Item } from './contract'; export const second: { value: Item } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2674,13 +2657,13 @@ export function factory() {
     }
   });
 
-  it("should match renamed generic parameters declared inside an object", () => {
+  it("should match renamed generic parameters declared inside an object", async () => {
     const fixture = createFixture({
       "selected.ts":
         "export const first: { map: <T>(value: T) => T } = null!; export const second: { map: <U>(value: U) => U } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2694,13 +2677,13 @@ export function factory() {
     }
   });
 
-  it("should report unresolved imported type identities without grouping them", () => {
+  it("should report unresolved imported type identities without grouping them", async () => {
     const fixture = createFixture({
       "selected.ts":
         "import type { Item } from './missing'; export const first: { value: Item } = null!; export const second: { value: Item } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2721,14 +2704,14 @@ export function factory() {
     }
   });
 
-  it("should count source containing a generated marker inside a string", () => {
+  it("should count source containing a generated marker inside a string", async () => {
     const fixture = createFixture({
       "selected.ts": "export const item: { value: string } = { value: '' };",
       "peer.ts":
         "export const marker = '@generated'; export const item: { value: string } = { value: '' };",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2775,10 +2758,10 @@ export function factory() {
     }
   });
 
-  it("should reject an unknown option before analysis", () => {
+  it("should reject an unknown option before analysis", async () => {
     const fixture = createFixture({ "selected.ts": "export const value = 1;" });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"], ["--unknown"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"], ["--unknown"]);
 
       expect(result.exitCode).toBe(2);
     } finally {
@@ -2786,13 +2769,13 @@ export function factory() {
     }
   });
 
-  it("should reject a relative profile path", () => {
+  it("should reject a relative profile path", async () => {
     const fixture = createFixture({
       "selected.ts": "export const value = 1;",
       "profile.json": "{}",
     });
     try {
-      const result = runAnalyzer(
+      const result = await runAnalyzer(
         fixture,
         ["selected.ts"],
         ["--profile", "profile.json"],
@@ -2804,14 +2787,14 @@ export function factory() {
     }
   });
 
-  it("should discover a second package occurrence outside selected files", () => {
+  it("should discover a second package occurrence outside selected files", async () => {
     const fixture = createFixture({
       "selected.ts": "export const first: { value: string } = { value: '' };",
       "other.ts":
         "export const second: { /* detail */ value : string } = { value: '' };",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2839,14 +2822,14 @@ export function factory() {
     }
   });
 
-  it("should omit singleton objects and repetition unrelated to selected scope", () => {
+  it("should omit singleton objects and repetition unrelated to selected scope", async () => {
     const fixture = createFixture({
       "selected.ts": "export const first: { value: string } = { value: '' };",
       "other.ts":
         "export const second: { count: number } = { count: 0 }; export const third: { count: number } = { count: 1 };",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2860,7 +2843,7 @@ export function factory() {
     }
   });
 
-  it("should keep identical objects in nested packages separate", () => {
+  it("should keep identical objects in nested packages separate", async () => {
     const fixture = createFixture({
       "package.json": '{"name":"root"}',
       "selected.ts": "export const first: { value: string } = { value: '' };",
@@ -2869,7 +2852,7 @@ export function factory() {
         "export const second: { value: string } = { value: '' };",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts", "nested/other.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts", "nested/other.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2883,7 +2866,7 @@ export function factory() {
     }
   });
 
-  it("should distinguish modifiers and independently bound symbols", () => {
+  it("should distinguish modifiers and independently bound symbols", async () => {
     const fixture = createFixture({
       "first.ts":
         "export interface Item { id: string }; export const first: { value: Item } = null!; export const optional: { value?: string } = {};",
@@ -2891,7 +2874,7 @@ export function factory() {
         "export interface Item { id: string }; export const second: { value: Item } = null!; export const required: { value: string } = { value: '' }; export const immutable: { readonly value: string } = { value: '' };",
     });
     try {
-      const result = runAnalyzer(fixture, ["first.ts", "second.ts"]);
+      const result = await runAnalyzer(fixture, ["first.ts", "second.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2905,13 +2888,13 @@ export function factory() {
     }
   });
 
-  it("should suggest an existing generic callback contract for one inline use", () => {
+  it("should suggest an existing generic callback contract for one inline use", async () => {
     const fixture = createFixture({
       "selected.ts":
         "export type Predicate<T> = (value: T) => boolean; export interface Item { id: string }; export function select(check: (value: Item) => boolean): void {}",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2935,7 +2918,7 @@ export function factory() {
     }
   });
 
-  it("should exclude ignored generated vendor and dependency occurrences", () => {
+  it("should exclude ignored generated vendor and dependency occurrences", async () => {
     const declaration = "export const item: { value: string } = { value: '' };";
     const fixture = createFixture({
       ".gitignore": "ignored/\n",
@@ -2946,7 +2929,7 @@ export function factory() {
       "other.generated.ts": declaration,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2960,7 +2943,7 @@ export function factory() {
     }
   });
 
-  it("should flag propagated errors without borrowing a nested callback throw", () => {
+  it("should flag propagated errors without borrowing a nested callback throw", async () => {
     const fixture = createFixture({
       "selected.ts": `declare function dependency(): void;
 /** @throws {TypeError} when dependency fails */
@@ -2971,7 +2954,7 @@ export function callback(): void { [1].map(() => { throw new RangeError(); }); }
         "/** @throws {Error} when it fails */ export function unrelated(): void {}",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -2996,7 +2979,7 @@ export function callback(): void { [1].map(() => { throw new RangeError(); }); }
     }
   });
 
-  it("should accept direct throws and locally created promise rejections", () => {
+  it("should accept direct throws and locally created promise rejections", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {TypeError} when invalid */
 export function direct(): never { throw new TypeError(); }
@@ -3006,7 +2989,7 @@ export function rejected(): Promise<never> { return Promise.reject(new RangeErro
 export function executor(): Promise<void> { return new Promise((resolve, reject) => { reject(new SyntaxError()); }); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3020,12 +3003,12 @@ export function executor(): Promise<void> { return new Promise((resolve, reject)
     }
   });
 
-  it("should fail explicitly when selected TypeScript cannot be parsed", () => {
+  it("should fail explicitly when selected TypeScript cannot be parsed", async () => {
     const fixture = createFixture({
       "selected.ts": "export const item: { value: = ;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(1);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3039,7 +3022,7 @@ export function executor(): Promise<void> { return new Promise((resolve, reject)
     }
   });
 
-  it("should apply profile eligibility and exclusions throughout the package", () => {
+  it("should apply profile eligibility and exclusions throughout the package", async () => {
     const declaration = "export const item: { value: string } = { value: '' };";
     const fixture = createFixture({
       "selected.ts": declaration,
@@ -3051,7 +3034,7 @@ export function executor(): Promise<void> { return new Promise((resolve, reject)
       }),
     });
     try {
-      const result = runAnalyzer(
+      const result = await runAnalyzer(
         fixture,
         ["selected.ts"],
         ["--profile", resolve(fixture, "profile.json")],
@@ -3069,7 +3052,7 @@ export function executor(): Promise<void> { return new Promise((resolve, reject)
     }
   });
 
-  it("should flag caught local errors and detached rejections as unsupported documentation", () => {
+  it("should flag caught local errors and detached rejections as unsupported documentation", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {TypeError} when invalid */
 export function caught(): void { try { throw new TypeError(); } catch {} }
@@ -3079,7 +3062,7 @@ export function detached(): void { Promise.reject(new RangeError()); }
 export function consumed(): Promise<void> { return Promise.reject(new SyntaxError()).catch(() => {}); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3097,7 +3080,7 @@ export function consumed(): Promise<void> { return Promise.reject(new SyntaxErro
     }
   });
 
-  it("should retain only the unsupported error from mixed documentation", () => {
+  it("should retain only the unsupported error from mixed documentation", async () => {
     const fixture = createFixture({
       "selected.ts": `declare function dependency(): void;
 /**
@@ -3107,7 +3090,7 @@ export function consumed(): Promise<void> { return Promise.reject(new SyntaxErro
 export function mixed(): void { dependency(); throw new TypeError(); }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3127,7 +3110,7 @@ export function mixed(): void { dependency(); throw new TypeError(); }`,
     }
   });
 
-  it("should distinguish reordered members and outer generic bindings", () => {
+  it("should distinguish reordered members and outer generic bindings", async () => {
     const fixture = createFixture({
       "selected.ts": `export function first<T>(item: { value: T }): void {}
 export function second<T>(item: { value: T }): void {}
@@ -3135,7 +3118,7 @@ export const ordered: { first: string; second: number } = null!;
 export const reversed: { second: number; first: string } = null!;`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3149,10 +3132,10 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should reject missing selected files instead of reporting a clean scan", () => {
+  it("should reject missing selected files instead of reporting a clean scan", async () => {
     const fixture = createFixture({});
     try {
-      const result = runAnalyzer(fixture, ["missing.ts"]);
+      const result = await runAnalyzer(fixture, ["missing.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(1);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3166,13 +3149,13 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should reuse a named interface without counting its declaration as an inline occurrence", () => {
+  it("should reuse a named interface without counting its declaration as an inline occurrence", async () => {
     const fixture = createFixture({
       "contract.ts": "export interface Entry { value: string }",
       "selected.ts": "export const item: { value: string } = { value: '' };",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3191,7 +3174,7 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should group imported aliases referring to the same underlying symbol", () => {
+  it("should group imported aliases referring to the same underlying symbol", async () => {
     const fixture = createFixture({
       "contract.ts": "export interface Item { id: string }",
       "first.ts":
@@ -3200,7 +3183,7 @@ export const reversed: { second: number; first: string } = null!;`,
         "import type { Item as Renamed } from './contract'; export const second: { value: Renamed } = null!;",
     });
     try {
-      const result = runAnalyzer(fixture, ["first.ts"]);
+      const result = await runAnalyzer(fixture, ["first.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3214,13 +3197,13 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should fail for a malformed eligible peer outside selected scope", () => {
+  it("should fail for a malformed eligible peer outside selected scope", async () => {
     const fixture = createFixture({
       "selected.ts": "export const value = 1;",
       "peer.ts": "export const value: { = ;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(1);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3234,13 +3217,13 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should ignore malformed excluded peers", () => {
+  it("should ignore malformed excluded peers", async () => {
     const fixture = createFixture({
       "selected.ts": "export const value = 1;",
       "peer.generated.ts": "export const value: { = ;",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3251,7 +3234,7 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should report guarded rethrows and dynamic throw identities for review", () => {
+  it("should report guarded rethrows and dynamic throw identities for review", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {TypeError} when invalid */
 export function rethrow(): void { try { throw new TypeError(); } catch (error) { if (error instanceof TypeError) throw error; } }
@@ -3259,7 +3242,7 @@ export function rethrow(): void { try { throw new TypeError(); } catch (error) {
 export function dynamic(error: unknown): never { throw error; }`,
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3284,13 +3267,13 @@ export function dynamic(error: unknown): never { throw error; }`,
     }
   });
 
-  it("should produce deterministic reports without modifying source or installing local dependencies", () => {
+  it("should produce deterministic reports without modifying source or installing local dependencies", async () => {
     const source =
       "export const first: { value: string } = { value: '' }; export const second: { value: string } = { value: '' };";
     const fixture = createFixture({ "selected.ts": source });
     try {
-      const first = runAnalyzer(fixture, ["selected.ts"]);
-      const second = runAnalyzer(fixture, ["selected.ts"]);
+      const first = await runAnalyzer(fixture, ["selected.ts"]);
+      const second = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(first.exitCode, first.stderr).toBe(0);
       expect(second).toEqual(first);
@@ -3306,14 +3289,14 @@ export function dynamic(error: unknown): never { throw error; }`,
     }
   });
 
-  it("should analyze a target with existing node_modules without installing into it", () => {
+  it("should analyze a target with existing node_modules without installing into it", async () => {
     const fixture = createFixture({
       "selected.ts":
         "export const first: { id: number } = { id: 1 }; export const second: { id: number } = { id: 2 };",
       "node_modules/.keep": "existing contents",
     });
     try {
-      const result = runAnalyzer(fixture, ["selected.ts"]);
+      const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -3427,14 +3410,40 @@ function createFixture(files: Readonly<Record<string, string>>): string {
   return root;
 }
 
-function runAnalyzer(
+async function runAnalyzer(
   root: string,
   files: readonly string[],
   options: readonly string[] = [],
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const exitCode = await run(
+    ["--repository-root", root, ...options, "--", ...files],
+    {
+      stdout: (text) => {
+        stdout.push(text);
+      },
+      stderr: (text) => {
+        stderr.push(text);
+      },
+    },
+    inProcessParser,
+  );
+  const output = stdout.join("");
+  return {
+    exitCode,
+    stdout: output,
+    stderr: stderr.join("") || (exitCode === 0 ? "" : output),
+  };
+}
+
+function runAnalyzerProcess(
+  root: string,
+  files: readonly string[],
 ): { exitCode: number; stdout: string; stderr: string } {
   const result = spawnSync(
     "bun",
-    [analyzer, "--repository-root", root, ...options, "--", ...files],
+    [analyzer, "--repository-root", root, "--", ...files],
     {
       cwd: root,
       encoding: "utf8",

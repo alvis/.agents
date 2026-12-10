@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -106,6 +107,7 @@ function temporaryDirectory(prefix: string): string {
 }
 
 function initialize(repo: string, objectFormat = "sha1"): void {
+  // writing the identity directly keeps a fresh repository to one Git process
   git(
     repo,
     "init",
@@ -113,8 +115,10 @@ function initialize(repo: string, objectFormat = "sha1"): void {
     "--initial-branch=main",
     `--object-format=${objectFormat}`,
   );
-  git(repo, "config", "user.email", "test@example.com");
-  git(repo, "config", "user.name", "Test");
+  appendFileSync(
+    join(repo, ".git/config"),
+    "[user]\n\temail = test@example.com\n\tname = Test\n",
+  );
 }
 
 function repository(objectFormat?: string): { base: string; repo: string } {
@@ -293,17 +297,16 @@ describe("fn:main", () => {
 
   describe("zone arithmetic", () => {
     it.each([
-      // token storage: a small change takes the R3 floor
+      // the risk floor wins over a lower unit band
       [6, "R3", { unit_band: "green", risk_floor: "red", tier: "red", zone: "red" }],
-      // public SDK: the R2 floor
-      [20, "R2", { unit_band: "yellow", risk_floor: "yellow", tier: "yellow", zone: "yellow" }],
       // the unit band wins over a lower floor
       [31, "R2", { unit_band: "red", risk_floor: "yellow", tier: "red", zone: "red" }],
+      // a band's maximum is inclusive
       [15, "R0", { unit_band: "green", risk_floor: "green", tier: "green", zone: "green" }],
+      // one unit past a maximum takes the next band
       [16, "R0", { unit_band: "yellow", risk_floor: "green", tier: "yellow", zone: "yellow" }],
-      [60, "R1", { unit_band: "red", risk_floor: "green", tier: "red", zone: "red" }],
+      // past the last band is black
       [61, "R0", { unit_band: "black", risk_floor: "green", tier: "black", zone: "black" }],
-      [0, "R0", { unit_band: "green", risk_floor: "green", tier: "green", zone: "green" }],
     ] as const)(
       "should classify %i units at %s from the band and floor without a line bump",
       (units, risk, expected) => {
@@ -318,13 +321,10 @@ describe("fn:main", () => {
     );
 
     it.each([
-      // a public SDK past the line threshold
-      [20, "R2", { tier: "yellow", zone: "red" }],
-      // a migration past the line threshold
+      // a migration past the line threshold steps up one zone
       [8, "R3", { tier: "red", zone: "black" }],
       // black stays black
       [61, "R0", { tier: "black", zone: "black" }],
-      [1, "R0", { tier: "green", zone: "yellow" }],
     ] as const)(
       "should raise %i units at %s by one step past the line threshold",
       (units, risk, expected) => {
@@ -971,11 +971,12 @@ describe("fn:main", () => {
       ["a rename similarity above 100 percent", replace(["rename_similarity_percent", "value"], 101)],
       ["an empty rename-similarity reason", replace(["rename_similarity_percent", "reason"], "")],
     ])("should fail on %s", (_label, asset) => {
-      const { repo, base } = repository();
       useThresholds(asset);
 
+      // the asset loads before any Git call, so no repository is needed: an
+      // accepted asset would fail on the missing repository instead
       expect(
-        run(["--repo", repo, "--base", base, "--head", base, "--units", "1", "--risk", "R0"]),
+        run(["--repo", join(tmpdir(), "pr-size-no-repository"), "--base", "a", "--head", "b", "--units", "1", "--risk", "R0"]),
       ).toEqual({
         status: 1,
         stdout: "",

@@ -344,284 +344,296 @@ expect_jq_bound() {
 expect_log_absent() { ! grep -q "$2" "$FAKE_LOG" || fail "$1" "unexpected [$2]: $(cat "$FAKE_LOG")"; }
 
 # Argument boundary.
-reset_case missing-repo
-invoke_raw --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status missing-repo 2; expect_code missing-repo missing_repo
-reset_case invalid-repo
-invoke_raw --repo bad/repo/shape/extra --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status invalid-repo 2; expect_code invalid-repo invalid_repo
-reset_case missing-owner
-invoke_raw --repo octo/widgets --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status missing-owner 2; expect_code missing-owner missing_head_owner
-reset_case invalid-owner
-invoke_raw --repo octo/widgets --head-owner bad_owner --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status invalid-owner 2; expect_code invalid-owner invalid_head_owner
-reset_case missing-remote
-invoke_raw --repo octo/widgets --head-owner octo --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status missing-remote 2; expect_code missing-remote missing_remote
-reset_case missing-base
-invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
-expect_status missing-base 2; expect_code missing-base missing_base
-reset_case missing-base-oid
-invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --head stack/a "$SHA_A" absent
-expect_status missing-base-oid 2; expect_code missing-base-oid missing_base_oid
-reset_case invalid-base-oid
-invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --base-oid abbreviated --head stack/a "$SHA_A" absent
-expect_status invalid-base-oid 2; expect_code invalid-base-oid invalid_base_oid
-reset_case missing-head
-invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE"
-expect_status missing-head 2; expect_code missing-head missing_head
-reset_case incomplete-head
-invoke --head stack/a "$SHA_A"; expect_status incomplete-head 2; expect_code incomplete-head incomplete_head
-reset_case duplicate-head
-invoke --head stack/a "$SHA_A" absent --head stack/a "$SHA_A" absent
-expect_status duplicate-head 2; expect_code duplicate-head duplicate_head
-reset_case abbreviated-oid
-invoke --head stack/a 1111111 absent; expect_status abbreviated-oid 2; expect_code abbreviated-oid invalid_local_oid
-reset_case invalid-remote-oid
-invoke --head stack/a "$SHA_A" bbbbbbb
-expect_status invalid-remote-oid 2; expect_code invalid-remote-oid invalid_remote_oid
+group_arguments() {
+  reset_case missing-repo
+  invoke_raw --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status missing-repo 2; expect_code missing-repo missing_repo
+  reset_case invalid-repo
+  invoke_raw --repo bad/repo/shape/extra --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status invalid-repo 2; expect_code invalid-repo invalid_repo
+  reset_case missing-owner
+  invoke_raw --repo octo/widgets --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status missing-owner 2; expect_code missing-owner missing_head_owner
+  reset_case invalid-owner
+  invoke_raw --repo octo/widgets --head-owner bad_owner --remote upstream --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status invalid-owner 2; expect_code invalid-owner invalid_head_owner
+  reset_case missing-remote
+  invoke_raw --repo octo/widgets --head-owner octo --base main --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status missing-remote 2; expect_code missing-remote missing_remote
+  reset_case missing-base
+  invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base-oid "$SHA_BASE" --head stack/a "$SHA_A" absent
+  expect_status missing-base 2; expect_code missing-base missing_base
+  reset_case missing-base-oid
+  invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --head stack/a "$SHA_A" absent
+  expect_status missing-base-oid 2; expect_code missing-base-oid missing_base_oid
+  reset_case invalid-base-oid
+  invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --base-oid abbreviated --head stack/a "$SHA_A" absent
+  expect_status invalid-base-oid 2; expect_code invalid-base-oid invalid_base_oid
+  reset_case missing-head
+  invoke_raw --repo octo/widgets --head-owner octo --remote upstream --base main --base-oid "$SHA_BASE"
+  expect_status missing-head 2; expect_code missing-head missing_head
+  reset_case incomplete-head
+  invoke --head stack/a "$SHA_A"; expect_status incomplete-head 2; expect_code incomplete-head incomplete_head
+  reset_case duplicate-head
+  invoke --head stack/a "$SHA_A" absent --head stack/a "$SHA_A" absent
+  expect_status duplicate-head 2; expect_code duplicate-head duplicate_head
+  reset_case abbreviated-oid
+  invoke --head stack/a 1111111 absent; expect_status abbreviated-oid 2; expect_code abbreviated-oid invalid_local_oid
+  reset_case invalid-remote-oid
+  invoke --head stack/a "$SHA_A" bbbbbbb
+  expect_status invalid-remote-oid 2; expect_code invalid-remote-oid invalid_remote_oid
+}
 
 # Exact repository/owner/PR classification.
-reset_case parallel-jj-workspace
-primary_head=$DETECT_SHA
-DETECT_SHA=$SHA_C; export DETECT_SHA
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-invoke --head stack/a "$SHA_A" absent; expect_status parallel-jj-workspace 0
-expect_jq parallel-jj-workspace '.vcs == "jj" and .items[0].head_status == "verified"'
-grep -Fq "cat-file:$SHA_C^{commit}" "$FAKE_LOG" ||
-  fail parallel-jj-workspace "active parent object was not checked exactly"
-DETECT_SHA=$primary_head; export DETECT_SHA
-reset_case unbacked-jj-parent
-JJ_PARENT_BACKED=false; export JJ_PARENT_BACKED
-invoke_raw
-expect_status unbacked-jj-parent 2; expect_code unbacked-jj-parent missing_repo
-expect_jq unbacked-jj-parent '.vcs == "git"'
-expect_log_absent unbacked-jj-parent '^fetch:'
-reset_case open
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status open 0
-expect_jq open '.items[0].pr_number == 42 and .items[0].head_status == "verified" and .items[0].base_status == "verified"'
-reset_case missing-pr
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; invoke --head stack/a "$SHA_A" absent
-expect_status missing-pr 0; expect_jq missing-pr '.items[0].pr_state == "NONE" and .items[0].base_status == "deferred"'
-reset_case merged-pr
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr octo/widgets stack/a octo 41 MERGED "$SHA_A" main "$SHA_BASE"
-invoke --head stack/a "$SHA_A" absent; expect_status merged-pr 0
-expect_jq merged-pr '.items[0].head_status == "skipped_merged" and .items[0].base_status == "not_applicable"'
-expect_log_absent merged-pr '^push:'
-reset_case closed-pr
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr octo/widgets stack/a octo 43 CLOSED "$SHA_A" main "$SHA_BASE"
-invoke --head stack/a "$SHA_A" absent; expect_status closed-pr 1; expect_code closed-pr pr_closed
-reset_case repository-collision
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr elsewhere/widgets stack/a octo 91 OPEN "$SHA_A" main "$SHA_BASE"
-invoke --head stack/a "$SHA_A" absent; expect_status repository-collision 0
-expect_jq repository-collision '.items[0].pr_number == null and .items[0].base_status == "deferred"'
-grep -q '^list:octo/widgets:stack/a$' "$FAKE_LOG" || fail repository-collision "repository scope missing"
-reset_case owner-collision
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a other-owner 11 OPEN "$SHA_OLD" wrong "$SHA_C"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status owner-collision 0
-expect_jq owner-collision '.items[0].pr_number == 42 and .items[0].base_status == "verified"'
-grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail owner-collision "owned PR not edited"
-reset_case ambiguous-owner
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status ambiguous-owner 1; expect_code ambiguous-owner pr_ambiguous
+group_classification() {
+  reset_case parallel-jj-workspace
+  primary_head=$DETECT_SHA
+  DETECT_SHA=$SHA_C; export DETECT_SHA
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  invoke --head stack/a "$SHA_A" absent; expect_status parallel-jj-workspace 0
+  expect_jq parallel-jj-workspace '.vcs == "jj" and .items[0].head_status == "verified"'
+  grep -Fq "cat-file:$SHA_C^{commit}" "$FAKE_LOG" ||
+    fail parallel-jj-workspace "active parent object was not checked exactly"
+  DETECT_SHA=$primary_head; export DETECT_SHA
+  reset_case unbacked-jj-parent
+  JJ_PARENT_BACKED=false; export JJ_PARENT_BACKED
+  invoke_raw
+  expect_status unbacked-jj-parent 2; expect_code unbacked-jj-parent missing_repo
+  expect_jq unbacked-jj-parent '.vcs == "git"'
+  expect_log_absent unbacked-jj-parent '^fetch:'
+  reset_case open
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status open 0
+  expect_jq open '.items[0].pr_number == 42 and .items[0].head_status == "verified" and .items[0].base_status == "verified"'
+  reset_case missing-pr
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; invoke --head stack/a "$SHA_A" absent
+  expect_status missing-pr 0; expect_jq missing-pr '.items[0].pr_state == "NONE" and .items[0].base_status == "deferred"'
+  reset_case merged-pr
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr octo/widgets stack/a octo 41 MERGED "$SHA_A" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" absent; expect_status merged-pr 0
+  expect_jq merged-pr '.items[0].head_status == "skipped_merged" and .items[0].base_status == "not_applicable"'
+  expect_log_absent merged-pr '^push:'
+  reset_case closed-pr
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr octo/widgets stack/a octo 43 CLOSED "$SHA_A" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" absent; expect_status closed-pr 1; expect_code closed-pr pr_closed
+  reset_case repository-collision
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr elsewhere/widgets stack/a octo 91 OPEN "$SHA_A" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" absent; expect_status repository-collision 0
+  expect_jq repository-collision '.items[0].pr_number == null and .items[0].base_status == "deferred"'
+  grep -q '^list:octo/widgets:stack/a$' "$FAKE_LOG" || fail repository-collision "repository scope missing"
+  reset_case owner-collision
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a other-owner 11 OPEN "$SHA_OLD" wrong "$SHA_C"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status owner-collision 0
+  expect_jq owner-collision '.items[0].pr_number == 42 and .items[0].base_status == "verified"'
+  grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail owner-collision "owned PR not edited"
+  reset_case ambiguous-owner
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status ambiguous-owner 1; expect_code ambiguous-owner pr_ambiguous
+}
 
 # Drift and topology gates precede publication.
-reset_case drift-before-fetch
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_C"
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status drift-before-fetch 1; expect_code drift-before-fetch remote_advanced
-expect_log_absent drift-before-fetch '^fetch:'
-reset_case drift-during-fetch
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-DRIFT_DURING_FETCH_BRANCH=stack/a DRIFT_DURING_FETCH_OID=$SHA_C
-export DRIFT_DURING_FETCH_BRANCH DRIFT_DURING_FETCH_OID
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status drift-during-fetch 1; expect_code drift-during-fetch remote_advanced
-expect_log_absent drift-during-fetch '^push:'
-reset_case fetch-failure
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-FETCH_FAIL=true; export FETCH_FAIL
-invoke --head stack/a "$SHA_A" absent
-expect_status fetch-failure 1; expect_code fetch-failure fetch_failed
-expect_log_absent fetch-failure '^push:'
-reset_case base-drift
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-RECEIVING_BASE_OID=$SHA_C; export RECEIVING_BASE_OID
-invoke --head stack/a "$SHA_A" absent; expect_status base-drift 1; expect_code base-drift base_advanced
-reset_case receiving-base-failure
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-RECEIVING_BASE_FAIL=true; export RECEIVING_BASE_FAIL
-invoke --head stack/a "$SHA_A" absent
-expect_status receiving-base-failure 1; expect_code receiving-base-failure remote_observation_failed
-reset_case fork-base-authority
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" main "$SHA_C"
-invoke --head stack/a "$SHA_A" absent; expect_status fork-base-authority 0
-expect_jq fork-base-authority '.items[0].head_status == "verified" and .items[0].expected_base_oid == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
-grep -q '^base:github.com:repos/octo/widgets/git/ref/heads/main$' "$FAKE_LOG" ||
-  fail fork-base-authority "receiving repository base not observed"
-reset_case discovery-failure
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-GH_FAIL_BOOKMARK=stack/a; export GH_FAIL_BOOKMARK
-invoke --head stack/a "$SHA_A" absent
-expect_status discovery-failure 1; expect_code discovery-failure pr_discovery_failed
-expect_log_absent discovery-failure '^push:'
-reset_case nonlinear-stack
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
-TOPOLOGY_FAIL_OID=$SHA_B; export TOPOLOGY_FAIL_OID
-invoke --head stack/a "$SHA_A" absent --head stack/b "$SHA_B" absent
-expect_status nonlinear-stack 1; expect_code nonlinear-stack nonlinear_stack
-expect_jq nonlinear-stack '.errors[0].subject == "stack/b" and all(.items[]; .head_status == "pending")'
-expect_log_absent nonlinear-stack '^push:'
+group_pre_publication_gates() {
+  reset_case drift-before-fetch
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_C"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status drift-before-fetch 1; expect_code drift-before-fetch remote_advanced
+  expect_log_absent drift-before-fetch '^fetch:'
+  reset_case drift-during-fetch
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  DRIFT_DURING_FETCH_BRANCH=stack/a DRIFT_DURING_FETCH_OID=$SHA_C
+  export DRIFT_DURING_FETCH_BRANCH DRIFT_DURING_FETCH_OID
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status drift-during-fetch 1; expect_code drift-during-fetch remote_advanced
+  expect_log_absent drift-during-fetch '^push:'
+  reset_case fetch-failure
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  FETCH_FAIL=true; export FETCH_FAIL
+  invoke --head stack/a "$SHA_A" absent
+  expect_status fetch-failure 1; expect_code fetch-failure fetch_failed
+  expect_log_absent fetch-failure '^push:'
+  reset_case base-drift
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  RECEIVING_BASE_OID=$SHA_C; export RECEIVING_BASE_OID
+  invoke --head stack/a "$SHA_A" absent; expect_status base-drift 1; expect_code base-drift base_advanced
+  reset_case receiving-base-failure
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  RECEIVING_BASE_FAIL=true; export RECEIVING_BASE_FAIL
+  invoke --head stack/a "$SHA_A" absent
+  expect_status receiving-base-failure 1; expect_code receiving-base-failure remote_observation_failed
+  reset_case fork-base-authority
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" main "$SHA_C"
+  invoke --head stack/a "$SHA_A" absent; expect_status fork-base-authority 0
+  expect_jq fork-base-authority '.items[0].head_status == "verified" and .items[0].expected_base_oid == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+  grep -q '^base:github.com:repos/octo/widgets/git/ref/heads/main$' "$FAKE_LOG" ||
+    fail fork-base-authority "receiving repository base not observed"
+  reset_case discovery-failure
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  GH_FAIL_BOOKMARK=stack/a; export GH_FAIL_BOOKMARK
+  invoke --head stack/a "$SHA_A" absent
+  expect_status discovery-failure 1; expect_code discovery-failure pr_discovery_failed
+  expect_log_absent discovery-failure '^push:'
+  reset_case nonlinear-stack
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  TOPOLOGY_FAIL_OID=$SHA_B; export TOPOLOGY_FAIL_OID
+  invoke --head stack/a "$SHA_A" absent --head stack/b "$SHA_B" absent
+  expect_status nonlinear-stack 1; expect_code nonlinear-stack nonlinear_stack
+  expect_jq nonlinear-stack '.errors[0].subject == "stack/b" and all(.items[]; .head_status == "pending")'
+  expect_log_absent nonlinear-stack '^push:'
+}
 
 # The final remote-surface gate blocks every base edit after publication.
-reset_case post-push-head-drift
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-DRIFT_AFTER_VERIFICATION_BRANCH=stack/a; export DRIFT_AFTER_VERIFICATION_BRANCH
-invoke --head stack/a "$SHA_A" "$SHA_OLD"
-expect_status post-push-head-drift 1; expect_code post-push-head-drift remote_head_mismatch
-expect_jq post-push-head-drift '.items[0].head_status == "failed" and .items[0].base_status == "pending" and .items[0].observed_remote_oid == "3333333333333333333333333333333333333333"'
-expect_log_absent post-push-head-drift '^edit:'
-reset_case post-push-base-drift
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-DRIFT_RECEIVING_BASE_AFTER_PUSH=true; export DRIFT_RECEIVING_BASE_AFTER_PUSH
-invoke --head stack/a "$SHA_A" "$SHA_OLD"
-expect_status post-push-base-drift 1; expect_code post-push-base-drift base_advanced
-expect_jq post-push-base-drift '.items[0].head_status == "verified" and .items[0].base_status == "pending"'
-expect_log_absent post-push-base-drift '^edit:'
-reset_case post-push-observation-failure
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-FAIL_AFTER_VERIFICATION_BRANCH=stack/a; export FAIL_AFTER_VERIFICATION_BRANCH
-invoke --head stack/a "$SHA_A" "$SHA_OLD"
-expect_status post-push-observation-failure 1
-expect_code post-push-observation-failure remote_verification_failed
-expect_jq post-push-observation-failure '.items[0].head_status == "failed" and .items[0].base_status == "pending"'
-expect_log_absent post-push-observation-failure '^edit:'
-reset_case post-push-later-head-drift
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
-set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
-add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" wrong "$SHA_C"
-add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-DRIFT_AFTER_VERIFICATION_BRANCH=stack/b; export DRIFT_AFTER_VERIFICATION_BRANCH
-invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
-expect_status post-push-later-head-drift 1
-expect_code post-push-later-head-drift remote_head_mismatch
-expect_jq post-push-later-head-drift '
-  [.items[].head_status] == ["verified","failed"] and
-  [.items[].base_status] == ["pending","pending"]'
-expect_log_absent post-push-later-head-drift '^edit:'
+group_post_publication_gates() {
+  reset_case post-push-head-drift
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  DRIFT_AFTER_VERIFICATION_BRANCH=stack/a; export DRIFT_AFTER_VERIFICATION_BRANCH
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"
+  expect_status post-push-head-drift 1; expect_code post-push-head-drift remote_head_mismatch
+  expect_jq post-push-head-drift '.items[0].head_status == "failed" and .items[0].base_status == "pending" and .items[0].observed_remote_oid == "3333333333333333333333333333333333333333"'
+  expect_log_absent post-push-head-drift '^edit:'
+  reset_case post-push-base-drift
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  DRIFT_RECEIVING_BASE_AFTER_PUSH=true; export DRIFT_RECEIVING_BASE_AFTER_PUSH
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"
+  expect_status post-push-base-drift 1; expect_code post-push-base-drift base_advanced
+  expect_jq post-push-base-drift '.items[0].head_status == "verified" and .items[0].base_status == "pending"'
+  expect_log_absent post-push-base-drift '^edit:'
+  reset_case post-push-observation-failure
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  FAIL_AFTER_VERIFICATION_BRANCH=stack/a; export FAIL_AFTER_VERIFICATION_BRANCH
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"
+  expect_status post-push-observation-failure 1
+  expect_code post-push-observation-failure remote_verification_failed
+  expect_jq post-push-observation-failure '.items[0].head_status == "failed" and .items[0].base_status == "pending"'
+  expect_log_absent post-push-observation-failure '^edit:'
+  reset_case post-push-later-head-drift
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" wrong "$SHA_C"
+  add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  DRIFT_AFTER_VERIFICATION_BRANCH=stack/b; export DRIFT_AFTER_VERIFICATION_BRANCH
+  invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
+  expect_status post-push-later-head-drift 1
+  expect_code post-push-later-head-drift remote_head_mismatch
+  expect_jq post-push-later-head-drift '
+    [.items[].head_status] == ["verified","failed"] and
+    [.items[].base_status] == ["pending","pending"]'
+  expect_log_absent post-push-later-head-drift '^edit:'
+}
 
 # A jj push consumes the immutable post-fetch operation, not a concurrently moved bookmark.
-reset_case jj-local-head-race
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"
-JJ_MOVE_BEFORE_PUSH_BRANCH=stack/a JJ_MOVE_BEFORE_PUSH_OID=$SHA_C
-export JJ_MOVE_BEFORE_PUSH_BRANCH JJ_MOVE_BEFORE_PUSH_OID
-invoke --head stack/a "$SHA_A" absent
-expect_status jj-local-head-race 0
-expect_jq jj-local-head-race '.items[0].observed_remote_oid == "1111111111111111111111111111111111111111" and .items[0].head_status == "verified"'
-expect_jq jj-local-head-race '.items[0].base_status == "deferred"'
-[ "$(jq -r '.["stack/a"]' "$LOCAL_REFS")" = "$SHA_C" ] ||
-  fail jj-local-head-race "concurrent local bookmark move did not run"
-grep -q '^push:upstream:at:bound-operation:exact:stack/a$' "$FAKE_LOG" ||
-  fail jj-local-head-race "jj push did not consume the bound operation"
+group_jj_publication() {
+  reset_case jj-local-head-race
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"
+  JJ_MOVE_BEFORE_PUSH_BRANCH=stack/a JJ_MOVE_BEFORE_PUSH_OID=$SHA_C
+  export JJ_MOVE_BEFORE_PUSH_BRANCH JJ_MOVE_BEFORE_PUSH_OID
+  invoke --head stack/a "$SHA_A" absent
+  expect_status jj-local-head-race 0
+  expect_jq jj-local-head-race '.items[0].observed_remote_oid == "1111111111111111111111111111111111111111" and .items[0].head_status == "verified"'
+  expect_jq jj-local-head-race '.items[0].base_status == "deferred"'
+  [ "$(jq -r '.["stack/a"]' "$LOCAL_REFS")" = "$SHA_C" ] ||
+    fail jj-local-head-race "concurrent local bookmark move did not run"
+  grep -q '^push:upstream:at:bound-operation:exact:stack/a$' "$FAKE_LOG" ||
+    fail jj-local-head-race "jj push did not consume the bound operation"
 
-# Partial publication never starts base edits.
-reset_case partial-jj
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
-set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
-add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
-add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" stack/a "$SHA_OLD"
-JJ_PUSH_FAIL=true JJ_SKIP_PUSH_BOOKMARK=stack/b; export JJ_PUSH_FAIL JJ_SKIP_PUSH_BOOKMARK
-invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
-expect_status partial-jj 1; expect_code partial-jj push_failed
-expect_jq_bound partial-jj "
-  .items == [
-    {bookmark:\"stack/a\",expected_head_oid:\$a,expected_remote_oid:\$old,
-     observed_remote_oid:\$a,pr_number:41,pr_state:\"OPEN\",expected_base:\"main\",
-     expected_base_oid:\$base,observed_base:\"main\",observed_base_oid:\$base,
-     head_status:\"verified\",base_status:\"pending\"},
-    {bookmark:\"stack/b\",expected_head_oid:\$b,expected_remote_oid:\$old,
-     observed_remote_oid:\$old,pr_number:42,pr_state:\"OPEN\",expected_base:\"stack/a\",
-     expected_base_oid:\$a,observed_base:\"stack/a\",observed_base_oid:\$old,
-     head_status:\"failed\",base_status:\"pending\"}
-  ] and
-  .errors == [
-    {code:\"push_failed\",subject:\"upstream\",pr_number:null},
-    {code:\"remote_head_mismatch\",subject:\"stack/b\",pr_number:42}
-  ]"
-expect_log_absent partial-jj '^edit:'
+  # Partial publication never starts base edits.
+  reset_case partial-jj
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
+  add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" stack/a "$SHA_OLD"
+  JJ_PUSH_FAIL=true JJ_SKIP_PUSH_BOOKMARK=stack/b; export JJ_PUSH_FAIL JJ_SKIP_PUSH_BOOKMARK
+  invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
+  expect_status partial-jj 1; expect_code partial-jj push_failed
+  expect_jq_bound partial-jj "
+    .items == [
+      {bookmark:\"stack/a\",expected_head_oid:\$a,expected_remote_oid:\$old,
+       observed_remote_oid:\$a,pr_number:41,pr_state:\"OPEN\",expected_base:\"main\",
+       expected_base_oid:\$base,observed_base:\"main\",observed_base_oid:\$base,
+       head_status:\"verified\",base_status:\"pending\"},
+      {bookmark:\"stack/b\",expected_head_oid:\$b,expected_remote_oid:\$old,
+       observed_remote_oid:\$old,pr_number:42,pr_state:\"OPEN\",expected_base:\"stack/a\",
+       expected_base_oid:\$a,observed_base:\"stack/a\",observed_base_oid:\$old,
+       head_status:\"failed\",base_status:\"pending\"}
+    ] and
+    .errors == [
+      {code:\"push_failed\",subject:\"upstream\",pr_number:null},
+      {code:\"remote_head_mismatch\",subject:\"stack/b\",pr_number:42}
+    ]"
+  expect_log_absent partial-jj '^edit:'
+}
 
 # Numeric base edits and read-backs retain exact partial state.
-reset_case pr-base-retarget-race
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-RETARGET_BEFORE_BASE_NUMBER=42 RETARGET_BASE=collaborator RETARGET_BASE_OID=$SHA_B
-export RETARGET_BEFORE_BASE_NUMBER RETARGET_BASE RETARGET_BASE_OID
-invoke --head stack/a "$SHA_A" "$SHA_OLD"
-expect_status pr-base-retarget-race 1; expect_code pr-base-retarget-race pr_base_name_mismatch
-expect_jq pr-base-retarget-race '.items[0].head_status == "verified" and .items[0].base_status == "failed" and .items[0].observed_base == "collaborator"'
-expect_log_absent pr-base-retarget-race '^edit:'
-reset_case numeric-edit
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status numeric-edit 0
-grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail numeric-edit "numeric edit missing"
-view_count=$(grep -c '^view:octo/widgets:42$' "$FAKE_LOG")
-[ "$view_count" -eq 2 ] || fail numeric-edit "expected two reads, got $view_count"
-reset_case middle-edit-fails
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
-set_ref "$LOCAL_REFS" stack/c "$SHA_C"
-set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
-set_ref "$REMOTE_REFS" stack/c "$SHA_OLD"
-add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" wrong "$SHA_C"
-add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-add_pr octo/widgets stack/c octo 43 OPEN "$SHA_OLD" wrong "$SHA_C"
-EDIT_FAIL_NUMBER=42; export EDIT_FAIL_NUMBER
-invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD" \
-  --head stack/c "$SHA_C" "$SHA_OLD"
-expect_status middle-edit-fails 1; expect_code middle-edit-fails pr_edit_failed
-expect_jq middle-edit-fails '
-  [.items[].head_status] == ["verified","verified","verified"] and
-  [.items[].base_status] == ["verified","failed","pending"] and
-  .errors == [{code:"pr_edit_failed",subject:"stack/b",pr_number:42}]'
-expect_log_absent middle-edit-fails '^edit:octo/widgets:43:'
-expect_log_absent middle-edit-fails '^view:octo/widgets:43$'
-reset_case readback-name-mismatch
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-READBACK_NAME_MISMATCH_NUMBER=42; export READBACK_NAME_MISMATCH_NUMBER
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status readback-name-mismatch 1; expect_code readback-name-mismatch pr_base_name_mismatch
-reset_case readback-oid-mismatch
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-READBACK_OID_MISMATCH_NUMBER=42; export READBACK_OID_MISMATCH_NUMBER
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status readback-oid-mismatch 1; expect_code readback-oid-mismatch pr_base_oid_mismatch
-reset_case identity-mismatch
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
-READBACK_IDENTITY_MISMATCH_NUMBER=42; export READBACK_IDENTITY_MISMATCH_NUMBER
-invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status identity-mismatch 1; expect_code identity-mismatch pr_identity_mismatch
-reset_case readback-failure
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-READBACK_FAIL_NUMBER=42; export READBACK_FAIL_NUMBER
-invoke --head stack/a "$SHA_A" "$SHA_OLD"
-expect_status readback-failure 1; expect_code readback-failure pr_readback_failed
-expect_jq readback-failure '.items[0].head_status == "verified" and .items[0].base_status == "failed"'
-expect_log_absent readback-failure '^edit:'
-reset_case dry-run
-set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-invoke --dry-run --head stack/a "$SHA_A" "$SHA_OLD"; expect_status dry-run 0
-expect_jq dry-run '.items[0].head_status == "planned" and .items[0].base_status == "planned"'
-expect_log_absent dry-run '^push:'; expect_log_absent dry-run '^edit:'
+group_base_edits() {
+  reset_case pr-base-retarget-race
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  RETARGET_BEFORE_BASE_NUMBER=42 RETARGET_BASE=collaborator RETARGET_BASE_OID=$SHA_B
+  export RETARGET_BEFORE_BASE_NUMBER RETARGET_BASE RETARGET_BASE_OID
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"
+  expect_status pr-base-retarget-race 1; expect_code pr-base-retarget-race pr_base_name_mismatch
+  expect_jq pr-base-retarget-race '.items[0].head_status == "verified" and .items[0].base_status == "failed" and .items[0].observed_base == "collaborator"'
+  expect_log_absent pr-base-retarget-race '^edit:'
+  reset_case numeric-edit
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status numeric-edit 0
+  grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail numeric-edit "numeric edit missing"
+  view_count=$(grep -c '^view:octo/widgets:42$' "$FAKE_LOG")
+  [ "$view_count" -eq 2 ] || fail numeric-edit "expected two reads, got $view_count"
+  reset_case middle-edit-fails
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$LOCAL_REFS" stack/c "$SHA_C"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
+  set_ref "$REMOTE_REFS" stack/c "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" wrong "$SHA_C"
+  add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  add_pr octo/widgets stack/c octo 43 OPEN "$SHA_OLD" wrong "$SHA_C"
+  EDIT_FAIL_NUMBER=42; export EDIT_FAIL_NUMBER
+  invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD" \
+    --head stack/c "$SHA_C" "$SHA_OLD"
+  expect_status middle-edit-fails 1; expect_code middle-edit-fails pr_edit_failed
+  expect_jq middle-edit-fails '
+    [.items[].head_status] == ["verified","verified","verified"] and
+    [.items[].base_status] == ["verified","failed","pending"] and
+    .errors == [{code:"pr_edit_failed",subject:"stack/b",pr_number:42}]'
+  expect_log_absent middle-edit-fails '^edit:octo/widgets:43:'
+  expect_log_absent middle-edit-fails '^view:octo/widgets:43$'
+  reset_case readback-name-mismatch
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  READBACK_NAME_MISMATCH_NUMBER=42; export READBACK_NAME_MISMATCH_NUMBER
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status readback-name-mismatch 1; expect_code readback-name-mismatch pr_base_name_mismatch
+  reset_case readback-oid-mismatch
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  READBACK_OID_MISMATCH_NUMBER=42; export READBACK_OID_MISMATCH_NUMBER
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status readback-oid-mismatch 1; expect_code readback-oid-mismatch pr_base_oid_mismatch
+  reset_case identity-mismatch
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
+  READBACK_IDENTITY_MISMATCH_NUMBER=42; export READBACK_IDENTITY_MISMATCH_NUMBER
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status identity-mismatch 1; expect_code identity-mismatch pr_identity_mismatch
+  reset_case readback-failure
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  READBACK_FAIL_NUMBER=42; export READBACK_FAIL_NUMBER
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"
+  expect_status readback-failure 1; expect_code readback-failure pr_readback_failed
+  expect_jq readback-failure '.items[0].head_status == "verified" and .items[0].base_status == "failed"'
+  expect_log_absent readback-failure '^edit:'
+  reset_case dry-run
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
+  invoke --dry-run --head stack/a "$SHA_A" "$SHA_OLD"; expect_status dry-run 0
+  expect_jq dry-run '.items[0].head_status == "planned" and .items[0].base_status == "planned"'
+  expect_log_absent dry-run '^push:'; expect_log_absent dry-run '^edit:'
+}
 
 # Real bare remotes prove caller-bound existing/missing leases and partial Git status.
 setup_real_git() {
@@ -642,90 +654,100 @@ setup_real_git() {
   /usr/bin/git -C "$COLLABORATOR" config user.email test@example.com
   /usr/bin/git -C "$COLLABORATOR" config user.name Collaborator
 }
-reset_case real-race; setup_real_git race
-/usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/a
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m old
-/usr/bin/git -C "$PUBLISHER" push --quiet -u origin stack/a
-REAL_OLD=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-/usr/bin/git -C "$COLLABORATOR" fetch --quiet origin stack/a
-/usr/bin/git -C "$COLLABORATOR" switch --quiet -c stack/a FETCH_HEAD
-/usr/bin/git -C "$COLLABORATOR" commit --quiet --allow-empty --no-gpg-sign -m collaborator
-COLLABORATOR_OID=$(/usr/bin/git -C "$COLLABORATOR" rev-parse HEAD)
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m publisher
-PUBLISHER_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-SELECT_GIT=true FAKE_REMOTE_LOOKUP=false RACE_COLLABORATOR=$COLLABORATOR RACE_BRANCH=stack/a
-export SELECT_GIT FAKE_REMOTE_LOOKUP RACE_COLLABORATOR RACE_BRANCH
-set +e
-(cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
-  --remote origin --base main --base-oid "$REAL_BASE" --head stack/a "$PUBLISHER_OID" "$REAL_OLD") \
-  >"$output" 2>"$error"; last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
-expect_status real-race 1; expect_code real-race push_failed
-REMOTE_AFTER_RACE=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/a)
-[ "$REMOTE_AFTER_RACE" = "$COLLABORATOR_OID" ] || fail real-race "collaborator OID overwritten"
-grep -q -- "--force-with-lease=refs/heads/stack/a:$REAL_OLD" "$FAKE_LOG" || fail real-race "explicit lease missing"
 
-reset_case missing-ref-lease; setup_real_git missing
-/usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/new
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m new
-NEW_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-SELECT_GIT=true FAKE_REMOTE_LOOKUP=false; export SELECT_GIT FAKE_REMOTE_LOOKUP
-set +e
-(cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
-  --remote origin --base main --base-oid "$REAL_BASE" --head stack/new "$NEW_OID" absent) \
-  >"$output" 2>"$error"; last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
-expect_status missing-ref-lease 0
-REMOTE_NEW=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/new)
-[ "$REMOTE_NEW" = "$NEW_OID" ] || fail missing-ref-lease "new ref missing"
-grep -q -- '--force-with-lease=refs/heads/stack/new:' "$FAKE_LOG" || fail missing-ref-lease "empty lease missing"
+group_real_git_race() {
+  reset_case real-race; setup_real_git race
+  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/a
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m old
+  /usr/bin/git -C "$PUBLISHER" push --quiet -u origin stack/a
+  REAL_OLD=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  /usr/bin/git -C "$COLLABORATOR" fetch --quiet origin stack/a
+  /usr/bin/git -C "$COLLABORATOR" switch --quiet -c stack/a FETCH_HEAD
+  /usr/bin/git -C "$COLLABORATOR" commit --quiet --allow-empty --no-gpg-sign -m collaborator
+  COLLABORATOR_OID=$(/usr/bin/git -C "$COLLABORATOR" rev-parse HEAD)
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m publisher
+  PUBLISHER_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false RACE_COLLABORATOR=$COLLABORATOR RACE_BRANCH=stack/a
+  export SELECT_GIT FAKE_REMOTE_LOOKUP RACE_COLLABORATOR RACE_BRANCH
+  set +e
+  (cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
+    --remote origin --base main --base-oid "$REAL_BASE" --head stack/a "$PUBLISHER_OID" "$REAL_OLD") \
+    >"$output" 2>"$error"; last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
+  expect_status real-race 1; expect_code real-race push_failed
+  REMOTE_AFTER_RACE=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/a)
+  [ "$REMOTE_AFTER_RACE" = "$COLLABORATOR_OID" ] || fail real-race "collaborator OID overwritten"
+  grep -q -- "--force-with-lease=refs/heads/stack/a:$REAL_OLD" "$FAKE_LOG" || fail real-race "explicit lease missing"
+}
 
-reset_case local-ref-race; setup_real_git local-ref
-/usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/local
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m bound
-BOUND_LOCAL_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m unbound
-UNBOUND_LOCAL_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-/usr/bin/git -C "$PUBLISHER" reset --quiet --hard "$BOUND_LOCAL_OID"
-SELECT_GIT=true FAKE_REMOTE_LOOKUP=false MOVE_LOCAL_BRANCH_BEFORE_PUSH=stack/local
-MOVE_LOCAL_BRANCH_TO=$UNBOUND_LOCAL_OID
-export SELECT_GIT FAKE_REMOTE_LOOKUP MOVE_LOCAL_BRANCH_BEFORE_PUSH MOVE_LOCAL_BRANCH_TO
-set +e
-(cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
-  --remote origin --base main --base-oid "$REAL_BASE" \
-  --head stack/local "$BOUND_LOCAL_OID" absent) >"$output" 2>"$error"
-last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
-expect_status local-ref-race 0
-REMOTE_BOUND_OID=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/local)
-LOCAL_MOVED_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse refs/heads/stack/local)
-[ "$REMOTE_BOUND_OID" = "$BOUND_LOCAL_OID" ] || fail local-ref-race "unbound local OID published"
-[ "$LOCAL_MOVED_OID" = "$UNBOUND_LOCAL_OID" ] || fail local-ref-race "concurrent local move did not run"
-grep -q -- "$BOUND_LOCAL_OID:refs/heads/stack/local" "$FAKE_LOG" ||
-  fail local-ref-race "push source was not the bound full OID"
+group_real_git_missing_ref_lease() {
+  reset_case missing-ref-lease; setup_real_git missing
+  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/new
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m new
+  NEW_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false; export SELECT_GIT FAKE_REMOTE_LOOKUP
+  set +e
+  (cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
+    --remote origin --base main --base-oid "$REAL_BASE" --head stack/new "$NEW_OID" absent) \
+    >"$output" 2>"$error"; last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
+  expect_status missing-ref-lease 0
+  REMOTE_NEW=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/new)
+  [ "$REMOTE_NEW" = "$NEW_OID" ] || fail missing-ref-lease "new ref missing"
+  grep -q -- '--force-with-lease=refs/heads/stack/new:' "$FAKE_LOG" || fail missing-ref-lease "empty lease missing"
+}
 
-reset_case later-git-push-fails; setup_real_git later
-/usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/a
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m a
-GIT_A=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-/usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/b
-/usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m b
-GIT_B=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-SELECT_GIT=true FAKE_REMOTE_LOOKUP=false FAIL_PUSH_BRANCH=stack/b
-export SELECT_GIT FAKE_REMOTE_LOOKUP FAIL_PUSH_BRANCH
-set +e
-(cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
-  --remote origin --base main --base-oid "$REAL_BASE" --head stack/a "$GIT_A" absent \
-  --head stack/b "$GIT_B" absent) >"$output" 2>"$error"
-last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
-expect_status later-git-push-fails 1
-expect_jq later-git-push-fails '.items[0].head_status == "verified" and .items[1].head_status == "failed" and all(.items[]; .base_status == "deferred")'
-REMOTE_GIT_A=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/a)
-[ "$REMOTE_GIT_A" = "$GIT_A" ] || fail later-git-push-fails "first head missing"
-if /usr/bin/git --git-dir="$BARE" show-ref --verify --quiet refs/heads/stack/b; then
-  fail later-git-push-fails "later failed head published"
-fi
+group_real_git_local_ref_race() {
+  reset_case local-ref-race; setup_real_git local-ref
+  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/local
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m bound
+  BOUND_LOCAL_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m unbound
+  UNBOUND_LOCAL_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  /usr/bin/git -C "$PUBLISHER" reset --quiet --hard "$BOUND_LOCAL_OID"
+  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false MOVE_LOCAL_BRANCH_BEFORE_PUSH=stack/local
+  MOVE_LOCAL_BRANCH_TO=$UNBOUND_LOCAL_OID
+  export SELECT_GIT FAKE_REMOTE_LOOKUP MOVE_LOCAL_BRANCH_BEFORE_PUSH MOVE_LOCAL_BRANCH_TO
+  set +e
+  (cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
+    --remote origin --base main --base-oid "$REAL_BASE" \
+    --head stack/local "$BOUND_LOCAL_OID" absent) >"$output" 2>"$error"
+  last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
+  expect_status local-ref-race 0
+  REMOTE_BOUND_OID=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/local)
+  LOCAL_MOVED_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse refs/heads/stack/local)
+  [ "$REMOTE_BOUND_OID" = "$BOUND_LOCAL_OID" ] || fail local-ref-race "unbound local OID published"
+  [ "$LOCAL_MOVED_OID" = "$UNBOUND_LOCAL_OID" ] || fail local-ref-race "concurrent local move did not run"
+  grep -q -- "$BOUND_LOCAL_OID:refs/heads/stack/local" "$FAKE_LOG" ||
+    fail local-ref-race "push source was not the bound full OID"
+}
+
+group_real_git_later_push_fails() {
+  reset_case later-git-push-fails; setup_real_git later
+  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/a
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m a
+  GIT_A=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/b
+  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m b
+  GIT_B=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
+  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false FAIL_PUSH_BRANCH=stack/b
+  export SELECT_GIT FAKE_REMOTE_LOOKUP FAIL_PUSH_BRANCH
+  set +e
+  (cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
+    --remote origin --base main --base-oid "$REAL_BASE" --head stack/a "$GIT_A" absent \
+    --head stack/b "$GIT_B" absent) >"$output" 2>"$error"
+  last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
+  expect_status later-git-push-fails 1
+  expect_jq later-git-push-fails '.items[0].head_status == "verified" and .items[1].head_status == "failed" and all(.items[]; .base_status == "deferred")'
+  REMOTE_GIT_A=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/a)
+  [ "$REMOTE_GIT_A" = "$GIT_A" ] || fail later-git-push-fails "first head missing"
+  if /usr/bin/git --git-dir="$BARE" show-ref --verify --quiet refs/heads/stack/b; then
+    fail later-git-push-fails "later failed head published"
+  fi
+}
 
 # A real jj parser must treat a Git-valid expression-shaped bookmark as data.
-real_jj_result='skipped (jj unavailable)'
-if [ -n "$REAL_JJ" ] && [ "${SYNC_PR_STACK_SKIP_REAL_JJ:-false}" != true ]; then
+group_real_jj() {
+  [ -n "$REAL_JJ" ] || { fail real-jj-exact-bookmark "jj is not installed"; return; }
+  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false; export SELECT_GIT FAKE_REMOTE_LOOKUP
   reset_case real-jj-exact-bookmark; setup_real_git real-jj
   REAL_BOUNDARY_BIN="$REAL_ROOT/boundary-bin"
   mkdir -p "$REAL_BOUNDARY_BIN"
@@ -785,9 +807,18 @@ EOF
   if /usr/bin/git --git-dir="$BARE" show-ref --verify --quiet 'refs/heads/@-'; then
     fail real-jj-exact-bookmark "expression-shaped bookmark mutated the remote"
   fi
-  real_jj_result=passed
-fi
+}
+
+ALL_GROUPS="arguments classification pre-publication-gates post-publication-gates
+  jj-publication base-edits real-git-race real-git-missing-ref-lease real-git-local-ref-race
+  real-git-later-push-fails real-jj"
+selected=${*:-$ALL_GROUPS}
+for group in $selected; do
+  case " $(printf "%s " $ALL_GROUPS)" in
+    *" $group "*) "group_$(printf "%s" "$group" | tr - _)" ;;
+    *) fail "$group" "unknown scenario group" ;;
+  esac
+done
 
 if [ "$failures" -ne 0 ]; then printf '%s synchronization test(s) failed\n' "$failures" >&2; exit 1; fi
-printf 'sync-pr-stack: 44 fake-boundary scenarios and 4 real-Git scenarios passed; real-jj exact-name scenario %s\n' \
-  "$real_jj_result"
+printf 'sync-pr-stack: %s passed\n' "$(echo $selected)"

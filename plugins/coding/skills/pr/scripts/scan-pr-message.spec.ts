@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { scan } from "./scan-pr-message.ts";
+
 const scripts = import.meta.dirname;
 const scanner = join(scripts, "scan-pr-message.ts");
 const template = join(scripts, "../templates/message.md");
@@ -18,8 +20,6 @@ const archetypeChoices =
   "'rfc', 'code-spec', 'contract', 'domain-model', 'implementation', 'integration', 'feature-flag', 'migration', 'ui', 'mechanical-refactor', 'cleanup', 'observability'";
 const headOid = "1".repeat(40),
   baseOid = "2".repeat(40);
-// The complete 159-input grammar matrix launches a real Bun subprocess per input.
-const SUBPROCESS_GRAMMAR_MATRIX_TIMEOUT_MS = 15_000;
 const requiredTemplate =
   "📌\n\n{{summary}}\n\n## 🎯 Goal\n\n{{goal}}\n\n## ✅ Requirements\n\n{{requirements}}\n\n## 🧵 Context\n\n{{context}}\n\n## 📋 Additional Notes\n\n{{notes}}\n\n";
 const requiredBody =
@@ -127,6 +127,28 @@ function runScannerCli(args: string[], input?: Buffer) {
     encoding: "utf8",
     input,
   });
+}
+
+// the grammar matrices exercise the scanner's phrase matching, not its command
+// line, so they call it in process; "requires a goal and behavioral
+// requirements" covers the same rule through the command line
+async function isProcessGate(requirement: string): Promise<boolean> {
+  const violations = scan({
+    body: message(verification()).replace(
+      "- Render each required PR contract section in the published message.",
+      requirement,
+    ),
+    template: await readFile(template, "utf8"),
+    zone: "green",
+    archetype: "mechanical-refactor",
+    generatedFiles: [],
+    forbidComments: true,
+    headOid,
+    baseOid,
+  });
+  return violations.some(({ message }) =>
+    message.includes("generic process gates"),
+  );
 }
 
 function expectMissingFileTrace(stderr: string, value: string) {
@@ -751,65 +773,36 @@ describe("PR message scanner", () => {
       ])
         for (const outcome of ["pass", "succeed"]) {
           const requirement = `- All ${qualifier}${subject} must ${outcome}.`;
-          const scanned = await run(
-            message(verification()).replace(
-              "- Render each required PR contract section in the published message.",
-              requirement,
-            ),
-          );
-          expect(scanned.code, requirement).toBe(1);
-          expect(
-            scanned.result.violations.some(({ message }) =>
-              message.includes("generic process gates"),
-            ),
-            requirement,
-          ).toBe(true);
+          expect(await isProcessGate(requirement), requirement).toBe(true);
         }
   });
-  it(
-    "rejects the full process-state grammar",
-    async () => {
-      const phrases = [
-        ["", ["is", "stays", "remains"]],
-        ["must ", ["be", "stay", "remain"]],
-        ["should ", ["be", "stay", "remain"]],
-        ["shall ", ["be", "stay", "remain"]],
-      ] as const;
-      const requirements: string[] = [];
-      for (const subject of [
-        "tests",
-        "CI",
-        "checks",
-        "build",
-        "pytest",
-        "linting",
-      ]) {
-        for (const [modal, states] of phrases)
-          for (const state of states)
-            for (const outcome of ["green", "clean"])
-              requirements.push(`- ${subject} ${modal}${state} ${outcome}.`);
-        requirements.push(`- No ${subject} fail.`, `- ${subject} do not fail.`);
-      }
-      for (const qualifier of ["", "unit ", "integration "])
-        requirements.push(`- There are no ${qualifier}test failures.`);
-      for (const requirement of requirements) {
-        const scanned = await run(
-          message(verification()).replace(
-            "- Render each required PR contract section in the published message.",
-            requirement,
-          ),
-        );
-        expect(scanned.code, requirement).toBe(1);
-        expect(
-          scanned.result.violations.some(({ message }) =>
-            message.includes("generic process gates"),
-          ),
-          requirement,
-        ).toBe(true);
-      }
-    },
-    SUBPROCESS_GRAMMAR_MATRIX_TIMEOUT_MS,
-  );
+  it("rejects the full process-state grammar", async () => {
+    const phrases = [
+      ["", ["is", "stays", "remains"]],
+      ["must ", ["be", "stay", "remain"]],
+      ["should ", ["be", "stay", "remain"]],
+      ["shall ", ["be", "stay", "remain"]],
+    ] as const;
+    const requirements: string[] = [];
+    for (const subject of [
+      "tests",
+      "CI",
+      "checks",
+      "build",
+      "pytest",
+      "linting",
+    ]) {
+      for (const [modal, states] of phrases)
+        for (const state of states)
+          for (const outcome of ["green", "clean"])
+            requirements.push(`- ${subject} ${modal}${state} ${outcome}.`);
+      requirements.push(`- No ${subject} fail.`, `- ${subject} do not fail.`);
+    }
+    for (const qualifier of ["", "unit ", "integration "])
+      requirements.push(`- There are no ${qualifier}test failures.`);
+    for (const requirement of requirements)
+      expect(await isProcessGate(requirement), requirement).toBe(true);
+  });
   it("does not mistake Markdown list markers for behavioral evidence", async () => {
     for (const marker of ["-", "*", "+", "1.", "2)"]) {
       const scanned = await run(
