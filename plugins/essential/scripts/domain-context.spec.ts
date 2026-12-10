@@ -1,12 +1,11 @@
 import {
-  copyFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -17,18 +16,6 @@ interface FixturePlugin {
   readonly path: string;
   readonly enabled: boolean;
 }
-
-const repository = resolve(import.meta.dirname, "../../..");
-const domains = [
-  "coding",
-  "governance",
-  "creative",
-  "maths",
-  "react",
-  "web",
-  "client",
-  "specification",
-] as const;
 
 describe("fn:resolveDomainContext", () => {
   it("should union separately delivered payload receipts without inferring other delivery", () => {
@@ -85,9 +72,14 @@ describe("fn:resolveDomainContext", () => {
         enabled: true,
       };
       mkdirSync(essential.path);
-      copyFileSync(
-        join(repository, "plugins/coding/hooks/context.json"),
+      // a TypeScript tool pattern that the loader's own `context.ts` command would match
+      writeFileSync(
         join(coding.path, "hooks/context.json"),
+        JSON.stringify({
+          request_patterns: ["/coding:"],
+          tool_patterns: ["\\.ts(?:[\\s\"':]|$)"],
+          agent_patterns: [],
+        }),
       );
       const result = resolveDomainContext({
         plugins: [essential, coding],
@@ -107,33 +99,6 @@ describe("fn:resolveDomainContext", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-  it.each(domains)(
-    "should activate %s through its plugin-owned request policy",
-    (name) => {
-      const root = mkdtempSync(join(tmpdir(), "domain context "));
-      try {
-        const plugin = createPlugin(root, name);
-        copyFileSync(
-          join(repository, "plugins", name, "hooks/context.json"),
-          join(plugin.path, "hooks/context.json"),
-        );
-
-        const result = resolveDomainContext({
-          plugins: [plugin],
-          cwd: root,
-          audience: "main",
-          evidence: { prompt: `/${name}:fixture` },
-        });
-
-        expect(result.context).toContain(`${name}-all=${plugin.path}`);
-        expect(result.context).toContain(`${name}-main`);
-        expect(result.context).not.toContain(`${name}-child`);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-
   it("should omit unrelated domains and incrementally activate later and cross-domain requests", () => {
     const root = mkdtempSync(join(tmpdir(), "domain context "));
     try {

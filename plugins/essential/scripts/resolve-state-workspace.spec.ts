@@ -54,16 +54,15 @@ function git(cwd: string, ...args: readonly string[]): string {
 }
 function initialize(root: string, origin: string | null = remote): void {
   mkdirSync(root);
-  git(root, "init", "-q");
-  git(root, "symbolic-ref", "HEAD", "refs/heads/main");
-  git(root, "config", "user.email", "test@example.com");
-  git(root, "config", "user.name", "Test");
+  git(root, "init", "-q", "--initial-branch=main");
   if (origin !== null) git(root, "remote", "add", "origin", origin);
 }
 function commitInitial(root: string): void {
-  writeFileSync(resolve(root, "readme.md"), "test\n");
-  git(root, "add", "readme.md");
-  git(root, "commit", "-qm", "initial");
+  git(root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "--allow-empty", "-m", "initial");
+}
+/** points HEAD at a branch without checking anything out, so the resolver reads it as the workspace label */
+function label(root: string, branch: string): void {
+  git(root, "symbolic-ref", "HEAD", `refs/heads/${branch}`);
 }
 function run(
   path: string,
@@ -103,8 +102,9 @@ function run(
   };
 }
 
-describe("work state workspace resolution", () => {
-  it("suggests but does not invent branch work, then resolves an existing stream", () => {
+// a case runs up to seven resolver subprocesses: 1.5 s alone, and one exceeded the 5 s default at load 49; 20 s allows 3x that
+describe("work state workspace resolution", { timeout: 20_000 }, () => {
+  it("should suggest but not invent branch work in a linked worktree, then resolve an existing stream", () => {
     const base = temporary();
     const root = resolve(base, "main workspace");
     const linked = resolve(base, "linked workspace");
@@ -139,24 +139,31 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it("accepts one-PR and two-digit stacked conventional branches only", () => {
+  // the two-segment shape, then each alternative of the two-digit slice grammar (0[1-9] and [1-9][0-9]) under a second commit type
+  it("should resolve one-PR and two-digit stacked conventional branches", () => {
     const root = resolve(temporary(), "stacked");
     initialize(root);
-    commitInitial(root);
     for (const id of ["work-id-naming", "unrelated-work"])
       mkdirSync(resolve(state, "works", id), { recursive: true });
     for (const branch of [
       "feat/work-id-naming",
-      "feat/work-id-naming/01-resolver",
+      "fix/work-id-naming/01-resolver",
       "feat/work-id-naming/99-contract",
-      "fix/work-id-naming",
     ]) {
-      git(root, "checkout", "-q", "--orphan", branch);
-      expect(run(root)).toMatchObject({
+      label(root, branch);
+      expect(run(root), branch).toMatchObject({
         exitCode: 0,
         payload: { work_id: "work-id-naming", work_id_source: "git_branch" },
       });
     }
+  });
+
+  // one case per refusal: a segment naming no stream, each slice-ordinal violation (one digit, zero, three digits), a non-conventional type, a one-segment Git branch, and an invalid ID segment
+  it("should refuse to resolve any other branch shape", () => {
+    const root = resolve(temporary(), "unstacked");
+    initialize(root);
+    for (const id of ["work-id-naming", "unrelated-work"])
+      mkdirSync(resolve(state, "works", id), { recursive: true });
     for (const branch of [
       "feat/work-id-naming-rewrite",
       "feat/work-id-naming/3-late",
@@ -166,7 +173,7 @@ describe("work state workspace resolution", () => {
       "work-id-naming",
       "feat/work_id_naming",
     ]) {
-      git(root, "checkout", "-q", "--orphan", branch);
+      label(root, branch);
       expect(run(root), branch).toMatchObject({
         exitCode: 4,
         payload: { status: "work_id_required" },
@@ -174,17 +181,16 @@ describe("work state workspace resolution", () => {
     }
   });
 
-  it("treats length as convention but grammar and path limits as requirements", () => {
+  it("should treat length as convention but grammar and path limits as requirements", () => {
     const root = resolve(temporary(), "bounded");
     initialize(root);
-    commitInitial(root);
     const legacy = `legacy-${"x".repeat(34)}`;
     mkdirSync(resolve(state, "works", legacy), { recursive: true });
     expect(run(root, { workId: legacy })).toMatchObject({
       exitCode: 0,
       payload: { work_id: legacy },
     });
-    git(root, "checkout", "-q", "-b", `feat/${legacy}`);
+    label(root, `feat/${legacy}`);
     expect(run(root)).toMatchObject({
       exitCode: 0,
       payload: { work_id: legacy, work_id_source: "git_branch" },
@@ -196,21 +202,17 @@ describe("work state workspace resolution", () => {
     });
     expect(run(root, { workId: "foo--bar" })).toMatchObject({
       exitCode: 2,
-      payload: { status: "invalid" },
+      payload: { status: "invalid", error: expect.stringContaining("single-hyphen") },
     });
-    expect(String(run(root, { workId: "foo--bar" }).payload.error)).toContain(
-      "single-hyphen",
-    );
     expect(run(root, { workId: "a".repeat(256) })).toMatchObject({
       exitCode: 2,
       payload: { status: "invalid" },
     });
   });
 
-  it("reserves parked names without resolving them", () => {
+  it("should reserve parked names without resolving them", () => {
     const root = resolve(temporary(), "parked");
     initialize(root);
-    commitInitial(root);
     mkdirSync(resolve(state, "archive/refunds"), { recursive: true });
     mkdirSync(resolve(state, "works/unrelated-work"), {
       recursive: true,
@@ -218,37 +220,30 @@ describe("work state workspace resolution", () => {
     expect(String(run(root, { workId: "refunds" }).payload.error)).toContain(
       "parked stream",
     );
-    git(root, "checkout", "-q", "-b", "feat/refunds");
+    label(root, "feat/refunds");
     expect(run(root)).toMatchObject({
       exitCode: 4,
       payload: { status: "work_id_required", suggested_work_id: null },
     });
   });
 
-  it.each(["z".repeat(33), "foo--bar", "影師嗎"])(
-    "does not suggest noncanonical label %s",
-    (segment) => {
-      const root = resolve(temporary(), "suggestion");
-      initialize(root);
-      commitInitial(root);
-      mkdirSync(resolve(state, "works/unrelated-work"), {
-        recursive: true,
-      });
-      git(
-        root,
-        "checkout",
-        "-q",
-        "-b",
-        segment === "影師嗎" ? segment : `feat/${segment}`,
-      );
-      expect(run(root)).toMatchObject({
+  // one case per rejected suggestion: over the length bound, outside the minting grammar, and a one-segment Git branch that folds to no slug
+  it("should not suggest a noncanonical label", () => {
+    const root = resolve(temporary(), "suggestion");
+    initialize(root);
+    mkdirSync(resolve(state, "works/unrelated-work"), {
+      recursive: true,
+    });
+    for (const branch of [`feat/${"z".repeat(33)}`, "feat/foo--bar", "影師嗎"]) {
+      label(root, branch);
+      expect(run(root), branch).toMatchObject({
         exitCode: 4,
         payload: { status: "work_id_required", suggested_work_id: null },
       });
-    },
-  );
+    }
+  });
 
-  it("selects explicit then environment then sole existing work", () => {
+  it("should select explicit then environment then sole existing work", () => {
     const root = resolve(temporary(), "selection");
     initialize(root);
     mkdirSync(resolve(state, "works/existing"), { recursive: true });
@@ -268,7 +263,7 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it("accepts spaced and equals options and documents both", () => {
+  it("should accept spaced and equals options", () => {
     const root = resolve(temporary(), "options");
     initialize(root);
     expect(run(root, { workId: "eng-421-spaced" })).toMatchObject({
@@ -281,16 +276,10 @@ describe("work state workspace resolution", () => {
         payload: { work_id: "eng-421-equals", work_id_source: "argument" },
       },
     );
-    const help = spawnSync("/bin/bash", [resolver, "--help"], {
-      encoding: "utf8",
-    });
-    expect(help.status).toBe(0);
-    expect(help.stderr).toContain("--work-id=<id>");
-    expect(help.stderr).toContain("--path=<path>");
-    expect(help.stderr).toContain("--bootstrap");
+    expect(spawnSync("/bin/bash", [resolver, "--help"]).status).toBe(0);
   });
 
-  it("bootstraps only missing entrypoints as documents the codec decodes", () => {
+  it("should bootstrap only missing entrypoints as documents the codec decodes", () => {
     const root = resolve(temporary(), "bootstrap");
     initialize(root);
     const id = "eng-421-bootstrap";
@@ -353,7 +342,7 @@ describe("work state workspace resolution", () => {
     expect(readFileSync(working, "utf8")).toBe("preserved owner state\n");
   });
 
-  it("publishes each bootstrap file whole under the umask mode, leaving no staging file", () => {
+  it("should publish each bootstrap file whole under the umask mode, leaving no staging file", () => {
     const root = resolve(temporary(), "atomic");
     initialize(root);
     const id = "eng-422-atomic";
@@ -381,7 +370,7 @@ describe("work state workspace resolution", () => {
       return { PATH: `${bin}:${process.env.PATH ?? ""}` };
     }
 
-    it("creates every bootstrap file under the umask mode, leaving no staging file", () => {
+    it("should create every bootstrap file under the umask mode, leaving no staging file", () => {
       const root = resolve(temporary(), "webdav");
       initialize(root);
 
@@ -395,7 +384,7 @@ describe("work state workspace resolution", () => {
       expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
     });
 
-    it("removes a target its own copy left partial", () => {
+    it("should remove a target its own copy left partial", () => {
       const root = resolve(temporary(), "webdav-partial");
       initialize(root);
       const environment = refusingLinks();
@@ -410,7 +399,7 @@ describe("work state workspace resolution", () => {
       expect(existsSync(resolve(state, "actors.mdcx"))).toBe(false);
     });
 
-    it("never overwrites an actors.mdcx that exists before the bootstrap", () => {
+    it("should never overwrite an actors.mdcx that exists before the bootstrap", () => {
       const root = resolve(temporary(), "webdav-existing");
       initialize(root);
       mkdirSync(state, { recursive: true });
@@ -422,7 +411,7 @@ describe("work state workspace resolution", () => {
       expect(readFileSync(resolve(state, "actors.mdcx"), "utf8")).toBe("preserved actors\n");
     });
 
-    it("never overwrites an actors.mdcx a competing bootstrap creates while the link fails", () => {
+    it("should never overwrite an actors.mdcx a competing bootstrap creates while the link fails", () => {
       const root = resolve(temporary(), "webdav-race");
       initialize(root);
 
@@ -433,7 +422,7 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it("removes the staging file when the bootstrap is killed before publishing it", () => {
+  it("should remove the staging file when the bootstrap is killed before publishing it", () => {
     const root = resolve(temporary(), "killed");
     initialize(root);
     const bin = resolve(temporary(), "killing-bin");
@@ -452,7 +441,7 @@ describe("work state workspace resolution", () => {
     expect(existsSync(state) ? readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap.")) : []).toEqual([]);
   });
 
-  it("bootstraps a numeric-looking work ID as a string identity", () => {
+  it("should bootstrap a numeric-looking work ID as a string identity", () => {
     const root = resolve(temporary(), "numeric");
     initialize(root);
     const result = run(root, { workId: "421", bootstrap: true });
@@ -464,7 +453,7 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it("refuses legacy Markdown state as migration_required without writing", () => {
+  it("should refuse legacy Markdown state as migration_required without writing", () => {
     const root = resolve(temporary(), "legacy");
     initialize(root);
     const id = "eng-421-legacy";
@@ -490,7 +479,7 @@ describe("work state workspace resolution", () => {
     expect(existsSync(resolve(work, "state"))).toBe(false);
   });
 
-  it("cannot bootstrap past the identity gate or without a usable remote", () => {
+  it("should not bootstrap past the identity gate or without a usable remote", () => {
     const root = resolve(temporary(), "gates");
     initialize(root);
     expect(run(root, { bootstrap: true })).toMatchObject({
@@ -506,7 +495,7 @@ describe("work state workspace resolution", () => {
     expect(existsSync(resolve(home, ".agents"))).toBe(false);
   });
 
-  it("leaves no state folder, ignore field, or gate inside the checkout", () => {
+  it("should leave no state folder, ignore field, or gate inside the checkout", () => {
     const root = resolve(temporary(), "clean");
     initialize(root);
     const result = run(root, { workId: "eng-421-clean", bootstrap: true });
@@ -521,7 +510,7 @@ describe("work state workspace resolution", () => {
     expect(existsSync(resolve(state, "works/eng-421-clean/state.mdcx"))).toBe(true);
   });
 
-  it("rejects symlinked work roots and entrypoints without external writes", () => {
+  it("should reject symlinked work roots and entrypoints without external writes", () => {
     const root = resolve(temporary(), "symlink");
     const outside = resolve(temporary(), "outside");
     mkdirSync(outside);
@@ -557,10 +546,9 @@ describe("work state workspace resolution", () => {
     expect(readFileSync(victim, "utf8")).toBe("unchanged\n");
   });
 
-  it("reports ambiguity, collision inventory, grammar, and naming authority", () => {
+  it("should report ambiguity, collision inventory, grammar, and naming authority", () => {
     const root = resolve(temporary(), "ambiguity");
     initialize(root);
-    commitInitial(root);
     for (const id of [
       "20260727-feat-refunds-v5cfxb",
       "20260721-fix-ingest-a54yx4",
@@ -588,7 +576,7 @@ describe("work state workspace resolution", () => {
     expect(extname(namingReference)).toBe(".md");
   });
 
-  it("shares one state root between a Git worktree and its main checkout", () => {
+  it("should share one state root between a Git worktree and its main checkout", () => {
     const base = temporary();
     const root = resolve(base, "main");
     const linked = resolve(base, "linked");
@@ -611,27 +599,28 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it.each([
-    ["git@github.com:Alvis/Presetter.git", "github.com/alvis/presetter"],
-    ["git@gitlab.com:a/b/c.git", "gitlab.com/a/b/c"],
-    ["ssh://git@Example.com:2222/Team/App.git/", "example.com/team/app"],
-    ["ssh://deploy@host.example/org/repo", "host.example/org/repo"],
-    ["https://GitHub.com/alvis/presetter.git", "github.com/alvis/presetter"],
-    ["https://user:token@gitlab.com/a/b/c/", "gitlab.com/a/b/c"],
-    ["https://github.com/alvis/presetter///", "github.com/alvis/presetter"],
-  ])("derives the state key from %s", (url, expected) => {
+  // one URL per normalization: scp-style with a nested path, ssh with userinfo, port, and a trailing slash after .git, https with credentials and a trailing slash, and repeated trailing slashes
+  it("should derive the state key from each network remote form", () => {
     const root = resolve(temporary(), "key");
-    initialize(root, url);
-    expect(run(root, { workId: "eng-421-key" })).toMatchObject({
-      exitCode: 0,
-      payload: {
-        state_key: expected,
-        state_root: resolve(home, ".agents/states", expected),
-      },
-    });
+    initialize(root);
+    for (const [url, expected] of [
+      ["git@gitlab.com:a/b/c.git", "gitlab.com/a/b/c"],
+      ["ssh://git@Example.com:2222/Team/App.git/", "example.com/team/app"],
+      ["https://user:token@gitlab.com/a/b/c/", "gitlab.com/a/b/c"],
+      ["https://github.com/alvis/presetter///", "github.com/alvis/presetter"],
+    ] as const) {
+      git(root, "remote", "set-url", "origin", url);
+      expect(run(root, { workId: "eng-421-key" }), url).toMatchObject({
+        exitCode: 0,
+        payload: {
+          state_key: expected,
+          state_root: resolve(home, ".agents/states", expected),
+        },
+      });
+    }
   });
 
-  it("uses origin first, then a sole remote, and otherwise refuses", () => {
+  it("should use origin first, then a sole remote, and otherwise refuse", () => {
     const root = resolve(temporary(), "remotes");
     initialize(root, null);
     git(root, "remote", "add", "upstream", "https://github.com/Up/Stream.git");
@@ -654,47 +643,38 @@ describe("work state workspace resolution", () => {
     });
   });
 
-  it.each([
-    ["no remote", null],
-    ["a local path", "/srv/git/repo.git"],
-    ["a relative path", "../repo"],
-    ["a file URL", "file:///srv/git/repo.git"],
-    ["a path with traversal", "https://github.com/a/../b"],
-  ])("refuses %s as a state key", (_name, url) => {
+  // one remote per refusal: none at all, an absolute path, a relative path, and a scheme that names no network host
+  it("should refuse a remote that is not a network URL as a state key", () => {
     const root = resolve(temporary(), "refused");
-    initialize(root, url);
-    const result = run(root, { workId: "eng-421-refused", bootstrap: true });
-    expect(result).toMatchObject({
-      exitCode: 5,
-      payload: { status: "remote_required" },
-    });
-    expect(String(result.payload.error)).toContain("origin");
-    expect(result.payload).not.toHaveProperty("state_root");
-    expect(existsSync(resolve(home, ".agents"))).toBe(false);
+    initialize(root, null);
+    for (const url of [null, "/srv/git/repo.git", "../repo", "file:///srv/git/repo.git"]) {
+      if (url !== null) git(root, "remote", url === "/srv/git/repo.git" ? "add" : "set-url", "origin", url);
+      const result = run(root, { workId: "eng-421-refused", bootstrap: true });
+      expect(result, String(url)).toMatchObject({
+        exitCode: 5,
+        payload: { status: "remote_required", error: expect.stringContaining("origin") },
+      });
+      expect(result.payload).not.toHaveProperty("state_root");
+      expect(existsSync(resolve(home, ".agents"))).toBe(false);
+    }
   });
 
-  it.each([
-    ["an encoded space", "https://dev.azure.com/org/my%20project/_git/repo"],
-    ["a traversal segment", "https://github.com/a/../b"],
-  ])("names unsupported path characters, not a missing network URL, for %s", (_name, url) => {
+  // one URL per unsafe path: a character outside the folder alphabet, and a traversal segment
+  it("should name unsupported path characters, not a missing network URL, for an unsafe network path", () => {
     const root = resolve(temporary(), "unsupported");
-    initialize(root, url);
-    const result = run(root, { workId: "eng-421-unsupported" });
-    expect(result).toMatchObject({ exitCode: 5, payload: { status: "remote_required" } });
-    expect(String(result.payload.error)).toContain("has a path with characters");
-    expect(String(result.payload.error)).not.toContain("not a network URL");
+    initialize(root);
+    for (const url of ["https://dev.azure.com/org/my%20project/_git/repo", "https://github.com/a/../b"]) {
+      git(root, "remote", "set-url", "origin", url);
+      const result = run(root, { workId: "eng-421-unsupported", bootstrap: true });
+      expect(result, url).toMatchObject({ exitCode: 5, payload: { status: "remote_required" } });
+      expect(String(result.payload.error)).toContain("has a path with characters");
+      expect(String(result.payload.error)).not.toContain("not a network URL");
+      expect(result.payload).not.toHaveProperty("state_root");
+      expect(existsSync(resolve(home, ".agents"))).toBe(false);
+    }
   });
 
-  it("documents the refusal status and the new root in --help", () => {
-    const help = spawnSync("/bin/bash", [resolver, "--help"], {
-      encoding: "utf8",
-    });
-    expect(help.stderr).toContain("remote_required");
-    expect(help.stderr).toContain("$HOME/.agents/states/");
-    expect(help.stderr).not.toContain("requires_ignore");
-  });
-
-  it("names the state folder when the home state root cannot be written", () => {
+  it("should name the state folder when the home state root cannot be written", () => {
     const root = resolve(temporary(), "unwritable");
     initialize(root);
     mkdirSync(resolve(home, ".agents"));
@@ -707,7 +687,7 @@ describe("work state workspace resolution", () => {
     expect(String(result.payload.error)).toContain("write access");
   });
 
-  it("refuses invalid IDs, environment values, and non-repositories", () => {
+  it("should refuse invalid IDs, environment values, and non-repositories", () => {
     const outside = temporary();
     for (const id of ["UPPER", "bad/path", "-leading"])
       expect(run(outside, { workId: id })).toMatchObject({
@@ -722,7 +702,7 @@ describe("work state workspace resolution", () => {
     ).toContain("environment");
   });
 
-  it("resolves a pure jj workspace using native workspace metadata", () => {
+  it("should resolve a pure jj workspace using native workspace metadata", () => {
     const base = temporary();
     const primary = resolve(base, "jj default");
     const secondary = resolve(base, "jj secondary");

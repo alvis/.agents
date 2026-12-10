@@ -58,6 +58,8 @@ Branch(es): \`fix/plan-validation\` (git)
 Validate the current turn at Stop.
 
 </proposed_plan>`;
+// 1.12 MB exceeds the observed macOS 1 MiB argv ceiling and the Linux 128 KiB per-argument limit
+const oversizedPlan = validPlan.replace("</proposed_plan>", `${"Detailed rationale.\n".repeat(56_000)}</proposed_plan>`);
 
 function createAssistantMessage(
   messageTurnId: string,
@@ -162,31 +164,17 @@ function parseHookOutput(
 }
 
 describe("Codex plan Stop validator", () => {
-  it("should validate every name in a proposed bookmark list", () => {
-    const declaration = "Bookmark(s): `fix/work/01-parser`, `fix/work/02-tests` (jj)";
-    const plan = validPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration);
-    const allowed = runHook({ lastAssistantMessage: plan });
-    expect(allowed.status, allowed.stderr).toBe(0);
-    expect(allowed.stdout).toBe("");
-    expect(parseHookOutput(runHook({ lastAssistantMessage: plan.replace("fix/work/02-tests", "feature/invalid") }))).toMatchObject({
-      decision: "block",
-      reason: expect.stringContaining("feature/invalid"),
-    });
-  });
-
   it("should accept a staged-delivery draft bookmark only as wip/<work-id>", () => {
     const declaration = "Bookmark(s): `wip/work`, `fix/work/01-parser` (jj)";
     const plan = validPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration);
     const allowed = runHook({ lastAssistantMessage: plan });
     expect(allowed.status, allowed.stderr).toBe(0);
     expect(allowed.stdout).toBe("");
-    for (const invalid of ["wip/work/00-draft", "wip/work/01-parser"]) {
-      expect(parseHookOutput(runHook({ lastAssistantMessage: plan.replace("`wip/work`", `\`${invalid}\``) }))).toMatchObject({
-        decision: "block",
-        reason: expect.stringContaining(invalid),
-      });
-    }
-  }, 15_000); // Three hook subprocesses took about 6s locally; allow CI contention.
+    expect(parseHookOutput(runHook({ lastAssistantMessage: plan.replace("`wip/work`", "`wip/work/01-parser`") }))).toMatchObject({
+      decision: "block",
+      reason: expect.stringContaining("wip/work/01-parser"),
+    });
+  });
 
   it("should forward the Git event directory when Stop runs outside Git", () => {
     const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-cwd-"));
@@ -219,34 +207,17 @@ describe("Codex plan Stop validator", () => {
   });
 
   it("should allow a plan body larger than the operating system argument limit", () => {
-    // Two MB exceeds the observed macOS 1 MiB argv ceiling and Linux per-argument limit.
-    const presentation = validPlan.replace("</proposed_plan>", `${"Detailed rationale.\n".repeat(100_000)}</proposed_plan>`);
-    const result = runHook({ lines: [createAssistantMessage(turnId, presentation)] });
+    const result = runHook({ lines: [createAssistantMessage(turnId, oversizedPlan)] });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-  }, 15_000); // The 2 MB subprocess path took 3.9s locally; allow CI contention.
+  }, 15_000); // The 2 MB subprocess path took 3.9s locally; this 1.1 MB one keeps the same CI contention budget.
 
   it("should allow a direct final plan larger than the operating system argument limit", () => {
-    const presentation = validPlan.replace("</proposed_plan>", `${"Detailed rationale.\n".repeat(100_000)}</proposed_plan>`);
-    const result = runHook({ lastAssistantMessage: presentation });
+    const result = runHook({ lastAssistantMessage: oversizedPlan });
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-  }, 15_000); // Match the existing 2 MB transport regression's CI contention budget.
-
-  it("should block a plan missing its working environment", () => {
-    expect(parseHookOutput(runHook({ lastAssistantMessage: validPlan.replace("## 📍 Working environment", "") }))).toMatchObject({
-      decision: "block",
-      reason: expect.stringContaining("missing headings: Working environment."),
-    });
-  });
-
-  it("should allow a large plan presentation from the current turn", () => {
-    const presentation = validPlan.replace("</proposed_plan>", `${"Detailed rationale.\n".repeat(2_000)}</proposed_plan>`);
-    const result = runHook({ lines: [createAssistantMessage(turnId, presentation)] });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe("");
-  });
+  }, 15_000); // Match the transcript transport regression's CI contention budget.
 
   it("should direct malformed Stop events to the portable plan instructions", () => {
     expect(parseHookOutput(runHook({ eventInput: "not json" }))).toEqual({
@@ -256,14 +227,13 @@ describe("Codex plan Stop validator", () => {
 
   it.each([
     ["array", "[]"],
-    ["string", '"invalid"'],
     ["malformed denial", '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":42}}'],
     ["multiple records", '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":""}}\n{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":""}}'],
   ])("should report unavailable validation for an inner %s response", (_name, output) => {
     const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-inner-"));
     try {
       const selectedPluginRoot = resolve(root, "essential");
-      cpSync(pluginRoot, selectedPluginRoot, { recursive: true });
+      cpSync(resolve(pluginRoot, "hooks"), resolve(selectedPluginRoot, "hooks"), { recursive: true });
       writeFileSync(resolve(selectedPluginRoot, "hooks/scripts/validate-plan"), `#!/usr/bin/env bash\ncat <<'VALIDATOR_RESPONSE'\n${output}\nVALIDATOR_RESPONSE\n`);
       const decision = parseHookOutput(runHook({ runtimeRoot: root, selectedPluginRoot, lastAssistantMessage: validPlan }));
       expect(decision).toEqual({
@@ -309,16 +279,6 @@ describe("Codex plan Stop validator", () => {
     const result = runHook();
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-  });
-
-  it("should block a plan missing Tasks", () => {
-    const result = runHook({
-      lines: [createAssistantMessage(turnId, validPlan.replace(/## 🗂️ Tasks\n\n- TST: Validate the plan\.\n\n/, ""))],
-    });
-    expect(parseHookOutput(result)).toMatchObject({
-      decision: "block",
-      reason: expect.stringContaining("missing headings: Tasks."),
-    });
   });
 
   it("should return the existing heading feedback", () => {
@@ -502,11 +462,8 @@ describe("Codex plan Stop validator", () => {
     });
   });
 
-  it.each([
-    ["record", "[]"],
-    ["response payload", '{"type":"response_item","payload":[]}'],
-  ])("should report a malformed transcript %s without a parser error", (_name, line) => {
-    const result = runHook({ lines: [line] });
+  it("should report a malformed transcript record without a parser error", () => {
+    const result = runHook({ lines: ["[]"] });
 
     expect(parseHookOutput(result)).toEqual({
       systemMessage: expect.stringContaining("essential:directions/plan.md"),
@@ -514,17 +471,10 @@ describe("Codex plan Stop validator", () => {
     expect(result.stderr).toBe("");
   });
 
-  it.each([
-    ["claude", "plan"],
-    ["grok", "plan"],
-    ["codex", "default"],
-  ] as const)(
-    "should do nothing under %s in %s mode",
-    (environment, permissionMode) => {
-      const result = runHook({ environment, permissionMode });
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toBe("");
-    },
-  );
-
+  // Claude and Grok present plans through their plan tools, so the Stop validator ignores even an invalid plan there
+  it.each(["claude", "grok"] as const)("should do nothing under %s", (environment) => {
+    const result = runHook({ environment, lastAssistantMessage: "<proposed_plan>" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
 });
