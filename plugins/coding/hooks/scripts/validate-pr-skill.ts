@@ -16,19 +16,21 @@ import { createInterface } from "node:readline";
 import {
   ASSIGNMENT,
   SHELL_COMMAND_FLAG,
+  asksForHelp,
   findGhInvocation,
   ghCommandAtPosition,
   ghCommandText,
   hookEnvelope,
   hookHarness,
   parseShellWords,
+  runsGhCommand,
   splitShellSegments,
   unwrapCommand,
 } from "../../scripts/gh/guard.ts";
 import { CREATE_FLAGS, READY_FLAGS, parseArgs } from "../../scripts/gh/args.ts";
 
 import type { FlagSpec } from "../../scripts/gh/args.ts";
-import type { GuardDecision, Harness } from "../../scripts/gh/guard.ts";
+import type { GhCommandSet, GuardDecision, Harness } from "../../scripts/gh/guard.ts";
 
 /** one PreToolUse call, as the guard reads it from the hook input */
 export interface PublicationCall {
@@ -57,16 +59,11 @@ interface ClaudeSkillEvents {
 }
 
 const SKILL = "coding:pr";
-// `gh pr` subcommands that publish; `new` is gh's alias of `create`
-const PUBLISH = ["create", "new", "merge"];
-// `gh stack` subcommands that publish: `submit` opens the stack's pull requests and `merge` lands them
-const STACK_PUBLISH = ["submit", "merge"];
-// matches every shell spelling this guard governs, so any other command skips parsing
-const PUBLISH_TEXT = [ghCommandText("pr", PUBLISH), ghCommandText("stack", STACK_PUBLISH)];
-// a publication at a command position, for a command the segment splitter cannot read
-const PUBLISH_AT_COMMAND = [ghCommandAtPosition("pr", PUBLISH), ghCommandAtPosition("stack", STACK_PUBLISH)];
-// a help flag, which prints usage and publishes nothing
-const HELP = /^(?:-h|--help)$/u;
+// `gh pr` subcommands that publish, with `new` as gh's alias of `create`; `gh stack submit` opens a stack's pull requests and `gh stack merge` lands them
+const PUBLISH: readonly GhCommandSet[] = [
+  { group: "pr", subcommands: ["create", "new", "merge"] },
+  { group: "stack", subcommands: ["submit", "merge"] },
+];
 // T3 Code's pull-request tools under any MCP server key: the key is user-chosen per harness configuration, while the tool names are T3's own
 const MCP_PUBLISH = /^mcp__.+__pull_request_(?:create|merge)$/u;
 // T3 Code's create tool, which must ask for a draft, and its update tool, which must not mark a pull request ready
@@ -371,38 +368,7 @@ export async function classifyPrSkill(call: PublicationCall, pluginRoot: string)
  * @returns true when any part of it may publish, including a part this guard cannot read
  */
 export function runsPublication(command: string): boolean {
-  const matches = (patterns: readonly RegExp[], text: string): boolean => patterns.some((pattern) => pattern.test(text));
-  if (!matches(PUBLISH_TEXT, command)) return false;
-  let segments: ReturnType<typeof splitShellSegments>;
-  try {
-    segments = splitShellSegments(command);
-  } catch {
-    // a heredoc or substitution that only mentions a publication, such as a commit message, runs nothing
-    return matches(PUBLISH_AT_COMMAND, command);
-  }
-  for (const segment of segments) {
-    let words: readonly string[];
-    try {
-      words = unwrapCommand(parseShellWords(segment.text));
-    } catch {
-      if (matches(PUBLISH_AT_COMMAND, segment.text)) return true;
-      continue;
-    }
-    const invocation = findGhInvocation(words, "pr", PUBLISH) ?? findGhInvocation(words, "stack", STACK_PUBLISH);
-    if (invocation !== null && !asksForHelp(invocation.argv)) return true;
-  }
-  return false;
-}
-
-/**
- * tells whether arguments only ask for usage: a help flag that no flag before it could take as its value
- * @param argv the arguments after the subcommand
- * @returns true when the command prints help and publishes nothing
- */
-function asksForHelp(argv: readonly string[]): boolean {
-  const help = argv.findIndex((argument) => HELP.test(argument));
-  // flags are not modelled per subcommand, so any earlier flag without an inline value may consume the help flag
-  return help !== -1 && argv.slice(0, help).every((argument) => !argument.startsWith("-") || argument.includes("="));
+  return runsGhCommand(command, PUBLISH);
 }
 
 /**

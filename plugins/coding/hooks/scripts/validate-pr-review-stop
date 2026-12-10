@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# a failure here must not trap the turn, so every error exits 1, which the harness reports without blocking
+plugin_root="${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}"
+[ -n "$plugin_root" ] || { echo "plugin root unset" >&2; exit 1; }
+guard="$plugin_root/hooks/scripts/validate-pr-review-stop.ts"
+[ -f "$guard" ] || { echo "pr review stop guard unavailable" >&2; exit 1; }
+bun "$guard" "$plugin_root" || { echo "pr review stop validation failed" >&2; exit 1; }
