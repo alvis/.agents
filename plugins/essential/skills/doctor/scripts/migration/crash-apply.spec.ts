@@ -1,53 +1,28 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { selectsPoint } from "./crash-runner.ts";
-import { applyParked, crashChild, firstAndLast, parkedFixture, restoreParked, snapshot, withoutLeases } from "./test-support.ts";
+import { applyParked, crashChild, parkedFixture, restoreParked, snapshot, withoutLeases } from "./test-support.ts";
 
-import type { FaultPoint } from "./apply.ts";
 import type { Step } from "./restore.ts";
 
-// each case runs a killed apply, a resume, and a restore, every mutation spawning lease and replace-file shells, so one case takes tens of seconds
-vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
+// each case runs a killed apply, a resume, and a restore, every stream write spawning state-write, so one case takes several seconds
+vi.setConfig({ testTimeout: 120_000 });
 
-/** every step that mutates files in some parked-fixture scope */
-const CASES: readonly (readonly [string, Step])[] = [
-  ["works/lantern-index", "mark"],
-  ["works/lantern-index", "retain"],
-  ["works/lantern-index", "retire"],
-  ["works/lantern-index", "commit"],
-  ["works/lantern-index", "seal"],
-  ["archive/harbor-sketch", "mark"],
-  ["archive/harbor-sketch", "retain"],
-  ["archive/harbor-sketch", "retire"],
-  ["archive/harbor-sketch", "commit"],
-  ["archive/harbor-sketch", "seal"],
-  ["", "retire"],
-  ["", "commit"],
+// a kill at a step's first mutation leaves what a crash at the step's start leaves, which apply.spec and relocation.spec cover in-process;
+// a kill mid-step leaves a half-done step, and only a kill can interrupt a commit, whose writers roll a thrown write back themselves
+const CASES: readonly (readonly [string, string, Step, string])[] = [
+  ["retained copies written and all but one legacy file retired", "works/lantern-index", "retire", "works/lantern-index/state/sync.md"],
+  ["a stream transaction's children and checkpoints written under the crashed commit's lease, its root not", "works/lantern-index", "commit", "works/lantern-index/state.mdcx"],
+  ["a relocated scope's guarded commit written but for its root", "archive/harbor-sketch", "commit", "archive/harbor-sketch/state.mdcx"],
 ];
 
 describe("crash inside an apply step", () => {
-  let recorded: FaultPoint[] = [];
+  it.each(CASES)("should resume and then restore byte for byte after a kill leaves %s", (_, scope, step, path) => {
+    const fixture = parkedFixture("crash-apply");
 
-  beforeAll(() => {
-    const points: FaultPoint[] = [];
-
-    applyParked(parkedFixture("crash-apply-record"), (point) => void points.push(point));
-    recorded = points;
-  });
-
-  it.each(CASES)("should resume and then restore byte for byte after a crash on the first and last mutation in %j at %s", (scope, step) => {
-    const ordinals = firstAndLast(recorded, (point) => selectsPoint({ scope, step }, point));
-
-    expect(ordinals.length).toBeGreaterThan(0);
-
-    for (const nth of ordinals) {
-      const fixture = parkedFixture("crash-apply");
-
-      expect(crashChild(fixture, { run: "apply", scope, step, nth })).toBe("SIGKILL");
-      expect(applyParked(fixture)).toMatchObject({ status: "locked" });
-      expect(applyParked(fixture, undefined, true)).toMatchObject({ status: "applied" });
-      expect(restoreParked(fixture)).toMatchObject({ status: "restored" });
-      expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
-    }
+    expect(crashChild(fixture, { run: "apply", scope, step, path, nth: 1 })).toBe("SIGKILL");
+    expect(applyParked(fixture)).toMatchObject({ status: "locked" });
+    expect(applyParked(fixture, undefined, true)).toMatchObject({ status: "applied" });
+    expect(restoreParked(fixture)).toMatchObject({ status: "restored" });
+    expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
   });
 });
