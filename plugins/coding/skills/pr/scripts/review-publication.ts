@@ -121,11 +121,7 @@ interface ReviewAssessment {
   }[];
   readonly requirements_alignment: string;
   readonly reuse: string;
-  readonly standards: readonly {
-    readonly evidence: string;
-    readonly result: "not-applicable" | "passes" | "violates";
-    readonly standard: string;
-  }[];
+  readonly standards: readonly StandardAssessment[];
   readonly substantive_verdict: "PASS" | "REQUEST_CHANGES";
   readonly statistics: {
     readonly additions: number;
@@ -149,6 +145,18 @@ interface ReviewAssessment {
   };
   readonly trust_caps: readonly TrustCap[];
   readonly verdict_sentence: string;
+}
+
+interface StandardAssessment {
+  readonly evidence: string;
+  readonly result: "not-applicable" | "passes" | "violates";
+  readonly rules: readonly {
+    readonly evidence: string | null;
+    readonly id: string;
+    readonly result: "passes" | "violates";
+  }[];
+  readonly scans: readonly string[];
+  readonly standard: string;
 }
 
 interface ReviewTemplates {
@@ -300,7 +308,7 @@ interface PublishOptions {
   readonly executable?: string;
 }
 
-export const CONTRACT_VERSION = "coding-pr-review-publication/v4" as const;
+export const CONTRACT_VERSION = "coding-pr-review-publication/v5" as const;
 export const RECEIPT_VERSION = 4 as const;
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -310,6 +318,9 @@ const HOST_PATTERN = /^[A-Za-z0-9.-]+$/;
 const OWNER_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_.:-]+$/;
+const RULE_ID_PATTERN = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2}$/;
+const SCAN_PATH_PATTERN =
+  /^(?:[a-z][a-z0-9-]*:)?(?:\S*\/)?standards\/[a-z0-9][a-z0-9-]*\/scan\.md$/;
 const TRUST_CAPS = new Set<TrustCap>([
   "ci-red",
   "partial-review",
@@ -1477,18 +1488,7 @@ function parseReviewJudgment(input: unknown): ReviewAssessment {
           status: executionStatus,
         };
   const standards = arrayValue(value.standards, "standards assessment").map(
-    (entry, index) => {
-      const standard = objectValue(entry, `standards assessment ${index + 1}`);
-      return {
-        evidence: nonemptyString(standard.evidence, "standards evidence"),
-        result: enumValue(
-          standard.result,
-          ["not-applicable", "passes", "violates"] as const,
-          "standards result",
-        ),
-        standard: nonemptyString(standard.standard, "standard identity"),
-      };
-    },
+    parseStandard,
   );
   if (standards.length === 0)
     throw new Error("static standards assessment is required");
@@ -1605,6 +1605,75 @@ function parseReviewJudgment(input: unknown): ReviewAssessment {
       value.verdict_sentence,
       "review verdict sentence",
     ),
+  };
+}
+
+/**
+ * parses one standards entry, requiring proof of the scans read and rules checked
+ * @param entry raw standards entry from the assessment
+ * @param index zero-based entry position, used in error messages
+ * @returns the validated standards entry
+ */
+function parseStandard(entry: unknown, index: number): StandardAssessment {
+  const value = objectValue(entry, `standards assessment ${index + 1}`);
+  const standard = nonemptyString(value.standard, "standard identity");
+  const result = enumValue(
+    value.result,
+    ["not-applicable", "passes", "violates"] as const,
+    "standards result",
+  );
+  const scans = uniqueArray(
+    arrayValue(value.scans, `${standard} scan paths`).map((scan) =>
+      patternString(scan, SCAN_PATH_PATTERN, `${standard} scan path`),
+    ),
+  );
+  if (scans.length === 0)
+    throw new Error(`${standard} must name the scan.md paths it applied`);
+  const plugin = /^([a-z][a-z0-9-]*):/.exec(standard)?.[1];
+  // an installed plugin sits under a version directory, as in .../react/1.0.0/standards/
+  const installed =
+    plugin === undefined ? undefined : new RegExp(`/${plugin}/(?:[^/]+/)?standards/`);
+  if (
+    plugin !== undefined &&
+    !scans.some(
+      (scan) =>
+        scan.startsWith(`${plugin}:standards/`) || installed!.test(scan),
+    )
+  ) {
+    throw new Error(`${standard} must name a ${plugin} scan.md path`);
+  }
+  const rules = arrayValue(value.rules, `${standard} rules`).map(
+    (raw, ruleIndex) => {
+      const rule = objectValue(raw, `${standard} rule ${ruleIndex + 1}`);
+      const ruleResult = enumValue(
+        rule.result,
+        ["passes", "violates"] as const,
+        `${standard} rule result`,
+      );
+      return {
+        evidence:
+          ruleResult === "violates"
+            ? nonemptyString(rule.evidence, `${standard} violation evidence`)
+            : nullableString(rule.evidence ?? null, `${standard} rule evidence`),
+        id: patternString(rule.id, RULE_ID_PATTERN, `${standard} rule ID`),
+        result: ruleResult,
+      };
+    },
+  );
+  uniqueArray(rules.map((rule) => rule.id));
+  const hasViolation = rules.some((rule) => rule.result === "violates");
+  if (result === "passes" && (rules.length === 0 || hasViolation))
+    throw new Error(`${standard} passes only with checked, passing rule IDs`);
+  if (result === "violates" && !hasViolation)
+    throw new Error(`${standard} violates only with a violating rule ID`);
+  if (result === "not-applicable" && hasViolation)
+    throw new Error(`${standard} cannot be not-applicable with a violation`);
+  return {
+    evidence: nonemptyString(value.evidence, "standards evidence"),
+    result,
+    rules,
+    scans,
+    standard,
   };
 }
 
@@ -2282,11 +2351,7 @@ function renderOverallReview(
   const unanchored = assessment.findings.filter(
     (finding) => finding.path === null,
   );
-  const standards = assessment.standards
-    .map(
-      (entry) => `- **${entry.standard}** — ${entry.result}: ${entry.evidence}`,
-    )
-    .join("\n");
+  const standards = assessment.standards.map(renderStandard).join("\n");
   const testExecution =
     assessment.tests.execution.status === "waived"
       ? `Runtime execution waived by ${assessment.tests.execution.waiver.authorized_by} for ${assessment.tests.execution.waiver.scope}: ${assessment.tests.execution.waiver.reason}`
@@ -2382,6 +2447,28 @@ function renderOverallReview(
     },
     "overall-review",
   );
+}
+
+/**
+ * renders one standards entry with its scans, passing rules, and violations
+ * @param entry validated standards entry
+ * @returns the Markdown bullet with nested evidence lines
+ */
+function renderStandard(entry: StandardAssessment): string {
+  const formatCode = (value: string): string => `\`${value}\``;
+  const passing = entry.rules
+    .filter((rule) => rule.result === "passes")
+    .map((rule) =>
+      rule.evidence === null ? formatCode(rule.id) : `${formatCode(rule.id)} (${rule.evidence})`,
+    );
+  return [
+    `- **${entry.standard}** — ${entry.result}: ${entry.evidence}`,
+    `  - Scans: ${entry.scans.map(formatCode).join(", ")}`,
+    ...(passing.length > 0 ? [`  - Passes: ${passing.join(", ")}`] : []),
+    ...entry.rules
+      .filter((rule) => rule.result === "violates")
+      .map((rule) => `  - ${formatCode(rule.id)} violates: ${rule.evidence ?? ""}`),
+  ].join("\n");
 }
 
 function renderMinimality(minimality: ReviewAssessment["minimality"]): string {

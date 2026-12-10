@@ -755,6 +755,8 @@ describe("review publication shell guard", () => {
             standards: [
               {
                 standard: "universal",
+                scans: ["coding:standards/universal/scan.md"],
+                rules: [{ id: "GEN-SAFE-04", result: "passes", evidence: null }],
                 result: "passes",
                 evidence: "The entrypoint checks empty input.",
               },

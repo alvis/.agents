@@ -231,7 +231,7 @@ For missing or affected source coverage, MUST also invoke `coding:lint` on eligi
 
 ### Resolve the applicable standards
 
-Take standard paths from the "Plugin Constitution > Standards" sections of the system prompt, or Glob `**/standards/**`. Always include `code-review/`, `universal/`, `file-structure/`, `testing/`, and `documentation/`; include `function/` for functions, methods, or APIs, and every language-specific standard matching changed files. Apply testing standards to changed behavior even when the PR adds no test file.
+Select under `essential:directions/standards.md` from the Standards table of every enabled plugin's `directions/WORKFLOW.md`, not Coding's alone: each row matching a changed file selects its scans, such as React's for `.tsx` components, pages, and stories, and Web's for page and route tests. Always include `code-review/`, `universal/`, `file-structure/`, `testing/`, and `documentation/`; include `function/` for functions, methods, or APIs, and every language-specific standard matching changed files. Apply testing standards to changed behavior even when the PR adds no test file. Read every selected `scan.md` before *Review*; each standards entry in the assessment names the scan paths read and the rule IDs checked, and `approve` rejects one that does not.
 
 ### Review
 
@@ -245,7 +245,7 @@ Apply `coding:standards/code-review/`'s evidence threshold before recording a bl
 - **Prove the stated intent.** Trace each stated Goal and behavioral Requirement through implementation, callers, edge and failure paths realistic under `coding:standards/universal/rules/gen-safe-04.md`, and tests. Behavior that diverges from the contract is a finding.
 - **Read the linked specification.** Grade alignment against the specification the PR links, and confirm every deviation from it is captured under Additional Notes; an uncaptured deviation is a merge-blocking chore. A linked specification that cannot be read is not `skipped_unknown` — it caps the event in step 2 below.
 - **Check all current ADRs.** MUST discover and read every current architecture decision record in the pinned checkout, following the project's architecture index and supersession links, then check the changed logic against each applicable decision. Report contradictions as findings; record when no current ADRs exist or a required record cannot be read.
-- **Apply the complete standards set.** Check file structure, testing, documentation, universal code, function/API, and every applicable language-specific standard resolved above.
+- **Apply the complete standards set.** Check file structure, testing, documentation, universal code, function/API, and every applicable framework and language-specific standard resolved above, confirming each fired trigger against its rule guide.
 - **Remove anything that earns no place.** Flag code, content, tests, helpers, or repetition whose deletion preserves required behavior and readability.
 - **Say so when the change belongs somewhere else.** A guard repeated at each call site that belongs in the callee, validation in a controller that belongs in the domain, a symptom patched downstream of the function that produced the bad value — propose the better location and name the exact path. Never relocate it yourself.
 

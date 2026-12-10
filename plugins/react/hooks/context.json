@@ -8,6 +8,6 @@
     "\\breact:"
   ],
   "agent_patterns": [
-    "frontend-implementer|mobile-implementer"
+    "frontend-implementer|mobile-implementer|desktop-implementer|code-quality-critic"
   ]
 }

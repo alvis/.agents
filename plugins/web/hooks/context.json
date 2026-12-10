@@ -8,6 +8,6 @@
     "\\b(?:next|storybook|web):"
   ],
   "agent_patterns": [
-    "frontend|design-lead|aesthetic-evaluator"
+    "frontend|desktop-implementer|design-lead|aesthetic-evaluator|code-quality-critic"
   ]
 }

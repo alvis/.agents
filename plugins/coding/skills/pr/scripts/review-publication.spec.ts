@@ -200,6 +200,8 @@ const review = {
     standards: [
       {
         standard: "universal",
+        scans: ["coding:standards/universal/scan.md"],
+        rules: [{ id: "GEN-SAFE-04", result: "passes", evidence: null }],
         evidence: "src/sequence.ts:12 validates input",
         result: "passes",
       },
@@ -319,6 +321,81 @@ describe("cmd:review-publication", () => {
     expect(() => createReviewPublicationReceipt({
       ...review, assessment: { ...review.assessment, minimality },
     })).toThrow();
+  });
+
+  it.each([
+    "react:standards/components/scan.md",
+    "plugins/react/standards/components/scan.md",
+    "/home/u/.claude/plugins/cache/alvis/react/1.0.0/standards/components/scan.md",
+  ])("should accept a plugin standard whose scan is named as %s", (scan) => {
+    expect(() => createReviewPublicationReceipt({
+      ...review, assessment: { ...review.assessment, standards: [
+        ...review.assessment.standards,
+        { standard: "react:components", scans: [scan], rules: [{ id: "RC-NAMING-01", result: "passes", evidence: null }], evidence: "Components are named by role.", result: "passes" },
+      ] },
+    })).not.toThrow();
+  });
+
+  it("should publish the scans and rule verdicts behind each standards result", () => {
+    const body = approvedBody(createReviewPublicationReceipt({
+      ...review, assessment: { ...review.assessment, standards: [
+        ...review.assessment.standards,
+        {
+          standard: "react:project-structure",
+          scans: ["plugins/react/standards/project-structure/scan.md"],
+          rules: [
+            { id: "RPS-ROUTE-01", result: "passes", evidence: "Route files stay thin." },
+            { id: "RPS-ROUTE-02", result: "violates", evidence: "app/layout.spec.tsx imports the layout entry." },
+          ],
+          evidence: "app/layout.spec.tsx tests a route entry directly.",
+          result: "violates",
+        },
+      ] },
+    }), "green");
+
+    expect(body).toContain("  - Scans: `coding:standards/universal/scan.md`");
+    expect(body).toContain("  - Passes: `GEN-SAFE-04`");
+    expect(body).toContain("  - Passes: `RPS-ROUTE-01` (Route files stay thin.)");
+    expect(body).toContain(
+      "  - `RPS-ROUTE-02` violates: app/layout.spec.tsx imports the layout entry.",
+    );
+  });
+
+  it.each([
+    { scans: [] },
+    { scans: undefined },
+    { scans: ["react standards"] },
+    { scans: ["coding:standards/universal/write.md"] },
+    { standard: "react:components" },
+    { rules: [] },
+    { rules: [{ id: "gen-safe-04", result: "passes" }] },
+    { rules: [{ id: "GEN-SAFE-04", result: "skipped" }] },
+    { rules: [{ id: "GEN-SAFE-04", result: "passes" }, { id: "GEN-SAFE-04", result: "passes" }] },
+    { rules: [{ id: "GEN-SAFE-04", result: "violates" }] },
+    { rules: [{ id: "GEN-SAFE-04", result: "violates", evidence: "src/sequence.ts:12" }] },
+    { result: "violates" },
+    { result: "not-applicable", rules: [{ id: "GEN-SAFE-04", result: "violates", evidence: "src/sequence.ts:12" }] },
+  ])("should reject standards evidence that does not prove its scans and rules %#", (change) => {
+    expect(() => createReviewPublicationReceipt({
+      ...review, assessment: { ...review.assessment, standards: [
+        { ...review.assessment.standards[0], ...change },
+      ] },
+    })).toThrow();
+  });
+
+  it("should accept a not-applicable standard that names its scan without rule IDs", () => {
+    expect(() => createReviewPublicationReceipt({
+      ...review, assessment: { ...review.assessment, standards: [
+        ...review.assessment.standards,
+        {
+          standard: "python",
+          scans: ["coding:standards/python/scan.md"],
+          rules: [],
+          evidence: "No Python files changed.",
+          result: "not-applicable",
+        },
+      ] },
+    })).not.toThrow();
   });
 
   it.each(["scope", "implementation"] as const)(
@@ -1838,6 +1915,8 @@ describe("cmd:review-publication", () => {
         "### 📏 Standards",
         "",
         "- **universal** — passes: src/sequence.ts:12 validates input",
+        "  - Scans: `coding:standards/universal/scan.md`",
+        "  - Passes: `GEN-SAFE-04`",
         "",
         "### ♻️ Reuse and Minimality",
         "",
