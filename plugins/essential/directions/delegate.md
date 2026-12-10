@@ -56,7 +56,7 @@ Path: /absolute/path/to/work
 </context>
 ```
 
-Put mandatory behavior, acceptance criteria, and required standards in `<requirements>`; keep `<directions>` advisory. Add a top-level block only for a concern the five do not hold, such as `<inputs>`, `<gotchas>` for known traps, or `<start>` for the first action. `<context>` extends the interface to fit the task: `<decisions>` and `<recent-work>` are standard nested blocks, and authors may add others such as `<inputs>`, `<risks>`, `<dependencies>`, or `<references>` without changing or duplicating the top-level blocks.
+Put mandatory behavior, acceptance criteria, and required standards in `<requirements>`; keep `<directions>` advisory. Name required standards as the `scan.md` paths selected under [standards.md](standards.md) for the work, never a domain pointer such as "follow React standards", and require the report to cite the rule IDs applied. Add a top-level block only for a concern the five do not hold, such as `<inputs>`, `<gotchas>` for known traps, or `<start>` for the first action. `<context>` extends the interface to fit the task: `<decisions>` and `<recent-work>` are standard nested blocks, and authors may add others such as `<inputs>`, `<risks>`, `<dependencies>`, or `<references>` without changing or duplicating the top-level blocks.
 
 - `<decisions>` and `<recent-work>` may each hold several items, and `<recent-work>` excludes decisions.
 - Each item summary contains 1–19 words; its label and path do not count.
