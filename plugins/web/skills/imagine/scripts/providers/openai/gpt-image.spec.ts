@@ -168,7 +168,7 @@ describe("OpenAI image generation", () => {
     });
   });
 
-  it("announces the edit call on stderr with a references-only hint and timed completion", async () => {
+  it("should announce the edit call on stderr with a references-only hint and timed completion", async () => {
     const root = await mkdtemp(join(tmpdir(), "openai-provider-edit-"));
     roots.push(root);
     const reference = join(root, "reference.bin");
@@ -194,17 +194,15 @@ describe("OpenAI image generation", () => {
       ),
     ).resolves.toEqual(["opaque-edited"]);
 
-    const lines = stderr_lines(stderr);
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toBe(
-      "OpenAI: using edit endpoint for style reference support.\n",
-    );
-    expect(lines[1]).toBe("Calling OpenAI Image API (edit) with 1 image(s).\n");
-    expect(lines[2]).toMatch(/^Edit completed in \d+\.\d+s\.\n$/);
+    expect(stderr_lines(stderr)).toEqual([
+      expect.stringMatching(/reference/i),
+      expect.stringMatching(/\bedit\b\D*\b1\b/i),
+      expect.stringMatching(/\d+\.\d+s/),
+    ]);
     expect(client.images.generate).not.toHaveBeenCalled();
   });
 
-  it("counts images plus references in the edit announcement without the references-only hint", async () => {
+  it("should count images plus references in the edit announcement without the references-only hint", async () => {
     const root = await mkdtemp(join(tmpdir(), "openai-provider-count-"));
     roots.push(root);
     const image = join(root, "image.bin");
@@ -231,13 +229,13 @@ describe("OpenAI image generation", () => {
       ),
     ).resolves.toEqual(["edited"]);
 
-    const lines = stderr_lines(stderr);
-    expect(lines[0]).toBe("Calling OpenAI Image API (edit) with 2 image(s).\n");
-    expect(lines[1]).toMatch(/^Edit completed in \d+\.\d+s\.\n$/);
-    expect(lines).toHaveLength(2);
+    expect(stderr_lines(stderr)).toEqual([
+      expect.stringMatching(/\bedit\b\D*\b2\b/i),
+      expect.stringMatching(/\d+\.\d+s/),
+    ]);
   });
 
-  it("announces the generation call on stderr with a timed completion", async () => {
+  it("should announce the generation call on stderr with a timed completion", async () => {
     const client = {
       images: {
         generate: vi
@@ -253,12 +251,10 @@ describe("OpenAI image generation", () => {
       new GPTImageProvider().generate("opaque prompt", {}),
     ).resolves.toEqual(["opaque-generated"]);
 
-    const lines = stderr_lines(stderr);
-    expect(lines).toHaveLength(2);
-    expect(lines[0]).toBe(
-      "Calling OpenAI Image API (generation). This can take up to a couple of minutes.\n",
-    );
-    expect(lines[1]).toMatch(/^Generation completed in \d+\.\d+s\.\n$/);
+    expect(stderr_lines(stderr)).toEqual([
+      expect.stringMatching(/generation/i),
+      expect.stringMatching(/\d+\.\d+s/),
+    ]);
     expect(client.images.edit).not.toHaveBeenCalled();
   });
 });

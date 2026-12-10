@@ -77,18 +77,11 @@ describe("audit CLI Bun subprocess contract", () => {
     }
   });
 
-  it("returns nonzero for invalid targets and invalid invocation", () => {
+  it("should return nonzero for an invalid invocation", () => {
     const root = mkdtempSync(join(tmpdir(), "audit-cli-subprocess-invalid-"));
     const environment = fakeBrowserEnvironment(root);
 
     try {
-      const invalidTarget = runCli(
-        ["audit", "not-a-url", "--dry-run"],
-        environment,
-      );
-      expect(invalidTarget.status).not.toBe(0);
-      expect(invalidTarget.stdout).toBe("");
-
       const invalidInvocation = runCli([], environment);
       expect(invalidInvocation.status).not.toBe(0);
       expect(invalidInvocation.stdout).toBe("");

@@ -18,29 +18,15 @@ const fixture = join(
 );
 
 describe("source route discovery", () => {
-  it("returns expected fixture paths", () => {
+  it("should map an app-router tree and warn only on dynamic segments", () => {
     const routes = discoverSourceRoutes(fixture);
-    expect(routes.map((route) => route.path)).toEqual([
-      "/",
-      "/admin",
-      "/products/sample-slug",
+    expect(
+      routes.map((route) => [route.path, route.warning]),
+    ).toEqual([
+      ["/", null],
+      ["/admin", null],
+      ["/products/sample-slug", DYNAMIC_WARNING],
     ]);
-  });
-
-  it("marks dynamic routes with a warning", () => {
-    const routes = discoverSourceRoutes(fixture);
-    expect(
-      routes.find((route) => route.path === "/products/sample-slug")?.warning,
-    ).toBe(DYNAMIC_WARNING);
-  });
-
-  it("leaves static routes without warnings", () => {
-    const routes = discoverSourceRoutes(fixture);
-    expect(
-      routes
-        .filter((route) => route.path === "/" || route.path === "/admin")
-        .every((route) => route.warning === null),
-    ).toBe(true);
   });
 
   it("returns no routes for a missing project", () => {

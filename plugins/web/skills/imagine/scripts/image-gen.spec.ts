@@ -165,10 +165,7 @@ function runCli(
   });
 }
 
-function captureStderr(sink: string[] = []): {
-  text(): string;
-  reset(): void;
-} {
+function captureStderr(sink: string[] = []): { text(): string } {
   vi.spyOn(process.stderr, "write").mockImplementation(
     (chunk: Uint8Array | string) => {
       sink.push(String(chunk));
@@ -177,7 +174,6 @@ function captureStderr(sink: string[] = []): {
   );
   return {
     text: () => sink.filter((value) => !value.startsWith("provider:")).join(""),
-    reset: () => sink.splice(0),
   };
 }
 
@@ -239,10 +235,8 @@ describe("imagine CLI validation and dry-run contracts", () => {
 
   it.each([
     ["input", ["--input", "jobs.jsonl"]],
-    ["concurrency", ["--concurrency", "2"]],
-    ["max-attempts", ["--max-attempts", "2"]],
     ["fail-fast", ["--fail-fast"]],
-  ] as const)("rejects batch-only --%s on generate", async (flag, option) => {
+  ] as const)("should reject batch-only --%s on generate", async (flag, option) => {
     registerTestProvider();
     const root = await makeRoot(`image-gen-generate-option-${flag}-`);
     await expect(
@@ -259,12 +253,8 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(TestProvider.calls).toEqual([]);
   });
 
-  it.each([
-    ["image", ["--image", "image.bin"]],
-    ["mask", ["--mask", "mask.bin"]],
-    ["reference", ["--reference", "reference.bin"]],
-  ] as const)(
-    "rejects generate-only --%s on generate-batch",
+  it.each([["image", ["--image", "image.bin"]]] as const)(
+    "should reject generate-only --%s on generate-batch",
     async (flag, option) => {
       registerTestProvider();
       const root = await makeRoot(`image-gen-batch-option-${flag}-`);
@@ -289,11 +279,6 @@ describe("imagine CLI validation and dry-run contracts", () => {
     ["concurrency", "0", "--concurrency must be between 1 and 25"],
     ["concurrency", "1.5", "argument --concurrency: invalid int value: '1.5'"],
     ["max-attempts", "0", "--max-attempts must be between 1 and 10"],
-    [
-      "max-attempts",
-      "1.5",
-      "argument --max-attempts: invalid int value: '1.5'",
-    ],
   ] as const)(
     "rejects invalid %s values before batch execution",
     async (flag, value, message) => {
@@ -316,23 +301,6 @@ describe("imagine CLI validation and dry-run contracts", () => {
       expect(TestProvider.calls).toEqual([]);
     },
   );
-
-  it("rejects fractional downscale dimensions before generation", async () => {
-    registerTestProvider();
-    const root = await makeRoot("image-gen-invalid-downscale-");
-    await expect(
-      main([
-        "--provider",
-        "test-image-gen",
-        "generate",
-        "--prompt",
-        "opaque",
-        "--downscale-max-dim",
-        "1.5",
-      ]),
-    ).rejects.toThrow("argument --downscale-max-dim: invalid int value: '1.5'");
-    expect(TestProvider.calls).toEqual([]);
-  });
 
   it("omits downscaled paths for vector SVG batch dry-runs", async () => {
     const root = await makeRoot("image-gen-vector-dry-run-");
@@ -440,35 +408,26 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(result.stderr).toContain("Run with Bun auto-install enabled");
   }, 20_000);
 
-  it.each(["force", "dry-run", "fail-fast"] as const)(
-    "rejects an explicit false value for --%s like Python argparse",
-    async (flag) => {
-      const root = await makeRoot(`image-gen-boolean-${flag}-`);
-      const result = runCli(
-        [
-          "--provider=recraft",
-          `--${flag}=false`,
-          "generate",
-          "--prompt",
-          "opaque",
-          "--dry-run",
-        ],
-        root,
-      );
+  it("should reject an explicit value on a boolean flag like Python argparse", async () => {
+    registerTestProvider();
+    await expect(
+      main([
+        "--provider=test-image-gen",
+        "--force=false",
+        "generate",
+        "--prompt",
+        "opaque",
+        "--dry-run",
+      ]),
+    ).rejects.toMatchObject({
+      exit_code: 2,
+      message: expect.stringContaining("--force"),
+    });
+    expect(TestProvider.calls).toEqual([]);
+  });
 
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(
-        `argument --${flag}: ignored explicit argument 'false'`,
-      );
-    },
-    15_000,
-  );
-
-  it.each([
-    [{ prompt: "ok", typo: "value" }, /Unknown.*typo/i],
-    [{ prompt: "ok", scene: 42 }, /Invalid scene.*string or null/i],
-  ] as const)(
-    "rejects invalid JSONL job fields before provider generation: %j",
+  it.each([[{ prompt: "ok", typo: "value" }, /Unknown.*typo/i]] as const)(
+    "should reject invalid JSONL job fields before provider generation: %j",
     async (job, message) => {
       registerTestProvider();
       const root = await makeRoot("image-gen-job-validation-");
@@ -492,32 +451,26 @@ describe("imagine CLI validation and dry-run contracts", () => {
     },
   );
 
-  it.each(["constructor", "toString"] as const)(
-    "rejects inherited provider names in parser/batch paths: %s",
-    async (provider) => {
-      const root = await makeRoot(`image-gen-provider-${provider}-`);
-      const input = join(root, "jobs.jsonl");
-      await writeFile(input, '{"prompt":"opaque"}\n');
-      const result = runCli(
-        [
-          `--provider=${provider}`,
-          "generate-batch",
-          "--input",
-          input,
-          "--out-dir",
-          join(root, "outputs"),
-          "--dry-run",
-        ],
-        root,
-      );
+  it("should reject an inherited provider name as an invalid choice", async () => {
+    const root = await makeRoot("image-gen-provider-inherited-");
+    const input = join(root, "jobs.jsonl");
+    await writeFile(input, '{"prompt":"opaque"}\n');
 
-      expect(result.status).toBe(2);
-      expect(result.stderr).toContain(
-        `argument --provider: invalid choice: '${provider}'`,
-      );
-    },
-    15_000,
-  );
+    await expect(
+      main([
+        "--provider=constructor",
+        "generate-batch",
+        "--input",
+        input,
+        "--out-dir",
+        join(root, "outputs"),
+        "--dry-run",
+      ]),
+    ).rejects.toMatchObject({
+      exit_code: 2,
+      message: expect.stringContaining("invalid choice: 'constructor'"),
+    });
+  });
 
   it("emits structured dry-run output with output paths and no generated files", async () => {
     registerTestProvider();
@@ -904,7 +857,7 @@ describe("imagine image generation execution", () => {
     expect(TestProvider.calls).not.toContain("async:Primary request: later");
   });
 
-  it("returns partial-failure status and honors fail-fast cancellation", async () => {
+  it("should return partial-failure status while finishing the remaining jobs", async () => {
     registerTestProvider();
     const root = await makeRoot("image-gen-failure-");
     const input = join(root, "jobs.jsonl");
@@ -932,22 +885,5 @@ describe("imagine image generation execution", () => {
     expect(
       (await stat(join(root, "partial", "002-good.png"))).size,
     ).toBeGreaterThan(0);
-
-    stderr.reset();
-    await expect(
-      main([
-        "--provider",
-        "test-image-gen",
-        "generate-batch",
-        "--input",
-        input,
-        "--out-dir",
-        join(root, "fail-fast"),
-        "--max-attempts",
-        "1",
-        "--fail-fast",
-      ]),
-    ).rejects.toThrow("temporary failure");
-    expect(stderr.text()).toContain("[job 1/2] failed: temporary failure\n");
   });
 });

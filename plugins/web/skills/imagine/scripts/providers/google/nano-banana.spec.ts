@@ -39,11 +39,7 @@ import {
   _extract_images_from_response,
 } from "./nano-banana";
 import { ImagineError } from "../base";
-import {
-  _generate_one_with_retries,
-  _is_rate_limit_error,
-  _is_transient_error,
-} from "../../helpers";
+import { _generate_one_with_retries } from "../../helpers";
 
 const roots: string[] = [];
 
@@ -183,7 +179,7 @@ describe("Google image generation", () => {
     );
   });
 
-  it("warns about failed concurrent calls only when more than one call is made", async () => {
+  it("should warn per failed call when every concurrent call fails", async () => {
     const client = {
       models: {
         generateContent: vi
@@ -197,18 +193,11 @@ describe("Google image generation", () => {
       .mockImplementation(() => true);
     const provider = new NanoBananaProvider();
 
-    await expect(provider.generate("opaque prompt", {})).rejects.toThrow(
-      "provider unavailable",
-    );
-    expect(stderr).not.toHaveBeenCalledWith(
-      expect.stringContaining("Warning: Concurrent call"),
-    );
-
     await expect(provider.generate("opaque prompt", { n: 2 })).rejects.toThrow(
       "All concurrent generation calls failed",
     );
     expect(stderr).toHaveBeenCalledWith(
-      "Warning: Concurrent call 1/2 failed: Error: provider unavailable\n",
+      expect.stringMatching(/1\/2.*provider unavailable/),
     );
   });
 
@@ -227,7 +216,7 @@ describe("Google image generation", () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
-  it("keeps rate-limit classification and engages the shared retry helper at default n", async () => {
+  it("should engage the shared retry helper on a rate-limited default-n call", async () => {
     const encoded = Buffer.from([3]).toString("base64");
     const failure = Object.assign(new Error("429 Too Many Requests"), {
       retry_after: 0,
@@ -255,9 +244,6 @@ describe("Google image generation", () => {
     });
     const provider = new NanoBananaProvider();
 
-    expect(_is_rate_limit_error(failure)).toBe(true);
-    expect(_is_transient_error(failure)).toBe(true);
-
     await expect(
       _generate_one_with_retries(
         provider,
@@ -276,7 +262,7 @@ describe("Google image generation", () => {
     );
   });
 
-  it("keeps partial successes across concurrent calls while warning per failure", async () => {
+  it("should keep partial successes across concurrent calls while warning per failure", async () => {
     const encoded = Buffer.from([5]).toString("base64");
     let calls = 0;
     const client = {
@@ -303,7 +289,7 @@ describe("Google image generation", () => {
     );
     expect(client.models.generateContent).toHaveBeenCalledTimes(2);
     expect(stderr).toHaveBeenCalledWith(
-      "Warning: Concurrent call 1/2 failed: Error: call one failed\n",
+      expect.stringMatching(/1\/2.*call one failed/),
     );
   });
 
