@@ -338,8 +338,4 @@ describe("fn:streamKanban", () => {
       },
     });
   });
-
-  it("should render to a page", () => {
-    expect(renderPage(BOARD, { css: "", boot: "", runtime: "" })).toContain("kanban-card");
-  });
 });

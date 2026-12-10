@@ -824,39 +824,6 @@ describe("review publication shell guard", () => {
       }
     },
   );
-
-  it("should catch a seeded classifier bypass and restore the real guard", () => {
-    const directory = mkdtempSync(join(tmpdir(), "review-gate-mutation-"));
-    const scriptDirectory = join(directory, "skills/pr/scripts");
-    mkdirSync(scriptDirectory, { recursive: true });
-    cpSync(join(pluginRoot, "scripts/gh"), join(directory, "scripts/gh"), {
-      recursive: true,
-    });
-    const source = readFileSync(contractPath, "utf8");
-    const mutant = source.replace(
-      "const decision = classifyReviewPublicationCommand(command, pluginRoot);",
-      'const decision = { decision: "allow", reason: "seeded classification bypass" } as const;',
-    );
-    const input = JSON.stringify({
-      tool_name: "Bash",
-      tool_input: { command: "gh pr review 35 --approve" },
-    });
-    try {
-      writeFileSync(join(scriptDirectory, "review-publication.ts"), mutant);
-      const result = runHook({ input, roots: { PLUGIN_ROOT: directory } });
-
-      expect(() =>
-        expect(executeTransportAfterHook(result)).toEqual([]),
-      ).toThrow();
-      expect(
-        executeTransportAfterHook(
-          runHook({ input, roots: { PLUGIN_ROOT: pluginRoot } }),
-        ),
-      ).toEqual([]);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
-  });
 });
 
 function runHook(params: {

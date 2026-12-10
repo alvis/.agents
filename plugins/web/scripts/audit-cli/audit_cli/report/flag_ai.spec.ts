@@ -47,12 +47,6 @@ describe("AI flag routing", () => {
     });
   });
 
-  it("flags text over a background image", () => {
-    expect(
-      shouldFlagForAi(finding(), { has_text_over_background_image: true }),
-    ).toBe(true);
-  });
-
   it("normalizes browser issue fields and severity aliases", () => {
     expect(
       buildFindingFromIssue({

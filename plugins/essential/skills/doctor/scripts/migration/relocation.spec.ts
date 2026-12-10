@@ -16,7 +16,7 @@ import {
   withoutLeases,
 } from "./test-support.ts";
 
-// every guarded mutation spawns a lease heartbeat and a replace-file shell, and every stream write spawns state-write, so one run takes seconds
+// every guarded mutation spawns a replace-file shell and every stream write spawns state-write, so one run takes seconds
 vi.setConfig({ testTimeout: 120_000 });
 
 describe("parked stream relocation", () => {
@@ -35,24 +35,22 @@ describe("parked stream relocation", () => {
     expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
   });
 
-  it.each(["relocate", "retire", "commit"] as const)(
-    "should resume and then restore byte for byte after a crash at %s in the archive scope",
-    (step) => {
-      const fixture = planned("relocation-fault");
+  // a crash at a later archive step rolls back what the rollback-crash case below rolls back twice
+  it("should resume and then restore byte for byte after a crash at relocate, before the parked stream moved", () => {
+    const fixture = planned("relocation-fault");
 
-      expect(() =>
-        apply(fixture, (point) => {
-          if (point.step === step && point.scope === "archive/harbor-sketch" && point.path === undefined) throw new Crash(step);
-        }),
-      ).toThrow(Crash);
-      expect(apply(fixture)).toMatchObject({ status: "applied" });
-      expect(existsSync(join(fixture.root, "archive/harbor-sketch/state.mdcx"))).toBe(true);
-      expect(existsSync(join(fixture.root, "works/harbor-sketch"))).toBe(false);
+    expect(() =>
+      apply(fixture, (point) => {
+        if (point.step === "relocate" && point.scope === "archive/harbor-sketch" && point.path === undefined) throw new Crash("relocate");
+      }),
+    ).toThrow(Crash);
+    expect(apply(fixture)).toMatchObject({ status: "applied" });
+    expect(existsSync(join(fixture.root, "archive/harbor-sketch/state.mdcx"))).toBe(true);
+    expect(existsSync(join(fixture.root, "works/harbor-sketch"))).toBe(false);
 
-      expect(restore(fixture)).toMatchObject({ status: "restored" });
-      expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
-    },
-  );
+    expect(restore(fixture)).toMatchObject({ status: "restored" });
+    expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
+  });
 
   it("should restore byte for byte straight after a crash at retain, once the parked stream has moved", () => {
     const fixture = planned("relocation-crash-restore");

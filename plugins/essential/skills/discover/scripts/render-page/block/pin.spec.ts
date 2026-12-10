@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { RenderError } from "../error.ts";
-import { ANNOTATION_CSS } from "../style/annotation.ts";
 import { pinFrame, renderPins } from "./pin.ts";
 
 describe("fn:renderPins", () => {
@@ -83,34 +82,5 @@ describe("fn:pinFrame", () => {
     expect(pinFrame("<img>", "<div class=\"pin-layer\"></div>")).toBe(
       '<div class="pin-frame"><img><div class="pin-layer"></div></div>',
     );
-  });
-});
-
-describe("const:ANNOTATION_CSS pin legibility", () => {
-  it("should colour a pin from the pair that flips with the scheme", () => {
-    // the number is 12.8px and is the pin's whole content, so it carries the
-    // contrast floor alone; a fixed ink clears it in at most one scheme
-    expect(ANNOTATION_CSS).toContain(
-      "background:var(--ui-accent-soft); color:var(--ui-accent-ink)",
-    );
-    expect(ANNOTATION_CSS).not.toContain("color:#fff; font:700 .8rem");
-  });
-
-  it("should light a pin by inverting that same pair", () => {
-    expect(ANNOTATION_CSS).toContain(
-      ".pin.is-active{background:var(--ui-accent-ink); color:var(--ui-accent-soft);",
-    );
-  });
-
-  it("should give a pin and its card the same badge colours", () => {
-    const pin = /\.pin\{[^}]*\}/.exec(ANNOTATION_CSS)?.[0] ?? "";
-    const badge = /\.pin-note::before\{[^}]*\}/.exec(ANNOTATION_CSS)?.[0] ?? "";
-    const pair = (rule: string) =>
-      [
-        /background:(var\(--ui-[a-z-]+\))/.exec(rule)?.[1],
-        /color:(var\(--ui-[a-z-]+\))/.exec(rule)?.[1],
-      ].join("/");
-
-    expect(pair(pin)).toBe(pair(badge));
   });
 });

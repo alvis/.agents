@@ -8,20 +8,6 @@ import { AuditServer, injectAndRun, serveAuditScripts } from "./inject";
 
 import type { BrowserDriver } from "./browser";
 
-const scriptNames = [
-  "wcag-text-audit.js",
-  "semantic-structure-audit.js",
-  "interaction-audit.js",
-  "mobile-layout-audit.js",
-  "visual-layout-audit.js",
-  "design-tokens-audit.js",
-  "typography-audit.js",
-  "spatial-layout-audit.js",
-  "unused-css-audit.js",
-  "modal-audit.js",
-  "design-audit-aggregator.js",
-] as const;
-
 async function startServer(root: string): Promise<AuditServer> {
   return await serveAuditScripts(root);
 }
@@ -93,7 +79,7 @@ describe("audit script server", () => {
 });
 
 describe("audit script injection", () => {
-  it("loads scripts in contract order, waits for each global, and returns structured JSON", async () => {
+  it("should wait for each injected script before running the aggregator and return its JSON", async () => {
     const server = {
       host: "127.0.0.1",
       port: 19001,
@@ -120,17 +106,18 @@ describe("audit script injection", () => {
     });
 
     expect(result).toEqual({ score: 82 });
-    expect(calls.filter((call) => call.startsWith("evaluate:")).length).toBe(
-      12,
+    const loads = calls.slice(0, -2);
+    expect(loads.length).toBeGreaterThan(0);
+    for (const [index, call] of loads.entries())
+      expect(call).toMatch(
+        index % 2 === 0
+          ? /^evaluate:.*http:\/\/127\.0\.0\.1:19001\/[\w-]+\.js/
+          : /^wait:/,
+      );
+    expect(calls.at(-2)).toMatch(/^wait:.*runDesignAudit/);
+    expect(calls.at(-1)).toMatch(
+      /^evaluate:.*runDesignAudit.*"viewportLabel":"Desktop 1440x900"/,
     );
-    expect(calls.filter((call) => call.startsWith("wait:")).length).toBe(12);
-    expect(calls[0]).toContain("wcag-text-audit.js");
-    expect(calls[2]).toContain("semantic-structure-audit.js");
-    expect(calls.at(-2)).toContain("runDesignAudit");
-    expect(calls.at(-1)).toContain("runDesignAudit");
-    for (const [index, scriptName] of scriptNames.entries()) {
-      expect(calls[index * 2]).toContain(scriptName);
-    }
   });
 
   it("rejects a non-object aggregator result", async () => {

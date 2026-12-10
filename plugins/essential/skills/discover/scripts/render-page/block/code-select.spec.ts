@@ -6,6 +6,10 @@ import { placeSelections } from "./code-select.ts";
 /** an excerpt as a formatter would leave it. */
 const CODE = "const a = 1;\nconst b = 2;\nreturn a + b;";
 
+/** the refusal of a run that matches twice: its path, the count, and the field that picks one. */
+const AMBIGUOUS =
+  /^blocks\[0\]\.selections\[0\]\.text: matches 2 runs\b.*blocks\[0\]\.selections\[0\]\.occurrence\b/;
+
 /**
  * locates selections against the excerpt
  * @param selections the author-supplied selections
@@ -66,20 +70,16 @@ describe("fn:placeSelections", () => {
     expect(CODE.slice(one.start, one.end)).toBe("const a = 1;");
   });
 
-  it("should refuse a run that is not there, saying where to look for it", () => {
+  it("should refuse a run that is not there", () => {
+    expect(() => place([{ text: "const c = 3;", note: "n" }])).toThrow(RenderError);
     expect(() => place([{ text: "const c = 3;", note: "n" }])).toThrow(
-      new RenderError(
-        "blocks[0].selections[0].text: not found in the excerpt. selections are matched against the formatted text, so compare against the rendered block rather than the source as it was written",
-      ),
+      /^blocks\[0\]\.selections\[0\]\.text: not found/,
     );
   });
 
   it("should refuse an ambiguous run by naming how many it matched", () => {
-    expect(() => place([{ text: "const", note: "n" }])).toThrow(
-      new RenderError(
-        "blocks[0].selections[0].text: matches 2 runs of the excerpt, so it does not name one; set blocks[0].selections[0].occurrence to a number between 1 and 2",
-      ),
-    );
+    expect(() => place([{ text: "const", note: "n" }])).toThrow(RenderError);
+    expect(() => place([{ text: "const", note: "n" }])).toThrow(AMBIGUOUS);
   });
 
   it("should count a run once however each copy is laid out", () => {
@@ -97,11 +97,7 @@ describe("fn:placeSelections", () => {
     // author a third run straddling the two they can see
     const rule = "a----b";
 
-    expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(
-      new RenderError(
-        "blocks[0].selections[0].text: matches 2 runs of the excerpt, so it does not name one; set blocks[0].selections[0].occurrence to a number between 1 and 2",
-      ),
-    );
+    expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(AMBIGUOUS);
     expect(place([{ text: "--", occurrence: 2, note: "n" }], rule)[0].start).toBe(3);
   });
 
@@ -139,9 +135,7 @@ describe("fn:placeSelections", () => {
         { text: "a = 1", note: "n" },
       ]),
     ).toThrow(
-      new RenderError(
-        "blocks[0].selections[1]: covers characters 6-11, overlapping blocks[0].selections[0] which covers 0-12; two selections cannot both wrap the same character",
-      ),
+      /^blocks\[0\]\.selections\[1\]: covers characters 6-11, overlapping blocks\[0\]\.selections\[0\] which covers 0-12/,
     );
   });
 
@@ -155,10 +149,9 @@ describe("fn:placeSelections", () => {
   });
 
   it("should refuse text that names no run at all", () => {
+    expect(() => place([{ text: "   ", note: "n" }])).toThrow(RenderError);
     expect(() => place([{ text: "   ", note: "n" }])).toThrow(
-      new RenderError(
-        "blocks[0].selections[0].text: is only whitespace, so it names no run of the excerpt",
-      ),
+      /^blocks\[0\]\.selections\[0\]\.text: is only whitespace/,
     );
   });
 

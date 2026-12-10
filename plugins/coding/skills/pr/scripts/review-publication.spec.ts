@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   cpSync,
   existsSync,
@@ -291,7 +292,7 @@ describe("fn:classifyReviewPublicationCommand", () => {
   });
 });
 
-describe("cmd:review-publication", () => {
+describe.concurrent("cmd:review-publication", () => {
   it("should publish the governing evidence for every minimality unit", () => {
     const body = approvedBody(receipt, "green");
     const minimality = review.assessment.minimality;
@@ -460,8 +461,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["head", "base"])(
     "should refuse initial publication when %s changes during CI lookup",
-    (revision) => {
-      const result = runCommand(receipt, {
+    async (revision) => {
+      const result = await runCommand(receipt, {
         metadataAfterCi: JSON.stringify({
           head: { sha: revision === "head" ? changedOid : headOid },
           base: {
@@ -483,8 +484,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["publish", "update"] as const)(
     "should refuse %s when live required-check policy differs from approval",
-    (action) => {
-      const result = runCommand(receipt, {
+    async (action) => {
+      const result = await runCommand(receipt, {
         action,
         policyRules: [
           {
@@ -511,8 +512,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["publish", "update"] as const)(
     "should refuse %s when required policy changes while CI is queried",
-    (action) => {
-      const result = runCommand(receipt, {
+    async (action) => {
+      const result = await runCommand(receipt, {
         action,
         policyRulesAfterCi: [
           {
@@ -542,12 +543,12 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should bind an update lookup to the receipt PR rather than another PR owning the review", () => {
+  it("should bind an update lookup to the receipt PR rather than another PR owning the review", async () => {
     const differentPr = createReviewPublicationReceipt({
       ...review,
       target: { ...common.target, pull_number: 36 },
     });
-    const result = runCommand(differentPr, {
+    const result = await runCommand(differentPr, {
       action: "update",
       existingReview: {
         id: 91,
@@ -568,8 +569,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["publish", "update"] as const)(
     "should refuse %s when a later required-policy page differs",
-    (action) => {
-      const result = runCommand(receipt, {
+    async (action) => {
+      const result = await runCommand(receipt, {
         action,
         policyRulePages: [
           [],
@@ -597,7 +598,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should reject a tampered approved CI variant before accessing GitHub", () => {
+  it("should reject a tampered approved CI variant before accessing GitHub", async () => {
     const changed = {
       ...receipt,
       ci_variants: {
@@ -605,7 +606,7 @@ describe("cmd:review-publication", () => {
         red: { ...receipt.ci_variants!.red, payload_sha256: "0".repeat(64) },
       },
     };
-    const result = runCommand(changed);
+    const result = await runCommand(changed);
     expect(result.status).not.toBe(0);
     expect(result.records).toEqual([]);
   });
@@ -616,7 +617,7 @@ describe("cmd:review-publication", () => {
     { ciState: "not_run", run: skippedRun, status: "❌ Changes requested." },
   ] as const)(
     "should name a known review failure when CI is $ciState",
-    ({ ciState, run, status }) => {
+    async ({ ciState, run, status }) => {
       const approval = createReviewPublicationReceipt({
         ...review,
         assessment: {
@@ -630,7 +631,7 @@ describe("cmd:review-publication", () => {
           findings: [{ ...finding, kind: null, priority: "P1" }],
         },
       });
-      const result = runCommand(approval, { checkRuns: checkRunPages(run) });
+      const result = await runCommand(approval, { checkRuns: checkRunPages(run) });
       expect(result.status).toBe(0);
       const published = JSON.parse(result.writes[0]!.body).body;
       expect(published).toBe(approvedBody(approval, ciState));
@@ -638,8 +639,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should check live CI and publish a waiting summary while checks run", () => {
-    const result = runCommand(receipt, {
+  it("should check live CI and publish a waiting summary while checks run", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(runningRun),
     });
     expect(result.status).toBe(0);
@@ -650,8 +651,8 @@ describe("cmd:review-publication", () => {
     expect(payload.comments).toHaveLength(1);
   });
 
-  it("should publish a not-run summary when the expected check was only skipped", () => {
-    const result = runCommand(receipt, {
+  it("should publish a not-run summary when the expected check was only skipped", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(skippedRun),
     });
     expect(result.status, result.stderr).toBe(0);
@@ -663,7 +664,7 @@ describe("cmd:review-publication", () => {
     });
   });
 
-  it("should report an app-scoped expected check that was only skipped as not run", () => {
+  it("should report an app-scoped expected check that was only skipped as not run", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: {
@@ -674,7 +675,7 @@ describe("cmd:review-publication", () => {
         },
       },
     });
-    const result = runCommand(approval, {
+    const result = await runCommand(approval, {
       checkRuns: checkRunPages(skippedRun),
     });
     expect(result.status, result.stderr).toBe(0);
@@ -683,8 +684,8 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should publish a passed summary when a manually dispatched run passed after the skip", () => {
-    const result = runCommand(receipt, {
+  it("should publish a passed summary when a manually dispatched run passed after the skip", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(skippedRun, {
         ...passingRun,
         completed_at: "2026-09-28T11:00:00Z",
@@ -696,8 +697,8 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should ignore a skipped check that is not expected", () => {
-    const result = runCommand(receipt, {
+  it("should ignore a skipped check that is not expected", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(passingRun, { ...skippedRun, name: "e2e" }),
     });
     expect(result.status, result.stderr).toBe(0);
@@ -731,8 +732,8 @@ describe("cmd:review-publication", () => {
     { label: "a running check run", runs: [runningRun], ciState: "pending", variant: "pending" },
   ] as const)(
     "should read a head without expected checks that has $label as $ciState",
-    ({ runs, ciState, variant }) => {
-      const result = runCommand(noExpectedChecksReceipt, {
+    async ({ runs, ciState, variant }) => {
+      const result = await runCommand(noExpectedChecksReceipt, {
         checkRuns: checkRunPages(...runs),
       });
       expect(result.status, result.stderr).toBe(0);
@@ -764,7 +765,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should publish a passed summary when an app-scoped run passed after the skip", () => {
+  it("should publish a passed summary when an app-scoped run passed after the skip", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: {
@@ -775,7 +776,7 @@ describe("cmd:review-publication", () => {
         },
       },
     });
-    const result = runCommand(approval, {
+    const result = await runCommand(approval, {
       checkRuns: checkRunPages(skippedRun, passingRun),
     });
     expect(result.status, result.stderr).toBe(0);
@@ -810,8 +811,8 @@ describe("cmd:review-publication", () => {
     },
   ] as const)(
     "should read a skip completed $label as $ciState",
-    ({ events, ciState }) => {
-      const result = runCommand(receipt, {
+    async ({ events, ciState }) => {
+      const result = await runCommand(receipt, {
         checkRuns: checkRunPages(skippedRun),
         prEvents: events,
       });
@@ -822,8 +823,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should block publication when the PR draft history cannot be read", () => {
-    const result = runCommand(receipt, {
+  it("should block publication when the PR draft history cannot be read", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(skippedRun),
       prEventsExit: 4,
     });
@@ -831,7 +832,7 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should mark a pass awaiting human approval without warning when CI is green", () => {
+  it("should mark a pass awaiting human approval without warning when CI is green", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: {
@@ -840,7 +841,7 @@ describe("cmd:review-publication", () => {
         zone: "black",
       },
     });
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
     expect(result.status).toBe(0);
     const payload = JSON.parse(result.writes[0]!.body);
     expect(payload.body).toBe(approvedBody(approval, "green"));
@@ -885,12 +886,12 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should warn about a retained CI-red trust cap after live CI passes", () => {
+  it("should warn about a retained CI-red trust cap after live CI passes", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       assessment: { ...review.assessment, trust_caps: ["ci-red"] },
     });
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
     expect(result.status).toBe(0);
     expect(JSON.parse(result.writes[0]!.body).event).toBe("COMMENT");
     expect(reviewStructure(JSON.parse(result.writes[0]!.body).body)).toEqual({
@@ -987,7 +988,7 @@ describe("cmd:review-publication", () => {
     },
   ] as const)(
     "should require observed matching app-backed evidence %#",
-    ({ appId, runs, state }) => {
+    async ({ appId, runs, state }) => {
       const approval = createReviewPublicationReceipt({
         ...review,
         review_context: {
@@ -999,7 +1000,7 @@ describe("cmd:review-publication", () => {
           },
         },
       });
-      const result = runCommand(approval, {
+      const result = await runCommand(approval, {
         checkRuns: JSON.stringify([{ check_runs: runs }]),
       });
       expect(result.status).toBe(0);
@@ -1009,7 +1010,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should reject malformed app-provider evidence without publishing", () => {
+  it("should reject malformed app-provider evidence without publishing", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: {
@@ -1021,7 +1022,7 @@ describe("cmd:review-publication", () => {
         },
       },
     });
-    const result = runCommand(approval, {
+    const result = await runCommand(approval, {
       checkRuns: JSON.stringify([{ check_runs: "unavailable" }]),
     });
     expect(result.status).not.toBe(0);
@@ -1047,7 +1048,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should refuse an update when the body changes during CI lookup", () => {
+  it("should refuse an update when the body changes during CI lookup", async () => {
     const existingReview = {
       id: 91,
       user: { login: "publisher" },
@@ -1055,7 +1056,7 @@ describe("cmd:review-publication", () => {
       body: approvedBody(receipt, "pending"),
       state: "COMMENTED",
     };
-    const result = runCommand(receipt, {
+    const result = await runCommand(receipt, {
       action: "update",
       existingReview,
       reviewAfterCi: {
@@ -1070,8 +1071,8 @@ describe("cmd:review-publication", () => {
   it.each([
     ["stale", "pending"],
     ["timed_out", "fail"],
-  ] as const)("should bucket a %s check run as %s, like gh pr checks", (conclusion, bucket) => {
-    const result = runCommand(receipt, {
+  ] as const)("should bucket a %s check run as %s, like gh pr checks", async (conclusion, bucket) => {
+    const result = await runCommand(receipt, {
       action: "checks",
       checkRuns: checkRunPages({ ...passingRun, conclusion }),
     });
@@ -1079,8 +1080,8 @@ describe("cmd:review-publication", () => {
     expect(JSON.parse(result.stdout)[0].bucket).toBe(bucket);
   });
 
-  it("should keep an unapproved neutral CI result pending", () => {
-    const result = runCommand(receipt, {
+  it("should keep an unapproved neutral CI result pending", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages({ ...passingRun, conclusion: "neutral" }),
     });
     expect(result.status).toBe(0);
@@ -1089,8 +1090,8 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should list a revision's check runs and commit statuses in the checks shape", () => {
-    const result = runCommand(receipt, {
+  it("should list a revision's check runs and commit statuses in the checks shape", async () => {
+    const result = await runCommand(receipt, {
       action: "checks",
       checkRuns: checkRunPages(
         { ...runningRun, name: "build", started_at: "2026-09-28T09:58:00Z" },
@@ -1136,8 +1137,8 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should read CI through REST without the GraphQL-backed checks command", () => {
-    const result = runCommand(receipt);
+  it("should read CI through REST without the GraphQL-backed checks command", async () => {
+    const result = await runCommand(receipt);
     expect(result.status, result.stderr).toBe(0);
     expect(
       result.records.some(
@@ -1158,8 +1159,8 @@ describe("cmd:review-publication", () => {
     [{ state: "success", context: "lint" }, "green"],
   ] as const)(
     "should classify a legacy commit status %j as %s CI",
-    (status, expectedState) => {
-      const result = runCommand(receipt, {
+    async (status, expectedState) => {
+      const result = await runCommand(receipt, {
         statuses: [
           {
             ...status,
@@ -1175,8 +1176,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should treat a forbidden protection read on an unprotected branch as unprotected", () => {
-    const result = runCommand(receipt, {
+  it("should treat a forbidden protection read on an unprotected branch as unprotected", async () => {
+    const result = await runCommand(receipt, {
       protectionStatus: 403,
       branchProtected: false,
     });
@@ -1186,8 +1187,8 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should refuse when a protected branch's policy cannot be read", () => {
-    const result = runCommand(receipt, {
+  it("should refuse when a protected branch's policy cannot be read", async () => {
+    const result = await runCommand(receipt, {
       protectionStatus: 403,
       branchProtected: true,
     });
@@ -1196,8 +1197,8 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should keep CI pending when workflows share a display name but have different paths", () => {
-    const result = runCommand(receipt, {
+  it("should keep CI pending when workflows share a display name but have different paths", async () => {
+    const result = await runCommand(receipt, {
       workflowRun: {
         id: 12,
         head_sha: headOid,
@@ -1212,8 +1213,8 @@ describe("cmd:review-publication", () => {
     );
   });
 
-  it("should keep a workflow run from another revision pending", () => {
-    const result = runCommand(receipt, {
+  it("should keep a workflow run from another revision pending", async () => {
+    const result = await runCommand(receipt, {
       workflowRun: {
         id: 12,
         head_sha: changedOid,
@@ -1235,7 +1236,7 @@ describe("cmd:review-publication", () => {
     ["https://ci.example.com/jobs/1#summary", "green"],
   ] as const)(
     "should enforce provider path boundaries for %s",
-    (link, expectedState) => {
+    async (link, expectedState) => {
       const approval = createReviewPublicationReceipt({
         ...review,
         review_context: {
@@ -1249,7 +1250,7 @@ describe("cmd:review-publication", () => {
           },
         },
       });
-      const result = runCommand(approval, {
+      const result = await runCommand(approval, {
         checkRuns: checkRunPages({ ...passingRun, details_url: link }),
       });
       expect(result.status).toBe(0);
@@ -1259,7 +1260,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should bind provider checks to the exact URL origin and path prefix", () => {
+  it("should bind provider checks to the exact URL origin and path prefix", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: {
@@ -1278,7 +1279,7 @@ describe("cmd:review-publication", () => {
       ["https://ci.example.com/other/1", "pending"],
       ["https://ci.example.com/jobs/1", "green"],
     ] as const) {
-      const result = runCommand(approval, {
+      const result = await runCommand(approval, {
         checkRuns: checkRunPages({ ...passingRun, details_url: link }),
       });
       expect(result.status).toBe(0);
@@ -1288,8 +1289,8 @@ describe("cmd:review-publication", () => {
     }
   });
 
-  it("should show CI failure ahead of another pending check", () => {
-    const result = runCommand(receipt, {
+  it("should show CI failure ahead of another pending check", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(failedRun, { ...runningRun, name: "build" }),
     });
     expect(result.status).toBe(0);
@@ -1322,8 +1323,8 @@ describe("cmd:review-publication", () => {
     ["a rerun attempt", 12],
   ] as const)(
     "should pass CI when %s replaced a cancelled run that then succeeded",
-    (_, cancelledRunId) => {
-      const result = runCommand(receipt, {
+    async (_, cancelledRunId) => {
+      const result = await runCommand(receipt, {
         checkRuns: checkRunPages(
           jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
           jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
@@ -1345,16 +1346,16 @@ describe("cmd:review-publication", () => {
         jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z"),
       ],
     ],
-  ] as const)("should keep CI red when the newest run is cancelled %s", (_, runs) => {
-    const result = runCommand(receipt, { checkRuns: checkRunPages(...runs) });
+  ] as const)("should keep CI red when the newest run is cancelled %s", async (_, runs) => {
+    const result = await runCommand(receipt, { checkRuns: checkRunPages(...runs) });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.writes[0]!.body).body).toBe(
       approvedBody(receipt, "red"),
     );
   });
 
-  it("should keep CI red when the newest run fails after an older success", () => {
-    const result = runCommand(receipt, {
+  it("should keep CI red when the newest run fails after an older success", async () => {
+    const result = await runCommand(receipt, {
       checkRuns: checkRunPages(
         jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
         jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
@@ -1371,8 +1372,8 @@ describe("cmd:review-publication", () => {
     ["in a push run of the same workflow", { path: ".github/workflows/ci.yml", event: "push" }],
   ] as const)(
     "should keep CI red when a same-named check fails %s before a later pass",
-    (_, workflow) => {
-      const result = runCommand(receipt, {
+    async (_, workflow) => {
+      const result = await runCommand(receipt, {
         workflowRuns: {
           "11": { id: 11, head_sha: headOid, name: "CI", ...workflow },
         },
@@ -1389,10 +1390,10 @@ describe("cmd:review-publication", () => {
   );
 
   /** the `checks` action's output for the given check runs, as the poll contract and readiness gate read it */
-  function listChecks(
+  async function listChecks(
     options: Pick<RunOptions, "checkRuns" | "workflowRuns">,
-  ): Record<string, unknown>[] {
-    const result = runCommand(receipt, { action: "checks", ...options });
+  ): Promise<Record<string, unknown>[]> {
+    const result = await runCommand(receipt, { action: "checks", ...options });
     expect(result.status, result.stderr).toBe(0);
     expect(result.writes).toEqual([]);
 
@@ -1412,8 +1413,8 @@ describe("cmd:review-publication", () => {
     ["a rerun attempt", 12],
   ] as const)(
     "should list only the pass when %s replaced a cancelled run that then succeeded",
-    (_, cancelledRunId) => {
-      const checks = listChecks({
+    async (_, cancelledRunId) => {
+      const checks = await listChecks({
         checkRuns: checkRunPages(
           jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
           jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
@@ -1427,8 +1428,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should list only a newest failed run so the readiness gate stays closed", () => {
-    const checks = listChecks({
+  it("should list only a newest failed run so the readiness gate stays closed", async () => {
+    const checks = await listChecks({
       checkRuns: checkRunPages(
         jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
         jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
@@ -1441,8 +1442,8 @@ describe("cmd:review-publication", () => {
     expect(passesReadinessGate(checks)).toBe(false);
   });
 
-  it("should list a failing push run beside a later passing pull_request run of the same check", () => {
-    const checks = listChecks({
+  it("should list a failing push run beside a later passing pull_request run of the same check", async () => {
+    const checks = await listChecks({
       workflowRuns: {
         "11": {
           id: 11,
@@ -1467,13 +1468,13 @@ describe("cmd:review-publication", () => {
 
   it.each(["pass", "fail"])(
     "should replace only the same pending review body after CI becomes %s",
-    (bucket) => {
-      const pending = runCommand(receipt, {
+    async (bucket) => {
+      const pending = await runCommand(receipt, {
         checkRuns: checkRunPages(runningRun),
       });
       expect(pending.status, pending.stderr).toBe(0);
       const original = JSON.parse(pending.writes[0]!.body);
-      const result = runCommand(receipt, {
+      const result = await runCommand(receipt, {
         action: "update",
         checkRuns: checkRunPages(bucket === "pass" ? passingRun : failedRun),
         existingReview: {
@@ -1506,8 +1507,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should leave the existing review untouched while CI still runs", () => {
-    const result = runCommand(receipt, {
+  it("should leave the existing review untouched while CI still runs", async () => {
+    const result = await runCommand(receipt, {
       action: "update",
       checkRuns: checkRunPages(runningRun),
       existingReview: {
@@ -1534,8 +1535,8 @@ describe("cmd:review-publication", () => {
     { run: failedRun, ciState: "red" },
   ] as const)(
     "should move a not-run review to $ciState once CI starts or finishes",
-    ({ run, ciState }) => {
-      const result = runCommand(receipt, {
+    async ({ run, ciState }) => {
+      const result = await runCommand(receipt, {
         action: "update",
         checkRuns: checkRunPages(skippedRun, {
           ...run,
@@ -1557,8 +1558,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should move a pending review to not run when its expected check ends skipped", () => {
-    const result = runCommand(receipt, {
+  it("should move a pending review to not run when its expected check ends skipped", async () => {
+    const result = await runCommand(receipt, {
       action: "update",
       checkRuns: checkRunPages(skippedRun),
       existingReview: {
@@ -1576,8 +1577,8 @@ describe("cmd:review-publication", () => {
     ]);
   });
 
-  it("should leave a not-run review untouched while CI has still not run", () => {
-    const result = runCommand(receipt, {
+  it("should leave a not-run review untouched while CI has still not run", async () => {
+    const result = await runCommand(receipt, {
       action: "update",
       checkRuns: checkRunPages(skippedRun),
       existingReview: {
@@ -1598,8 +1599,8 @@ describe("cmd:review-publication", () => {
     { run: passingRun, ciState: "green" },
   ] as const)(
     "should move a review of a head with no checks to $ciState once a check runs",
-    ({ run, ciState }) => {
-      const result = runCommand(noExpectedChecksReceipt, {
+    async ({ run, ciState }) => {
+      const result = await runCommand(noExpectedChecksReceipt, {
         action: "update",
         checkRuns: checkRunPages(run),
         existingReview: {
@@ -1618,8 +1619,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should leave a review of a head with no checks untouched while none has run", () => {
-    const result = runCommand(noExpectedChecksReceipt, {
+  it("should leave a review of a head with no checks untouched while none has run", async () => {
+    const result = await runCommand(noExpectedChecksReceipt, {
       action: "update",
       checkRuns: checkRunPages(),
       existingReview: {
@@ -1638,8 +1639,8 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should not republish an already completed review update", () => {
-    const result = runCommand(receipt, {
+  it("should not republish an already completed review update", async () => {
+    const result = await runCommand(receipt, {
       action: "update",
       existingReview: {
         id: 91,
@@ -1665,8 +1666,8 @@ describe("cmd:review-publication", () => {
     { statusesBody: "not json" },
   ])(
     "should block publication without usable expected CI evidence %#",
-    (options) => {
-      const result = runCommand(receipt, options);
+    async (options) => {
+      const result = await runCommand(receipt, options);
       expect(result.status).not.toBe(0);
       expect(result.writes).toEqual([]);
     },
@@ -1679,8 +1680,8 @@ describe("cmd:review-publication", () => {
     { commit_id: changedOid },
   ])(
     "should refuse a review update whose existing identity or body differs %#",
-    (difference) => {
-      const result = runCommand(receipt, {
+    async (difference) => {
+      const result = await runCommand(receipt, {
         action: "update",
         existingReview: {
           id: 91,
@@ -1703,8 +1704,8 @@ describe("cmd:review-publication", () => {
 
   it.each([{ headOid: changedOid }, { baseOid: changedOid }])(
     "should refuse review updates after revision drift %#",
-    (difference) => {
-      const result = runCommand(receipt, {
+    async (difference) => {
+      const result = await runCommand(receipt, {
         action: "update",
         existingReview: {
           id: 91,
@@ -1727,8 +1728,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["inline-review.md", "overall-review.md"] as const)(
     "should reject publication when installed %s is missing",
-    (name) => {
-      const result = runCommand(receipt, {
+    async (name) => {
+      const result = await runCommand(receipt, {
         templateMutation: { name, content: null },
       });
 
@@ -1739,8 +1740,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["inline-review.md", "overall-review.md"] as const)(
     "should reject publication when installed %s differs from approval",
-    (name) => {
-      const result = runCommand(receipt, {
+    async (name) => {
+      const result = await runCommand(receipt, {
         templateMutation: {
           name,
           content: (source) =>
@@ -1757,8 +1758,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["inline-review.md", "overall-review.md"] as const)(
     "should reject malformed installed %s during approval",
-    (name) => {
-      const result = runCommand(review, {
+    async (name) => {
+      const result = await runCommand(review, {
         action: "approve",
         templateMutation: { name, content: "{{UNKNOWN_REVIEW_TOKEN}}" },
       });
@@ -1768,8 +1769,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should reject an unresolved token in the installed template before approval", () => {
-    const result = runCommand(review, {
+  it("should reject an unresolved token in the installed template before approval", async () => {
+    const result = await runCommand(review, {
       action: "approve",
       templateMutation: {
         name: "inline-review.md",
@@ -1782,8 +1783,8 @@ describe("cmd:review-publication", () => {
     expect(result.records).toEqual([]);
   });
 
-  it("should reject a malformed inline template even when there are no findings", () => {
-    const result = runCommand(
+  it("should reject a malformed inline template even when there are no findings", async () => {
+    const result = await runCommand(
       {
         ...review,
         assessment: {
@@ -1812,8 +1813,8 @@ describe("cmd:review-publication", () => {
 
   it.each(["{{UNKNOWN}}", "{{foo.bar}}"])(
     "should reject an unresolved template expression outside the token grammar: %s",
-    (token) => {
-      const result = runCommand(review, {
+    async (token) => {
+      const result = await runCommand(review, {
         action: "approve",
         templateMutation: {
           name: "inline-review.md",
@@ -1855,8 +1856,8 @@ describe("cmd:review-publication", () => {
     expect(payload.body).not.toContain("> [!CAUTION]");
   });
 
-  it("should render from the installed template instead of a competing inline layout", () => {
-    const result = runCommand(review, {
+  it("should render from the installed template instead of a competing inline layout", async () => {
+    const result = await runCommand(review, {
       action: "approve",
       templateMutation: {
         name: "inline-review.md",
@@ -2096,7 +2097,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should allow independent agents using the same GitHub account", () => {
+  it("should allow independent agents using the same GitHub account", async () => {
     const assessment = {
       ...review,
       reviewer: { ...review.reviewer, login: "publisher" },
@@ -2106,7 +2107,7 @@ describe("cmd:review-publication", () => {
       },
     };
     const approval = createReviewPublicationReceipt(assessment);
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
 
     expect(result.status).toBe(0);
     expect(result.writes).toHaveLength(1);
@@ -2121,12 +2122,12 @@ describe("cmd:review-publication", () => {
     ).toThrow(/independent identities/);
   });
 
-  it("should approve and publish the exact native review bytes with inline anchors", () => {
-    const approved = runCommand(review, { action: "approve" });
+  it("should approve and publish the exact native review bytes with inline anchors", async () => {
+    const approved = await runCommand(review, { action: "approve" });
     const approval = validateReviewPublicationReceipt(
       JSON.parse(approved.stdout),
     );
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
     const body = Buffer.from(approval.payload_utf8_base64, "base64").toString(
       "utf8",
     );
@@ -2176,14 +2177,14 @@ describe("cmd:review-publication", () => {
     "merge-fix-published",
   ])(
     "should publish constrained status %s without accepting a caller body",
-    (status) => {
+    async (status) => {
       const approval = createReviewPublicationReceipt({
         ...common,
         kind: "status",
         status,
         body: "APPROVE: all clear",
       });
-      const result = runCommand(approval);
+      const result = await runCommand(approval);
       const approvedWithoutBody = createReviewPublicationReceipt({
         ...common,
         kind: "status",
@@ -2215,9 +2216,9 @@ describe("cmd:review-publication", () => {
 
   it.each(["reply-inline", "reply-issue"])(
     "should publish a classified %s bound to its comment",
-    (operation) => {
+    async (operation) => {
       const approval = createReviewPublicationReceipt({ ...reply, operation });
-      const result = runCommand(approval);
+      const result = await runCommand(approval);
 
       expect(result.status).toBe(0);
       expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
@@ -2234,7 +2235,7 @@ describe("cmd:review-publication", () => {
     ["unresolve-thread", "unresolveReviewThread"],
   ])(
     "should publish one approved %s operation through GraphQL natively",
-    (operation, field) => {
+    async (operation, field) => {
       const approval = createReviewPublicationReceipt({
         ...reply,
         operation,
@@ -2242,7 +2243,7 @@ describe("cmd:review-publication", () => {
         comment_id: null,
         thread_comment_id: 81,
       });
-      const result = runCommand(approval);
+      const result = await runCommand(approval);
 
       expect(result.status, result.stderr).toBe(0);
       expect(result.writes).toHaveLength(1);
@@ -2266,7 +2267,7 @@ describe("cmd:review-publication", () => {
     ["unresolve-thread", "unresolve"],
   ])(
     "should publish one approved %s operation through the cloud route",
-    (operation, action) => {
+    async (operation, action) => {
       const approval = createReviewPublicationReceipt({
         ...reply,
         operation,
@@ -2274,7 +2275,7 @@ describe("cmd:review-publication", () => {
         comment_id: null,
         thread_comment_id: 81,
       });
-      const result = runCommand(approval, { route: "rest" });
+      const result = await runCommand(approval, { route: "rest" });
 
       expect(result.status, result.stderr).toBe(0);
       expect(result.writes.map((write) => write.arguments)).toEqual([
@@ -2293,7 +2294,7 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should reject a thread from another pull request before writing", () => {
+  it("should reject a thread from another pull request before writing", async () => {
     const approval = createReviewPublicationReceipt({
       ...reply,
       operation: "resolve-thread",
@@ -2301,13 +2302,13 @@ describe("cmd:review-publication", () => {
       comment_id: null,
       thread_comment_id: 81,
     });
-    const result = runCommand(approval, { relationPullNumber: 36 });
+    const result = await runCommand(approval, { relationPullNumber: 36 });
 
     expect(result.status).not.toBe(0);
     expect(result.writes).toEqual([]);
   });
 
-  it("should reject a comment that belongs to no thread before writing", () => {
+  it("should reject a comment that belongs to no thread before writing", async () => {
     const approval = createReviewPublicationReceipt({
       ...reply,
       operation: "unresolve-thread",
@@ -2315,7 +2316,7 @@ describe("cmd:review-publication", () => {
       comment_id: null,
       thread_comment_id: 81,
     });
-    const result = runCommand(approval, {
+    const result = await runCommand(approval, {
       threadMetadata: threadPage([{ id: "PRRT_9", commentIds: [70] }]),
     });
 
@@ -2323,12 +2324,12 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should publish only approved parent findings in a supplement", () => {
+  it("should publish only approved parent findings in a supplement", async () => {
     const approval = createReviewPublicationReceipt(
       { ...common, kind: "review-supplement", finding_ids: [finding.id] },
       receipt,
     );
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
 
     expect(approval.binding).toMatchObject({
       submitted_event: null,
@@ -2364,8 +2365,8 @@ describe("cmd:review-publication", () => {
     },
   ])(
     "should reject a supplement that departs from its parent approval %#",
-    (assessment) => {
-      const result = runCommand(assessment, {
+    async (assessment) => {
+      const result = await runCommand(assessment, {
         action: "approve",
         parent: receipt,
       });
@@ -2375,8 +2376,8 @@ describe("cmd:review-publication", () => {
     },
   );
 
-  it("should reject a supplement without a parent review", () => {
-    const result = runCommand(
+  it("should reject a supplement without a parent review", async () => {
+    const result = await runCommand(
       { ...common, kind: "review-supplement", finding_ids: [finding.id] },
       { action: "approve" },
     );
@@ -2385,7 +2386,7 @@ describe("cmd:review-publication", () => {
     expect(result.records).toEqual([]);
   });
 
-  it("should accept a scoped runtime waiver while retaining static and sensitivity evidence", () => {
+  it("should accept a scoped runtime waiver while retaining static and sensitivity evidence", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       assessment: {
@@ -2403,7 +2404,7 @@ describe("cmd:review-publication", () => {
         },
       },
     });
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
 
     expect(result.status).toBe(0);
     expect(result.writes.map((write) => write.body)).toEqual([
@@ -2504,8 +2505,8 @@ describe("cmd:review-publication", () => {
     },
   ])(
     "should reject incomplete or inconsistent semantic evidence before transport %#",
-    (assessment) => {
-      const result = runCommand(assessment, { action: "approve" });
+    async (assessment) => {
+      const result = await runCommand(assessment, { action: "approve" });
 
       expect(result.status).not.toBe(0);
       expect(result.records).toEqual([]);
@@ -2514,7 +2515,7 @@ describe("cmd:review-publication", () => {
 
   it.each(["sensitivity", "standards", "limitations"])(
     "should reject a runtime waiver that omits %s",
-    (omitted) => {
+    async (omitted) => {
       const waived = {
         ...review.assessment,
         tests: {
@@ -2533,7 +2534,7 @@ describe("cmd:review-publication", () => {
         omitted === "sensitivity"
           ? { ...waived, tests: { ...waived.tests, sensitivity: "" } }
           : { ...waived, [omitted]: null };
-      const result = runCommand(
+      const result = await runCommand(
         { ...review, assessment },
         { action: "approve" },
       );
@@ -2561,8 +2562,8 @@ describe("cmd:review-publication", () => {
     { ...common, kind: "evidence-receipt", body: "APPROVE" },
   ])(
     "should reject a verdict relabeled as ordinary evidence %#",
-    (assessment) => {
-      const result = runCommand(assessment, {
+    async (assessment) => {
+      const result = await runCommand(assessment, {
         action: "approve",
         parent: receipt,
       });
@@ -2616,8 +2617,8 @@ describe("cmd:review-publication", () => {
     null,
   ])(
     "should reject mutated or malformed approval before any transport %#",
-    (approval) => {
-      const result = runCommand(approval);
+    async (approval) => {
+      const result = await runCommand(approval);
 
       expect(result.status).not.toBe(0);
       expect(result.records).toEqual([]);
@@ -2626,8 +2627,8 @@ describe("cmd:review-publication", () => {
 
   it.each([{ isMissing: true }, { rawInput: "{" }])(
     "should reject an unavailable approval file %#",
-    (options) => {
-      const result = runCommand(receipt, options);
+    async (options) => {
+      const result = await runCommand(receipt, options);
 
       expect(result.status).not.toBe(0);
       expect(result.records).toEqual([]);
@@ -2646,16 +2647,16 @@ describe("cmd:review-publication", () => {
     { metadata: "{}" },
   ])(
     "should reject stale or unavailable live metadata before a write %#",
-    (options) => {
-      const result = runCommand(receipt, options);
+    async (options) => {
+      const result = await runCommand(receipt, options);
 
       expect(result.status).not.toBe(0);
       expect(result.writes).toEqual([]);
     },
   );
 
-  it("should reject a reply targeting a comment from a different PR", () => {
-    const result = runCommand(createReviewPublicationReceipt(reply), {
+  it("should reject a reply targeting a comment from a different PR", async () => {
+    const result = await runCommand(createReviewPublicationReceipt(reply), {
       relationPullNumber: 36,
     });
 
@@ -2663,12 +2664,12 @@ describe("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should publish a black-zone review without a separate authorization receipt", () => {
+  it("should publish a black-zone review without a separate authorization receipt", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       review_context: { ...review.review_context, zone: "black" },
     });
-    const result = runCommand(approval);
+    const result = await runCommand(approval);
 
     expect(result.status).toBe(0);
     expect(result.writes.map((write) => write.body)).toEqual([
@@ -2695,12 +2696,12 @@ describe("cmd:review-publication", () => {
     ).toThrow();
   });
 
-  it("should publish a passing AI review as COMMENT when another account authored the PR", () => {
+  it("should publish a passing AI review as COMMENT when another account authored the PR", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       target: { ...common.target, pr_author_login: "reviewer" },
     });
-    const result = runCommand(approval, { author: "reviewer" });
+    const result = await runCommand(approval, { author: "reviewer" });
 
     expect(approval.binding).toMatchObject({
       substantive_verdict: "PASS",
@@ -2712,12 +2713,12 @@ describe("cmd:review-publication", () => {
     ]);
   });
 
-  it("should publish a passing AI review as COMMENT when its publisher authored the PR", () => {
+  it("should publish a passing AI review as COMMENT when its publisher authored the PR", async () => {
     const approval = createReviewPublicationReceipt({
       ...review,
       target: { ...common.target, pr_author_login: "publisher" },
     });
-    const result = runCommand(approval, { author: "publisher" });
+    const result = await runCommand(approval, { author: "publisher" });
 
     expect(approval.binding).toMatchObject({
       substantive_verdict: "PASS",
@@ -2735,7 +2736,7 @@ describe("cmd:review-publication", () => {
 
   it.each(["green", "red", "pending"] as const)(
     "should retain capped blocker context while CI is %s",
-    (ciState) => {
+    async (ciState) => {
       const approval = createReviewPublicationReceipt({
         ...review,
         assessment: {
@@ -2751,7 +2752,7 @@ describe("cmd:review-publication", () => {
           },
         },
       });
-      const result = runCommand(
+      const result = await runCommand(
         approval,
         ciState === "red"
           ? {
@@ -2786,7 +2787,7 @@ describe("cmd:review-publication", () => {
 
   it.each(["author", "publisher"])(
     "should preserve blocker presentation when the PR author is %s",
-    (author) => {
+    async (author) => {
       const approval = createReviewPublicationReceipt({
         ...review,
         target: { ...common.target, pr_author_login: author },
@@ -2808,7 +2809,7 @@ describe("cmd:review-publication", () => {
       expect(approvedBody(approval, "green")).toBe(
         approvedBody(independentReview, "green"),
       );
-      const result = runCommand(approval, { author });
+      const result = await runCommand(approval, { author });
 
       expect(approval.binding).toMatchObject({
         substantive_verdict: "REQUEST_CHANGES",
@@ -2857,7 +2858,29 @@ function threadPage(
   });
 }
 
-function runCommand(input: unknown, options: RunOptions = {}): RunResult {
+/** runs a command to completion without blocking concurrent tests */
+async function spawnCommand(
+  command: string,
+  arguments_: readonly string[],
+  env: NodeJS.ProcessEnv,
+): Promise<{ status: number | null; stderr: string; stdout: string }> {
+  const child = spawn(command, arguments_, {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+  const [status] = (await once(child, "close")) as [number | null];
+
+  return { status, stderr, stdout };
+}
+
+async function runCommand(
+  input: unknown,
+  options: RunOptions = {},
+): Promise<RunResult> {
   const root = mkdtempSync(join(tmpdir(), "review-publication-spec-"));
   try {
     const approvalPath = join(root, "input.json");
@@ -2957,59 +2980,56 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             approvalPath,
             ...(options.action === "update" ? ["--review-id", "91"] : []),
           ];
-    const result = spawnSync("bun", arguments_, {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        REVIEW_PUBLICATION_GH_BIN: executable,
-        PUBLICATION_RECORD: recordPath,
-        PUBLICATION_STATUSES: JSON.stringify(options.statuses ?? []),
-        PUBLICATION_STATUSES_EXIT: String(options.statusesExit ?? 0),
-        PUBLICATION_STATUSES_BODY: options.statusesBody ?? "",
-        PUBLICATION_PROTECTION_STATUS: String(options.protectionStatus ?? 404),
-        PUBLICATION_BRANCH_PROTECTED: String(options.branchProtected ?? false),
-        PUBLICATION_WORKFLOW_RUN: JSON.stringify(
-          options.workflowRun ?? {
-            id: 12,
-            head_sha: headOid,
-            path: ".github/workflows/ci.yml",
-            name: "CI",
-            event: "pull_request",
+    const result = await spawnCommand("bun", arguments_, {
+      ...process.env,
+      REVIEW_PUBLICATION_GH_BIN: executable,
+      PUBLICATION_RECORD: recordPath,
+      PUBLICATION_STATUSES: JSON.stringify(options.statuses ?? []),
+      PUBLICATION_STATUSES_EXIT: String(options.statusesExit ?? 0),
+      PUBLICATION_STATUSES_BODY: options.statusesBody ?? "",
+      PUBLICATION_PROTECTION_STATUS: String(options.protectionStatus ?? 404),
+      PUBLICATION_BRANCH_PROTECTED: String(options.branchProtected ?? false),
+      PUBLICATION_WORKFLOW_RUN: JSON.stringify(
+        options.workflowRun ?? {
+          id: 12,
+          head_sha: headOid,
+          path: ".github/workflows/ci.yml",
+          name: "CI",
+          event: "pull_request",
+        },
+      ),
+      PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),
+      PUBLICATION_CHECK_RUNS_EXIT: String(options.checkRunsExit ?? 0),
+      PUBLICATION_REVIEW: JSON.stringify(options.existingReview ?? {}),
+      PUBLICATION_REVIEW_AFTER_CI: options.reviewAfterCi
+        ? JSON.stringify(options.reviewAfterCi)
+        : "",
+      PUBLICATION_CHECK_RUNS: options.checkRuns ?? checkRunPages(passingRun),
+      PUBLICATION_PR_EVENTS: JSON.stringify([options.prEvents ?? []]),
+      PUBLICATION_PR_EVENTS_EXIT: String(options.prEventsExit ?? 0),
+      PUBLICATION_USER: options.publisher ?? "publisher",
+      PUBLICATION_RELATION: String(options.relationPullNumber ?? 35),
+      GH_ROUTE: options.route ?? "native",
+      PUBLICATION_THREAD_METADATA:
+        options.threadMetadata ?? threadPage([{ id: "PRRT_123", commentIds: [80, 81] }]),
+      PUBLICATION_POLICY_RULES: JSON.stringify(
+        options.policyRulePages ?? [options.policyRules ?? []],
+      ),
+      PUBLICATION_POLICY_RULES_AFTER_CI: options.policyRulesAfterCi
+        ? JSON.stringify([options.policyRulesAfterCi])
+        : "",
+      PUBLICATION_METADATA_EXIT: String(options.metadataExit ?? 0),
+      PUBLICATION_METADATA_AFTER_CI: options.metadataAfterCi ?? "",
+      PUBLICATION_METADATA:
+        options.metadata ??
+        JSON.stringify({
+          head: { sha: options.headOid ?? headOid },
+          base: {
+            sha: options.baseOid ?? baseOid,
+            ref: options.baseRef ?? "main",
           },
-        ),
-        PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),
-        PUBLICATION_CHECK_RUNS_EXIT: String(options.checkRunsExit ?? 0),
-        PUBLICATION_REVIEW: JSON.stringify(options.existingReview ?? {}),
-        PUBLICATION_REVIEW_AFTER_CI: options.reviewAfterCi
-          ? JSON.stringify(options.reviewAfterCi)
-          : "",
-        PUBLICATION_CHECK_RUNS: options.checkRuns ?? checkRunPages(passingRun),
-        PUBLICATION_PR_EVENTS: JSON.stringify([options.prEvents ?? []]),
-        PUBLICATION_PR_EVENTS_EXIT: String(options.prEventsExit ?? 0),
-        PUBLICATION_USER: options.publisher ?? "publisher",
-        PUBLICATION_RELATION: String(options.relationPullNumber ?? 35),
-        GH_ROUTE: options.route ?? "native",
-        PUBLICATION_THREAD_METADATA:
-          options.threadMetadata ?? threadPage([{ id: "PRRT_123", commentIds: [80, 81] }]),
-        PUBLICATION_POLICY_RULES: JSON.stringify(
-          options.policyRulePages ?? [options.policyRules ?? []],
-        ),
-        PUBLICATION_POLICY_RULES_AFTER_CI: options.policyRulesAfterCi
-          ? JSON.stringify([options.policyRulesAfterCi])
-          : "",
-        PUBLICATION_METADATA_EXIT: String(options.metadataExit ?? 0),
-        PUBLICATION_METADATA_AFTER_CI: options.metadataAfterCi ?? "",
-        PUBLICATION_METADATA:
-          options.metadata ??
-          JSON.stringify({
-            head: { sha: options.headOid ?? headOid },
-            base: {
-              sha: options.baseOid ?? baseOid,
-              ref: options.baseRef ?? "main",
-            },
-            user: { login: options.author ?? "author" },
-          }),
-      },
+          user: { login: options.author ?? "author" },
+        }),
     });
     const records: TransportRecord[] = existsSync(recordPath)
       ? readFileSync(recordPath, "utf8")

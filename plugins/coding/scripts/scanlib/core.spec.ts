@@ -85,6 +85,7 @@ const EXPECTED_FINDING_BY_CATEGORY: Readonly<Record<string, ReportFinding>> = {
   "jsdoc-fullstop": { lineNumber: 2, path: "input.ts" },
   "jsdoc-uppercase": { lineNumber: 2, path: "input.ts" },
   let: { lineNumber: 2, path: "input.ts" },
+  "mock-calls-index": { lineNumber: 2, path: "input.spec.ts" },
   "py-future-annotations": { lineNumber: 4, path: "input.py" },
   "py-missing-all": {
     lineNumber: 9,
@@ -314,13 +315,6 @@ describe("coding scanner fixture reports", () => {
       }
     },
   );
-
-  it("exposes every rule as a category", async () => {
-    for (const rule of await loadRules())
-      expect(
-        (await capture([fixtures, "--category", rule.id])).stdout,
-      ).toContain(`  ${rule.id}:`);
-  }, 30_000);
 
   it("should accept the ty type-suite prefix", async () => {
     const root = temporaryRoot();

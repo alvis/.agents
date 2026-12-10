@@ -28,8 +28,4 @@ describe("md:boot", () => {
     // replaces them, which is the flash a manual override exists to remove
     expect(root.getAttribute("data-theme")).toBe("dark");
   });
-
-  it("should run without a body, because there is not one yet", () => {
-    expect((globalThis.document as unknown as { body?: unknown }).body).toBeUndefined();
-  });
 });

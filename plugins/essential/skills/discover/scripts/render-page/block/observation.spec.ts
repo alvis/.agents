@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { renderObservations } from "./observation.ts";
 import { RenderError } from "../error.ts";
 import { freshIds } from "../id.ts";
-import { ANSWER_KIND } from "../vocabulary.ts";
 
 import type { PageIds } from "../id.ts";
 import type { Block, Observation } from "../types.ts";
@@ -64,7 +63,6 @@ describe("fn:renderObservations", () => {
     // a kind of its own would be a fourth copy of the checklist serialisation
     const drawn = draw();
 
-    expect(ANSWER_KIND.observations).toEqual("checklist");
     expect(drawn).toContain('data-question-kind="checklist"');
     expect(drawn).not.toContain('data-question-kind="observations"');
   });
@@ -103,7 +101,7 @@ describe("fn:renderObservations", () => {
 
     expect(() => draw({ items: twice })).toThrow(RenderError);
     expect(() => draw({ items: twice })).toThrow(
-      'sections[0].blocks[0].items[1].title: duplicate observation "The wizard cannot be resumed", which a tick is recorded by; give each card its own title',
+      /^sections\[0\]\.blocks\[0\]\.items\[1\]\.title: .*"The wizard cannot be resumed"/,
     );
   });
 

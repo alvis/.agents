@@ -1,16 +1,33 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
 
 import { describe, expect, it } from "vitest";
 
+const run = promisify(execFile);
+
+const SCRIPT = resolve(import.meta.dirname, "test-sync-pr-stack.sh");
+
+// the script's own group list, so a group added there runs here too. each
+// group is an independent process with its own temporary root, so the groups
+// run concurrently and the file's wall time is its slowest group
+const listed = /^ALL_GROUPS="([^"]*)"/mu.exec(readFileSync(SCRIPT, "utf8"));
+if (listed === null) throw new Error(`${SCRIPT} no longer declares ALL_GROUPS`);
+const GROUPS = listed[1].split(/\s+/u).filter(Boolean);
+
 describe("PR stack synchronization regressions", () => {
-  it("should pass the portable stack synchronization regression", () => {
-    const result = spawnSync(
-      "/bin/bash",
-      [resolve(import.meta.dirname, "test-sync-pr-stack.sh")],
-      { encoding: "utf8", timeout: 60_000 },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("sync-pr-stack:");
-  }, 70_000);
+  it.concurrent.each(GROUPS)(
+    "should pass the %s synchronization scenarios",
+    async (group) => {
+      const { stdout } = await run(
+        "/bin/bash",
+        [SCRIPT, group],
+        { encoding: "utf8", timeout: 60_000 },
+      );
+
+      expect(stdout).toBe(`sync-pr-stack: ${group} passed\n`);
+    },
+    70_000,
+  );
 });

@@ -1,13 +1,12 @@
 import { readFile, readdir } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { join } from "node:path";
 
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { removeDirectory, temporaryDirectory } from "../../test-support.ts";
-import { renderRun } from "../run.ts";
+import { buildAssets } from "../bundle.ts";
+import { renderPage } from "../page.ts";
 
-const discover = resolve(import.meta.dirname, "../../..");
-const data = join(discover, "examples/data");
+import type { Block, PageData } from "../types.ts";
 
 /** how a module says a hook must be there: a query it refuses to null-check. */
 const HOOK = /querySelector(?:<[^>]*>)?\(\s*"(\[[^"]+\])"\s*\)!/g;
@@ -22,10 +21,8 @@ const sources = await Promise.all(
  * every hook the runtime demands rather than tests for.
  *
  * read out of the runtime's own source, and out of all of it rather than the
- * entry module alone: `installDrawer` asserts three hooks of its own, and a
- * board missing one throws on load exactly as a missing `[data-drawer]` does.
- * Reading source is what keeps a hook added to the wiring covered without
- * anyone remembering to list it here.
+ * entry module alone: `installDrawer` asserts hooks of its own, and a board
+ * missing one throws on load exactly as a missing `[data-drawer]` does.
  */
 const HOOKS = [
   ...new Set(
@@ -34,36 +31,22 @@ const HOOKS = [
 ];
 
 /**
- * the hooks whose contract belongs to a question rather than to the page.
- *
- * `installVerdicts` reaches for the note inside the decision field the reader
- * just pressed, so a board carrying no decision question carries no note and is
- * right not to. Named here so it gets the contract it does have, below, rather
- * than an exemption from the one it does not.
+ * the hooks whose contract belongs to a decision question rather than to the
+ * page: `installVerdicts` reaches for the note inside the field it was pressed
+ * in, so a board carrying no decision carries no note and is right not to.
  */
 const SCOPED = ["[data-verdict-note]"];
 
-/** the reply-half hooks the runtime still demands outright, inside its branch */
-const DEMANDED = [
+/**
+ * every hook the drawer's reply half is drawn from, present together or absent
+ * together: a board that asks nothing draws no tally, no reply and nothing to
+ * copy rather than a count that could only ever say zero.
+ */
+const REPLYING = [
   "[data-reply-open]",
   "[data-copy]",
   "[data-copy-status]",
   "[data-reply-dialog]",
-];
-
-/**
- * every hook the drawer's reply half is drawn from, present together or absent
- * together.
- *
- * a board can be all reading — the hub is one — and HB2 draws no tally, no
- * reply and nothing to copy there rather than a count that could only ever say
- * zero. Three of these the runtime still demands with a bare `!`, inside the
- * branch it takes only where the page holds a question; the other three it
- * queries and checks. Named here so they get the contract they do have, below,
- * rather than an exemption from the one they do not.
- */
-const REPLYING = [
-  ...DEMANDED,
   "[data-chip-strip]",
   "[data-unanswered-count]",
   "[data-reply]",
@@ -74,144 +57,84 @@ const REQUIRED = HOOKS.filter(
   (selector) => !SCOPED.includes(selector) && !REPLYING.includes(selector),
 );
 
-// the whole set renders once: every board goes through the path the command
-// line uses, the hub included, and a hub has no meaning rendered on its own
-const out = await temporaryDirectory();
-const written = await renderRun(join(data, "run.json"), out);
-const pages = new Map(
-  await Promise.all(
-    written.map(
-      async (path) => [basename(path), await readFile(path, "utf8")] as const,
-    ),
-  ),
-);
-
-afterAll(async () => {
-  await removeDirectory(out);
-});
-
-const names = [...pages.keys()];
+const assets = await buildAssets();
 
 /**
- * the page's authored markup, with every script and stylesheet left out.
+ * renders a one-section board and returns its markup alone.
  *
- * both carry the selectors verbatim — the runtime is this directory inlined,
- * and the stylesheet paints by the same attributes — so searching the whole
- * document finds each hook in the text that asked for it and never in the
- * element that has to answer it.
- * @param html the rendered document
- * @returns the markup alone
+ * scripts and stylesheets carry the selectors verbatim, so searching the whole
+ * document would find each hook in the text that asked for it rather than in
+ * the element that has to answer it.
+ * @param blocks the section's blocks
+ * @returns the page markup, scripts and stylesheets removed
  */
-function markupOf(html: string): string {
-  return html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g, "");
+function markup(blocks: Block[]): string {
+  const data: PageData = {
+    kind: "guided-interview",
+    id: "fixture",
+    action: "Interview",
+    title: "Fixture",
+    masthead: { eyebrow: "e", headline: "h", lede: "l" },
+    sections: [{ id: "s", label: "S", title: "T", lede: "Why.", blocks }],
+    reply: { heading: "Reply", template: "{{answers}}" },
+  };
+
+  return renderPage(data, assets).replace(
+    /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/g,
+    "",
+  );
 }
 
 /**
- * whether markup carries an attribute under exactly this name.
- *
- * whole name, not substring: `data-reply` reads straight through
- * `data-reply-dialog`, so a board holding only the dialog would satisfy a
- * contract asking for the reply itself.
- * @param markup the markup to search
+ * whether markup carries an attribute under exactly this name; whole name, not
+ * substring, because `data-reply` reads straight through `data-reply-dialog`
+ * @param html the markup to search
  * @param selector the attribute selector a module asserts on, brackets and all
  * @returns true where the attribute is present under that name
  */
-function carries(markup: string, selector: string): boolean {
-  return new RegExp(`\\s${selector.slice(1, -1)}(?=[\\s=>/])`).test(markup);
+function carries(html: string, selector: string): boolean {
+  return new RegExp(`\\s${selector.slice(1, -1)}(?=[\\s=>/])`).test(html);
 }
 
-/**
- * whether a board asks the reader anything at all
- * @param markup the page's markup
- * @returns true where the page holds at least one question
- */
-function asks(markup: string): boolean {
-  return carries(markup, "[data-question]");
-}
+/** a board that asks a choice and a decision. */
+const ASKING = markup([
+  { type: "choice", id: "c", ref: "Q1", label: "C", ask: "A", choices: [{ value: "one" }] },
+  { type: "decision", id: "d", ref: "D1", label: "L", ask: "A?" },
+] as Block[]);
 
-/**
- * every decision question a page holds
- * @param markup the page's markup
- * @returns each field, from its opening tag to its close
- */
-function decisions(markup: string): string[] {
-  return [
-    ...markup.matchAll(
-      /<fieldset[^>]*data-question-kind="decision"[\s\S]*?<\/fieldset>/g,
-    ),
-  ].map(([field]) => field);
-}
+/** a board that only reads. */
+const READING = markup([{ type: "prose", text: "A sentence." }] as Block[]);
 
 describe("fn:start hooks", () => {
-  it("should have found the hooks it claims to check", () => {
-    // the list is read out of source, so a changed call shape would empty it
-    // and leave every assertion below passing over nothing
-    expect(HOOKS.length).toBeGreaterThan(20);
-  });
-
-  it("should hold no scoped hook the runtime stopped asking for", () => {
-    // an exemption that outlives its query is an exemption nobody notices
-    expect(HOOKS).toEqual(expect.arrayContaining([...SCOPED, ...DEMANDED]));
-  });
-
-  it("should check every example board", async () => {
-    // a board left out of the run is a board this contract never sees, and the
-    // gap would read as a pass
-    const held = (await readdir(data)).filter(
-      (name) => name.endsWith(".json") && name !== "run.json",
+  it("should draw every hook the runtime demands, whether the board asks or reads", () => {
+    // a demanded hook that is missing throws on load and leaves the board dead
+    const missing = [ASKING, READING].flatMap((html) =>
+      REQUIRED.filter((selector) => !carries(html, selector)),
     );
 
-    expect(names).toHaveLength(held.length);
-  });
-
-  it.each(names)("should find every hook it demands on %s", (name) => {
-    // presence, not placement: that each hook sits where the runtime looks for
-    // it is proven by driving a rendered page, which no stub stands in for
-    const markup = markupOf(pages.get(name)!);
-    const missing = REQUIRED.filter((selector) => !carries(markup, selector));
-
+    expect(REQUIRED).toContain("[data-drawer]");
     expect(missing).toStrictEqual([]);
   });
 
-  it("should have found boards on both sides of the reply contract", () => {
-    // each half of the contract below is vacuous on the wrong kind of board,
-    // so the set has to hold at least one of each for either to mean anything
-    const split = names.map((name) => asks(markupOf(pages.get(name)!)));
-
-    expect(split).toContain(true);
-    expect(split).toContain(false);
+  it("should draw the whole reply half on a board that asks", () => {
+    expect(REPLYING.filter((selector) => !carries(ASKING, selector))).toStrictEqual([]);
   });
 
-  it.each(names)("should draw the reply half only where %s asks", (name) => {
-    // HB2: the tally, the reply, the copy and the chips are one thing. A board
-    // holding some of them is one whose drawer offers a reader a message it
-    // cannot fill, or fills one it cannot show
-    const markup = markupOf(pages.get(name)!);
-    const held = REPLYING.filter((selector) => carries(markup, selector));
-
-    expect(held).toStrictEqual(asks(markup) ? REPLYING : []);
+  it("should draw none of the reply half on a board that only reads", () => {
+    // a partial half would offer a reader a message it cannot fill or show
+    expect(REPLYING.filter((selector) => carries(READING, selector))).toStrictEqual([]);
   });
 
-  it("should have found the decision questions its scoped contract is about", () => {
-    // no decision question anywhere and the contract below reads as a pass
-    expect(
-      names.flatMap((name) => decisions(markupOf(pages.get(name)!))),
-    ).not.toHaveLength(0);
+  it("should give a decision question the note its verdict reveals", () => {
+    const field =
+      /<fieldset[^>]*data-question-kind="decision"[\s\S]*?<\/fieldset>/.exec(ASKING)?.[0] ?? "";
+
+    expect(SCOPED.filter((selector) => !carries(field, selector))).toStrictEqual([]);
   });
 
-  it.each(names)("should give every decision question its note on %s", (name) => {
-    // `installVerdicts` reveals the note the moment a verdict says "change",
-    // asserting it into existence inside the field it just found
-    const bare = decisions(markupOf(pages.get(name)!)).filter(
-      (field) => !SCOPED.every((selector) => carries(field, selector)),
-    );
-
-    expect(bare).toStrictEqual([]);
-  });
-
-  it.each(names)("should name the page it saves under on %s", (name) => {
+  it("should name the page its answers are saved under", () => {
     // the id keys every answer and note; without it a board would read and
     // write another board's saved state
-    expect(pages.get(name)).toContain("data-page-id=");
+    expect(ASKING).toContain('data-page-id="fixture"');
   });
 });

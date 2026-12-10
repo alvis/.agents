@@ -17,27 +17,34 @@ import { registry } from "./kinds/index.ts";
 import { appendSweepEvent } from "./kinds/journal.ts";
 import { unexplainedFacts } from "./parity.ts";
 import { restoreMigration } from "./restore.ts";
-import { guardedFiles, leaseHeartbeat } from "./writer.ts";
+import { guardedFiles } from "./writer.ts";
 
 import type { FaultPoint } from "./apply.ts";
 import type { PlanDependencies } from "./plan.ts";
 import type { ParkedFixture } from "./test-support.ts";
-import type { FileMutation } from "./writer.ts";
+import type { FileMutation, Heartbeat } from "./writer.ts";
 
 // this module runs as its own process, where vitest does not resolve, so the parked fixture's runs live here rather than in test-support
 
 /** the real kinds, parity, and sweep journal */
 export const realDependencies: PlanDependencies = { registry, parity: unexplainedFacts, appendSweepEvent, contractRevision: stateContractRevision() };
 
+/**
+ * an owning-lease heartbeat that always holds: runs that test recovery rather than lease loss use it, because a
+ * `state-lease heartbeat` shell before every mutation doubles a run; the fixture's real lease outlives a run by its 1800 s TTL
+ * @returns ok
+ */
+export const heldHeartbeat: Heartbeat = () => ({ status: "ok" });
+
 /** the parked fixture's scopes: its live stream, its parked stream's archive scope, and the global scope */
-export const PARKED_SCOPES = ["works/lantern-index", "archive/harbor-sketch", ""] as const;
+const PARKED_SCOPES = ["works/lantern-index", "archive/harbor-sketch", ""] as const;
 
 /**
  * the parked-fixture scope a state-root-relative path belongs to
  * @param path state-root-relative path
  * @returns the scope; the global scope for root files
  */
-export function parkedScopeOf(path: string): (typeof PARKED_SCOPES)[number] {
+function parkedScopeOf(path: string): (typeof PARKED_SCOPES)[number] {
   return PARKED_SCOPES.find((scope) => scope !== "" && path.startsWith(`${scope}/`)) ?? "";
 }
 
@@ -55,7 +62,7 @@ export function applyParked(fixture: ParkedFixture, fault?: (point: FaultPoint) 
     approve: fixture.digest,
     statesParent: join(fixture.root, "..", "states-parent"),
     session: {
-      heartbeat: leaseHeartbeat(fixture.ownerDirectory, fixture.token),
+      heartbeat: heldHeartbeat,
       owner: { workDirectory: fixture.ownerDirectory, token: fixture.token },
       leases: stateLeases(fixture.root, new Map([["lantern-index", fixture.token]]), true),
     },
@@ -78,7 +85,7 @@ export function restoreParked(fixture: ParkedFixture, fault?: (mutation: FileMut
   return restoreMigration({
     backupDir: fixture.backupDir,
     approve: verdict.status === "verified" ? verdict.manifestDigest : "",
-    files: guardedFiles(fixture.root, leaseHeartbeat(fixture.ownerDirectory, fixture.token), fault),
+    files: guardedFiles(fixture.root, heldHeartbeat, fault),
     leases: stateLeases(fixture.root, new Map([["lantern-index", fixture.token]]), true),
     dependencies: realDependencies,
     breakLock,
@@ -94,6 +101,8 @@ export interface CrashSelector {
   readonly scope: string;
   readonly step?: FaultPoint["step"];
   readonly operation?: FileMutation["operation"];
+  /** the state-root-relative file the mutation targets */
+  readonly path?: string;
   /** one-based ordinal among the matching mutations */
   readonly nth: number;
 }
@@ -104,12 +113,13 @@ export interface CrashSelector {
  * @param point the point
  * @returns true when it counts
  */
-export function selectsPoint(selector: Omit<CrashSelector, "nth" | "run">, point: FaultPoint): boolean {
+function selectsPoint(selector: Omit<CrashSelector, "nth" | "run">, point: FaultPoint): boolean {
   return (
     point.path !== undefined &&
     point.scope === selector.scope &&
     (selector.step === undefined || point.step === selector.step) &&
-    (selector.operation === undefined || point.operation === selector.operation)
+    (selector.operation === undefined || point.operation === selector.operation) &&
+    (selector.path === undefined || point.path === selector.path)
   );
 }
 
@@ -119,8 +129,12 @@ export function selectsPoint(selector: Omit<CrashSelector, "nth" | "run">, point
  * @param mutation the mutation
  * @returns true when it counts
  */
-export function selectsMutation(selector: Omit<CrashSelector, "nth" | "run">, mutation: FileMutation): boolean {
-  return parkedScopeOf(mutation.path) === selector.scope && (selector.operation === undefined || mutation.operation === selector.operation);
+function selectsMutation(selector: Omit<CrashSelector, "nth" | "run">, mutation: FileMutation): boolean {
+  return (
+    parkedScopeOf(mutation.path) === selector.scope &&
+    (selector.operation === undefined || mutation.operation === selector.operation) &&
+    (selector.path === undefined || mutation.path === selector.path)
+  );
 }
 
 if (import.meta.main) {

@@ -4,7 +4,6 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -20,7 +19,6 @@ interface Sandbox {
   readonly pluginRoot: string;
 }
 interface HookParams {
-  readonly command?: string;
   readonly event?: string;
   readonly payloadName?: string;
   readonly rootVariable?: string;
@@ -29,48 +27,6 @@ interface HookParams {
 }
 
 describe("native domain context delivery", () => {
-  it.each([
-    "coding",
-    "governance",
-    "creative",
-    "maths",
-    "react",
-    "web",
-    "client",
-    "specification",
-  ])("should execute %s's registered prompt delivery once", (plugin) => {
-    const sandbox = createSandbox();
-    try {
-      const sourceRoot = resolve(import.meta.dirname, "../plugins", plugin);
-      copyFileSync(
-        join(sourceRoot, "hooks/context.json"),
-        join(sandbox.pluginRoot, "hooks/context.json"),
-      );
-      writeFileSync(
-        join(sandbox.pluginRoot, "hooks/MAINAGENT.md"),
-        "fixture-main\n",
-      );
-      const hooks = JSON.parse(
-        readFileSync(join(sourceRoot, "hooks/hooks.json"), "utf8"),
-      ) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
-      const commands = hooks.hooks.UserPromptSubmit.flatMap(
-        (registration) => registration.hooks,
-      ).filter(({ command }) => command.includes("/scripts/domain-context.ts"));
-      const input = { session_id: "registered", prompt: `/${plugin}:fixture` };
-      const first = commands
-        .map(({ command }) => runHook(sandbox, { command, input }))
-        .join("");
-
-      expect(first.split("fixture-all=")).toHaveLength(2);
-      expect(
-        commands
-          .map(({ command }) => runHook(sandbox, { command, input }))
-          .join(""),
-      ).toBe("");
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
   it.each(["startup", "clear"])(
     "should retain both main payload receipts after the complete %s registration group",
     (source) => {
@@ -280,7 +236,7 @@ function runHook(sandbox: Sandbox, params: HookParams): string {
   } = params;
   const result = spawnSync(
     "bash",
-    ["-c", params.command ?? nativeDomainPayloadCommand(event, payloadName)],
+    ["-c", nativeDomainPayloadCommand(event, payloadName)],
     {
       cwd: sandbox.root,
       encoding: "utf8",

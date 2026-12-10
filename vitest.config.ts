@@ -80,7 +80,20 @@ export default {
       },
     },
   ],
+  resolve: {
+    alias: {
+      // the one copy of the fixture-cache helpers, shared by specs in every
+      // plugin without a relative path out of the plugin
+      "#fixture-template": join(import.meta.dirname, "scripts/fixture-template.ts"),
+    },
+  },
   test: {
+    // vitest's defaults plus jj's own directory: `jj run` keeps whole working
+    // copies under `.jj/run/`, whose specs would otherwise run again.
+    exclude: ["**/node_modules/**", "**/.git/**", "**/.jj/**"],
+    // one temporary directory per run for fixtures too slow to build per test,
+    // such as prepared git and jj repositories; specs read it with `inject`.
+    globalSetup: ["scripts/vitest-fixture-cache.ts"],
     // return every `vi.spyOn` target to its original before each test. no spec
     // installs a spy at file scope, so nothing depends on one outliving the
     // test that made it.

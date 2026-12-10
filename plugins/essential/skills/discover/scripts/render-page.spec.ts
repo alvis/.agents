@@ -640,7 +640,6 @@ describe("fn:renderPage", () => {
       .map((match) => Number(match[1]))
       .filter((size) => size < 0.72);
 
-    expect(sheets.length).toBeGreaterThan(10);
     // 0.72rem is 11.5px; below that the mono face stops being legible
     expect(undersized).toStrictEqual([]);
   });

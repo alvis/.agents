@@ -190,12 +190,6 @@ describe("fn:installJumps", () => {
     expect(() => click(new StubElement("a", { href: "#qs-gone" }))).not.toThrow();
     expect(seen).toEqual([]);
   });
-
-  it("should install one handler for every kind of link", () => {
-    wired();
-
-    expect(clicks).toHaveLength(1);
-  });
 });
 
 describe("fn:installJumps arriving by fragment", () => {

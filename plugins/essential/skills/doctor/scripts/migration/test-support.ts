@@ -15,14 +15,17 @@ import { join, resolve } from "node:path";
 
 import { decodeDocument, encodeDocument, kindForPath } from "../../../../scripts/state-codec.ts";
 import { StateRoot, stream } from "../test-support.ts";
-import { realDependencies } from "./crash-runner.ts";
-import { storePlan } from "./backup.ts";
+import { applyMigration, stateLeases } from "./apply.ts";
+import { heldHeartbeat, realDependencies } from "./crash-runner.ts";
+import { storePlan, verifyBackup } from "./backup.ts";
 import { appendSweepEvent } from "./kinds/journal.ts";
 import { CONTRACT_REVISION, FIXTURE_ROOT } from "./kinds/test-support.ts";
 import { planMigration, sha256 } from "./plan.ts";
-import { leaseHeartbeat } from "./writer.ts";
+import { restoreMigration } from "./restore.ts";
+import { guardedFiles, leaseHeartbeat } from "./writer.ts";
 
 import type { DocumentKind } from "../../../../scripts/state-model.ts";
+import type { ApplyOptions, ApplySession } from "./apply.ts";
 import type { CrashSelector } from "./crash-runner.ts";
 import type { KindMigration } from "./contract.ts";
 import type { MigrationRegistry, PlanDependencies } from "./plan.ts";
@@ -172,10 +175,91 @@ export function scratch(name: string): string {
 }
 
 export { leaseHeartbeat };
-export { applyParked, PARKED_SCOPES, parkedScopeOf, realDependencies, restoreParked } from "./crash-runner.ts";
+export { applyParked, heldHeartbeat, realDependencies, restoreParked } from "./crash-runner.ts";
 
 /** thrown by a fault hook to simulate a crash */
 export class Crash extends Error {}
+
+/** a legacy fixture with its plan stored */
+export type PlannedLegacy = LegacyFixture & { readonly digest: string; readonly pristine: Record<string, string> };
+
+/**
+ * builds the legacy fixture and stores its plan
+ * @param name scratch name
+ * @param edit changes the legacy root before planning
+ * @returns the fixture, its plan digest, and its pristine snapshot
+ */
+export function plannedLegacy(name: string, edit: (root: string) => void = () => undefined): PlannedLegacy {
+  const fixture = legacyFixture(scratch(name));
+
+  edit(fixture.root);
+  const plan = planMigration({ stateRoot: fixture.root, backupDir: fixture.backupDir, plannedAt: PLANNED_AT, dependencies: fakeDependencies });
+
+  return { ...fixture, digest: storePlan(fixture.backupDir, plan), pristine: snapshot(fixture.root, withoutLeases) };
+}
+
+/**
+ * runs apply over a legacy fixture with the owner's stream token, acquiring the other stream's lease
+ * @param fixture the fixture
+ * @param overrides option and session overrides
+ * @returns the outcome
+ */
+export function applyLegacy(fixture: PlannedLegacy, overrides: Partial<ApplyOptions & ApplySession> = {}): ReturnType<typeof applyMigration> {
+  const { heartbeat, owner, leases, ...options } = overrides;
+
+  return applyMigration({
+    stateRoot: fixture.root,
+    backupDir: fixture.backupDir,
+    approve: fixture.digest,
+    statesParent: join(fixture.root, "..", "states-parent"),
+    session: {
+      heartbeat: heartbeat ?? heldHeartbeat,
+      owner: owner ?? { workDirectory: fixture.ownerDirectory, token: fixture.token },
+      leases: leases ?? stateLeases(fixture.root, new Map([["alpha", fixture.token]]), true),
+    },
+    dependencies: fakeDependencies,
+    ...options,
+  });
+}
+
+/**
+ * restores a legacy fixture with the backup's own manifest digest
+ * @param fixture the fixture
+ * @param discardChanges whether to override conflicts
+ * @returns the outcome
+ */
+export function restoreLegacy(fixture: PlannedLegacy, discardChanges = false): ReturnType<typeof restoreMigration> {
+  const verdict = verifyBackup(fixture.backupDir, fixture.root);
+
+  return restoreMigration({
+    backupDir: fixture.backupDir,
+    approve: verdict.status === "verified" ? verdict.manifestDigest : "",
+    files: guardedFiles(fixture.root, heldHeartbeat),
+    leases: stateLeases(fixture.root, new Map([["alpha", fixture.token]]), true),
+    discardChanges,
+    dependencies: fakeDependencies,
+  });
+}
+
+/**
+ * the tree an uninterrupted apply of the `run` legacy fixture leaves, live state aside; built once per test file
+ * @returns relative path to sha256
+ */
+export const legacyReference = (() => {
+  let cached: Record<string, string> | undefined;
+
+  return (): Record<string, string> => {
+    if (!cached) {
+      const fixture = plannedLegacy("run");
+      const outcome = applyLegacy(fixture);
+
+      if (outcome.status !== "applied") throw new Error(`the reference apply ended ${outcome.status}`);
+      cached = snapshot(fixture.root, withoutLiveState);
+    }
+
+    return cached;
+  };
+})();
 
 /**
  * the synthetic legacy root, whose `harbor-sketch` stream is parked, planned with the owner lease on `lantern-index`
@@ -227,18 +311,6 @@ export function crashOn<Point>(accepts: (point: Point) => boolean, nth: number):
   return (point) => {
     if (accepts(point) && ++seen === nth) throw new Crash(`crash at point ${nth}`);
   };
-}
-
-/**
- * the first and last ordinal among the recorded points a predicate accepts, so a case crashes on both ends of a step
- * @param points recorded points
- * @param accepts selects the counted points
- * @returns distinct one-based ordinals; empty when none is accepted
- */
-export function firstAndLast<Point>(points: readonly Point[], accepts: (point: Point) => boolean): number[] {
-  const count = points.filter(accepts).length;
-
-  return [...new Set([1, count])].filter((nth) => nth >= 1 && nth <= count);
 }
 
 /**

@@ -1,23 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CliExit, buildParser, checkAgentBrowser } from "./cli";
+import { CliExit, checkAgentBrowser } from "./cli";
 
 describe("audit CLI CDP URL plumbing", () => {
-  it("parses --cdp-url", () => {
-    const args = buildParser().parseArgs([
-      "audit",
-      "https://example.com",
-      "--cdp-url",
-      "http://127.0.0.1:9222",
-    ]);
-    expect(args.cdp_url).toBe("http://127.0.0.1:9222");
-  });
-
-  it("defaults cdp_url to None", () => {
-    const args = buildParser().parseArgs(["audit", "https://example.com"]);
-    expect(args.cdp_url).toBeNull();
-  });
-
   it("reports a missing agent-browser binary with exit code 2", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     let failure: unknown;

@@ -1,52 +1,26 @@
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { selectsMutation } from "./crash-runner.ts";
-import {
-  applyParked,
-  crashChild,
-  firstAndLast,
-  PARKED_SCOPES,
-  parkedFixture,
-  restoreParked,
-  snapshot,
-  withoutLeases,
-} from "./test-support.ts";
+import { applyParked, crashChild, parkedFixture, restoreParked, snapshot, withoutLeases } from "./test-support.ts";
 
 import type { FileMutation } from "./writer.ts";
 
-// each case runs an apply, a killed restore, and a second restore, every mutation spawning lease and replace-file shells, so one case takes tens of seconds
-vi.setConfig({ testTimeout: 300_000, hookTimeout: 300_000 });
+// each case runs an apply, a killed restore, and a second restore, every stream write spawning state-write, so one case takes several seconds
+vi.setConfig({ testTimeout: 120_000 });
 
-const OPERATIONS = ["remove", "write"] as const;
+// restore resets the global scope, then the archive scope (moving the parked stream back), then the live stream, then actors.mdcx
+const CASES: readonly (readonly [string, string, FileMutation["operation"], string])[] = [
+  ["a stream's removals done and its write-backs not, the parked stream already back in its folder", "works/lantern-index", "write", "works/lantern-index/goal.md"],
+  ["actors.mdcx unwritten inside the actors lock the restore marked", "", "write", "actors.mdcx"],
+];
 
 describe("crash inside a restore", () => {
-  let recorded: FileMutation[] = [];
+  it.each(CASES)("should restore byte for byte after a kill leaves %s", (_, scope, operation, path) => {
+    const fixture = parkedFixture("crash-restore");
 
-  beforeAll(() => {
-    const fixture = parkedFixture("crash-restore-record");
-    const mutations: FileMutation[] = [];
-
-    applyParked(fixture);
-    restoreParked(fixture, (mutation) => void mutations.push(mutation));
-    recorded = mutations;
+    expect(applyParked(fixture)).toMatchObject({ status: "applied" });
+    expect(crashChild(fixture, { run: "restore", scope, operation, path, nth: 1 })).toBe("SIGKILL");
+    expect(restoreParked(fixture)).toMatchObject({ status: "locked" });
+    expect(restoreParked(fixture, undefined, true)).toMatchObject({ status: "restored" });
+    expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
   });
-
-  it.each(PARKED_SCOPES.flatMap((scope) => OPERATIONS.map((operation) => [scope, operation] as const)))(
-    "should restore byte for byte after a restore of %j crashed on its first and last %s",
-    (scope, operation) => {
-      const ordinals = firstAndLast(recorded, (mutation) => selectsMutation({ scope, operation }, mutation));
-
-      expect(ordinals.length).toBeGreaterThan(0);
-
-      for (const nth of ordinals) {
-        const fixture = parkedFixture("crash-restore");
-
-        expect(applyParked(fixture)).toMatchObject({ status: "applied" });
-        expect(crashChild(fixture, { run: "restore", scope, operation, nth })).toBe("SIGKILL");
-        expect(restoreParked(fixture)).toMatchObject({ status: "locked" });
-        expect(restoreParked(fixture, undefined, true)).toMatchObject({ status: "restored" });
-        expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
-      }
-    },
-  );
 });

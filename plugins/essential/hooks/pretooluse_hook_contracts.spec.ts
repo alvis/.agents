@@ -156,17 +156,15 @@ function runPlanInWorkspace({
   plan,
   cwd = process.cwd(),
   eventCwd,
-  variable = "CLAUDE_PLUGIN_ROOT",
 }: {
   readonly plan: string;
   readonly cwd?: string;
   readonly eventCwd?: string;
-  readonly variable?: string;
 }): Envelope {
   const completed = spawnSync("bash", ["-c", commandFor(plans)], {
     cwd,
     encoding: "utf8",
-    env: harnessEnvironment(variable),
+    env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
     input: JSON.stringify({ cwd: eventCwd, tool_input: { plan } }),
   });
   expect(completed.status, completed.stderr).toBe(0);
@@ -235,9 +233,6 @@ const violationFragments: Record<string, string> = {
   [plans]: "missing headings",
   [dispatch]: "Raj_TechLead",
 };
-const matrix = matchers.flatMap((matcher) =>
-  HARNESS_ROOT_VARIABLES.map((variable) => [matcher, variable] as const),
-);
 
 function question(
   ...options: Array<Record<string, string>>
@@ -255,39 +250,13 @@ function question(
 }
 
 describe("PreToolUse hook wiring", () => {
-  it.each(matrix)(
-    "should emit the native allow envelope for %s resolved through %s",
-    (matcher, variable) => {
-      const output = runHook(matcher, matcher === questions ? question({ label: "Proceed [Recommended]", description: "Continue validation." }) : {}, variable);
-      if (variable === "GROK_PLUGIN_ROOT") expectGrokAllow(output);
-      else expectAllowed(output);
-    },
-  );
-
-  it.each(matrix)(
-    "should emit the native deny envelope for %s resolved through %s",
-    (matcher, variable) => {
-      const output = runHook(matcher, violations[matcher]!, variable);
-      const reason =
-        variable === "GROK_PLUGIN_ROOT"
-          ? grokDenialReason(output)
-          : denialReason(output);
-      expect(reason).toContain(violationFragments[matcher]!);
-    },
-  );
-
-  it.each(matrix)(
-    "should validate %s through camelCase toolInput under %s",
-    (matcher, variable) => {
-      const isGrok = variable === "GROK_PLUGIN_ROOT";
-      const denied = runCamelHook(matcher, violations[matcher]!, variable);
-      const reason = isGrok
-        ? grokDenialReason(denied)
-        : denialReason(denied);
-      expect(reason).toContain(violationFragments[matcher]!);
-      const passed = runCamelHook(matcher, matcher === questions ? question({ label: "Proceed [Recommended]", description: "Continue validation." }) : {}, variable);
-      if (isGrok) expectGrokAllow(passed);
-      else expectAllowed(passed);
+  // Grok Build is the harness that sends camelCase toolInput; each matcher's validator reads it
+  it.each(matchers)(
+    "should validate %s through camelCase toolInput in Grok's envelope",
+    (matcher) => {
+      const denied = runCamelHook(matcher, violations[matcher]!, "GROK_PLUGIN_ROOT");
+      expect(grokDenialReason(denied)).toContain(violationFragments[matcher]!);
+      expectGrokAllow(runCamelHook(matcher, matcher === questions ? question({ label: "Proceed [Recommended]", description: "Continue validation." }) : {}, "GROK_PLUGIN_ROOT"));
     },
   );
 
@@ -308,20 +277,12 @@ describe("PreToolUse hook wiring", () => {
 });
 
 describe("portable rejection guidance", () => {
-  const cases = [
-    ["malformed question", questions, {}, "questions"],
-    ["untagged option", questions, question({ label: "Ship now" }), "questions"],
-    ["unknown option tag", questions, question({ label: "Ship now [Fast]" }), "questions"],
-    ["incomplete plan", plans, { plan: "## Context\nIncomplete." }, "plan"],
-  ] as const;
-
-  it.each(cases.flatMap(([name, matcher, input, guide]) =>
-    HARNESS_ROOT_VARIABLES.map((variable) => ({ name, matcher, input, guide, variable })),
-  ))("should name one portable guide for $name under $variable", ({ matcher, input, guide, variable }) => {
-    const output = runHook(matcher, input, variable);
-    const reason = variable === "GROK_PLUGIN_ROOT"
-      ? grokDenialReason(output)
-      : denialReason(output);
+  // every question denial and every plan denial passes through its validator's one deny() wrapper
+  it.each([
+    { name: "unknown option tag", matcher: questions, input: question({ label: "Ship now [Fast]" }), guide: "questions" },
+    { name: "incomplete plan", matcher: plans, input: { plan: "## Context\nIncomplete." }, guide: "plan" },
+  ])("should name one portable guide for $name", ({ matcher, input, guide }) => {
+    const reason = denialReason(runHook(matcher, input));
 
     expect(reason.split(`essential:directions/${guide}.md`)).toHaveLength(2);
     expect(reason.split(`directions/${guide}.md`)).toHaveLength(2);
@@ -361,20 +322,20 @@ describe("question validator", () => {
     }));
   });
 
-  it.each([{}, { questions: [] }, { questions: "invalid" }, { questions: [{ question: "Choose?", options: [42] }] }])(
+  // `{}` and `{ questions: [] }` reach the same schema refusal; the retired-switch spec below sends the latter
+  it.each([{ questions: "invalid" }, { questions: [{ question: "Choose?", options: [42] }] }])(
     "should deny malformed question payload %j",
     (input) => expect(denialReason(runHook(questions, input))).toBeTruthy(),
   );
 
-  it.each(HARNESS_ROOT_VARIABLES)("should deny missing question envelopes under %s", (variable) => {
+  it("should deny a missing question envelope", () => {
     const completed = spawnSync("bash", ["-c", commandFor(questions)], {
       encoding: "utf8",
-      env: harnessEnvironment(variable),
+      env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
       input: JSON.stringify({ tool_name: "request_user_input" }),
     });
     expect(completed.status, completed.stderr).toBe(0);
-    const output = JSON.parse(completed.stdout) as Envelope;
-    expect(variable === "GROK_PLUGIN_ROOT" ? grokDenialReason(output) : denialReason(output)).toBeTruthy();
+    expect(denialReason(JSON.parse(completed.stdout) as Envelope)).toBeTruthy();
   });
 
   it("should deny an option without a tag and name every valid tag", () => {
@@ -390,16 +351,15 @@ describe("question validator", () => {
     expect(reason).toContain("Consolidate purchasing");
     for (const tag of validTags) expect(reason).toContain(tag);
   });
-  it.each(["Fast", "Recommeded"])("should deny invalid tag %s by name", (tag) =>
+  it("should deny an invalid tag by name", () =>
     expect(
       denialReason(
         runHook(
           questions,
-          question({ label: `Ship it [${tag}]`, description: "Quick." }),
+          question({ label: "Ship it [Recommeded]", description: "Quick." }),
         ),
       ),
-    ).toContain(`[${tag}]`),
-  );
+    ).toContain("[Recommeded]"));
   it("should allow a question without a mechanically recommended option", () =>
     expectAllowed(
       runHook(
@@ -450,14 +410,13 @@ describe("plan validator", () => {
     expect(reason).toContain("essential:references/naming.md");
   });
 
-  it.each(["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"])(
-    "should accept proposed %s branch names without existing refs",
-    (type) => {
-      for (const name of [`${type}/proposed-work`, `${type}/proposed-work/01-first-slice`, `${type}/proposed-work/99-last-slice`]) {
-        expectAllowed(runHook(plans, { plan: compliantPlan.replace("fix/plan-validation", name) }));
-      }
-    },
-  );
+  it("should accept proposed branch names of every conventional type without existing refs", () => {
+    // the validator checks every listed name in one pass, so one plan proposes them all
+    const names = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
+      .flatMap((type) => [`${type}/proposed-work`, `${type}/proposed-work/01-first-slice`, `${type}/proposed-work/99-last-slice`]);
+
+    expectAllowed(runHook(plans, { plan: compliantPlan.replace("`fix/plan-validation`", names.join(", ")) }));
+  });
 
   it.each([
     "Branch(es): fix/proposed-work (git)",
@@ -554,26 +513,13 @@ describe("plan validator", () => {
     }
   });
 
-  it.each(["CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "GROK_PLUGIN_ROOT"])(
-    "should enforce ref names through the native %s envelope",
-    (variable) => {
-      const output = runPlanInWorkspace({ variable, plan: compliantPlan.replace("fix/plan-validation", "invalid/work") });
-      const reason = variable === "GROK_PLUGIN_ROOT" ? grokDenialReason(output) : denialReason(output);
-      expect(reason).toContain("essential:references/naming.md");
-    },
-  );
-
   it("should allow a plan whose body exceeds pipe buffering after its first heading", () => {
     const plan = compliantPlan + "Detailed rationale.\n".repeat(20_000);
     expectAllowed(runHook(plans, { plan }));
   });
 
-  it.each(["CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"])("should reject a missing working environment through %s", (variable) => {
-    expect(denialReason(runHook(plans, { plan: compliantPlan.replace("## 📍 Working environment", "") }, variable))).toContain("missing headings: Working environment.");
-  });
-
-  it.each(["CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT"])("should accept a large plan presentation through %s", (variable) => {
-    expectAllowed(runHook(plans, { plan: compliantPlan + "Detailed rationale.\n".repeat(2_000) }, variable));
+  it("should name only a missing Working environment heading", () => {
+    expect(denialReason(runHook(plans, { plan: compliantPlan.replace("## 📍 Working environment", "") }, "PLUGIN_ROOT"))).toContain("missing headings: Working environment.");
   });
 
   it("should validate Grok's session-local plan before exit", () => {
@@ -651,18 +597,6 @@ describe("plan validator", () => {
     expect(denialReason(JSON.parse(result.stdout))).toMatch(/plan/i);
   });
 
-  it("should name only a missing Out of Scope heading", () =>
-    expect(
-      denialReason(
-        runHook(plans, { plan: compliantPlan.replace("## ✂️ Out of Scope", "") }),
-      ),
-    ).toContain("missing headings: Out of Scope."));
-  it("should name only a missing Context heading", () =>
-    expect(
-      denialReason(
-        runHook(plans, { plan: compliantPlan.replace("## 🧭 Context", "") }),
-      ),
-    ).toContain("missing headings: Context."));
   it("should name every missing default-plan heading", () =>
     expect(
       denialReason(
@@ -671,8 +605,6 @@ describe("plan validator", () => {
         }),
       ),
     ).toContain("missing headings: Goal, Requirements, Boundary, Out of Scope, Working environment, Tasks, Direction."));
-  it("should reject a plan missing Tasks", () =>
-    expect(denialReason(runHook(plans, { plan: compliantPlan.replace(/## 🗂️ Tasks\n\n- TST: Validate the plan\.\n\n/, "") }))).toContain("missing headings: Tasks."));
   it("should allow a complete plan", () =>
     expectAllowed(runHook(plans, { plan: compliantPlan })));
   it("should match headings at any depth and case", () =>
@@ -695,10 +627,6 @@ describe("plan validator", () => {
         }),
       ),
     ).toContain("missing headings: Goal."));
-  it("should not require headings in a Codex step list", () =>
-    expectAllowed(
-      runHook(plans, { plan: [{ step: "audit", status: "pending" }] }),
-    ));
 });
 
 describe("dispatch validator", () => {
@@ -715,16 +643,6 @@ describe("dispatch validator", () => {
     ])
       expect(reason).toContain(block);
   });
-  it("should deny the retired field-label interface", () =>
-    expect(
-      denialReason(
-        runHook(dispatch, {
-          prompt:
-            "checkout-refunds\n\nGoal: x\n\nRequirements:\n- y\n\nBoundary:\n- z\n\nDirections:\n- w\n\nContext:\nPath: /work\n",
-          name: teammate,
-        }),
-      ),
-    ).toContain("<goal>"));
   it("should deny an interface block that is never closed", () => {
     const reason = denialReason(
       runHook(dispatch, {
@@ -798,60 +716,47 @@ describe("dispatch validator", () => {
       }),
     ),
   );
-  it("should allow the compliant handover prompt", () =>
-    expectAllowed(
-      runHook(dispatch, { prompt: compliantPrompt, name: teammate }),
-    ));
   it("should allow leading indentation on the stable reference", () =>
     expectAllowed(
       runHook(dispatch, { prompt: `  ${compliantPrompt}`, name: teammate }),
     ));
-  it.each([
-    "Find every caller of parseRefund across the repo.",
-    compliantPrompt,
-    "",
-  ])("should exempt an unnamed nested spawn", (prompt) =>
-    expectAllowed(runHook(dispatch, { prompt, subagent_type: "Explore" })),
-  );
+  it("should exempt an unnamed nested spawn", () =>
+    expectAllowed(runHook(dispatch, { prompt: "Find every caller of parseRefund across the repo.", subagent_type: "Explore" })));
 });
 
 describe("fail-open behavior", () => {
   it.each([
-    [plans, {}],
-    [dispatch, {}],
     [plans, { plan: [{ step: "audit", status: "pending" }] }],
     [dispatch, { task: "audit the parser" }],
   ] as const)("should allow uncheckable %s payloads", (matcher, input) =>
     expectAllowed(runHook(matcher, input)),
   );
-  it.each(matrix)(
-    "should report malformed stdin for %s under %s",
-    (matcher, variable) => {
+  it.each(matchers)(
+    "should report malformed stdin for %s",
+    (matcher) => {
       const completed = spawnSync("bash", ["-c", commandFor(matcher)], {
         encoding: "utf8",
-        env: harnessEnvironment(variable),
+        env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
         input: "not json at all",
       });
       expect(completed.status, completed.stderr).toBe(0);
       const output = JSON.parse(completed.stdout) as Envelope;
-      if (matcher === questions || matcher === plans) {
-        expect(variable === "GROK_PLUGIN_ROOT" ? grokDenialReason(output) : denialReason(output)).toBeTruthy();
-      } else if (variable === "GROK_PLUGIN_ROOT") expectGrokAllow(output);
-      else expectAllowed(output);
+      if (matcher === dispatch) expectAllowed(output);
+      else expect(denialReason(output)).toBeTruthy();
     },
   );
 });
 
 
 describe("unconditional validation", () => {
-  it.each(HARNESS_ROOT_VARIABLES)("should reject malformed plans and questions despite the retired validation switch under %s", (variable) => {
+  it("should reject malformed plans and questions despite the retired validation switch", () => {
     for (const [matcher, toolInput] of [[plans, { plan: "incomplete" }], [questions, { questions: [] }]] as const) {
       const output = runHookWithVariables(matcher, toolInput, {
-        [variable]: plugin,
+        CLAUDE_PLUGIN_ROOT: plugin,
         ESSENTIAL_VALIDATION_ENABLED: "0",
       });
 
-      expect(variable === "GROK_PLUGIN_ROOT" ? grokDenialReason(output) : denialReason(output)).toBeTruthy();
+      expect(denialReason(output)).toBeTruthy();
     }
   });
 });
