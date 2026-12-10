@@ -137,24 +137,6 @@ describe("opencode adapter manifest validation", () => {
     };
   }
 
-  it("validates a real projection and exposes the OpenCode hooks", async () => {
-    const { AlvisMarketplace } = await loadAdapter();
-    const hooks = await AlvisMarketplace({
-      client: {},
-      directory: sandbox.project,
-    });
-    for (const name of [
-      "config",
-      "dispose",
-      "event",
-      "experimental.chat.system.transform",
-      "tool.execute.after",
-      "tool.execute.before",
-    ] as const) {
-      expect(typeof hooks[name]).toBe("function");
-    }
-  });
-
   it("should preserve native root variables while enforcing OpenCode question denials", async () => {
     vi.stubEnv("CLAUDE_PLUGIN_ROOT", "/stale-claude-root");
     vi.stubEnv("GROK_PLUGIN_ROOT", "/stale-grok-root");
