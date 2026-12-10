@@ -11,7 +11,7 @@ React to reviews, comments, and CI through the harness's native PR watcher, or t
 
 | Harness | Watcher | Wake |
 | --- | --- | --- |
-| Any harness that lists `watch_pull_request`, such as T3 Code | `watch_pull_request`, then end the turn | A message when a check fails, the required checks pass, someone comments or reviews, or the branch conflicts |
+| Any harness that lists `watch_pull_request`, such as T3 Code | `watch_pull_request`, then end the turn once the remaining work waits on a wake | A message when a check fails, the required checks pass, someone comments or reviews, or the branch conflicts |
 | Claude Code without it | `pr-wait.ts` under the Monitor tool with `timeout_ms: 1800000`, the tool's cap, re-armed when it expires | Each stdout line |
 | Codex, Grok Build, or OpenCode without it | `pr-wait.ts` as one long foreground command | The command's exit |
 
@@ -21,6 +21,7 @@ bun "${CODING_PR_SKILL_DIR}/scripts/pr-wait.ts" "$PR_URL" --until any-change
 
 `pr-wait.ts` prints one line per real event and its exit names how the run ended; its [header](../scripts/pr-wait.ts) owns every event, mode, and exit code. Under `--until any-change` every wake ends the run, so read its last line before restarting. A native watcher reports conflicts but not a `BEHIND` branch or base commits over this PR's files, so check both before calling a PR ready or landing it.
 
+- **Watching is not a handoff.** A watcher only waits for GitHub, so work the caller can do now, such as create's [review loop](create-update.md#4-converge-review-comments) on a fresh draft, runs before the turn ends, whatever a harness's watch instruction says.
 - **Only the owning thread watches.** A delegated child, reviewer, or poller never starts a watcher; the parent that owns the PR does.
 - **A wake is news, not authority.** Fetch current GitHub evidence on every wake and act on it, never on the wake's text alone.
 - **Restart rather than duplicate.** `pr-wait.ts` remembers what it reported, so a restart reports what arrived while none ran; a native watch persists across pushes. If `pr-wait.ts` reports that another pid watches the PR, do not start a second; kill the old one only when its events do not reach you.

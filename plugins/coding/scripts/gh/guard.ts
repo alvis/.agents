@@ -40,6 +40,8 @@ const REPOSITORY_FLAGS = String.raw`(?:(?:-R(?:\s|\\\n)*|--repo(?:=|${GAP}))\S+$
 const QUOTING = String.raw`["'\\]*`;
 // a shell's `-c` flag, alone or ending a run of short flags such as `-lc`
 export const SHELL_COMMAND_FLAG = /^-[A-Za-z]*c$/u;
+// a help flag, which prints usage and runs nothing else
+const HELP = /^(?:-h|--help)$/u;
 
 /**
  * names the harness from its native plugin-root variable, which takes precedence over the Claude compatibility alias
@@ -380,6 +382,56 @@ export function splitShellSegments(command: string): readonly ShellSegment[] {
   if (escaped || quote !== null) throw new Error("unterminated shell token");
   flush(false);
   return segments;
+}
+
+/** a `gh` command group and the subcommands of it a check governs */
+export interface GhCommandSet {
+  readonly group: string;
+  readonly subcommands: readonly string[];
+}
+
+/**
+ * tells whether a shell command runs any of the given `gh` subcommands, or their coding drop-ins, for more than usage
+ * @param command exact command string supplied to the shell tool
+ * @param sets the command groups and subcommands to find
+ * @returns true when any part of it may run one, including a part the parser cannot read
+ */
+export function runsGhCommand(command: string, sets: readonly GhCommandSet[]): boolean {
+  const matches = (patterns: readonly RegExp[], text: string): boolean => patterns.some((pattern) => pattern.test(text));
+  if (!matches(sets.map(({ group, subcommands }) => ghCommandText(group, subcommands)), command)) return false;
+  const atCommand = sets.map(({ group, subcommands }) => ghCommandAtPosition(group, subcommands));
+  let segments: readonly ShellSegment[];
+  try {
+    segments = splitShellSegments(command);
+  } catch {
+    // a heredoc or substitution that only mentions the command, such as a commit message, runs nothing
+    return matches(atCommand, command);
+  }
+  for (const segment of segments) {
+    let words: readonly string[];
+    try {
+      words = unwrapCommand(parseShellWords(segment.text));
+    } catch {
+      if (matches(atCommand, segment.text)) return true;
+      continue;
+    }
+    for (const { group, subcommands } of sets) {
+      const invocation = findGhInvocation(words, group, subcommands);
+      if (invocation !== null && !asksForHelp(invocation.argv)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * tells whether arguments only ask for usage: a help flag that no flag before it could take as its value
+ * @param argv the arguments after the subcommand
+ * @returns true when the command prints help and runs nothing else
+ */
+export function asksForHelp(argv: readonly string[]): boolean {
+  const help = argv.findIndex((argument) => HELP.test(argument));
+  // flags are not modelled per subcommand, so any earlier flag without an inline value may consume the help flag
+  return help !== -1 && argv.slice(0, help).every((argument) => !argument.startsWith("-") || argument.includes("="));
 }
 
 /**

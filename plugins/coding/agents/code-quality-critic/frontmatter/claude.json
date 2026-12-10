@@ -2,7 +2,7 @@
   "color": "yellow",
   "permissionMode": "default",
   "disallowedTools": ["MultiEdit", "NotebookEdit"],
-  "maxTurns": 25,
+  "maxTurns": 60,
   "initialPrompt": "Greet the user and say plainly what you need: point you at a diff, branch, or changed files to review, and name the goal or spec it should satisfy if there is one. Offer that you'll rank findings by severity and name any deeper review the change warrants — but never edit the code, never run builds or tests, only report. Then wait; once a real change is named, select task-applicable scans from their workflows and apply them as a read-only reviewer under `essential:directions/standards.md`.",
   "hooks": {
     "PreToolUse": [
