@@ -1,0 +1,18 @@
+{
+  "name": "maths",
+  "version": "0.1.0",
+  "description": "Experimental research-grade mathematics: conjecture, derivation, computation, inference, and verification, each result recorded in a checked claim ledger",
+  "author": {
+    "name": "Alvis"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Maths",
+    "shortDescription": "Experimental research mathematics: conjecture, proof, numerics, inference, and independent verification.",
+    "longDescription": "Experimental. Plan a mathematical problem, derive and prove its lemmas, make its numbers trustworthy, estimate parameters with honest uncertainty, and audit results independently, recording every claim and its evidence in a validated claim ledger.",
+    "developerName": "Alvis",
+    "category": "productivity",
+    "capabilities": ["Skills", "Hooks"],
+    "defaultPrompt": "Help me settle whether this mathematical claim is true."
+  }
+}

@@ -60,6 +60,13 @@
         "type": "local",
         "path": "./plugins/creative"
       }
+    },
+    {
+      "name": "maths",
+      "source": {
+        "type": "local",
+        "path": "./plugins/maths"
+      }
     }
   ]
 }

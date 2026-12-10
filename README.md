@@ -1,6 +1,6 @@
 # Claude Code, Codex, and Grok Build Plugin Marketplace
 
-Eight composable plugins for Claude Code, Codex, and Grok Build, with a best-effort OpenCode V1 projection: specifications with real provenance, plans with stable task identity, execution state that survives crashes and machine moves, and decisions that never silently rewrite history. Claude Code, Codex, and Grok Build are native targets whose harness-specific manifests are thin adapters. OpenCode V1 uses a generated best-effort projection; see the emoji-qualified [compatibility matrix](COMPATIBILITY.md) before relying on a harness-specific feature. This README explains how the system thinks and how to get the most out of it; each plugin's own `README.md` documents its skills in depth.
+Composable plugins for Claude Code, Codex, and Grok Build, with a best-effort OpenCode V1 projection: specifications with real provenance, plans with stable task identity, execution state that survives crashes and machine moves, and decisions that never silently rewrite history. Claude Code, Codex, and Grok Build are native targets whose harness-specific manifests are thin adapters. OpenCode V1 uses a generated best-effort projection; see the emoji-qualified [compatibility matrix](COMPATIBILITY.md) before relying on a harness-specific feature. This README explains how the system thinks and how to get the most out of it; each plugin's own `README.md` documents its skills in depth.
 
 ## How the system thinks
 
@@ -164,6 +164,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 | `react` | React/JSX standards routing over the shared coding workflows. | [plugins/react](plugins/react/README.md) |
 | `web` | Web UX design, audits, imaging, Next.js diagnosis, Storybook checks. | [plugins/web](plugins/web/README.md) |
 | `creative` | Media/creative production: asset provenance, render manifests, revision-bound review. | [plugins/creative](plugins/creative/README.md) |
+| `maths` | Experimental research mathematics: conjecture, derivation, computation, inference, and independent verification, recorded in a checked claim ledger. | [plugins/maths](plugins/maths/README.md) |
 
 ## Work state and recovery
 

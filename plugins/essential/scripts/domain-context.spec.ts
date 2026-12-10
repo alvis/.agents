@@ -23,6 +23,7 @@ const domains = [
   "coding",
   "governance",
   "creative",
+  "maths",
   "react",
   "web",
   "client",

@@ -55,6 +55,12 @@
       "source": "./plugins/creative",
       "description": "Media and creative production lifecycle: motion-video creation, video storytelling, asset provenance, render manifests, and revision-bound review",
       "category": "productivity"
+    },
+    {
+      "name": "maths",
+      "source": "./plugins/maths",
+      "description": "Experimental research-grade mathematics: conjecture, derivation, computation, inference, and verification, each result recorded in a checked claim ledger",
+      "category": "productivity"
     }
   ]
 }

@@ -1,0 +1,22 @@
+{
+  "request_patterns": [
+    "(?:^|\\s)(?:/maths:|maths:(?:investigation|derivation|computation|inference|verification)\\b)",
+    "\\bprove or disprove\\s*:",
+    "\\b(?:(?:sub|super)?martingales?(?![^.!?\\n]{0,40}\\b(?:betting|strateg|system|roulette|casino|gambl))|brownian motion|wiener process(?:es)?|quadratic variation|infinitesimal generator|girsanov|euler[- –]maruyama|milstein scheme|fokker[- –]planck|feynman[- –]kac|cox[- –]ingersoll[- –]ross|ornstein[- –]uhlenbeck(?![^.!?\\n]{0,40}\\b(?:noise|exploration|actor|agent|ddpg|td3)\\b)|stochastic (?:calculus|integrals?|differential equations?)|it[\\u00f4o](?:'s)? (?:formula|lemma|calculus|integrals?|isometry))\\b",
+    "\\b(?:abelian|lebesgue|galois (?:groups?|theory|extensions?)|sylow|diophantine|riemann (?:hypothesis|zeta|integrals?|surfaces?)|zeta function|quadratic residues?|legendre symbol|p-adic|infinitely many primes|primes? of the form|twin primes?|goldbach|collatz conjecture|(?:irrational|transcendental) numbers?|(?:hilbert|banach|sobolev) spaces?|sobolev embedding|sigma-algebras?|homeomorphi\\w*|homotop(?:y|ic)|catalan numbers?|stirling numbers?|derangements?|young tableaux|lattice paths?|asymptotic (?:expansions?|variance)|moment[- –]generating functions?|secretary problem|lazy random walks?|random walks? on z\\^|(?:infinite|power) series|improper integrals?)\\b",
+    "\\b(?:(?:heat|wave|laplace(?:'s)?|poisson(?:'s)?|schr[o\\u00f6]dinger|navier[- –]stokes|burgers'?|hamilton[- –]jacobi(?:[- –]bellman)?|euler[- –]lagrange|kolmogorov (?:forward|backward)) equations?|(?:partial|ordinary) differential equations?|(?:dirichlet|neumann|(?<!round[- –])robin) boundary)\\b",
+    "\\beigen(?:values?|functions?|vectors?|modes?)\\b[^.!?\\n]{0,40}(?<!(?:graph|normali[sz]ed) )\\b(?:laplacian(?![^.!?\\n]{0,30}\\bgraphs?\\b)|laplace[- –]beltrami|sturm[- –]liouville|hamiltonian|schr[o\\u00f6]dinger operator)\\b",
+    "(?<![\\w:\\\\])\\\\(?:int|iint|oint|sum|prod|binom)(?![a-z])|[\\u222b\\u222c\\u222e\\u2202\\u2211\\u220f]|(?<![\\w.`]|\\b(?:def|fn|function|return)\\s+|=\\s*)binom\\s*\\(\\s*(?:\\d+|[a-z])\\s*,\\s*(?:\\d+|[jk])\\s*\\)(?![`;.]|[^.!?\\n]{0,40}\\b(?:overflows?|returns?|throws?|raises?|helper|method|module|package|crate)\\b|[^.!?\\n]{0,40}\\.(?:py|ts|js|rs|go|java|cpp)\\b)|\\u03a3(?:_\\{?[a-z]\\s*=\\s*-?\\d+\\}?\\^|\\s*1\\s*/)",
+    "\\bd[a-z](?:_t)?\\s*=[^;\\n]{0,60}(?<!\\*\\s{0,3})\\bdt\\s*\\+[^;\\n]{0,40}\\bd[wb](?:_t)?\\b|(?<![\\w(.^])[a-z]\\^\\{?\\d+\\}?\\s*[-+]\\s*\\d*\\s*[a-z]\\^\\{?\\d",
+    "\\b(?:prove|disprove|show|proof)\\s+that\\b[^.!?\\n]{0,80}\\bis\\s+(?:irrational|transcendental)\\b|\\bsqrt\\s*\\(?\\d+\\)?[^.!?\\n]{0,30}\\birrational\\b|\\b(?:series|integral)\\s+(?:converges|diverges)\\s+for\\s+(?:all|every)\\s+[a-z]\\s*[<>\\u2264\\u2265]|\\b(?:converge|diverge)s?\\s+(?:absolutely|pointwise|almost surely|in (?:probability|distribution|law))\\b|\\bintegral of\\b[^.!?\\n]{0,60}\\b(?:from (?:-|minus )?(?:0|infinity) to (?:\\+?infinity|\\u221e)|over the real line)|\\bfor (?:all|every|any) (?:positive |non-?negative |negative )?(?:reals|rationals)\\b",
+    "\\bmathlib\\b|\\bformali[sz](?:e|es|ed|ing|ation)\\b[^.!?\\n]{0,40}\\b(?:proofs?|theorems?|lemmas?|statements?|conjectures?|definitions?|propositions?|corollar(?:y|ies)|inequalit(?:y|ies)|identit(?:y|ies))\\b[^.!?\\n]{0,40}\\bin (?:lean(?: ?4)?|coq|rocq|isabelle|agda)(?:\\s*$|[.!?,)])"
+  ],
+  "tool_patterns": [
+    "\\bmaths:(?:investigation|derivation|computation|inference|verification)\\b",
+    "claims-check\\.ts",
+    "\\bmaths/claims\\.ya?ml\\b"
+  ],
+  "agent_patterns": [
+    "\\bmaths\\b"
+  ]
+}
