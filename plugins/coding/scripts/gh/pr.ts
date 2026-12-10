@@ -2,10 +2,12 @@
  * the `gh pr` subcommands behind the `gh-pr-<subcommand>.ts` drop-ins. on a
  * developer machine each runs `gh pr <subcommand>` unchanged; in environments
  * that block GitHub's GraphQL endpoint (see route.ts for why) it is served
- * through REST and the Claude Code cloud proxy's `/ccr/` routes.
+ * through REST and the Claude Code cloud proxy's `/ccr/` routes. on both
+ * routes `create` opens a draft unless a hotfix names its incident, and
+ * `ready` leaves draft only on the evidence its command names.
  */
 
-import { CLOSE_FLAGS, JSON_FLAGS, parseArgs, value } from "./args.ts";
+import { CLOSE_FLAGS, CREATE_FLAGS, JSON_FLAGS, READY_FLAGS, parseArgs, value } from "./args.ts";
 import {
   checkFromRun,
   checkFromStatus,
@@ -27,9 +29,48 @@ import {
   WrapperError,
 } from "./route.ts";
 
+import type { ReviewPublicationReceipt } from "../../skills/pr/scripts/review-publication.ts";
 import type { CheckRun, CommitStatus } from "./checks.ts";
 import type { ParsedArgs } from "./args.ts";
 import type { Handler, Repository } from "./route.ts";
+
+/** the evidence one ready command names for its transition */
+type ReadinessRequest =
+  | { readonly kind: "undo" }
+  | { readonly kind: "unreviewed"; readonly userWords: string }
+  | {
+      readonly kind: "reviewed";
+      readonly approval: string;
+      readonly reviewId: number;
+      readonly acceptedCaps: readonly string[];
+      /** the user's words accepting the caps, present exactly when caps are accepted */
+      readonly userWords: string | undefined;
+    };
+
+/** the create drop-in's own flag: the documented incident URL that authorizes opening a hotfix ready */
+const HOTFIX = "hotfix-incident";
+
+/** the drop-ins' flag quoting the user's own words for an exception to review */
+const USER_WORDS = "user-words";
+
+/** the GitHub review state each review event the publisher submits leaves */
+const SUBMITTED_STATES: Readonly<Record<string, string>> = { COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED" };
+
+/**
+ * CI variants of an approved review body that report a passing review: green
+ * CI, or CI that has not run because its checks skip drafts or the head has
+ * none, which leaving draft starts
+ */
+const PASSING_VARIANTS = ["green", "not_run", "no_checks"] as const;
+
+/** the REST review fields the ready check reads */
+interface Review {
+  readonly id: number;
+  readonly commit_id: string;
+  readonly body: string;
+  readonly state: string;
+  readonly user: { readonly login: string } | null;
+}
 
 /** the REST pull-request fields this wrapper reads */
 interface Pull {
@@ -298,12 +339,62 @@ async function listPulls(argv: readonly string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * reads the hotfix exception, the one way to open a pull request that is not a draft
+ * @param parsed - parsed create arguments
+ * @returns the documented incident's URL and the user's words authorizing it, or undefined for an ordinary draft
+ */
+function hotfixIncident(parsed: ParsedArgs): { readonly url: string; readonly userWords: string } | undefined {
+  const url = value(parsed, HOTFIX);
+  const userWords = value(parsed, USER_WORDS);
+  if (url === undefined) {
+    if (userWords !== undefined) throw new WrapperError(`--${USER_WORDS} quotes the user only beside --${HOTFIX}`);
+    return undefined;
+  }
+  if (parsed.booleans.has("draft"))
+    throw new WrapperError(`--${HOTFIX} opens a ready pull request, so it cannot be combined with --draft`);
+  if (!/^https:\/\/[^\s/]+\/\S+$/u.test(url))
+    throw new WrapperError(`--${HOTFIX} needs the documented incident URL that authorizes the hotfix, such as https://<host>/<incident>`);
+  if (userWords === undefined || userWords.trim() === "")
+    throw new WrapperError(`--${HOTFIX} needs --${USER_WORDS} quoting the user authorizing the hotfix to open ready`);
+  return { url, userWords };
+}
+
+/**
+ * records the exception a transition rests on, on stderr so stdout stays the command's own output
+ * @param lines - the exception's evidence, one line each
+ */
+function reportException(...lines: readonly string[]): void {
+  process.stderr.write(lines.map((line) => `${line}\n`).join(""));
+}
+
+/**
+ * opens a pull request as a draft, or ready only for a hotfix whose incident
+ * the command names. gh receives every other argument verbatim, so the
+ * native route keeps all of gh's own create flags
+ * @param argv - arguments after the subcommand
+ * @returns the exit code
+ */
 async function create(argv: readonly string[]): Promise<number> {
+  if (detectRoute(process.env) === "native") {
+    const parsed = parseArgs(argv, { ...CREATE_FLAGS, values: [...CREATE_FLAGS.values, HOTFIX, USER_WORDS] });
+    const incident = hotfixIncident(parsed);
+    const forwarded = parsed.tokens
+      .filter((token) => token.flag !== "draft" && token.flag !== HOTFIX && token.flag !== USER_WORDS)
+      .flatMap((token) => token.words);
+    const child = Bun.spawn(["gh", "pr", "create", ...forwarded, ...(incident === undefined ? ["--draft"] : [])], {
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+    const status = await child.exited;
+    if (status === 0 && incident !== undefined) reportHotfix(incident);
+    return status;
+  }
   const parsed = parseArgs(argv, {
-    values: ["title", "body-file", "base", "head"],
+    values: ["title", "body-file", "base", "head", HOTFIX, USER_WORDS],
     booleans: ["draft"],
     aliases: { t: "title", F: "body-file", B: "base", H: "head", d: "draft" },
   });
+  const incident = hotfixIncident(parsed);
   const repository = await repositoryFor(parsed);
   const root = `repos/${repository.owner}/${repository.repo}`;
   const title = value(parsed, "title");
@@ -317,11 +408,23 @@ async function create(argv: readonly string[]): Promise<number> {
       body: (await readBody(value(parsed, "body-file"))) ?? "",
       base,
       head: value(parsed, "head") ?? (await currentBranch()),
-      draft: parsed.booleans.has("draft"),
+      draft: incident === undefined,
     },
   });
   process.stdout.write(`${pull.html_url}\n`);
+  if (incident !== undefined) reportHotfix(incident);
   return 0;
+}
+create.routesItself = true;
+
+/**
+ * records the incident and the user's words a hotfix opened ready on
+ * @param incident - the hotfix exception
+ * @param incident.url - the documented incident
+ * @param incident.userWords - the user's words authorizing it
+ */
+function reportHotfix(incident: { readonly url: string; readonly userWords: string }): void {
+  reportException(`opened ready for hotfix incident ${incident.url}`, `on the user's words: ${JSON.stringify(incident.userWords)}`);
 }
 
 async function edit(argv: readonly string[]): Promise<number> {
@@ -343,14 +446,202 @@ async function edit(argv: readonly string[]): Promise<number> {
   return 0;
 }
 
+/**
+ * reads which readiness evidence a ready command names, refusing a mix before any call
+ * @param parsed - parsed ready arguments
+ * @returns the transition and the evidence it rests on
+ */
+function readinessRequest(parsed: ParsedArgs): ReadinessRequest {
+  const approval = value(parsed, "approval");
+  const reviewId = value(parsed, "review-id");
+  const acceptedCaps = parsed.values.get("accept-trust-cap") ?? [];
+  const userWords = value(parsed, "user-words");
+  const isUnreviewed = parsed.booleans.has("unreviewed");
+  const namesReview = approval !== undefined || reviewId !== undefined || acceptedCaps.length > 0;
+  if (parsed.booleans.has("undo")) {
+    if (namesReview || isUnreviewed || userWords !== undefined)
+      throw new WrapperError("--undo returns a pull request to draft and takes no readiness evidence");
+    return { kind: "undo" };
+  }
+  if (userWords !== undefined && userWords.trim() === "") throw new WrapperError("--user-words needs the user's own words");
+  if (isUnreviewed) {
+    if (namesReview)
+      throw new WrapperError("--unreviewed names no review, so it takes no --approval, --review-id, or --accept-trust-cap");
+    if (userWords === undefined)
+      throw new WrapperError("--unreviewed needs --user-words quoting the user's request to mark the pull request ready without review");
+    return { kind: "unreviewed", userWords };
+  }
+  if (approval === undefined)
+    throw new WrapperError(
+      "marking a pull request ready needs --approval <receipt> --review-id <id> of its posted passing review, or --unreviewed --user-words <quote> when the user asked for readiness without review; --undo returns it to draft",
+    );
+  if (reviewId === undefined || !/^[1-9]\d*$/u.test(reviewId))
+    throw new WrapperError("--review-id needs the numeric ID of the review the approval receipt published");
+  if (acceptedCaps.length > 0 && userWords === undefined)
+    throw new WrapperError("--accept-trust-cap needs --user-words quoting the user accepting it");
+  if (acceptedCaps.length === 0 && userWords !== undefined)
+    throw new WrapperError("--user-words quotes the user only for --unreviewed or --accept-trust-cap");
+  return { kind: "reviewed", approval, reviewId: Number(reviewId), acceptedCaps, userWords };
+}
+
+/**
+ * reads an approval receipt and checks that its review passed, with every trust cap accepted
+ * @param path - the receipt file
+ * @param acceptedCaps - trust caps the command quotes the user accepting
+ * @returns the validated receipt
+ */
+async function readPassingApproval(path: string, acceptedCaps: readonly string[]): Promise<ReviewPublicationReceipt> {
+  // loaded only here, so no other drop-in loads the review publisher
+  const { validateReviewPublicationReceipt } = await import("../../skills/pr/scripts/review-publication.ts");
+  let receipt: ReviewPublicationReceipt;
+  try {
+    receipt = validateReviewPublicationReceipt(JSON.parse(await Bun.file(path).text()) as unknown);
+  } catch (error) {
+    throw new WrapperError(`the approval receipt is unusable: ${(error as Error).message}`);
+  }
+  if (receipt.kind !== "review" || receipt.binding.substantive_verdict !== "PASS")
+    throw new WrapperError("the approval receipt is not a passing independent review");
+  const caps: readonly string[] = receipt.binding.trust_caps;
+  for (const cap of acceptedCaps) {
+    // a red-CI cap leaves the review loop for CI repair, so no user acceptance can stand in for green CI
+    if (cap === "ci-red") throw new WrapperError("the ci-red trust cap is repaired, never accepted");
+    if (!caps.includes(cap)) throw new WrapperError(`the review carries no ${cap} trust cap to accept`);
+  }
+  const unaccepted = caps.filter((cap) => !acceptedCaps.includes(cap));
+  if (unaccepted.length > 0)
+    throw new WrapperError(
+      `the review carries the ${unaccepted.join(", ")} trust cap; mark it ready only after the user accepts it, with ${unaccepted.map((cap) => `--accept-trust-cap ${cap}`).join(" ")} --user-words "<their words>"`,
+    );
+  return receipt;
+}
+
+/**
+ * checks that the receipt's review is posted, submitted, and still the publisher's latest verdict on the selected pull request's current head and base
+ * @param repository - target repository
+ * @param pull - the live pull request
+ * @param receipt - the validated approval receipt
+ * @param reviewId - the posted review's ID
+ * @returns the CI variant whose approved body the review carries
+ */
+async function assertPostedReview(
+  repository: Repository,
+  pull: Pull,
+  receipt: ReviewPublicationReceipt,
+  reviewId: number,
+): Promise<(typeof PASSING_VARIANTS)[number]> {
+  const { binding } = receipt;
+  if (
+    binding.host.toLowerCase() !== repository.host.toLowerCase() ||
+    binding.owner.toLowerCase() !== repository.owner.toLowerCase() ||
+    binding.repo.toLowerCase() !== repository.repo.toLowerCase() ||
+    binding.pull_number !== pull.number
+  )
+    throw new WrapperError("the approval receipt reviews another pull request");
+  if (pull.state !== "open") throw new WrapperError("only an open pull request can be marked ready");
+  if (pull.head.sha !== binding.head_oid || pull.base.sha !== binding.base_oid || pull.base.ref !== binding.base_ref)
+    throw new WrapperError("the review does not cover the pull request's current head and base; review the current head first");
+  const pages = await api<Review[][]>(repository, `repos/${repository.owner}/${repository.repo}/pulls/${pull.number}/reviews?per_page=100`, {
+    paginate: true,
+  });
+  const reviews = pages.flat();
+  const review = reviews.find((candidate) => candidate.id === reviewId);
+  if (review === undefined) throw new WrapperError(`review ${reviewId} is not posted on this pull request`);
+  const byPublisher = (candidate: Review): boolean => candidate.user?.login.toLowerCase() === binding.publisher_login.toLowerCase();
+  if (!byPublisher(review)) throw new WrapperError(`review ${reviewId} was not posted by the receipt's publisher`);
+  if (review.commit_id !== binding.head_oid) throw new WrapperError(`review ${reviewId} is not of the current head`);
+  if (review.state !== SUBMITTED_STATES[binding.submitted_event ?? ""])
+    throw new WrapperError(`review ${reviewId} is ${review.state.toLowerCase()}, not the submitted review the receipt published`);
+  // a later submitted review with a body by the publisher on the same head replaces this one as its verdict; a reply in a
+  // review thread is posted as an empty-bodied review of its own and carries no verdict
+  const latest = Math.max(
+    ...reviews
+      .filter(
+        (candidate) =>
+          byPublisher(candidate) && candidate.commit_id === binding.head_oid && candidate.state !== "PENDING" && candidate.body.trim() !== "",
+      )
+      .map((candidate) => candidate.id),
+  );
+  if (latest !== reviewId) throw new WrapperError(`review ${reviewId} is superseded by the publisher's later review ${latest} of the same head`);
+  const variant = PASSING_VARIANTS.find((candidate) => {
+    const payload = receipt.ci_variants![candidate].payload_utf8_base64;
+    return (JSON.parse(Buffer.from(payload, "base64").toString("utf8")) as { body: string }).body === review.body;
+  });
+  if (variant === undefined)
+    throw new WrapperError(
+      `review ${reviewId} is not an approved passing review body: update it once CI finishes, or repair red CI and review again`,
+    );
+  return variant;
+}
+
+/**
+ * refuses readiness while CI on the reviewed head is red, or still running after a review that saw it settle;
+ * a review that saw CI not run allows pending checks, because a draft's checks may start only once it leaves draft
+ * @param repository - target repository
+ * @param sha - the reviewed head
+ * @param variant - the CI variant the posted review carries
+ */
+async function assertCiAllowsReadiness(repository: Repository, sha: string, variant: (typeof PASSING_VARIANTS)[number]): Promise<void> {
+  const [runs, statuses] = await Promise.all([readRuns(repository, sha), readStatuses(repository, sha)]);
+  const checks = [...runs.map(checkFromRun), ...statuses.map(checkFromStatus)];
+  if (checks.some((check) => check.bucket === "fail" || check.bucket === "cancel"))
+    throw new WrapperError("CI is red on the reviewed head; repair it and review again before marking the pull request ready");
+  if (variant !== "not_run" && checks.some((check) => check.bucket === "pending"))
+    throw new WrapperError(
+      "CI is still running on the reviewed head; wait for it to finish and update the review before marking the pull request ready",
+    );
+}
+
+/**
+ * marks a pull request ready only on evidence the command names, or returns it to draft freely
+ * @param argv - arguments after the subcommand
+ * @returns the exit code
+ */
 async function ready(argv: readonly string[]): Promise<number> {
-  const parsed = parseArgs(argv, { booleans: ["undo"] });
-  const { repository, pull } = await selectPull(await repositoryFor(parsed), parsed.positionals[0]);
+  const parsed = parseArgs(argv, {
+    values: ["approval", "review-id", "accept-trust-cap", "user-words"],
+    booleans: [...READY_FLAGS.booleans, "unreviewed"],
+  });
+  const request = readinessRequest(parsed);
+  const receipt = request.kind === "reviewed" ? await readPassingApproval(request.approval, request.acceptedCaps) : undefined;
+  const isNative = detectRoute(process.env) === "native";
+  const selector = parsed.positionals[0];
+  const repo = value(parsed, "repo");
+  const report = (): void => {
+    if (request.kind !== "undo" && request.userWords !== undefined) reportException(`ready on the user's words: ${JSON.stringify(request.userWords)}`);
+  };
+  if (isNative && request.kind !== "reviewed") {
+    const child = Bun.spawn(
+      [
+        "gh",
+        "pr",
+        "ready",
+        ...(selector === undefined ? [] : [selector]),
+        ...(repo === undefined ? [] : ["--repo", repo]),
+        ...(request.kind === "undo" ? ["--undo"] : []),
+      ],
+      { stdout: "inherit", stderr: "inherit" },
+    );
+    const status = await child.exited;
+    if (status === 0) report();
+    return status;
+  }
+  const { repository, pull } = await selectPull(await repositoryFor(parsed), selector);
+  if (request.kind === "reviewed")
+    await assertCiAllowsReadiness(repository, pull.head.sha, await assertPostedReview(repository, pull, receipt!, request.reviewId));
+  if (isNative) {
+    // the URL pins exactly the pull request whose review was just verified
+    const child = Bun.spawn(["gh", "pr", "ready", pull.html_url], { stdout: "inherit", stderr: "inherit" });
+    const status = await child.exited;
+    if (status === 0) report();
+    return status;
+  }
   // GitHub has no REST endpoint for the draft state; these are the Claude Code cloud proxy's routes
-  const route = parsed.booleans.has("undo") ? "convert_to_draft" : "ready_for_review";
+  const route = request.kind === "undo" ? "convert_to_draft" : "ready_for_review";
   await api(repository, `repos/${repository.owner}/${repository.repo}/pulls/${pull.number}/ccr/${route}`, { method: "POST" });
+  report();
   return 0;
 }
+ready.routesItself = true;
 
 async function merge(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs(argv, {

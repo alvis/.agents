@@ -132,7 +132,7 @@
           "audiences": ["root", "child"],
           "enforcement_mode": "unavailable",
           "event": "PreToolUse",
-          "matcher": "mcp__.+__pull_request_create|mcp__.+__pull_request_merge",
+          "matcher": "mcp__.+__pull_request_create|mcp__.+__pull_request_merge|mcp__.+__pull_request_update",
           "native_failure_mode": "block",
           "supporting_resource": "hooks/scripts/validate-pr-skill.ts"
         }

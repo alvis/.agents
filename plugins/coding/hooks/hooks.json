@@ -70,7 +70,7 @@
         ]
       },
       {
-        "matcher": "mcp__.+__pull_request_create|mcp__.+__pull_request_merge",
+        "matcher": "mcp__.+__pull_request_create|mcp__.+__pull_request_merge|mcp__.+__pull_request_update",
         "hooks": [
           {
             "type": "command",

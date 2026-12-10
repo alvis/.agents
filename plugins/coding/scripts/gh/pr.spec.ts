@@ -1,13 +1,16 @@
-import { readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { CONTRACT_VERSION, createReviewPublicationReceipt } from "../../skills/pr/scripts/review-publication.ts";
 import { detectRoute } from "./detect.ts";
 import { SUBCOMMANDS, UNSUPPORTED } from "./pr.ts";
 import { parseRepositorySpec } from "./route.ts";
 import { cloud, requestBody, restCalls, runScript } from "./spec-harness.ts";
 
+import type { ReviewPublicationReceipt } from "../../skills/pr/scripts/review-publication.ts";
 import type { Routes, RunOptions } from "./spec-harness.ts";
 
 const scripts = join(import.meta.dirname, "..");
@@ -65,6 +68,130 @@ const pullRoutes: Routes = {
   [`${project}/commits/${head}/check-runs`]: { body: { check_runs: [passingRun] } },
   [`${project}/commits/${head}/status`]: { body: { statuses: [] } },
 };
+
+const incident = "https://status.example.com/incidents/12";
+const evidence = "a".repeat(64);
+const identity = (login: string) => ({ agent_id: `${login}-session`, capability: `${login}-capability`, login });
+/** an approved independent review of pull request 7 at `head` on `base`, shaped as the review publisher requires */
+const assessment = {
+  contract_version: CONTRACT_VERSION,
+  kind: "review",
+  publisher: identity("publisher"),
+  reviewer: identity("reviewer"),
+  semantic_approval: {
+    approved: true,
+    evidence_sha256: evidence,
+    reviewer_agent_id: "reviewer-session",
+    reviewer_capability: "reviewer-capability",
+    reviewer_login: "reviewer",
+  },
+  target: { base_oid: base, base_ref: "main", head_oid: head, host: "github.com", owner: "example", pr_author_login: "author", pull_number: 7, repo: "project" },
+  review_context: {
+    human_signoff_required: false,
+    ci: { expected_checks: [{ name: "test", workflow: ".github/workflows/ci.yml" }], expected_sources_confirmed: true, required_policy_sha256: evidence },
+    review_evidence_sha256: evidence,
+    zone: "green",
+  },
+  assessment: {
+    alerts: { must_change: null, worth_considering: null, unanchored: null },
+    statistics: { files_changed: 1, additions: 4, deletions: 0 },
+    previous_reports: [],
+    verdict_sentence: "The change is ready to merge.",
+    findings: [],
+    goal_alignment: "The widget list renders every widget.",
+    intent_behavior: "Rendering iterates the full list.",
+    limitations: { entries: [], review_complete: true },
+    minimality: {
+      contract: "Task requirement: render every widget.",
+      scope: { result: "within_scope", evidence: "Only the renderer changed." },
+      implementation: { result: "minimal", evidence: "One loop replaces the slice." },
+      units: [{ location: "src/widgets.ts:4", purpose: "Render every widget.", basis: "Task requirement.", removal_impact: "The last widget would be dropped." }],
+    },
+    requirements_alignment: "Every widget renders.",
+    reuse: "The existing renderer remains the entrypoint.",
+    standards: [{ standard: "universal", evidence: "src/widgets.ts:4", result: "passes" }],
+    substantive_verdict: "PASS",
+    summary: "The renderer covers the full list.",
+    tests: {
+      confidence: "convincing",
+      execution: { evidence: "widgets.spec.ts passed at the reviewed revision", status: "executed" },
+      sensitivity: "Restoring the slice fails the last-widget case.",
+    },
+    trust_caps: [] as string[],
+  },
+} as const;
+
+/**
+ * creates the approval receipt of a review of pull request 7
+ * @param trustCaps - trust caps the review carries
+ * @param target - target fields that differ from the reviewed pull request
+ * @returns the receipt
+ */
+function approval(trustCaps: readonly string[] = [], target: Partial<typeof assessment.target> = {}): ReviewPublicationReceipt {
+  return createReviewPublicationReceipt({
+    ...assessment,
+    target: { ...assessment.target, ...target },
+    assessment: { ...assessment.assessment, trust_caps: trustCaps },
+  });
+}
+
+/**
+ * writes a receipt where the ready drop-in can read it, removed when the test finishes
+ * @param receipt - the approval receipt
+ * @returns the file path
+ */
+function approvalFile(receipt: ReviewPublicationReceipt): string {
+  const root = mkdtempSync(join(tmpdir(), "gh-pr-ready-spec-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "approval.json");
+  writeFileSync(path, JSON.stringify(receipt));
+  return path;
+}
+
+/**
+ * the review GitHub returns for one posted CI variant of a receipt
+ * @param receipt - the approval receipt
+ * @param variant - the CI variant whose approved body was posted
+ * @param overrides - fields that differ from the posted review
+ * @returns the REST review
+ */
+function postedReview(receipt: ReviewPublicationReceipt, variant: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const payload = receipt.ci_variants![variant as keyof NonNullable<ReviewPublicationReceipt["ci_variants"]>].payload_utf8_base64;
+  const { body } = JSON.parse(Buffer.from(payload, "base64").toString("utf8")) as { body: string };
+  return { id: 9, user: { login: "publisher" }, commit_id: head, state: "COMMENTED", body, ...overrides };
+}
+
+/** what one ready run finds on GitHub besides its posted review */
+interface ReadyOptions {
+  readonly env?: Record<string, string>;
+  /** fields of pull request 7 that differ */
+  readonly pull?: Record<string, unknown>;
+  /** reviews posted beside review 9 */
+  readonly reviews?: readonly Record<string, unknown>[];
+  /** the check runs on the reviewed head */
+  readonly runs?: readonly Record<string, unknown>[];
+}
+
+/**
+ * runs the ready drop-in for pull request 7 with a posted review
+ * @param receipt - the approval receipt the command names
+ * @param review - the review GitHub lists as review 9
+ * @param flags - flags after the evidence
+ * @param options - route, pull-request, review, and CI overrides
+ * @returns the run
+ */
+function ready(receipt: ReviewPublicationReceipt, review: Record<string, unknown>, flags: readonly string[] = [], options: ReadyOptions = {}) {
+  return run(["ready", "7", "--repo", "example/project", "--approval", approvalFile(receipt), "--review-id", "9", ...flags], {
+    env: options.env,
+    routes: {
+      ...pullRoutes,
+      [`${project}/pulls/7`]: { body: { ...pull, ...options.pull } },
+      [`${project}/pulls/7/reviews`]: { body: [review, ...(options.reviews ?? [])] },
+      [`${project}/commits/${head}/check-runs`]: { body: { check_runs: options.runs ?? [passingRun] } },
+      [`${project}/pulls/7/ccr/`]: { body: {} },
+    },
+  });
+}
 
 describe("fn:detectRoute", () => {
   it.each([
@@ -292,6 +419,61 @@ describe("cmd:gh-pr-<subcommand>", () => {
     });
   });
 
+  it("should create a draft through REST when no draft flag is given", () => {
+    const result = run(["create", "--repo", "example/project", "--title", "Add widgets", "--base", "main", "--head", "feat/widgets"], {
+      env: cloud,
+      routes: { [`${project}/pulls`]: { body: pull } },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(requestBody(result, `POST ${project}/pulls`)).toMatchObject({ draft: true });
+  });
+
+  it("should open a ready pull request through REST only for a named hotfix incident and the user's words", () => {
+    const result = run(
+      ["create", "--repo", "example/project", "--title", "Fix outage", "--base", "main", "--head", "fix/outage", "--hotfix-incident", incident, "--user-words", "Ship the outage fix now"],
+      { env: cloud, routes: { [`${project}/pulls`]: { body: pull } } },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(requestBody(result, `POST ${project}/pulls`)).toMatchObject({ draft: false });
+    expect(result.stdout).toBe(`${pull.html_url}\n`);
+    expect(result.stderr).toContain(incident);
+    expect(result.stderr).toContain('"Ship the outage fix now"');
+  });
+
+  it.each([
+    [["--fill", "--label", "bug", "--label", "urgent"], ["--fill", "--label", "bug", "--label", "urgent"]],
+    [["--title", "t", "--draft=false"], ["--title", "t"]],
+    [["-t", "-d", "-d"], ["-t", "-d"]],
+  ])("should always pass --draft to gh on the native route for %j", (argv, kept) => {
+    const result = run(["create", ...argv, "--repo", "example/project"], { nativeExit: 4 });
+    expect(result.calls).toEqual([{ args: ["pr", "create", ...kept, "--repo", "example/project", "--draft"], stdin: "" }]);
+    expect(result.status).toBe(4);
+  });
+
+  it("should open a ready pull request through gh without the hotfix flags for a named incident and the user's words", () => {
+    const result = run(["create", "--title", "Fix outage", "--hotfix-incident", incident, "--user-words", "Ship it now", "--repo", "example/project"]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls).toEqual([{ args: ["pr", "create", "--title", "Fix outage", "--repo", "example/project"], stdin: "" }]);
+    expect(result.stderr).toContain(incident);
+    expect(result.stderr).toContain('"Ship it now"');
+  });
+
+  it.each([
+    [["--draft", "--hotfix-incident", incident, "--user-words", "Ship it"], "--draft"],
+    [["--hotfix-incident", "INC-12", "--user-words", "Ship it"], "incident URL"],
+    [["--hotfix-incident", "http://status.example.com/incidents/12", "--user-words", "Ship it"], "incident URL"],
+    [["--hotfix-incident", incident], "--user-words"],
+    [["--hotfix-incident", incident, "--user-words", " "], "--user-words"],
+    [["--user-words", "Ship it"], "--hotfix-incident"],
+  ])("should refuse create %j before any call", (argv, message) => {
+    for (const env of [{}, cloud]) {
+      const result = run(["create", "--title", "Fix outage", ...argv, "--repo", "example/project"], { env });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.calls).toEqual([]);
+    }
+  });
+
   it("should edit the base through REST", () => {
     const result = run(["edit", "7", "--repo", "example/project", "--base", "develop"], {
       env: cloud,
@@ -302,16 +484,198 @@ describe("cmd:gh-pr-<subcommand>", () => {
     expect(JSON.parse(result.calls.at(-1)!.stdin)).toEqual({ base: "develop" });
   });
 
-  it.each([
-    [["ready", "7"], "ready_for_review"],
-    [["ready", "7", "--undo"], "convert_to_draft"],
-  ])("should change draft state through the cloud proxy route for %j", (argv, route) => {
-    const result = run([...argv, "--repo", "example/project"], {
+  it("should return a pull request to draft through the cloud proxy route without evidence", () => {
+    const result = run(["ready", "7", "--undo", "--repo", "example/project"], {
       env: cloud,
       routes: { ...pullRoutes, [`${project}/pulls/7/ccr/`]: { body: {} } },
     });
     expect(result.status, result.stderr).toBe(0);
-    expect(restCalls(result).at(-1)).toBe(`POST ${project}/pulls/7/ccr/${route}`);
+    expect(restCalls(result)).toEqual([`GET ${project}/pulls/7`, `POST ${project}/pulls/7/ccr/convert_to_draft`]);
+  });
+
+  it("should return a pull request to draft through gh on the native route without evidence", () => {
+    const result = run(["ready", "7", "--undo", "--repo", "example/project"], { nativeExit: 4 });
+    expect(result.calls).toEqual([{ args: ["pr", "ready", "7", "--repo", "example/project", "--undo"], stdin: "" }]);
+    expect(result.status).toBe(4);
+  });
+
+  it.each(["green", "not_run", "no_checks"])("should mark a pull request ready once its posted %s review passed", (variant) => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, variant), [], { env: cloud });
+    expect(result.status, result.stderr).toBe(0);
+    expect(restCalls(result).at(-1)).toBe(`POST ${project}/pulls/7/ccr/ready_for_review`);
+  });
+
+  it("should mark the verified pull request ready through gh on the native route", () => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, "green"));
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.calls.at(-1)).toEqual({ args: ["pr", "ready", pull.html_url], stdin: "" });
+  });
+
+  it.each([
+    ["a review posted while CI was red", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "red"), {}, "approved passing"],
+    ["a review posted while CI was pending", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "pending"), {}, "approved passing"],
+    ["an edited review body", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { body: "LGTM" }), {}, "approved passing"],
+    ["a review of another commit", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { commit_id: "3".repeat(40) }), {}, "current head"],
+    ["a review by another account", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { user: { login: "intruder" } }), {}, "publisher"],
+    ["a head that moved after review", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green"), { head: { ...pull.head, sha: "3".repeat(40) } }, "current head"],
+    ["a base that moved after review", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green"), { base: { ref: "main", sha: "3".repeat(40) } }, "current head"],
+    ["a closed pull request", (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green"), { state: "closed" }, "open"],
+  ])("should refuse readiness on %s", (_, review, pullOverrides, message) => {
+    const receipt = approval();
+    for (const env of [{}, cloud]) {
+      const result = ready(receipt, review(receipt), [], { env, pull: pullOverrides });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.calls.filter((entry) => entry.args[0] !== "api" || entry.args.includes("POST"))).toEqual([]);
+    }
+  });
+
+  it("should refuse a review of another pull request", () => {
+    const receipt = approval([], { pull_number: 8 });
+    const result = ready(receipt, postedReview(receipt, "green"), [], { env: cloud });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("pull request");
+    expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it("should refuse a tampered approval receipt", () => {
+    const receipt = { ...approval(), payload_sha256: "b".repeat(64) };
+    const result = ready(receipt, postedReview(approval(), "green"), [], { env: cloud });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("receipt");
+    expect(result.calls).toEqual([]);
+  });
+
+  it("should mark a capped review ready only when the command quotes the user accepting every cap", () => {
+    const receipt = approval(["spec-unreadable"]);
+    const refused = ready(receipt, postedReview(receipt, "green"), [], { env: cloud });
+    const accepted = ready(
+      receipt,
+      postedReview(receipt, "green"),
+      ["--accept-trust-cap", "spec-unreadable", "--user-words", "Vouch for them"],
+      { env: cloud },
+    );
+    expect([refused.status, accepted.status]).toEqual([1, 0]);
+    expect(refused.stderr).toContain("--accept-trust-cap spec-unreadable");
+    expect(restCalls(accepted).at(-1)).toBe(`POST ${project}/pulls/7/ccr/ready_for_review`);
+    expect(accepted.stderr).toContain('"Vouch for them"');
+  });
+
+  it.each([
+    ["a dismissed review", [], (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { state: "DISMISSED" }), "dismissed"],
+    ["a review still pending submission", [], (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { state: "PENDING" }), "pending"],
+    [
+      "a review the publisher superseded on the same head",
+      [{ id: 10, user: { login: "Publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" }],
+      (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green"),
+      "superseded",
+    ],
+    ["a review that is not posted on the pull request", [], (receipt: ReviewPublicationReceipt) => postedReview(receipt, "green", { id: 11 }), "not posted"],
+  ])("should refuse readiness on %s", (_, reviews, review, message) => {
+    const receipt = approval();
+    const result = ready(receipt, review(receipt), [], { env: cloud, reviews });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it("should mark ready when later reviews are by another account, of another commit, or the publisher's thread replies", () => {
+    const receipt = approval();
+    const reviews = [
+      { id: 10, user: { login: "someone" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" },
+      { id: 11, user: { login: "publisher" }, commit_id: "3".repeat(40), state: "CHANGES_REQUESTED", body: "Old head" },
+      // a reply in a review thread is posted as an empty-bodied review of its own
+      { id: 12, user: { login: "publisher" }, commit_id: head, state: "COMMENTED", body: "" },
+    ];
+    const result = ready(receipt, postedReview(receipt, "green"), [], { env: cloud, reviews });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
+  it("should refuse a receipt whose review requests changes", () => {
+    const receipt = createReviewPublicationReceipt({
+      ...assessment,
+      assessment: {
+        ...assessment.assessment,
+        substantive_verdict: "REQUEST_CHANGES",
+        verdict_sentence: "The change needs work.",
+        alerts: { must_change: null, worth_considering: null, unanchored: "One finding has no anchor." },
+        findings: [
+          { id: "F1", priority: "P1", kind: null, path: null, line: null, side: null, start_line: null, subject: null, title: "Drops the last widget", body: "The slice drops it.", evidence: "src/widgets.ts:4" },
+        ],
+      },
+    } as never);
+    const result = ready(receipt, { id: 9, user: { login: "publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" }, [], { env: cloud });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("not a passing independent review");
+    expect(result.calls).toEqual([]);
+  });
+
+  it.each([
+    ["failed", { conclusion: "failure" }, "green"],
+    ["cancelled", { conclusion: "cancelled" }, "not_run"],
+    ["timed out", { conclusion: "timed_out" }, "no_checks"],
+  ])("should refuse readiness while a check at the head %s", (_, run, variant) => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, variant), [], { env: cloud, runs: [{ ...passingRun, ...run }] });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("red");
+    expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it.each([
+    ["green", 1],
+    ["no_checks", 1],
+    ["not_run", 0],
+  ])("should allow pending CI after a posted %s review only when it saw CI not run", (variant, status) => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, variant), [], {
+      env: cloud,
+      runs: [{ ...passingRun, status: "queued", conclusion: null, completed_at: null }],
+    });
+    expect(result.status, result.stderr).toBe(status);
+    if (status === 1) expect(result.stderr).toContain("still running");
+  });
+
+  it.each([
+    ["an accepted cap without the user's words", ["spec-unreadable"], ["--accept-trust-cap", "spec-unreadable"], "--user-words"],
+    ["an accepted cap the review does not carry", [], ["--accept-trust-cap", "partial-review", "--user-words", "Ship it"], "partial-review"],
+    ["an accepted red-CI cap", ["ci-red"], ["--accept-trust-cap", "ci-red", "--user-words", "Ignore CI"], "ci-red"],
+    ["the user's words without an exception", [], ["--user-words", "Ship it"], "--user-words"],
+    ["an unreviewed transition that also names a review", [], ["--unreviewed", "--user-words", "Ship it"], "--unreviewed"],
+  ])("should refuse %s", (_, caps, flags, message) => {
+    const receipt = approval(caps);
+    const result = ready(receipt, postedReview(receipt, "green"), flags, { env: cloud });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(message);
+    expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it("should mark an unreviewed pull request ready only with the user's words", () => {
+    const routes = { ...pullRoutes, [`${project}/pulls/7/ccr/`]: { body: {} } };
+    const refused = run(["ready", "7", "--repo", "example/project", "--unreviewed"], { env: cloud, routes });
+    const accepted = run(["ready", "7", "--repo", "example/project", "--unreviewed", "--user-words", "Mark it ready without review"], {
+      env: cloud,
+      routes,
+    });
+    expect([refused.status, accepted.status]).toEqual([1, 0]);
+    expect(refused.calls).toEqual([]);
+    expect(restCalls(accepted)).toEqual([`GET ${project}/pulls/7`, `POST ${project}/pulls/7/ccr/ready_for_review`]);
+    expect(accepted.stderr).toContain('"Mark it ready without review"');
+  });
+
+  it.each([
+    [[], "--approval"],
+    [["--approval", "approval.json"], "--review-id"],
+    [["--undo", "--unreviewed", "--user-words", "Ship it"], "--undo"],
+  ])("should refuse ready %j before any call", (flags, message) => {
+    for (const env of [{}, cloud]) {
+      const result = run(["ready", "7", "--repo", "example/project", ...flags], { env, routes: pullRoutes });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.calls).toEqual([]);
+    }
   });
 
   it("should merge with the selected method and keep the branch", () => {

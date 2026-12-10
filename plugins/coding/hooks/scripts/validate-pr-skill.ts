@@ -1,18 +1,20 @@
 #!/usr/bin/env bun
 /**
- * PreToolUse guard that refuses to create or merge a pull request until the
- * session has loaded the `coding:pr` skill, so publication always runs under
- * that skill's directions. It reads the load from the transcript the harness
+ * PreToolUse guard that keeps every pull request draft until review passes,
+ * and refuses to create or merge a pull request until the session has loaded
+ * the `coding:pr` skill, so publication always runs under that skill's
+ * directions. It reads the load from the transcript the harness
  * supplies, never from the agent's own claim, and refuses when that transcript
  * cannot be read. Grok Build is not enforced because its transcript record of a
  * loaded skill is unverified; raw REST or GraphQL publication is outside its reach
  */
 
 import { realpathSync, statSync, createReadStream, readFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import {
+  ASSIGNMENT,
   SHELL_COMMAND_FLAG,
   findGhInvocation,
   ghCommandAtPosition,
@@ -23,7 +25,9 @@ import {
   splitShellSegments,
   unwrapCommand,
 } from "../../scripts/gh/guard.ts";
+import { CREATE_FLAGS, READY_FLAGS, parseArgs } from "../../scripts/gh/args.ts";
 
+import type { FlagSpec } from "../../scripts/gh/args.ts";
 import type { GuardDecision, Harness } from "../../scripts/gh/guard.ts";
 
 /** one PreToolUse call, as the guard reads it from the hook input */
@@ -32,6 +36,10 @@ export interface PublicationCall {
   readonly toolName: string;
   /** the shell command, or undefined for a tool that takes none */
   readonly command: string | undefined;
+  /** the tool's input, which an MCP tool's draft request is read from */
+  readonly toolInput: Readonly<Record<string, unknown>> | undefined;
+  /** the directory the harness runs the command in, which a relative drop-in path resolves from */
+  readonly cwd: string | undefined;
   readonly transcriptPath: string | undefined;
   readonly sessionId: string | undefined;
   /** the subagent making the call, when the harness names one */
@@ -61,6 +69,38 @@ const PUBLISH_AT_COMMAND = [ghCommandAtPosition("pr", PUBLISH), ghCommandAtPosit
 const HELP = /^(?:-h|--help)$/u;
 // T3 Code's pull-request tools under any MCP server key: the key is user-chosen per harness configuration, while the tool names are T3's own
 const MCP_PUBLISH = /^mcp__.+__pull_request_(?:create|merge)$/u;
+// T3 Code's create tool, which must ask for a draft, and its update tool, which must not mark a pull request ready
+const MCP_CREATE = /^mcp__.+__pull_request_create$/u;
+const MCP_UPDATE = /^mcp__.+__pull_request_update$/u;
+// `gh pr` create subcommands, with gh's alias
+const CREATE = ["create", "new"];
+// `gh stack` subcommands that open pull requests: `submit` and `link` both create missing ones, and `--open` makes them ready
+const STACK_CREATE = ["submit", "link"];
+// matches every shell spelling the draft-state check governs, so any other command skips parsing
+const DRAFT_STATE_TEXT = [ghCommandText("pr", [...CREATE, "ready"]), ghCommandText("stack", STACK_CREATE)];
+// gh-stack flags that take a value, so the word after one is never read as a flag
+const STACK_VALUE_FLAGS = new Set(["--base", "--remote"]);
+// pflag's spellings of false; gh refuses any other value it cannot read as true
+const FALSE_VALUES = new Set(["0", "f", "F", "false", "FALSE", "False"]);
+// commands that move the directory a later relative path resolves from
+const DIRECTORY_CHANGES = new Set(["cd", "pushd", "popd"]);
+const DIRECTORY_CHANGE_TEXT = /(?:^|[\s;&|(])(?:cd|pushd|popd)\b/u;
+// a plain or exported assignment standing alone as a whole simple command in text the splitter cannot read, with a
+// double-quoted, single-quoted, or bare value; one that only prefixes another command sets nothing for later commands
+const ASSIGNMENT_TEXT =
+  /(?:^|[\n;&|(])\s*(?:export\s+)?([A-Za-z_]\w*)=(?:"([^"`\\]*)"|'([^']*)'|([^\s;&|()<>"'`\\]+))(?=\s*(?:[\n;&|)]|$))/gu;
+// a create or ready drop-in path in text the splitter cannot read, without the quotes around it
+const DROP_IN_TEXT = /(?:^|[\s;&|(=`])["']?([^\s;&|()<>"'`]*gh-pr-(create|new|ready)\.ts)\b/gu;
+const DRAFT_CREATE =
+  "Pull-request creation refused: every pull request opens as a draft (pass `--draft`, or `draft: true` to an MCP tool) and becomes ready only after the review loop passes. The single exception is a hotfix a documented incident authorizes: run this plugin's `gh-pr-create.ts` drop-in with `--hotfix-incident <incident-url> --user-words <quote>`.";
+const READY_WITHOUT_EVIDENCE =
+  "Ready transition refused: a pull request leaves draft only through the coding `gh-pr-ready.ts` drop-in with `--approval <receipt> --review-id <id>` of its posted passing review for the current head and base (plus `--accept-trust-cap <cap> --user-words <quote>` for a cap the user accepted), or `--unreviewed --user-words <quote>` when the user asked for readiness without review. Returning to draft with `--undo` stays free.";
+const STACK_OPEN =
+  "Stack publication refused: `--open` marks pull requests ready; run `gh stack submit --auto` or `gh stack link` without it so every member opens as a draft, then let the review loop make each ready.";
+const STACK_EDITOR =
+  "Stack submission refused: without `--auto`, `gh stack submit` may open its editor, where new pull requests default to ready; pass `--auto` so they open as drafts.";
+const UNREADABLE =
+  "Pull-request command refused: it creates a pull request, marks one ready, or publishes a stack in a form this guard cannot read (a comment, heredoc, subshell, or command substitution), so its draft state cannot be checked. Run it as a plain command.";
 // shell tools whose input carries a command; anything else reaching this guard is an MCP tool it does not govern
 const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command"]);
 // a host-supplied identifier that is safe as one path component
@@ -73,6 +113,223 @@ const CODEX_SKILL = /^<skill>\n<name>([^<]*)<\/name>\n<path>([^<]*)<\/path>/u;
 const CODEX_SHELL_CALLS = new Set(["exec_command", "shell_command", "shell"]);
 // commands that print a file, mirroring the reads Codex itself counts as an implicit skill invocation
 const READERS = new Set(["cat", "bat", "batcat", "head", "tail", "less", "more", "nl", "sed"]);
+
+/** what earlier simple commands of one shell command leave behind for a later drop-in path */
+interface ShellState {
+  /** variables the command assigned, with the value each expands to */
+  readonly variables: Map<string, string>;
+  /** whether a `cd`, `pushd`, or `popd` may have moved the directory a relative path resolves from */
+  changedDirectory: boolean;
+}
+
+/** where a drop-in's path is checked against this plugin's own copy */
+interface DropInContext {
+  readonly pluginRoot: string;
+  /** the directory the harness ran the command in, when it names one */
+  readonly cwd: string | undefined;
+  readonly state: ShellState;
+}
+
+/**
+ * decides whether a tool call keeps pull requests draft until review: a create
+ * must request a draft, a stack must not open ready, and only this plugin's
+ * own ready drop-in, which verifies the evidence its command names, may leave draft
+ * @param call the PreToolUse call
+ * @param pluginRoot resolved coding plugin root, which holds the only trusted drop-ins
+ * @returns deny with the reason, or ignore to leave the call to the next check
+ */
+export function classifyDraftState(call: PublicationCall, pluginRoot: string): GuardDecision {
+  const ignore: GuardDecision = { decision: "ignore", reason: "no pull request leaves draft" };
+  if (MCP_CREATE.test(call.toolName)) return call.toolInput?.draft === true ? ignore : { decision: "deny", reason: DRAFT_CREATE };
+  if (MCP_UPDATE.test(call.toolName)) return call.toolInput?.ready === true ? { decision: "deny", reason: READY_WITHOUT_EVIDENCE } : ignore;
+  if (!SHELL_TOOLS.has(call.toolName) || call.command === undefined) return ignore;
+  const command = call.command;
+  if (!DRAFT_STATE_TEXT.some((pattern) => pattern.test(command))) return ignore;
+  const context: DropInContext = { pluginRoot, cwd: call.cwd, state: { variables: new Map(), changedDirectory: false } };
+  let segments: ReturnType<typeof splitShellSegments>;
+  try {
+    segments = splitShellSegments(command);
+  } catch {
+    return refuseUnreadable(command, context);
+  }
+  for (const segment of segments) {
+    let raw: readonly string[];
+    let words: readonly string[];
+    try {
+      raw = parseShellWords(segment.text);
+      words = unwrapCommand(raw);
+    } catch {
+      const refusal = refuseUnreadable(segment.text, context);
+      if (refusal.decision === "deny") return refusal;
+      continue;
+    }
+    const reason = draftStateViolation(words, context);
+    if (reason !== undefined) return { decision: "deny", reason };
+    recordShellState(raw, context.state);
+  }
+  return ignore;
+}
+
+/**
+ * finds a raw create without a draft request, a raw ready transition, a stack that opens ready, or a drop-in that is not this plugin's own
+ * @param words one unwrapped simple command
+ * @param context where a drop-in's path is checked
+ * @returns the denial reason, or undefined when the command keeps every pull request draft
+ */
+function draftStateViolation(words: readonly string[], context: DropInContext): string | undefined {
+  for (const [subcommand, flag, reason] of [
+    ["create", "draft", DRAFT_CREATE],
+    ["ready", "undo", READY_WITHOUT_EVIDENCE],
+  ] as const) {
+    const invocation = findGhInvocation(words, "pr", subcommand === "create" ? CREATE : ["ready"]);
+    if (invocation === null || asksForHelp(invocation.argv)) continue;
+    // a drop-in enforces draft state itself, with the evidence its own flags carry, only when it is this plugin's copy
+    if (invocation.script !== undefined) {
+      if (!isPinnedDropIn(invocation.script, subcommand, context)) return foreignDropIn(invocation.script, subcommand, context.pluginRoot);
+    } else if (!requests(invocation.argv, subcommand === "create" ? CREATE_FLAGS : READY_FLAGS, flag)) return reason;
+  }
+  for (const subcommand of STACK_CREATE) {
+    const invocation = findGhInvocation(words, "stack", [subcommand]);
+    if (invocation === null || asksForHelp(invocation.argv)) continue;
+    if (turnsOn(invocation.argv, "open")) return STACK_OPEN;
+    if (subcommand === "submit" && !turnsOn(invocation.argv, "auto")) return STACK_EDITOR;
+  }
+  return undefined;
+}
+
+/**
+ * tells whether gh arguments turn a boolean flag on, reading values as gh does so a flag's value never counts
+ * @param argv the arguments after the subcommand
+ * @param spec the subcommand's flags
+ * @param flag the boolean flag's long name
+ * @returns false when it is off or the arguments cannot be read
+ */
+function requests(argv: readonly string[], spec: FlagSpec, flag: string): boolean {
+  try {
+    return parseArgs(argv, spec).booleans.has(flag);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * tells whether gh-stack arguments turn a boolean flag on: its last spelling wins, and any value but pflag's false counts as on, since gh refuses any other value
+ * @param argv the arguments after the subcommand
+ * @param flag the boolean flag's long name
+ * @returns whether the flag is on
+ */
+function turnsOn(argv: readonly string[], flag: string): boolean {
+  let isOn = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]!;
+    if (argument === "--") break;
+    // a value flag takes the next word as its value, whatever it looks like
+    if (STACK_VALUE_FLAGS.has(argument)) index += 1;
+    else if (argument === `--${flag}`) isOn = true;
+    else if (argument.startsWith(`--${flag}=`)) isOn = !FALSE_VALUES.has(argument.slice(flag.length + 3));
+  }
+  return isOn;
+}
+
+/**
+ * records the variables a plain assignment sets and any directory change, which later drop-in paths in the same command depend on
+ * @param words one simple command's words, before unwrapping
+ * @param state the state to update
+ */
+function recordShellState(words: readonly string[], state: ShellState): void {
+  if (DIRECTORY_CHANGES.has(words[0] ?? "")) state.changedDirectory = true;
+  const assignments = words[0] === "export" ? words.slice(1) : words;
+  if (assignments.length === 0 || !assignments.every((word) => ASSIGNMENT.test(word))) return;
+  for (const assignment of assignments) {
+    const [name, value] = assignment.split(/=(.*)/su, 2) as [string, string];
+    assign(state.variables, name, value);
+  }
+}
+
+/**
+ * stores a variable's expanded value, or forgets it when the value cannot be expanded
+ * @param variables the variables assigned so far
+ * @param name the variable
+ * @param value its value as written
+ */
+function assign(variables: Map<string, string>, name: string, value: string): void {
+  const expanded = expandVariables(value, variables);
+  if (expanded === undefined) variables.delete(name);
+  else variables.set(name, expanded);
+}
+
+/**
+ * expands `$NAME` and `${NAME}` from variables the same command assigned
+ * @param text a word
+ * @param variables the variables assigned so far
+ * @returns the expanded word, or undefined when it names a variable the command did not assign or any other expansion
+ */
+function expandVariables(text: string, variables: ReadonlyMap<string, string>): string | undefined {
+  let isResolved = true;
+  const expanded = text.replace(/\$\{(\w+)\}|\$(\w+)/gu, (_, braced: string | undefined, bare: string | undefined) => {
+    const value = variables.get((braced ?? bare)!);
+    if (value === undefined) isResolved = false;
+    return value ?? "";
+  });
+  return isResolved && !expanded.includes("$") && !expanded.includes("`") ? expanded : undefined;
+}
+
+/**
+ * tells whether a drop-in path is this plugin's own copy, so a stale or stray copy cannot stand in for it
+ * @param script the drop-in path as the command spells it
+ * @param subcommand the drop-in's subcommand
+ * @param context the plugin root, working directory, and the command's earlier assignments
+ * @returns whether the path resolves to the plugin's drop-in
+ */
+function isPinnedDropIn(script: string, subcommand: string, context: DropInContext): boolean {
+  const path = expandVariables(script, context.state.variables);
+  if (path === undefined) return false;
+  // a relative path is pinned only from the directory the harness reports and nothing has moved away from
+  if (!isAbsolute(path) && (context.cwd === undefined || context.state.changedDirectory)) return false;
+  return resolveRealPath(resolve(context.cwd ?? "/", path)) === resolveRealPath(pinnedDropIn(context.pluginRoot, subcommand));
+}
+
+/**
+ * locates this plugin's own drop-in
+ * @param pluginRoot the coding plugin root
+ * @param subcommand the drop-in's subcommand
+ * @returns its absolute path
+ */
+function pinnedDropIn(pluginRoot: string, subcommand: string): string {
+  return join(pluginRoot, "scripts", `gh-pr-${subcommand}.ts`);
+}
+
+/**
+ * explains a refusal of a drop-in this guard cannot pin to the plugin's own copy
+ * @param script the drop-in path as the command spells it
+ * @param subcommand the drop-in's subcommand
+ * @param pluginRoot the coding plugin root
+ * @returns the denial reason
+ */
+function foreignDropIn(script: string, subcommand: string, pluginRoot: string): string {
+  return `Drop-in refused: \`${script}\` is not this coding plugin's own \`gh-pr-${subcommand}.ts\`, so it may not keep pull requests draft. Run \`bun "${pinnedDropIn(pluginRoot, subcommand)}"\` with the same arguments; a variable in the path counts only when the same command assigns it.`;
+}
+
+/**
+ * refuses a raw create, ready, or stack publication at a command position in text the splitter cannot read, and any create or ready drop-in there that is not the plugin's own
+ * @param text the unreadable command or segment
+ * @param context where a drop-in's path is checked
+ * @returns deny when such a command runs there, otherwise ignore
+ */
+function refuseUnreadable(text: string, context: DropInContext): GuardDecision {
+  if (ghCommandAtPosition("pr", [...CREATE, "ready"], "gh").test(text) || ghCommandAtPosition("stack", STACK_CREATE, "gh").test(text))
+    return { decision: "deny", reason: UNREADABLE };
+  if (!ghCommandAtPosition("pr", [...CREATE, "ready"], "drop-in").test(text)) return { decision: "ignore", reason: "no pull request leaves draft" };
+  const state: ShellState = { variables: new Map(context.state.variables), changedDirectory: context.state.changedDirectory || DIRECTORY_CHANGE_TEXT.test(text) };
+  for (const [, name, doubleQuoted, singleQuoted, bare] of text.matchAll(ASSIGNMENT_TEXT)) {
+    if (singleQuoted !== undefined) state.variables.set(name!, singleQuoted);
+    else assign(state.variables, name!, doubleQuoted ?? bare!);
+  }
+  for (const [, script, subcommand] of text.matchAll(DROP_IN_TEXT))
+    if (!isPinnedDropIn(script!, subcommand === "new" ? "create" : subcommand!, { ...context, state }))
+      return { decision: "deny", reason: foreignDropIn(script!, subcommand!, context.pluginRoot) };
+  return { decision: "ignore", reason: "every drop-in it runs is the plugin's own" };
+}
 
 /**
  * decides whether a tool call may create or merge a pull request
@@ -359,6 +616,8 @@ async function main(pluginRoot: string): Promise<void> {
       harness: hookHarness(),
       toolName: text(envelope.tool_name ?? envelope.toolName) ?? "",
       command: [toolInput?.command, toolInput?.cmd].find((value): value is string => typeof value === "string"),
+      toolInput,
+      cwd: text(envelope.cwd),
       transcriptPath: text(envelope.transcript_path ?? envelope.transcriptPath),
       sessionId: text(envelope.session_id ?? envelope.sessionId),
       agentId: text(envelope.agent_id ?? envelope.agentId),
@@ -369,7 +628,9 @@ async function main(pluginRoot: string): Promise<void> {
     );
     return;
   }
-  const decision = await classifyPrSkill(call, pluginRoot);
+  // the draft-state check reads only the command, so it answers before the transcript is read
+  const draftState = classifyDraftState(call, pluginRoot);
+  const decision = draftState.decision === "ignore" ? await classifyPrSkill(call, pluginRoot) : draftState;
   if (decision.decision !== "ignore") process.stdout.write(hookEnvelope(decision));
 }
 

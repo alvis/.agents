@@ -10,11 +10,20 @@ export interface FlagSpec {
   readonly aliases?: Readonly<Record<string, string>>;
 }
 
+/** one argument as parsed, with the exact words it occupied */
+export interface ArgToken {
+  /** long flag name, `--` for the end-of-flags marker and everything after it, or undefined for a positional */
+  readonly flag: string | undefined;
+  readonly words: readonly string[];
+}
+
 /** the parsed arguments of one subcommand */
 export interface ParsedArgs {
   readonly positionals: string[];
   readonly values: Map<string, string[]>;
   readonly booleans: Set<string>;
+  /** every argument in order, so a caller can forward all but some flags verbatim */
+  readonly tokens: readonly ArgToken[];
 }
 
 /** flags every REST-routed subcommand accepts */
@@ -37,6 +46,18 @@ export const CLOSE_FLAGS = {
   aliases: { c: "comment", d: "delete-branch" },
 } as const satisfies FlagSpec;
 
+/** the flags `gh pr create` accepts, shared with the coding PR hook, which reads a raw create's draft request through them */
+export const CREATE_FLAGS = {
+  values: ["assignee", "attach", "base", "body", "body-file", "head", "label", "milestone", "project", "recover", "reviewer", "template", "title"],
+  booleans: ["draft", "dry-run", "editor", "fill", "fill-first", "fill-verbose", "no-maintainer-edit", "web"],
+  aliases: { a: "assignee", B: "base", b: "body", F: "body-file", H: "head", l: "label", m: "milestone", p: "project", r: "reviewer", T: "template", t: "title", d: "draft", e: "editor", f: "fill", w: "web" },
+} as const satisfies FlagSpec;
+
+/** the flags `gh pr ready` accepts, shared with the coding PR hook, which leaves only `--undo` to raw gh */
+export const READY_FLAGS = {
+  booleans: ["undo"],
+} as const satisfies FlagSpec;
+
 /**
  * parses `gh`-style arguments. unknown flags are refused by name rather than
  * ignored, so a caller never believes a flag took effect when the REST route
@@ -52,14 +73,17 @@ export function parseArgs(argv: readonly string[], spec: FlagSpec): ParsedArgs {
   const positionals: string[] = [];
   const values = new Map<string, string[]>();
   const booleans = new Set<string>();
+  const tokens: ArgToken[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
     if (argument === "--") {
       positionals.push(...argv.slice(index + 1));
+      tokens.push({ flag: "--", words: argv.slice(index) });
       break;
     }
     if (!argument.startsWith("-") || argument === "-") {
       positionals.push(argument);
+      tokens.push({ flag: undefined, words: [argument] });
       continue;
     }
     if (argument === "--help" || argument === "-h") throw new HelpRequest(usageLines(valueFlags, booleanFlags, aliases));
@@ -74,16 +98,19 @@ export function parseArgs(argv: readonly string[], spec: FlagSpec): ParsedArgs {
         `flag ${argument.split("=")[0]} is not supported when this command is routed through REST`,
       );
     if (booleanFlags.has(name)) {
+      // the last spelling wins, as in gh
       if (inline === undefined || inline === "true") booleans.add(name);
-      else if (inline !== "false")
-        throw new WrapperError(`flag --${name} takes no value other than true or false`);
+      else if (inline === "false") booleans.delete(name);
+      else throw new WrapperError(`flag --${name} takes no value other than true or false`);
+      tokens.push({ flag: name, words: [argument] });
       continue;
     }
     const value = inline ?? argv[++index];
     if (value === undefined) throw new WrapperError(`flag --${name} needs a value`);
     values.set(name, [...(values.get(name) ?? []), value]);
+    tokens.push({ flag: name, words: inline === undefined ? [argument, value] : [argument] });
   }
-  return { positionals, values, booleans };
+  return { positionals, values, booleans, tokens };
 }
 
 /**

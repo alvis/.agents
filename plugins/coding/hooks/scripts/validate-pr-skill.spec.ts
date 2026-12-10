@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import { classifyPrSkill, runsPublication } from "./validate-pr-skill.ts";
+import { classifyDraftState, classifyPrSkill, runsPublication } from "./validate-pr-skill.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
 
@@ -75,12 +75,112 @@ function call(overrides: Partial<PublicationCall>): PublicationCall {
     harness: "claude",
     toolName: "Bash",
     command: "gh pr create --fill",
+    toolInput: undefined,
+    cwd: undefined,
     transcriptPath: undefined,
     sessionId,
     agentId: undefined,
     ...overrides,
   };
 }
+
+describe("fn:classifyDraftState", () => {
+  const stale = "/tmp/stale-plugin/scripts";
+  const skillDir = join(pluginRoot, "skills/pr");
+  const pinned = join(pluginRoot, "scripts/gh-pr-ready.ts");
+
+  it.each([
+    ["gh pr create --fill", "--hotfix-incident"],
+    ["gh pr new --title t --body b", "--hotfix-incident"],
+    ["gh -R acme/app pr create -f", "--hotfix-incident"],
+    ["gh pr create --draft=false --fill", "--hotfix-incident"],
+    ["gh pr create --title -d --fill", "--hotfix-incident"],
+    ["rtk gh pr create --fill", "--hotfix-incident"],
+    ["gh pr 'create' --fill", "--hotfix-incident"],
+    ['gh "pr" cre""ate --fill', "--hotfix-incident"],
+    ["gh pr create --draft --fill # note", "cannot read"],
+    ["gh pr ready 12 # gh-pr-ready.ts", "cannot read"],
+    ['PR=$(gh pr create --draft --fill)', "cannot read"],
+    ["gh stack submit --auto --open", "--open"],
+    ["gh stack submit --auto --open=true", "--open"],
+    ["gh stack submit --auto --open=1", "--open"],
+    ["gh stack submit --auto --open=TRUE", "--open"],
+    ["gh stack submit --base main --auto --open", "--open"],
+    ["gh stack submit", "--auto"],
+    ["gh stack submit --auto=false", "--auto"],
+    // gh-stack's --auto has no short alias, so gh itself rejects -a
+    ["gh stack submit -a", "--auto"],
+    ["gh stack link --open feat-a feat-b", "--open"],
+    ["gh stack link feat-a feat-b --open=t", "--open"],
+    ["gh stack link 41 42 # note", "cannot read"],
+    ["gh pr ready 12", "gh-pr-ready.ts"],
+    ['gh pr "ready" 12', "--approval"],
+    ["gh pr re\\ady 12", "--approval"],
+    ["gh pr ready 12 --repo acme/app", "--approval"],
+    ["cd app && gh pr ready --undo=false 12", "--approval"],
+    [`bun ${stale}/gh-pr-ready.ts 12 --approval a.json --review-id 3`, pinned],
+    [`bun ${stale}/gh-pr-create.ts --draft --title t`, "gh-pr-create.ts"],
+    ['bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3', pinned],
+    [`CODING_PR_SKILL_DIR=/tmp/stale-plugin/skills/pr; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --undo`, pinned],
+    [`PR=$(bun "${stale}/gh-pr-create.ts" --draft --title t --body-file - <<<"$BODY")`, "gh-pr-create.ts"],
+    [`cd /tmp/stale-plugin && bun scripts/gh-pr-ready.ts 12 --undo`, pinned],
+    [`D=${join(pluginRoot, "scripts")} echo hi; PR=$(bun "$D/gh-pr-ready.ts" 12 --undo)`, pinned],
+  ])("should refuse %s", (command, recovery) => {
+    const decision = classifyDraftState(call({ command, cwd: pluginRoot }), pluginRoot);
+    expect(decision.decision).toBe("deny");
+    expect(decision.reason).toContain(recovery);
+  });
+
+  it.each([
+    "gh pr create --draft --fill",
+    "gh pr create -d -f",
+    "gh pr new --draft=true --title t",
+    "gh -R acme/app pr create --fill --draft",
+    "gh pr create --web --draft",
+    "gh stack submit --auto",
+    "gh stack submit --auto --open=false",
+    "gh stack submit --auto --open=0",
+    "gh stack submit --auto --base --open",
+    "gh stack link feat-a feat-b",
+    "gh stack link --base main --remote origin feat-a",
+    "gh pr ready 12 --undo",
+    "gh pr ready --undo --repo acme/app",
+    `bun ${pinned} 12 --approval approval.json --review-id 3`,
+    `bun run ${join(pluginRoot, "scripts/gh-pr-create.ts")} --title t --body-file -`,
+    `CODING_PR_SKILL_DIR=${skillDir}; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3`,
+    `export CODING_PR_SKILL_DIR="${skillDir}" && bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --title t --body-file -`,
+    `CODING_PR_SKILL_DIR="${skillDir}"; PR=$(bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --draft --title t --body-file - <<<"$BODY")`,
+    `git commit -m "$(printf 'mention gh-pr-ready.ts')"`,
+    `D=${join(pluginRoot, "scripts")}; PR=$(bun "$D/gh-pr-ready.ts" 12 --undo)`,
+    "bun scripts/gh-pr-ready.ts 12 --undo",
+    "gh pr create --help",
+    "gh pr view 12",
+    "git status",
+  ])("should leave %s alone", (command) => {
+    expect(classifyDraftState(call({ command, cwd: pluginRoot }), pluginRoot).decision).toBe("ignore");
+  });
+
+  it("should refuse a drop-in named by a relative path when the call names no working directory", () => {
+    expect(classifyDraftState(call({ command: "bun scripts/gh-pr-ready.ts 12 --undo" }), pluginRoot).decision).toBe("deny");
+  });
+
+  it.each([
+    ["a create without a draft flag", "mcp__t3-code__pull_request_create", { title: "t", body: "b" }],
+    ["a create that asks for a ready PR", "mcp__t3-code__pull_request_create", { title: "t", body: "b", draft: false }],
+    ["an update that marks a PR ready", "mcp__t3_code__pull_request_update", { number: 4, ready: true }],
+  ])("should refuse %s through an MCP tool", (_, toolName, toolInput) => {
+    expect(classifyDraftState(call({ toolName, command: undefined, toolInput }), pluginRoot).decision).toBe("deny");
+  });
+
+  it.each([
+    ["a draft create", "mcp__t3-code__pull_request_create", { title: "t", body: "b", draft: true }],
+    ["a return to draft", "mcp__t3-code__pull_request_update", { number: 4, ready: false }],
+    ["a title edit", "mcp__t3-code__pull_request_update", { number: 4, title: "t" }],
+    ["a merge", "mcp__t3-code__pull_request_merge", { number: 4 }],
+  ])("should leave %s through an MCP tool alone", (_, toolName, toolInput) => {
+    expect(classifyDraftState(call({ toolName, command: undefined, toolInput }), pluginRoot).decision).toBe("ignore");
+  });
+});
 
 describe("fn:runsPublication", () => {
   it.each([
@@ -352,19 +452,41 @@ describe("native hook registration", () => {
 
   it("should stay silent once the skill is loaded, reading camel-case Claude fields", () => {
     const path = transcript([claudeSkillCall]);
-    const input = { toolName: "Bash", toolInput: { command: "gh pr create --fill" }, transcriptPath: path };
+    const input = { toolName: "Bash", toolInput: { command: "gh pr create --draft --fill" }, transcriptPath: path };
     const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
 
   it("should gate the T3 pull-request tools through the MCP registration", () => {
-    const input = { tool_name: "mcp__t3-code__pull_request_create", tool_input: { title: "t" }, session_id: sessionId };
+    const input = { tool_name: "mcp__t3-code__pull_request_create", tool_input: { title: "t", draft: true }, session_id: sessionId };
     const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot }, "mcp__");
     expect(result.status, result.stderr).toBe(0);
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain(
       "Restore transcript access",
     );
+  });
+
+  it("should refuse a ready transition through the MCP registration", () => {
+    const input = { tool_name: "mcp__t3-code__pull_request_update", tool_input: { ready: true }, session_id: sessionId };
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot }, "mcp__");
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain("gh-pr-ready.ts");
+  });
+
+  it.each([
+    ["a create that is not a draft", "gh pr create --fill", "--hotfix-incident"],
+    ["a raw ready transition", "gh pr ready 12", "--approval"],
+    ["a drop-in outside this plugin", "bun /tmp/stale-plugin/scripts/gh-pr-ready.ts 12 --approval a.json --review-id 3", "gh-pr-ready.ts"],
+  ])("should refuse %s even once the skill is loaded", (_, command, recovery) => {
+    const input = { tool_name: "Bash", tool_input: { command }, transcript_path: transcript([claudeSkillCall]) };
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot });
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining(recovery),
+    });
   });
 
   it("should leave a Grok publication unenforced", () => {
