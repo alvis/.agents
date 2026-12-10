@@ -122,7 +122,7 @@
           "rows": [
             [
               { "text": "Every plugin's resolver copy" },
-              { "text": "Regenerate the eight plugin copies from the new root source." },
+              { "text": "Regenerate every plugin copy from the new root source." },
               { "text": [{ "kind": "code", "text": "plugins/*/scripts/plugin-root" }] },
               { "text": "observed" }
             ],
