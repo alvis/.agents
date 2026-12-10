@@ -109,7 +109,13 @@ const assessment = {
     },
     requirements_alignment: "Every widget renders.",
     reuse: "The existing renderer remains the entrypoint.",
-    standards: [{ standard: "universal", evidence: "src/widgets.ts:4", result: "passes" }],
+    standards: [{
+      standard: "universal",
+      scans: ["coding:standards/universal/scan.md"],
+      rules: [{ id: "GEN-SAFE-04", result: "passes", evidence: null }],
+      evidence: "src/widgets.ts:4",
+      result: "passes",
+    }],
     substantive_verdict: "PASS",
     summary: "The renderer covers the full list.",
     tests: {
