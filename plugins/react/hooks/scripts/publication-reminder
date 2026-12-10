@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Reminds the main agent to review a pull request against this plugin's standards; never blocks.
+set -euo pipefail
+
+plugin_root="${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}"
+[ -n "$plugin_root" ] || { echo "plugin root unset" >&2; exit 1; }
+coding_root="$("$plugin_root/scripts/plugin-root" coding)" || { echo "coding plugin unavailable" >&2; exit 1; }
+reminder="$coding_root/hooks/scripts/publication-reminder.ts"
+[ -f "$reminder" ] || { echo "publication reminder unavailable" >&2; exit 1; }
+exec bun "$reminder" "$plugin_root"
