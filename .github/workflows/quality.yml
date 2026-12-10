@@ -1,0 +1,79 @@
+# repository quality gate: CI runs the one command a contributor runs, tuned for the runner. the `--bun` flag is
+# load-bearing rather than cosmetic: vitest's bin carries a Node shebang, so plain `bunx vitest` launches under Bun but
+# executes the specs under Node, and the discover renderer bundles pages with Bun.build, which Node does not provide.
+# `claude plugin validate` is deliberately not wired in.
+name: Quality
+
+# drafts run too, unlike presetter's quality workflow: coding:pr opens every pull request as a draft and drives its CI
+# green before marking it ready, so a draft must be tested
+on:
+  push:
+    branches: [main]
+  # the default types omit ready_for_review, so a draft that was never pushed to after its last run would be marked
+  # ready with no run against that state
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# the job only reads the repository
+permissions:
+  contents: read
+
+# a newer push supersedes the run on the same ref
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality
+    # Linux only: the scripts under test are POSIX shell and Bun, and hosted macOS runners queue for minutes or never
+    # start at all
+    runs-on: ubuntu-latest
+    # the suite targets five minutes; twice that means something hangs
+    timeout-minutes: 10
+    env:
+      # the pinned prebuilt release; publication requires jj 0.44 or newer (docs/publication.md)
+      JJ_VERSION: 0.48.0
+    steps:
+      - name: Code Checkout
+        uses: actions/checkout@v7
+        with:
+          # specs run repository scripts, which must not be able to read the checkout token
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+      # the prebuilt binary takes seconds, where the sync-tool installer's cargo build took four minutes on Linux
+      - name: Jujutsu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          case "$RUNNER_ARCH" in
+            X64) target=x86_64-unknown-linux-musl ;;
+            ARM64) target=aarch64-unknown-linux-musl ;;
+            *) echo "no jj build for $RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          mkdir -p "$HOME/.local/bin"
+          gh release download "v$JJ_VERSION" --repo jj-vcs/jj --pattern "jj-v$JJ_VERSION-$target.tar.gz" --output - \
+            | tar -xz -C "$HOME/.local/bin" ./jj
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/jj" --version
+      # bun installs every versioned import, such as `zod@4.6.7`, on first use. only main saves, so a pull request never
+      # writes into the scope main restores from
+      - name: Bun Cache Restoration
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('**/*.ts') }}
+          restore-keys: bun-${{ runner.os }}-
+      # most specs spend their time waiting on the git, jj, and shell processes they spawn, so two workers per core of
+      # the four-core runner keep it busy; more workers add contention and run slower. the extra load stretches single
+      # tests, so the default timeout rises with it
+      - name: Test
+        run: bunx --bun vitest@^4.0.0 run --maxWorkers=8 --testTimeout=20000
+      - name: Bun Cache Storing
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('**/*.ts') }}

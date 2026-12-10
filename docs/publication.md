@@ -14,9 +14,9 @@ One command validates the repository without an install step:
 bunx --bun vitest@^4.0.0 run
 ```
 
-The `--bun` flag is load-bearing; `.github/workflows/ci.yml` explains why. The tree intentionally has no root `package.json` or lockfile: `bunx` resolves the runner into its cache and leaves only ignored cache files. The `^4` range accepts minor-version drift in exchange for a zero-dependency tree.
+The `--bun` flag is load-bearing; `.github/workflows/quality.yml` explains why. The tree intentionally has no root `package.json` or lockfile: `bunx` resolves the runner into its cache and leaves only ignored cache files. The `^4` range accepts minor-version drift in exchange for a zero-dependency tree.
 
-Mechanical gates are colocated `*.spec.ts`, so suites and gates cannot drift apart. CI runs the command on every pull request and every push to `master`, on Ubuntu and macOS. Additional suites live under `plugins/<p>/tests/` and beside their scripts.
+Mechanical gates are colocated `*.spec.ts`, so suites and gates cannot drift apart. The Quality workflow runs the command on every pull request and every push to `main`, on Ubuntu; its Test step sets the worker count and timeout for that runner. Additional suites live under `plugins/<p>/tests/` and beside their scripts.
 
 ## Native validators
 

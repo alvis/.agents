@@ -299,7 +299,7 @@ Only the main agent names persistent teammates. It chooses one of the three shor
 
 One command validates this repository, with nothing to install: the Vitest command canonicalized in the Validation section of the root `AGENTS.md`.
 
-That single command is the whole gate: alongside the unit tests it enforces the skill policy limits, agent-template stitching, documentation path resolution, and the preserved-Python inventory gate, and CI runs exactly it on Ubuntu and macOS. Hook byte budgets require author review, as listed in AGENTS.md.
+That single command is the whole gate: alongside the unit tests it enforces the skill policy limits, agent-template stitching, documentation path resolution, and the preserved-Python inventory gate, and CI runs it on Ubuntu. Hook byte budgets require author review, as listed in AGENTS.md.
 
 These checks require the installed harness CLIs and stay outside the suite:
 
