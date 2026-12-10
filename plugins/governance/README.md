@@ -1,6 +1,6 @@
 # Governance
 
-The meta-layer: creating and maintaining the harness-spanning configuration this marketplace is made of — agents, skills, and standards — with validation before anything ships. Depends on `essential`. Routes to two agents: `harness-eval-engineer` (eval harnesses, benchmarks, feasibility prototypes) and `workflow-optimizer` (meta-review of agents, skills, and collaboration patterns).
+The meta-layer: creating and maintaining the harness-spanning configuration this marketplace is made of — agents, skills, and standards — with validation before anything ships. Depends on `essential`. Routes to `harness-eval-engineer` (eval harnesses, benchmarks, feasibility prototypes) and `workflow-optimizer` (meta-review of agents, skills, and collaboration patterns).
 
 ## Skills
 
