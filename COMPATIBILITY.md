@@ -102,6 +102,7 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode support targets 
 | `maths:derivation` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `maths-derivation`. Experimental plugin. Source: [SKILL.md](plugins/maths/skills/derivation/SKILL.md). |
 | `maths:inference` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `maths-inference`. Experimental plugin. Source: [SKILL.md](plugins/maths/skills/inference/SKILL.md). |
 | `maths:investigation` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `maths-investigation`. Experimental plugin. Source: [SKILL.md](plugins/maths/skills/investigation/SKILL.md). |
+| `maths:verification` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `maths-verification`. Experimental plugin. Source: [SKILL.md](plugins/maths/skills/verification/SKILL.md). |
 | `react:lint` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `react-lint`. Source: [SKILL.md](plugins/react/skills/lint/SKILL.md). |
 | `react:react` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `react-react`. Source: [SKILL.md](plugins/react/skills/react/SKILL.md). |
 | `specification:implement-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `specification-implement-code`. Source: [SKILL.md](plugins/specification/skills/implement-code/SKILL.md). |
