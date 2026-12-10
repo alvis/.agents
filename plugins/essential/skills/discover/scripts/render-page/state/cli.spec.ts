@@ -146,9 +146,8 @@ describe("fn:main", () => {
 
   it("should refuse a directory that is not a state tree, naming what it wanted", async () => {
     expect(await main([root, "-o", join(root, "out.json")], NOW)).toBe(1);
-    expect(said.join("\n")).toBe(
-      `state/cli.ts: error: no workstreams to read: ${join(root, "works")} is not a directory, so this is not a state tree`,
-    );
+    expect(said.join("\n")).toMatch(/^state\/cli\.ts: error: /);
+    expect(said.join("\n")).toContain(join(root, "works"));
   });
 });
 

@@ -283,10 +283,12 @@ describe("fn:installKeys", () => {
     const fields = [choice("a")];
     install(fields);
 
-    expect(() => {
-      press("ArrowRight");
-      press("z");
-    }).not.toThrow();
+    press("ArrowRight");
+    press("z");
+
+    expect(fields[0]!.querySelectorAll("input").some((option) => option.checked)).toBe(
+      false,
+    );
   });
 
   it("should label each option with the letter that chooses it", () => {

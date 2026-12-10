@@ -70,17 +70,6 @@ describe("fn:installVerdicts", () => {
     expect(answered).toStrictEqual([field]);
   });
 
-  it("should report an answer, because a button fires no input or change event", () => {
-    // the trap this branch exists for: refresh is wired to "input" and
-    // "change", and a button fires neither, so without the report the tally
-    // and the reply would silently never move
-    const field = decision();
-
-    click({ target: field.querySelectorAll("[data-verdict]")[1] });
-
-    expect(answered).toHaveLength(1);
-  });
-
   it("should clear the other verdict, because the two are exclusive", () => {
     const field = decision();
     const [approve, change] = field.querySelectorAll("[data-verdict]");

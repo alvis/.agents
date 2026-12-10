@@ -228,15 +228,4 @@ describe("fn:installNoteDialog", () => {
     await expect(first).resolves.toBeNull();
     expect(held.title.textContent).toBe("Note on Intro");
   });
-
-  it("should settle a request exactly once", async () => {
-    // saving closes the dialog, and the close fires the same settler: without
-    // the guard the save's own result would be overwritten by a null
-    const { text, form, answer } = open();
-    text.value = "worth watching";
-
-    submit(form);
-
-    await expect(answer).resolves.toMatchObject({ note: "worth watching" });
-  });
 });

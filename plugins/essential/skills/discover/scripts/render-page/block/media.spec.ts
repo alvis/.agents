@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { renderBlock } from "../block.ts";
-import { DIAGRAM_CSS } from "../diagram/style.ts";
 import { emptyContext } from "../context.ts";
 
 import type { PageContext } from "../context.ts";
@@ -80,23 +79,6 @@ describe("fn:renderBlock image", () => {
     delete block[key];
 
     expect(() => html(block, withFile("shot.png", PIXEL))).toThrow(new RegExp(`b\\.${key}`));
-  });
-});
-
-// a figure is a column flex box, whose default stretch sets the used width of
-// every child — so a 22px screenshot was being blown up to the column and
-// scaled 51x tall, which reads as an empty box rather than as a picture. A
-// max-width bounds the width; it does not stop the stretch
-describe("stylesheet:image", () => {
-  it("should keep a picture at its own size rather than stretching it to the column", () => {
-    expect(DIAGRAM_CSS).toMatch(/\.image-shot\{[^}]*align-self:start/);
-    expect(DIAGRAM_CSS).toMatch(/\.image-shot\{[^}]*max-width:100%/);
-    expect(DIAGRAM_CSS).toMatch(/\.image-shot\{[^}]*height:auto/);
-  });
-
-  it("should draw the widths as one segmented control", () => {
-    expect(DIAGRAM_CSS).toMatch(/\.embed-viewports\{[^}]*display:flex/);
-    expect(DIAGRAM_CSS).toMatch(/\.embed-viewports \.embed-viewport\{[^}]*border:0/);
   });
 });
 

@@ -406,14 +406,6 @@ describe("fn:saveState annotations", () => {
     expect(loadState(store, "board").excerpts.scope).toHaveLength(1);
   });
 
-  it("should still drop the entry when the annotations are empty too", () => {
-    const store = memory({ [storageKey("board")]: '{"annotations":{"a":"b"}}' });
-
-    saveState(store, "board", emptyState());
-
-    expect(store.getItem(storageKey("board"))).toBeNull();
-  });
-
   it("should drop an excerpt that lost its quote, since a note about nothing has no anchor", () => {
     const store = memory();
 

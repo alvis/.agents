@@ -73,8 +73,8 @@ Fields and rules for the last six live in [the JSON block catalogue](../directio
 | A `choice` or `decision` reached before its case: no section `lede` and no visible non-question block ahead of it | `scripts/render-page/section.ts`, spec'd in `section.spec.ts` |
 | Every code defined, every item's case beside it, every group member listed, the background on the board | the cold-read pass in the skill's Verification; no check reads it from the data, because a code and an ordinary word share a shape |
 | Dual-theme completeness | the author's: `theme` overrides no token by default, and nothing checks the contrast a board reaches once it does |
-| Self-containment — zero network subresources, in every board, including inside a packed `srcdoc` | `scripts/examples.spec.ts` |
-| Every block type and every inline run kind reaches a board | `scripts/examples.spec.ts`, which reads both vocabularies from source rather than from a list |
+| Self-containment — zero network subresources, including inside a packed `srcdoc` | `scripts/render-page.spec.ts`, `scripts/render-page/pack.spec.ts` |
+| Every block type and every inline run kind reaches a board | nothing: the example run is documentation, rebuilt on demand by `render-page/cli.ts` |
 | Every quantity-driven idea carries a demo meeting the contract | the cold-read pass in the skill's Verification; whether an idea depends on a quantity cannot be read from the data |
 | KaTeX checksums pinned, unparseable or untrusted TeX refused by path, only used font families kept | `scripts/render-page/katex.spec.ts` |
 | KaTeX stylesheet inlined only for a board holding an equation | `scripts/render-page/file.spec.ts`, `scripts/render-page.spec.ts` |

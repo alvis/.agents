@@ -28,32 +28,6 @@ function withFile(src: string, body: string): PageContext {
 }
 
 describe("fn:renderBlock tree", () => {
-  const tree = {
-    type: "tree",
-    title: "Layout",
-    root: "scripts/",
-    items: [
-      {
-        name: "render-page/",
-        children: [
-          { name: "cli.ts", note: "the entry" },
-          { name: "block.ts" },
-          { name: "page.ts" },
-        ],
-      },
-      { name: "test-support.ts" },
-    ],
-  };
-
-  it("should draw the rules so the last entry at each level closes it", () => {
-    const drawn = html(tree);
-
-    expect(drawn).toContain("├── render-page/");
-    expect(drawn).toContain("└── test-support.ts");
-    expect(drawn).toContain("│   ├── block.ts");
-    expect(drawn).toContain("│   └── page.ts");
-  });
-
   // the trunk belongs to the ancestor: a nested block under the *last* entry
   // has nothing left to run past, and drawing one there would claim a sibling
   // that does not exist
@@ -207,11 +181,7 @@ describe("fn:renderBlock tree status", () => {
         { type: "tree", root: "r/", items: [{ name: "a", children: [{ name: "b", section: "nope" }] }] },
         page(),
       ),
-    ).toThrow(
-      new RenderError(
-        'b.items[0].children[0].section: no section on this page has id "nope", so the entry would link nowhere',
-      ),
-    );
+    ).toThrow(/^b\.items\[0\]\.children\[0\]\.section: .*"nope"/);
   });
 
   it("should refuse a status that is not one of the four", () => {

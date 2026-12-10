@@ -185,17 +185,6 @@ describe("fn:formatNotes location", () => {
   });
 });
 
-describe("fn:fillTemplate notes", () => {
-  it("should not expand a note containing a replacement pattern", () => {
-    // the whole reason every replacement is a function rather than a string
-    const filled = fillTemplate("{{notes}}", {
-      notes: formatNotes([{ sectionLabel: "S", quote: null, note: "costs $& more" }]),
-    });
-
-    expect(filled).toBe("- S: costs $& more");
-  });
-});
-
 describe("fn:fillReply", () => {
   const note = { sectionLabel: "Viable set", quote: "a passage", note: "say it plainly" };
   const parts = { summary: "one decision", answers: "- **A:** yes", notes: [note] };

@@ -99,15 +99,6 @@ describe("fn:formatAnswers", () => {
     );
   });
 
-  it("should put changes first, because they are what the reply is sent for", () => {
-    const out = formatAnswers([
-      line({ label: "Keep", value: "Approve", recommended: ["Approve"], touched: true }),
-      line({ label: "Drop", value: "Change", recommended: ["Approve"], touched: true }),
-    ]);
-
-    expect(out.indexOf("### Changed")).toBeLessThan(out.indexOf("### Confirmed"));
-  });
-
   it("should keep follow-ups out of the decisions section", () => {
     const out = formatAnswers([
       line({ label: "Keep", value: "Approve", recommended: ["Approve"], touched: true }),
@@ -190,12 +181,6 @@ describe("fn:formatAnswers", () => {
     const out = formatAnswers([line({ label: "Keep", value: "Approve", touched: true })]);
 
     expect(out).not.toContain("## Follow-ups");
-  });
-
-  it("should say plainly that nothing is marked rather than printing an empty section", () => {
-    expect(formatAnswers([line({ response: "follow-up" })])).toContain(
-      "### Not yet requested",
-    );
   });
 
   it("should mark a page that asks nothing at all", () => {

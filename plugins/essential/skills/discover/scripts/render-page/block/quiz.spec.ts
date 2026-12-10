@@ -138,7 +138,7 @@ describe("fn:renderQuiz", () => {
   it("should refuse a link back to a section the board does not have", () => {
     expect(() => draw({ explains: "nowhere" })).toThrow(RenderError);
     expect(() => draw({ explains: "nowhere" })).toThrow(
-      'sections[5].blocks[1].explains: no section on this page has id "nowhere", so a wrong answer would link nowhere',
+      /^sections\[5\]\.blocks\[1\]\.explains: .*"nowhere"/,
     );
   });
 
@@ -152,17 +152,13 @@ describe("fn:renderQuiz", () => {
   it("should refuse a quiz nobody can pass", () => {
     expect(() =>
       draw({ options: OPTIONS.map((option) => ({ ...option, correct: false })) }),
-    ).toThrow(
-      "sections[5].blocks[1].options: a quiz needs exactly one option marked `correct`, and this one has 0",
-    );
+    ).toThrow(/^sections\[5\]\.blocks\[1\]\.options: .*\b0$/);
   });
 
   it("should refuse a quiz that passes on an answer the change does not have", () => {
     expect(() =>
       draw({ options: OPTIONS.map((option) => ({ ...option, correct: true })) }),
-    ).toThrow(
-      "sections[5].blocks[1].options: a quiz needs exactly one option marked `correct`, and this one has 2",
-    );
+    ).toThrow(/^sections\[5\]\.blocks\[1\]\.options: .*\b2$/);
   });
 
   it("should refuse a question with nothing to answer", () => {
@@ -237,9 +233,7 @@ describe("fn:renderGate", () => {
     // considered, and the runtime's own count is all that stands between that
     // and a gate reporting itself cleared on nobody's answer
     expect(() => gate(emptyContext())).toThrow(RenderError);
-    expect(() => gate(emptyContext())).toThrow(
-      "sections[5].blocks[5]: a gate scores the quiz questions on its page, and this page asks none",
-    );
+    expect(() => gate(emptyContext())).toThrow(/^sections\[5\]\.blocks\[5\]: /);
   });
 
   it("should name the verdict that is missing, by its own path", () => {

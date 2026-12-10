@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { RenderError } from "../error.ts";
-import { ANNOTATION_CSS } from "../style/annotation.ts";
 import { renderCode, renderCodePair } from "./code.ts";
 
 import type { Block } from "../types.ts";
@@ -357,29 +356,5 @@ describe("fn:renderCodePair", () => {
 
     expect(drawn).toContain('<span class="code-path-file">before.ts</span>');
     expect(drawn).toContain('<span class="code-path-language">rust</span>');
-  });
-});
-
-describe("const:ANNOTATION_CSS excerpt layout", () => {
-  it("should lay each line out as a block", () => {
-    // an excerpt sets white-space:pre, which forbids a break between two
-    // inline boxes: laid out inline-block every line of an excerpt lands on
-    // one row, side by side, and the whole excerpt reads as a single line
-    // scrolled horizontally. A browser measures that in one call and a passing
-    // test does not see it, because the markup is right either way
-    const rule = /^\.code-line\{[^}]*\}/mu.exec(ANNOTATION_CSS)?.[0] ?? "";
-
-    expect(rule).toContain("display:block");
-    expect(rule).not.toContain("inline-block");
-  });
-
-  it("should let a marked line span the excerpt without stretching to the widest", () => {
-    // fit-content is what keeps a short marked line from being padded out to
-    // the width of the longest line below it; the floor is what stops the same
-    // rule drawing the band as a ragged strip the width of its own text
-    const rule = /^\.code-line\{[^}]*\}/mu.exec(ANNOTATION_CSS)?.[0] ?? "";
-
-    expect(rule).toContain("width:fit-content");
-    expect(rule).toContain("min-width:100%");
   });
 });

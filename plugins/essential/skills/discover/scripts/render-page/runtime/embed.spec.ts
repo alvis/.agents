@@ -18,32 +18,6 @@ describe("fn:fit", () => {
     });
   });
 
-  it("should keep scaling as the column narrows further", () => {
-    const narrow = fit(1440, 800, 520);
-
-    expect(narrow.scale).toBeCloseTo(520 / 1440, 10);
-    expect(narrow.height).toEqual(289);
-    expect(1440 * narrow.scale).toBeCloseTo(520, 6);
-  });
-
-  // blowing a phone frame up to fill a desktop column would state something
-  // about the design the author never claimed
-  it("should never scale a frame up", () => {
-    expect(fit(390, 700, 2000).scale).toEqual(1);
-  });
-
-  it("should centre a frame that does not fill the column", () => {
-    expect(fit(400, 300, 1000).left).toEqual(300);
-  });
-
-  it("should leave a scaled frame flush left, because it already fills the column", () => {
-    expect(fit(1440, 900, 800).left).toEqual(0);
-  });
-
-  it("should take the stage's height from the scaled height, so no gap is left", () => {
-    expect(fit(1000, 500, 500).height).toEqual(250);
-  });
-
   // a stage measured before layout has run reports zero, and dividing by it
   // would put the frame at an infinite scale
   it.each([

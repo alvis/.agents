@@ -141,6 +141,39 @@ describe("fn:renderRun", () => {
     }
   });
 
+  it("should render the same bytes twice, into two directories", async () => {
+    // a rendered board is reviewable only where a diff that shows a change is
+    // a change: the formatters run as subprocesses and the output directory is
+    // handed in, so a stamp, a random id or a leaked path would land here. The
+    // excerpt is what sends the board through the formatter and highlighter
+    const root = await temporaryDirectory();
+    try {
+      const run = await fixture(root, "run.json", RUN);
+      const first = JSON.parse(board("first")) as {
+        sections: { blocks: unknown[] }[];
+      };
+      first.sections[0]!.blocks.push({
+        type: "code",
+        language: "typescript",
+        code: "const answer = { value: 42 };",
+      });
+      await fixture(root, "first.json", JSON.stringify(first));
+      await fixture(root, "hub.json", board("hub", "board-hub"));
+
+      const read = async (out: string): Promise<string[]> =>
+        Promise.all(
+          (await renderRun(run, join(root, out))).map(async (path) =>
+            readFile(path, "utf8"),
+          ),
+        );
+      const [before, after] = [await read("a"), await read("b")];
+
+      expect(after).toStrictEqual(before);
+    } finally {
+      await removeDirectory(root);
+    }
+  });
+
   it("should report a run file it cannot read by path", async () => {
     await expect(renderRun("/nowhere/run.json", "/tmp/out")).rejects.toThrow(
       /cannot read run file/u,

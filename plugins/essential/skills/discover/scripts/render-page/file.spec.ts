@@ -6,7 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import { removeDirectory, temporaryDirectory } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import { renderFile } from "./file.ts";
+import { DEVIATION_CSS } from "./style/deviation.ts";
+import { LEDGER_CSS } from "./style/ledger.ts";
 import { MATH_CSS } from "./style/math.ts";
+import { OBSERVATION_CSS } from "./style/observation.ts";
+import { QUIZ_CSS } from "./style/quiz.ts";
+import { VARIANTS_CSS } from "./style/variants.ts";
 
 import type { PageAssets } from "./bundle.ts";
 import type { Katex } from "./katex.ts";
@@ -39,7 +44,8 @@ async function render(blocks: unknown[], katex: () => Promise<Katex>): Promise<s
         title: "B",
         action: "Read",
         masthead: { eyebrow: "e", headline: "h", lede: "l" },
-        sections: [{ id: "s", label: "S", title: "T", blocks }],
+        sections: [{ id: "s", label: "S", title: "T", lede: "Why.", blocks }],
+        reply: { heading: "Reply", template: "{{answers}}" },
       }),
       "utf8",
     );
@@ -83,5 +89,80 @@ describe("fn:renderFile math", () => {
         throw refusal;
       }),
     ).rejects.toEqual(refusal);
+  });
+});
+
+/** every per-format sheet, against the smallest block that draws its format. */
+const SHEETS: [string, string, unknown][] = [
+  [
+    "observations",
+    OBSERVATION_CSS,
+    {
+      type: "observations",
+      id: "o",
+      ref: "O1",
+      label: "L",
+      ask: "A",
+      items: [{ title: "T", found: "F", impact: "I" }],
+    },
+  ],
+  [
+    "deviations",
+    DEVIATION_CSS,
+    { type: "deviations", items: [{ title: "T", planned: "P", found: "F", chose: "C" }] },
+  ],
+  [
+    "ledger",
+    LEDGER_CSS,
+    {
+      type: "ledger",
+      groups: [{ label: "G", facts: [], entries: [{ code: "A1", title: "T", status: "working", tone: "busy", facts: [] }] }],
+    },
+  ],
+  [
+    "quiz",
+    QUIZ_CSS,
+    {
+      type: "quiz",
+      id: "q",
+      ref: "Q1",
+      label: "L",
+      ask: "A",
+      explains: "s",
+      options: [
+        { value: "Right", correct: true, because: "B" },
+        { value: "Wrong", because: "B" },
+      ],
+    },
+  ],
+  [
+    "variants",
+    VARIANTS_CSS,
+    {
+      type: "variants",
+      items: [
+        { label: "Keep", blocks: [{ type: "prose", text: "Stay." }] },
+        { label: "Move", blocks: [{ type: "prose", text: "Go." }] },
+      ],
+    },
+  ],
+];
+
+describe("fn:renderFile format sheets", () => {
+  it.each(SHEETS)(
+    "should carry the %s sheet into a board that draws it, and no other sheet",
+    async (_type, sheet, block) => {
+      const html = await render([block], async () => KATEX);
+
+      expect(html).toContain(sheet);
+      for (const [, other] of SHEETS)
+        if (other !== sheet) expect(html).not.toContain(other);
+    },
+  );
+
+  it("should carry no format sheet into a board that draws none", async () => {
+    const html = await render([{ type: "prose", text: "p" }], async () => KATEX);
+
+    for (const [, sheet] of SHEETS) expect(html).not.toContain(sheet);
   });
 });
