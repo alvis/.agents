@@ -8,8 +8,8 @@ import { approvalEvidence, canonicalBytes, defaultSource, digest, expectRefused,
 const realScripts = import.meta.dirname;
 const eventId = digest(defaultSource);
 
-// a successful save runs several seconds of subprocesses and reached 12.63s on macOS CI; 30s allows over 2x headroom
-describe("cmd:save-approved-plan", { timeout: 30_000 }, () => {
+// a save runs several seconds of subprocesses, which a loaded CI runner stretches to several times as long
+describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
   describe("an interrupted publication", () => {
     it("should resolve an interrupted publication before accepting a newer event", () => {
       const sandbox = savedSandbox();

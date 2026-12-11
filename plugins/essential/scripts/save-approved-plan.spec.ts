@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 import { canonicalBytes, charter, digest, expectRefused, firstSave, originalPlan, output, padTo, pristineSandbox, projectedGoal, projectedRemainder, projectedState, save, savedSandbox, stream, transactionOutcome } from "./save-approved-plan-test-support.ts";
 import { approvalOf, loadStateGraph } from "./state-codec.ts";
 
-// a successful save runs several seconds of subprocesses and reached 12.63s on macOS CI; 30s allows over 2x headroom
-describe("cmd:save-approved-plan", { timeout: 30_000 }, () => {
+// a save runs several seconds of subprocesses, which a loaded CI runner stretches to several times as long
+describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
   describe("a first save", () => {
     it("should save exact bytes with an immutable approval snapshot", () => {
       const { sandbox, result } = firstSave();

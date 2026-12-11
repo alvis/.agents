@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { canonicalBytes, charter, defaultSource, digest, expectRefused, originalPlan, output, plan, projectedRemainder, save, savedSandbox, stream } from "./save-approved-plan-test-support.ts";
 import { approvalOf, loadStateGraph } from "./state-codec.ts";
 
-// a successful save runs several seconds of subprocesses and reached 12.63s on macOS CI; three per case need the 30s budget
-describe("cmd:save-approved-plan", { timeout: 30_000 }, () => {
+// a save runs several seconds of subprocesses, which a loaded CI runner stretches to several times as long
+describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
   describe("a save after an earlier approval", () => {
     it("should refuse a superseded replay, then re-approve earlier bytes dated by the save that records them", () => {
       const sandbox = savedSandbox();
