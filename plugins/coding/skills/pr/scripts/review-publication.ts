@@ -817,7 +817,7 @@ function readLiveRequiredPolicyHash(
     executable,
     target.host,
     `${root}/branches/${branch}/protection`,
-    true,
+    { isUnprotectedAllowed: true },
   );
   if (protection !== null) objectValue(protection, "branch protection policy");
   const rulePages = arrayValue(
@@ -825,8 +825,7 @@ function readLiveRequiredPolicyHash(
       executable,
       target.host,
       `${root}/rules/branches/${branch}?per_page=100`,
-      false,
-      true,
+      { shouldPaginate: true, planGatedValue: [] },
     ),
     "effective branch rule pages",
   );
@@ -848,29 +847,47 @@ function assertLiveRequiredPolicy(
     throw new Error("CI lookup refused: required-check policy changed after review approval");
 }
 
+/** options for one required-check policy read */
+interface PolicyReadOptions {
+  /** reads a missing or unreadable protection on an unprotected branch as null */
+  isUnprotectedAllowed?: boolean;
+  /** follows every page and returns them as one array of pages */
+  shouldPaginate?: boolean;
+  /** the value to return when the repository's plan refuses the endpoint */
+  planGatedValue?: unknown;
+}
+
 function runGitHubPolicyRead(
   executable: string,
   host: string,
   endpoint: string,
-  allowUnprotected: boolean,
-  paginate = false,
+  options: PolicyReadOptions = {},
 ): unknown {
-  const arguments_ = paginate
+  const { isUnprotectedAllowed = false, shouldPaginate = false, planGatedValue } = options;
+  const arguments_ = shouldPaginate
     ? ["api", "--hostname", host, "--method", "GET", "--paginate", "--slurp", endpoint]
     : ["api", "--hostname", host, endpoint];
   const completed = spawnSync(executable, arguments_, { encoding: "utf8" });
   if (completed.status !== 0) {
-    if (allowUnprotected && completed.stderr.includes("Branch not protected (HTTP 404)"))
+    if (isUnprotectedAllowed && completed.stderr.includes("Branch not protected (HTTP 404)"))
       return null;
     // an integration token without administration read gets 403 here; the
     // branch's public `protected` flag proves the same absence the 404 does,
     // while a protected branch whose rules stay unreadable still refuses
     if (
-      allowUnprotected &&
+      isUnprotectedAllowed &&
       completed.stderr.includes("(HTTP 403)") &&
       isBranchUnprotected(executable, host, endpoint.replace(/\/protection$/u, ""))
     )
       return null;
+    // GitHub Free offers no branch rules on a private repository, so its
+    // rules API refuses with an upgrade notice where no rule can exist
+    if (
+      planGatedValue !== undefined &&
+      completed.stderr.includes("(HTTP 403)") &&
+      completed.stderr.includes("Upgrade to GitHub Pro")
+    )
+      return planGatedValue;
     throw new Error(
       `required-check policy lookup failed: ${completed.stderr.trim() || completed.stdout.trim() || `exit ${completed.status}`}`,
     );

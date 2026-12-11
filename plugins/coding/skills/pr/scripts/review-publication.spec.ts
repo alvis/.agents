@@ -38,6 +38,8 @@ interface RunOptions {
   statuses?: readonly Record<string, unknown>[];
   protectionStatus?: 403 | 404;
   branchProtected?: boolean;
+  /** how the rules API refuses: `plan` as for a private repository on GitHub Free, `forbidden` as for a rate limit or missing permission */
+  rulesRefusal?: "plan" | "forbidden";
   existingReview?: Record<string, unknown>;
   reviewAfterCi?: Record<string, unknown>;
   checkRuns?: string;
@@ -1185,6 +1187,21 @@ describe.concurrent("cmd:review-publication", () => {
     expect(JSON.parse(result.writes[0]!.body).body).toBe(
       approvedBody(receipt, "green"),
     );
+  });
+
+  it("should treat a rules read refused by the repository's plan as no rules", async () => {
+    const result = await runCommand(receipt, { rulesRefusal: "plan" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "green"),
+    );
+  });
+
+  it("should refuse when a rules read is forbidden for a reason other than the plan", async () => {
+    const result = await runCommand(receipt, { rulesRefusal: "forbidden" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("required-check policy lookup failed");
+    expect(result.writes).toEqual([]);
   });
 
   it("should refuse when a protected branch's policy cannot be read", async () => {
@@ -2902,6 +2919,8 @@ if (isWrite) { process.stdout.write('{"id":91}\\n'); process.exit(0); }
 if (Number(process.env.PUBLICATION_METADATA_EXIT)) process.exit(Number(process.env.PUBLICATION_METADATA_EXIT));
 if (args.some(arg => arg.endsWith("/branches/main/protection"))) { process.stderr.write(process.env.PUBLICATION_PROTECTION_STATUS === "403" ? "Resource not accessible by integration (HTTP 403)" : "Branch not protected (HTTP 404)"); process.exit(1); }
 else if (args.some(arg => arg.endsWith("/branches/main"))) process.stdout.write(JSON.stringify({name: "main", protected: process.env.PUBLICATION_BRANCH_PROTECTED === "true"}));
+else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "plan") { process.stderr.write("gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"); process.exit(1); }
+else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "forbidden") { process.stderr.write("gh: API rate limit exceeded for installation. (HTTP 403)"); process.exit(1); }
 else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
 else if (args.some(arg => /actions\\/runs\\/[0-9]+$/.test(arg))) { const runs = JSON.parse(process.env.PUBLICATION_WORKFLOW_RUNS); const id = args.find(arg => /actions\\/runs\\/[0-9]+$/.test(arg)).split("/").at(-1); process.stdout.write(runs[id] ? JSON.stringify(runs[id]) : process.env.PUBLICATION_WORKFLOW_RUN); }
@@ -2989,6 +3008,7 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       PUBLICATION_STATUSES_BODY: options.statusesBody ?? "",
       PUBLICATION_PROTECTION_STATUS: String(options.protectionStatus ?? 404),
       PUBLICATION_BRANCH_PROTECTED: String(options.branchProtected ?? false),
+      PUBLICATION_RULES_REFUSAL: options.rulesRefusal ?? "",
       PUBLICATION_WORKFLOW_RUN: JSON.stringify(
         options.workflowRun ?? {
           id: 12,
