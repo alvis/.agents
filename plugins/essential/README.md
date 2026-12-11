@@ -55,6 +55,7 @@ Templates: `templates/memory.md` (agent memory), `templates/docs/*.template.md` 
 | `essential:autoresearch` | Metric-driven optimization loops (define metric → evolve candidates → verify → mutate). |
 | `essential:handover` | Pausing work: persists all stream state, updates the global overview, releases leases. |
 | `essential:sync` | Writing delivered work back to external trackers and design documents: task status, deviation comments, and approved document edits. |
+| `essential:finalize` | Closing out finished work: invokes every applicable end-of-work skill from any plugin, such as `coding:finalize`, or records the work stream's completion when none applies. |
 | `essential:takeover` | Resuming paused work from the on-disk work directories: checks leases, resolves blocking decisions, and drives streams to their success criteria. |
 | [`essential:doctor`](skills/doctor/SKILL.md) | Structural diagnosis and scoped repair of the state root. |
 | `essential:handoff` | A zero-context cross-domain orchestration plan another agent can execute verbatim. |

@@ -1,10 +1,10 @@
 ---
 name: cleanup
-description: Audit and safely retire stale development state across git branches, registered Git worktrees, jj workspaces, and the centralized state root. Use for /cleanup or abandoned-work audits; require evidence, the three-day landing window, recoverable backup, and per-target approval before removal or permanent archival.
+description: Audit and safely retire stale development state for one work stream or a whole repository: abandoned Git worktrees and jj workspaces, orphan branches, and centralized work state. Use for /cleanup, abandoned-work audits, or coding:finalize; require evidence, recoverable backup, per-target approval, and the three-day landing window before archiving state.
 requirements:
   model: capable
   effort: deliberate
-argument-hint: "[path] [--exclude-remote]"
+argument-hint: "[work-id | work-dir | path] [--exclude-remote]"
 ---
 
 # Cleanup
@@ -22,12 +22,16 @@ Own evidence-first cleanup of no-longer-needed development state: branches, regi
 - Do not perform source dead-code removal, linting, PR authoring, or history rewriting. History mutations remain owned by `coding:commit`.
 - Never discover workspaces by scanning sibling or `~/.workspaces/` directories. Registered Git and jj paths scope the VCS audit only. Resolve state once from the Essential `state_root` contract; never look for per-workspace state copies.
 - Age alone, a merged branch, or a directory named “complete” never authorizes state archival. Active, interrupted, or ambiguous work is preserved.
+- Never remove the repository's primary checkout or the checkout this session runs in; report such a candidate with its removal command for the user to run from elsewhere.
 </boundaries>
 
 ## Inputs
 
 <inputs>
-- Optional target path; otherwise use the current repository/workspace.
+- Optional target, which sets the scope:
+  - a work ID or work directory scopes the audit to that work stream: the Git worktree or jj workspace at its recorded `Location`, the branches and bookmarks of the PRs its `state.mdcx` and `artifacts/pr-monitor.md` record, its jj changes, and its own work directory;
+  - a path scopes it to that repository or workspace and every work stream it holds;
+  - with no target, use the current repository/workspace, searching every registered worktree, workspace, and branch for abandoned or orphaned state.
 - `--exclude-remote` skips remote fetch, remote branch deletion candidates, and PR metadata checks.
 - Missing `jj`, `gh`, network, or credentials does not abort local inventory; mark the affected evidence partial and downgrade recommendations.
 </inputs>
@@ -41,13 +45,13 @@ Before resolving state paths, read the absolute `state.md` path injected by Esse
 ## Workflow
 
 <workflow>
-1. **Resolve repository evidence.** Resolve Git and jj roots from the target, record mismatches, and identify the default branch from `origin/HEAD`, then `main`, then `master`. Fetch only with already-available authorization and unless `--exclude-remote`; otherwise mark remote evidence stale.
+1. **Resolve repository evidence.** Resolve Git and jj roots from the target; a work ID or work directory resolves them from its recorded source `Location`, and when that checkout no longer exists, from the current repository, where its registration becomes an abandoned-checkout candidate. Then record mismatches and identify the default branch from `origin/HEAD`, then `main`, then `master`. Fetch only with already-available authorization and unless `--exclude-remote`; otherwise mark remote evidence stale.
 2. **Inventory version-control state without deletion.**
    - Git branches and remotes: tips, dates, upstreams, merged/unmerged status, unpushed commits, and patch/tree equivalence.
    - Git worktrees: parse `git worktree list --porcelain`; for every registered local path record HEAD, branch, lock/prunable state, dirty/untracked files, and stashes.
    - jj: record mutable/divergent changes and paths/names returned by the installed version's workspace-listing commands. Include only explicitly registered local workspaces; an entry whose path cannot be resolved is a partial finding, not permission to scan or guess.
    - PRs when authorized: state, merge/close time, base/head, checks, and whether commits are present on the default branch.
-3. **Inventory centralized state.** Resolve one `state_root` from the Essential state contract and enumerate only `<state-root>/works/*`. For each work directory record:
+3. **Inventory centralized state.** Resolve one `state_root` from the Essential state contract and enumerate only `<state-root>/works/*`, or only the scoped work directory under a work-stream scope. For each work directory record:
    - state-root identity and the recorded `Location` of its source checkout;
    - work ID/path, `state/working.mdcx` and `state.mdcx` presence, lifecycle status, owner, goal, repository revision, completion timestamp, and blockers;
    - `review.mdcx` plus the seven review-area dispositions;
@@ -73,7 +77,11 @@ Before resolving state paths, read the absolute `state.md` path injected by Esse
    - at least three days have elapsed since that landing evidence. `retirement_ready_at` is exactly the landing-evidence timestamp plus this fixed three-day window; landing age is measured from the same timestamp. The window gives observers time to see the landing settle while keeping the live index focused; no later deletion window follows it.
 
    A missing/inaccessible gate or a completed stream with a named blocker/open question yields `needs review` and is not archivable. Active, interrupted, and ambiguous work yields `do not archive`. Never recommend archival merely because the directory is old or its branch merged, and never bury an operator question by removing its overview row.
-6. **Classify traditional VCS candidates.** Recommend cleanup only for merged or content-equivalent state whose retained copy is proven. Mark closed but unmerged PRs, dirty worktrees, divergent jj state, stale remote evidence, and uncertain ownership `needs review`. Protect default/release branches, open PRs, unpushed commits, and unbacked changes.
+6. **Classify traditional VCS candidates.** Recommend cleanup only for merged or content-equivalent state whose retained copy is proven:
+   - a registered Git worktree or jj workspace is abandoned when its path no longer exists, or when it is clean, holds no stash or untracked file, and every commit and change it holds is on the default branch or in a merged PR;
+   - a local branch or jj bookmark is orphaned when no worktree or workspace has it checked out, no open PR uses it, and its upstream is gone, its commits are already on the default branch, or its tip is the head commit of a merged PR, which a squash merge leaves off the default branch; one holding commits found nowhere else is `needs review`.
+
+   Mark closed but unmerged PRs, dirty worktrees, divergent jj state, stale remote evidence, and uncertain ownership `needs review`. Protect default/release branches, open PRs, unpushed commits, and unbacked changes.
 7. **Run blind-spot checks.** Check untracked/ignored files, dirty indexes, stashes, submodules, nested repositories, shallow clones, reused remote names, protected branches, git/jj disagreement, unreachable registered workspaces, unresolved named blockers or open questions, missing promotion records, conflicting completion timestamps, and landing-evidence drift. Downgrade the candidate on any unresolved risk.
 8. **Request per-target approval.** Present target type and exact path. For VCS targets, include the registered workspace; for state targets, include the centralized `state_root` and recorded source `Location`. Also present lifecycle class, recommendation, retirement-gate evidence, `retirement_ready_at`, landing age, promotion anchor, blind spots, backup/restore plan, and exact archival or VCS removal command. Only a gate-passing completed work stream is selectable as a state target. Never infer approval from `/cleanup`.
 9. **Back up approved targets.** Use a unique timestamped directory below the platform OS temporary root. For a state target, copy that exact work directory including dotfiles, write metadata containing `state_root`, recorded source `Location`, work ID, repository revision, promotion anchor, evidence summary, original path, and restoration command, then verify the backup is nonempty and its manifest matches. Preserve existing git bundle/patch backups for branches and full-directory backups for worktrees. For jj changes, record IDs and restoration commands because operation history preserves them.
