@@ -11,8 +11,10 @@ import { CLOSE_FLAGS, CREATE_FLAGS, JSON_FLAGS, READY_FLAGS, parseArgs, value } 
 import {
   checkFromRun,
   checkFromStatus,
+  latestCheckRuns,
   rollupFromRun,
   rollupFromStatus,
+  workflowRunsToRead,
 } from "./checks.ts";
 import { detectRoute } from "./detect.ts";
 import { REVIEW_LANGUAGE_PATTERN } from "./review-language.ts";
@@ -30,7 +32,7 @@ import {
 } from "./route.ts";
 
 import type { ReviewPublicationReceipt } from "../../skills/pr/scripts/review-publication.ts";
-import type { CheckRun, CommitStatus } from "./checks.ts";
+import type { CheckRun, CommitStatus, WorkflowRun } from "./checks.ts";
 import type { ParsedArgs } from "./args.ts";
 import type { Handler, Repository } from "./route.ts";
 
@@ -227,6 +229,27 @@ async function readRuns(repository: Repository, sha: string): Promise<CheckRun[]
     { paginate: true },
   );
   return pages.flatMap((page) => page.check_runs);
+}
+
+/**
+ * reads the check runs that decide CI on one revision: the newest run of each
+ * check under `latestCheckRuns`, the rule the review publisher applies, so a
+ * run that concurrency cancelled and replaced cannot hold CI red
+ * @param repository - target repository
+ * @param sha - the revision
+ * @returns the deciding check runs
+ */
+async function readLatestRuns(repository: Repository, sha: string): Promise<CheckRun[]> {
+  const runs = await readRuns(repository, sha);
+  const workflows = new Map(
+    await Promise.all(
+      workflowRunsToRead(runs, repository).map(
+        async (runId) =>
+          [runId, await api<WorkflowRun>(repository, `repos/${repository.owner}/${repository.repo}/actions/runs/${runId}`)] as const,
+      ),
+    ),
+  );
+  return latestCheckRuns(runs, repository, workflows);
 }
 
 async function readStatuses(repository: Repository, sha: string): Promise<CommitStatus[]> {
@@ -581,7 +604,7 @@ async function assertPostedReview(
  * @param variant - the CI variant the posted review carries
  */
 async function assertCiAllowsReadiness(repository: Repository, sha: string, variant: (typeof PASSING_VARIANTS)[number]): Promise<void> {
-  const [runs, statuses] = await Promise.all([readRuns(repository, sha), readStatuses(repository, sha)]);
+  const [runs, statuses] = await Promise.all([readLatestRuns(repository, sha), readStatuses(repository, sha)]);
   const checks = [...runs.map(checkFromRun), ...statuses.map(checkFromStatus)];
   if (checks.some((check) => check.bucket === "fail" || check.bucket === "cancel"))
     throw new WrapperError("CI is red on the reviewed head; repair it and review again before marking the pull request ready");
@@ -748,7 +771,7 @@ async function checks(argv: readonly string[]): Promise<number> {
   const parsed = parseArgs(argv, {});
   const { repository, pull } = await selectPull(await repositoryFor(parsed), parsed.positionals[0]);
   const entries = [
-    ...(await readRuns(repository, pull.head.sha)).map(checkFromRun),
+    ...(await readLatestRuns(repository, pull.head.sha)).map(checkFromRun),
     ...(await readStatuses(repository, pull.head.sha)).map(checkFromStatus),
   ];
   for (const entry of entries) process.stdout.write(`${entry.name}\t${entry.bucket}\t${entry.link ?? ""}\n`);

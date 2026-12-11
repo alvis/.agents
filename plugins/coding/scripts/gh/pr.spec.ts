@@ -176,6 +176,8 @@ interface ReadyOptions {
   readonly reviews?: readonly Record<string, unknown>[];
   /** the check runs on the reviewed head */
   readonly runs?: readonly Record<string, unknown>[];
+  /** the Actions workflow runs behind those check runs */
+  readonly workflows?: Routes;
 }
 
 /**
@@ -195,8 +197,36 @@ function ready(receipt: ReviewPublicationReceipt, review: Record<string, unknown
       [`${project}/pulls/7/reviews`]: { body: [review, ...(options.reviews ?? [])] },
       [`${project}/commits/${head}/check-runs`]: { body: { check_runs: options.runs ?? [passingRun] } },
       [`${project}/pulls/7/ccr/`]: { body: {} },
+      ...options.workflows,
     },
   });
+}
+
+/**
+ * a run of the `test` job in Actions workflow run `runId`, started at `startedAt`
+ * @param runId - the workflow run
+ * @param id - the check run
+ * @param conclusion - how the job ended
+ * @param startedAt - when it started
+ * @returns the check run
+ */
+function jobRun(runId: number, id: number, conclusion: string, startedAt: string): Record<string, unknown> {
+  const link = `https://github.com/example/project/actions/runs/${runId}/job/${id}`;
+  return { ...passingRun, id, conclusion, details_url: link, html_url: link, started_at: startedAt, completed_at: startedAt };
+}
+
+/**
+ * the Actions workflow runs `jobRun` links to, each running the Quality workflow
+ * @param events - the triggering event of each workflow run, by run id
+ * @returns their REST routes
+ */
+function workflowRoutes(events: Readonly<Record<number, string>>): Routes {
+  return Object.fromEntries(
+    Object.entries(events).map(([runId, event]) => [
+      `${project}/actions/runs/${runId}`,
+      { body: { id: Number(runId), path: ".github/workflows/quality.yml@refs/pull/7/merge", event } },
+    ]),
+  );
 }
 
 describe("fn:detectRoute", () => {
@@ -631,6 +661,36 @@ describe("cmd:gh-pr-<subcommand>", () => {
   });
 
   it.each([
+    ["a newer workflow run", 11],
+    ["a rerun attempt", 12],
+  ] as const)("should mark ready when %s replaced a cancelled run that then succeeded", (_, cancelledRunId) => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, "green"), [], {
+      env: cloud,
+      runs: [jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"), jobRun(12, 34, "success", "2026-09-28T09:05:00Z")],
+      workflows: workflowRoutes({ 11: "pull_request", 12: "pull_request" }),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(restCalls(result).at(-1)).toBe(`POST ${project}/pulls/7/ccr/ready_for_review`);
+  });
+
+  it.each([
+    ["the newest run is cancelled after an older success", "cancelled", "success", "pull_request"],
+    ["the newest run fails after an older success", "failure", "success", "pull_request"],
+    ["a cancelled pull_request run has only a push run beside it", "success", "cancelled", "push"],
+  ] as const)("should refuse readiness when %s", (_, newest, older, newestEvent) => {
+    const receipt = approval();
+    const result = ready(receipt, postedReview(receipt, "green"), [], {
+      env: cloud,
+      runs: [jobRun(11, 33, older, "2026-09-28T09:00:00Z"), jobRun(12, 34, newest, "2026-09-28T09:05:00Z")],
+      workflows: workflowRoutes({ 11: "pull_request", 12: newestEvent }),
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("red");
+    expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
+  });
+
+  it.each([
     ["green", 1],
     ["no_checks", 1],
     ["not_run", 0],
@@ -748,6 +808,21 @@ describe("cmd:gh-pr-<subcommand>", () => {
       routes: { ...pullRoutes, [`${project}/commits/${head}/check-runs`]: { body: { check_runs: [checkRun] } } },
     });
     expect(result.status).toBe(exit);
+  });
+
+  it("should list only the replacement when a newer run replaced a cancelled one, like gh pr checks", () => {
+    const result = run(["checks", "7", "--repo", "example/project"], {
+      env: cloud,
+      routes: {
+        ...pullRoutes,
+        [`${project}/commits/${head}/check-runs`]: {
+          body: { check_runs: [jobRun(11, 33, "cancelled", "2026-09-28T09:00:00Z"), jobRun(12, 34, "success", "2026-09-28T09:05:00Z")] },
+        },
+        ...workflowRoutes({ 11: "pull_request", 12: "pull_request" }),
+      },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("test\tpass\thttps://github.com/example/project/actions/runs/12/job/34\n");
   });
 
   it.each([
