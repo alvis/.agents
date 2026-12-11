@@ -18,10 +18,12 @@ on:
 permissions:
   contents: read
 
-# a newer push supersedes the run on the same ref
+# a newer push to a pull request supersedes its run, while every push to main runs in full: a stack merged bottom-up
+# pushes main several times in a minute, and a run cancelled or left pending would leave its commit untested. each main
+# commit takes its own group, because one group still drops a pending run when a newer one queues
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   quality:
