@@ -6,7 +6,13 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkFromRun, checkFromStatus } from "../../../scripts/gh/checks.ts";
+import {
+  actionsRunId,
+  checkFromRun,
+  checkFromStatus,
+  latestCheckRuns,
+  workflowRunsToRead,
+} from "../../../scripts/gh/checks.ts";
 import { detectRoute } from "../../../scripts/gh/detect.ts";
 import {
   hookEnvelope,
@@ -1108,113 +1114,6 @@ function checkMatchesWorkflowPath(
     oidValue(run.head_sha, "CI workflow head") === target.head_oid;
 }
 
-/**
- * keeps only the newest run of each check, keyed by app, check name and, for
- * Actions, workflow path and triggering event, the way `gh pr checks` drops
- * duplicates: a rerun attempt or a newer workflow run for the same event on
- * the same head replaces the older run, so a run that concurrency cancelled
- * stops deciding CI once its replacement exists, while a newest run that was
- * cancelled still does; a `push` run and a `pull_request` run test different
- * refs, so neither replaces the other
- */
-function latestCheckRuns(
-  runs: readonly JsonObject[],
-  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
-  executable: string,
-): JsonObject[] {
-  // only a check that ran more than once needs its workflow, so a head with
-  // no duplicates costs no extra lookups
-  const workflows = new Map<string, string>();
-  const workflowOf = (run: JsonObject): string => {
-    const runId = actionsRunId(run.details_url ?? run.html_url, target);
-    if (runId === null) return "";
-    if (!workflows.has(runId)) {
-      const workflowRun = readWorkflowRun(executable, target, runId);
-      workflows.set(
-        runId,
-        JSON.stringify([
-          stringValue(workflowRun.path, "CI workflow path").split("@")[0],
-          stringValue(workflowRun.event, "CI workflow event"),
-        ]),
-      );
-    }
-    return workflows.get(runId)!;
-  };
-  const checkOf = (run: JsonObject): string =>
-    JSON.stringify([
-      typeof run.app === "object" && run.app !== null && "id" in run.app ? run.app.id : null,
-      stringValue(run.name, "CI check run name"),
-    ]);
-  const kept = new Set(
-    [...Map.groupBy(runs, checkOf).values()].flatMap((check) =>
-      check.length === 1
-        ? check
-        : [...Map.groupBy(check, workflowOf).values()].flatMap(newestCheckRuns),
-    ),
-  );
-  return runs.filter((run) => kept.has(run));
-}
-
-/** the newest runs of one check; runs that cannot be ordered all stay newest, so ambiguity never hides a run */
-function newestCheckRuns(runs: readonly JsonObject[]): JsonObject[] {
-  return runs.reduce<JsonObject[]>((newest, run) => {
-    const order = newest.length === 0 ? 1 : compareCheckRuns(run, newest[0]!);
-    return order > 0 ? [run] : order === 0 ? [...newest, run] : newest;
-  }, []);
-}
-
-/**
- * orders check runs by start time, then completion time, then id, which GitHub
- * assigns in creation order; a missing time sorts newest, so a queued or
- * running rerun keeps CI pending
- */
-function compareCheckRuns(left: JsonObject, right: JsonObject): number {
-  for (const field of ["started_at", "completed_at"] as const) {
-    const timeOf = (run: JsonObject): string | null => {
-      const time = run[field];
-      return typeof time === "string" ? time : null;
-    };
-    const leftTime = timeOf(left);
-    const rightTime = timeOf(right);
-    if (leftTime === rightTime) continue;
-    if (leftTime === null) return 1;
-    if (rightTime === null) return -1;
-    return leftTime > rightTime ? 1 : -1;
-  }
-  return typeof left.id === "number" && typeof right.id === "number"
-    ? Math.sign(left.id - right.id)
-    : 0;
-}
-
-/** the id of the target repository's Actions workflow run a check link points at, or null for any other link */
-function actionsRunId(
-  linkText: unknown,
-  target: Pick<PublicationTarget, "host" | "owner" | "repo">,
-): string | null {
-  if (typeof linkText !== "string") return null;
-  let link: URL;
-  try {
-    link = new URL(linkText);
-  } catch {
-    return null;
-  }
-  const segments = link.pathname.split("/").filter(Boolean);
-  const [owner, repo, actions, runs, runId, job, jobId] = segments;
-  if (
-    link.protocol !== "https:" ||
-    link.hostname !== target.host ||
-    owner?.toLowerCase() !== target.owner.toLowerCase() ||
-    repo?.toLowerCase() !== target.repo.toLowerCase() ||
-    actions !== "actions" ||
-    runs !== "runs" ||
-    !/^[1-9][0-9]*$/.test(runId ?? "") ||
-    (segments.length !== 5 &&
-      !(segments.length === 7 && job === "job" && /^[1-9][0-9]*$/.test(jobId ?? "")))
-  )
-    return null;
-  return runId!;
-}
-
 function readWorkflowRun(
   executable: string,
   target: Pick<PublicationTarget, "host" | "owner" | "repo">,
@@ -1278,11 +1177,11 @@ function readLiveCheckRuns(
   executable: string,
   target: Pick<PublicationTarget, "host" | "owner" | "repo" | "head_oid">,
 ): JsonObject[] {
-  return latestCheckRuns(
-    readRevisionPages(executable, target, "check-runs", "check_runs", "check-run"),
-    target,
-    executable,
+  const runs = readRevisionPages(executable, target, "check-runs", "check_runs", "check-run");
+  const workflows = new Map(
+    workflowRunsToRead(runs, target).map((runId) => [runId, readWorkflowRun(executable, target, runId)]),
   );
+  return latestCheckRuns(runs, target, workflows);
 }
 
 /**
