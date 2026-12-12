@@ -10,7 +10,7 @@ Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLA
 | --- | --- | --- |
 | `references/state-systems.md` | Before using project documentation, work state, or an external specification | The two required systems, optional external authority, access boundary, and specification selection |
 | `references/state.md` | Before creating or rewriting any lifecycle-managed artifact | Resolver/bootstrap, main-agent lease and write protocol, journal discipline, overviews, reviews, spec freshness, promotion, retirement |
-| `references/state-format.md` | When writing or migrating a `state.mdcx` | Task table shape, stable IDs, mark/status pairs, DAG and roll-ups, change control, journal grammar |
+| `references/state-format.md` | When writing or changing a `state.mdcx` | Task table shape, stable IDs, mark/status pairs, DAG and roll-ups, change control, journal grammar |
 | `references/truth.md` | Once per work stream | Six kinds of truth, the five constitutional rules, validity, `capability_id` |
 | `directions/adr-authoring.md` | When creating, accepting, clarifying, or indexing an ADR | Identity, effective-record placement, authoring, clarification, and indexing |
 | `directions/adr-supersession.md` | When replacing an accepted architectural choice | Successor creation, archive placement, historical preservation, and index updates |

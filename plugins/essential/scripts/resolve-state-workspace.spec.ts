@@ -453,7 +453,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
   });
 
-  it("should refuse legacy Markdown state as migration_required without writing", () => {
+  it("should report the selected legacy stream as legacy_stream without writing, whatever legacy state sits at the root", () => {
     const root = resolve(temporary(), "legacy");
     initialize(root);
     const id = "eng-421-legacy";
@@ -468,15 +468,32 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       expect(run(root, options)).toMatchObject({
         exitCode: 6,
         payload: {
-          status: "migration_required",
+          status: "legacy_stream",
           work_id: id,
           work_dir: work,
-          legacy_paths: ["overview.md", `works/${id}/state.md`],
+          legacy_paths: [`works/${id}/state.md`],
         },
       });
     }
     expect(existsSync(resolve(work, "state.mdcx"))).toBe(false);
     expect(existsSync(resolve(work, "state"))).toBe(false);
+  });
+
+  it("should resolve and bootstrap MDCX streams beside legacy root documents, leaving them byte-identical", () => {
+    const root = resolve(temporary(), "legacy-root");
+    initialize(root);
+    mkdirSync(state, { recursive: true });
+    writeFileSync(resolve(state, "overview.md"), "# State overview\n");
+    writeFileSync(resolve(state, "actors.md"), "# Actors\n");
+
+    const created = run(root, { workId: "eng-430-fresh", bootstrap: true });
+
+    expect(created).toMatchObject({ exitCode: 0, payload: { status: "resolved" } });
+    expect(created.payload.bootstrap_created).toContain(resolve(state, "actors.mdcx"));
+    expect(existsSync(resolve(state, "works/eng-430-fresh/state.mdcx"))).toBe(true);
+    expect(run(root, { workId: "eng-430-fresh" })).toMatchObject({ exitCode: 0, payload: { status: "resolved" } });
+    expect(readFileSync(resolve(state, "overview.md"), "utf8")).toBe("# State overview\n");
+    expect(readFileSync(resolve(state, "actors.md"), "utf8")).toBe("# Actors\n");
   });
 
   it("should not bootstrap past the identity gate or without a usable remote", () => {

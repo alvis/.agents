@@ -7,7 +7,7 @@
  *
  * As a command, `state-codec.ts check <state-relative path> --state-root <dir>`
  * validates one document read from stdin and prints `{status, issues}`; it
- * exits 1 when the document is refused and 6 when it is migration_required.
+ * exits 1 when the document is refused and 6 when its location holds a legacy_stream.
  */
 
 import { lstatSync, readFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import {
   entitiesOf,
   isLegacyStatePath,
   kindForPath,
+  legacyStreamIssue,
 } from "./state-codec/document.ts";
 import { loadStateGraph } from "./state-codec/graph.ts";
 import { checkInvariants, registryPath } from "./state-codec/invariants.ts";
@@ -39,6 +40,7 @@ export {
   isFilesystemMetadata,
   isLegacyStatePath,
   kindForPath,
+  legacyStreamIssue,
   StateValidationFailure,
 } from "./state-codec/document.ts";
 export { loadStateGraph } from "./state-codec/graph.ts";
@@ -78,8 +80,8 @@ export type { DocumentReference, ResolvedLink } from "./state-codec/links.ts";
 
 /** the verdict `state-codec.ts check` prints */
 export interface CheckVerdict {
-  /** `valid`, `migration_required` for a legacy target, otherwise `invalid` */
-  readonly status: "valid" | "invalid" | "migration_required";
+  /** `valid`, `legacy_stream` for a legacy target, otherwise `invalid` */
+  readonly status: "valid" | "invalid" | "legacy_stream";
   /** every reason the content is refused */
   readonly issues: readonly StateIssue[];
 }
@@ -111,14 +113,8 @@ export function checkDocument(
 
   if (legacy) {
     return {
-      status: "migration_required",
-      issues: [
-        {
-          code: "migration_required",
-          path: legacy,
-          message: `${legacy} is a legacy Markdown state document; migrate it to ${legacy}cx`,
-        },
-      ],
+      status: "legacy_stream",
+      issues: [legacyStreamIssue(legacy)],
     };
   }
 
@@ -263,11 +259,11 @@ function droppedActors(document: AnyDecodedDocument, stateRoot: string): StateIs
 const EXIT_CODES = {
   valid: 0,
   invalid: 1,
-  migration_required: 6,
+  legacy_stream: 6,
 } as const satisfies Record<CheckVerdict["status"], number>;
 
 const USAGE =
-  "usage: state-codec.ts check <state-relative path> --state-root <dir> [--registry-file <root state.mdcx source>] < content\nexit 0 valid, 1 invalid, 2 usage, 6 migration_required\n";
+  "usage: state-codec.ts check <state-relative path> --state-root <dir> [--registry-file <root state.mdcx source>] < content\nexit 0 valid, 1 invalid, 2 usage, 6 legacy_stream\n";
 
 if (import.meta.main) {
   const parsed = (() => {

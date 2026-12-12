@@ -20,9 +20,9 @@ A normal invocation is read-only; `--bootstrap` is the explicit main-agent-only 
 - `state_key` is `<host>/<path>` from the remote; `state_root` is `~/.agents/states/<state_key>`, and `work_dir` is always `<state-root>/works/<work-id>/`, whichever tree the caller is in.
 - Work state is centralized, never per-tree, and never committed: every tree reads the same state root. Two trees must not run the same stream concurrently — that is what the main-agent lease enforces.
 
-On `remote_required` the repository has no usable network remote, so no state root exists: every worker stops and returns the payload, and the main agent asks the user to add an `origin` remote, then reruns the resolver. On `migration_required` the selected stream still holds legacy Markdown state that no reader accepts: every worker stops and returns the payload, and the main agent routes the named legacy paths to `essential:doctor`. Nothing is written until the status is `resolved`.
+On `remote_required` the repository has no usable network remote, so no state root exists: every worker stops and returns the payload, and the main agent asks the user to add an `origin` remote, then reruns the resolver. On `legacy_stream` the selected stream holds `state.md` and no `state.mdcx`, so it is legacy and handled by hand under the state-write lease: the resolver bootstraps nothing beside it, every worker stops and returns the payload, and the main agent reads and edits the named legacy paths directly. Nothing MDCX is written until the status is `resolved`.
 
-Every state command exits 6 whenever any `migration_required` issue is present, after emitting what it can.
+A state command whose operation needs MDCX exits 6 with a `legacy_stream` result when its target is or stands beside a legacy `.md` document ([state-format.md](state-format.md#read-and-write-through-the-codec)); a command that lists streams lists it as legacy and carries on.
 
 ### First-use work-memory bootstrap
 

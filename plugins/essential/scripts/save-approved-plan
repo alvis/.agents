@@ -9,7 +9,7 @@ set -euo pipefail
 # approvals.mdcx (references/approvals.md), built by state-approvals.ts.
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# fail <message> [exit code]: reports the refusal as JSON; 6 is migration_required.
+# fail <message> [exit code]: reports the refusal as JSON; 6 is legacy_stream.
 fail() {
   jq -cn --arg error "$1" '{status: "error", error: $error}'
   exit "${2:-1}"
@@ -22,6 +22,12 @@ fail_transaction() {
   outcome="$(jq -ce 'objects' <<<"$2" 2>/dev/null)" || fail "$1: ${2:-no outcome}" "${3:-1}"
   jq -cn --arg error "$1" --argjson transaction "$outcome" '{status: "error", error: $error, transaction: $transaction}'
   exit "${3:-1}"
+}
+
+# legacy_stream_result <json>: prints the shared `{status, issues}` result of an MDCX-only command that met a legacy stream, then exits 6.
+legacy_stream_result() {
+  jq -c '{status: "legacy_stream", issues: (.issues // [])}' <<<"$1"
+  exit 6
 }
 
 hash_file() {
@@ -119,7 +125,7 @@ commit_projections() {
       fail_transaction "projection transaction could not run" "$result" ;;
     1) fail_transaction "projection transaction rolled back" "$result" ;;
     4) fail_transaction "lease lost during the projection transaction" "$result" ;;
-    6) fail_transaction "migration_required" "$result" 6 ;;
+    6) legacy_stream_result "$result" ;;
     *) fail_transaction "lease-verified snapshot write refused" "$result" ;;
   esac
 }
@@ -136,7 +142,7 @@ stage_projections() {
 
 resolve_code=0
 resolved="$("$SCRIPTS_DIR/resolve-state-workspace" --work-id "$work_id")" || resolve_code=$?
-[[ "$resolve_code" -ne 6 ]] || fail "migration_required: workspace resolution refused: $resolved" 6
+[[ "$resolve_code" -ne 6 ]] || legacy_stream_result "$resolved"
 [[ "$resolve_code" -eq 0 ]] || fail "workspace resolution refused: $resolved"
 jq -e '.status == "resolved"' <<<"$resolved" >/dev/null || fail "workspace must resolve: $resolved"
 work_dir="$(jq -r '.work_dir' <<<"$resolved")"

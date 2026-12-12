@@ -17,6 +17,7 @@ import type {
   AnyDecodedDocument,
   DecodedDocument,
   StateGraph,
+  StateIssue,
 } from "./state-codec.ts";
 
 /** a Markdown node as the contextual-markdown parser emits it */
@@ -50,9 +51,14 @@ interface ValueContext {
  * renders the dashboard of a decoded state graph
  * @param graph graph whose documents passed decoding, graph safety, and invariants
  * @param title what the dashboard shows: a state root, a stream, or a document
+ * @param legacy the `legacy_stream` issues of legacy Markdown documents met on the walk; each is listed with its path and left otherwise unread
  * @returns a complete HTML document
  */
-export function renderStateDashboard(graph: StateGraph, title: string): string {
+export function renderStateDashboard(
+  graph: StateGraph,
+  title: string,
+  legacy: readonly StateIssue[] = [],
+): string {
   const documents = [...graph.documents.values()].sort((left, right) =>
     compareCodeUnits(left.path, right.path),
   );
@@ -71,15 +77,33 @@ export function renderStateDashboard(graph: StateGraph, title: string): string {
         ["Documents", String(documents.length)],
         ["Streams", String(streams.length)],
         ["Links", String(graph.links.length)],
+        ...(legacy.length
+          ? [
+              ["Legacy streams", String(legacy.filter(isLegacyRoot).length)] as const,
+              ["Legacy files", String(legacy.length)] as const,
+            ]
+          : []),
       ],
     )}</header>`,
     `<nav aria-label="Documents"><ol>${documents.map((document) => `<li><a href="#${anchors.of(document.path)}">${escapeHtml(document.path)}</a></li>`).join("")}</ol></nav>`,
     streams.length
       ? `<section aria-labelledby="streams-heading"><h2 id="streams-heading">Streams</h2>${streams.map((stream) => renderStream(stream, graph, anchors)).join("")}</section>`
       : "",
+    legacy.length
+      ? `<section aria-labelledby="legacy-heading"><h2 id="legacy-heading">Legacy Markdown state</h2><ul>${legacy.map((issue) => `<li><code>${escapeHtml(issue.path)}</code> ${escapeHtml(isLegacyRoot(issue) ? issue.message : "is a legacy Markdown document, left as written")}</li>`).join("")}</ul></section>`
+      : "",
     `<section aria-labelledby="documents-heading"><h2 id="documents-heading">Documents</h2>${documents.map((document) => renderDocument(document, graph, anchors)).join("")}</section>`,
     "</main></body></html>",
   ].join("");
+}
+
+/**
+ * tells a legacy stream's root from any other legacy file
+ * @param issue a `legacy_stream` issue
+ * @returns true when the issue names a stream's `state.md`
+ */
+function isLegacyRoot(issue: StateIssue): boolean {
+  return /^(?:works|archive)\/[^/]+\/state\.md$/.test(issue.path);
 }
 
 /**

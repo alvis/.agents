@@ -284,19 +284,19 @@ describe("fn:stateBoard", () => {
     });
   });
 
-  it("should flag a stream the codec refused, legacy state included, as a gap in the record", () => {
+  it("should list a legacy stream as set aside without calling it a gap in the record", () => {
     const legacy = {
       id: "old",
-      reason: "needs migration",
-      issues: [{ code: "migration_required" as const, path: "works/old/state.md", message: "legacy" }],
+      reason: "legacy Markdown stream, handled by hand",
+      issues: [{ code: "legacy_stream" as const, path: "works/old/state.md", message: "legacy" }],
     };
     const data = board([{}], [legacy, { id: "long-done", reason: "completed and stale", issues: [] }]);
     const [, excluded] = blocksOf(data, "reading", "table");
 
-    expect(blocksOf(data, "reading", "callout")).toMatchObject([{ tone: "bad", lead: "2 excluded" }]);
+    expect(blocksOf(data, "reading", "callout")).toMatchObject([{ tone: "neutral", lead: "2 excluded" }]);
     expect(
       (excluded as { rows: { cells: { verdict?: string }[] }[] }).rows.map(({ cells }) => cells[1]!.verdict),
-    ).toStrictEqual(["bad", undefined]);
+    ).toStrictEqual([undefined, undefined]);
   });
 
   it("should draw a next action as an opening rather than as a fixed count", () => {

@@ -183,11 +183,13 @@ describe("Essential context discovery", () => {
     expect(output).not.toContain("/works/eng-42");
   });
 
-  it("routes legacy Markdown state to migration instead of pointing at it", () => {
+  it("lists a legacy stream as handled by hand instead of pointing at it", () => {
     const root = fixture();
-    writeFileSync(resolve(state, "works/eng-42/state/working.md"), "");
+    rmSync(resolve(state, "works/eng-42/state.mdcx"));
+    writeFileSync(resolve(state, "works/eng-42/state.md"), "");
     const output = repoContext(root, "eng-42");
-    expect(output).toContain(`  - ${state}/works/eng-42/state/working.md\n`);
+    expect(output).toContain("handled by hand under the state-write lease");
+    expect(output).toContain(`  - ${state}/works/eng-42/state.md\n`);
     expect(output).not.toMatch(/^- .*\/works\/eng-42\//m);
   });
 

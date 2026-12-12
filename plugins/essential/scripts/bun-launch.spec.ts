@@ -17,8 +17,8 @@ describe("Essential Bun launches", () => {
       mkdirSync(join(sandbox, "node_modules"));
       for (const part of ["references", "scripts", "skills/doctor/scripts"]) cpSync(join(ESSENTIAL, part), join(plugin, part), { recursive: true });
 
-      // with no verb the migration loads every module, zod included, then exits 2 for usage
-      const launched = spawnSync(join(plugin, "skills/doctor/scripts/migrate-state"), [], { cwd: sandbox, encoding: "utf8" });
+      // with no scope the doctor loads every module, zod included, then exits 2 for usage
+      const launched = spawnSync(join(plugin, "skills/doctor/scripts/state-doctor"), [], { cwd: sandbox, encoding: "utf8" });
 
       expect(launched.status).toBe(2);
     } finally {
