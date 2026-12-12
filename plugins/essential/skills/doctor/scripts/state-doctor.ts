@@ -244,8 +244,34 @@ function checkStream(
   if (!root) return {};
 
   if (scope.live) checkLease(report, workId, scope.workDir, root);
+  if (scope.live) checkSize(report, scope);
 
   return checkLifecycle(report, scope, root, now);
+}
+
+/** the hard size limit of a state-root document, from `references/output-manifest.md` */
+export const SIZE_LIMIT = 16_384;
+
+/** headroom below the limit at which a root registry is flagged: one status transition plus one evidence node is about 600 bytes, so 1 KiB is the last write or two */
+const ROOT_HEADROOM = 1_024;
+
+/**
+ * reports stream documents over the output-manifest size limit, and a root registry too close to it to take another write
+ * @param report findings sink
+ * @param scope the stream's place in the graph
+ */
+function checkSize(report: Report, { graph, work, workId }: StreamScope): void {
+  for (const path of graph.documents.keys()) {
+    if (!path.startsWith(`${work}/`) || path === `${work}/state/working.mdcx`) continue;
+
+    const bytes = lstatSync(join(graph.stateRoot, path)).size;
+    const root = path === `${work}/state.mdcx`;
+
+    if (bytes > SIZE_LIMIT)
+      report.add({ severity: "error", work: workId, check: "size", message: `${path} is ${bytes} bytes, over the ${SIZE_LIMIT}-byte limit`, path });
+    else if (root && bytes > SIZE_LIMIT - ROOT_HEADROOM)
+      report.add({ severity: "warning", work: workId, check: "size", message: `${path} is ${bytes} bytes, within ${ROOT_HEADROOM} of the ${SIZE_LIMIT}-byte limit`, path });
+  }
 }
 
 /**
