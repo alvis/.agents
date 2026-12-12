@@ -1,0 +1,5 @@
+#!/usr/bin/env -S bun --install=force
+// launches the type-checked evidence move in ./move-evidence.ts; see it for usage and exit codes
+import { main } from "./move-evidence.ts";
+
+process.exit(main(process.argv.slice(2)));
