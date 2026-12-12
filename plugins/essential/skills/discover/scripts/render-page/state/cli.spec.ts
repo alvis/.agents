@@ -94,35 +94,30 @@ describe("fn:main", () => {
     ]);
   });
 
-  it("should write the board, then exit 6 with the codec's migration issues when every stream is legacy", async () => {
+  it("should write the board and exit 0 when every stream is legacy", async () => {
     await fixture(root, "state/works/old/state.md", "# Work state\n\n- Phase: `working`\n");
     const out = join(root, "out.json");
 
-    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(6);
-    expect(JSON.parse(said.slice(1).join("\n"))).toEqual({
-      status: "migration_required",
-      issues: [{ code: "migration_required", path: "works/old/state.md", message: expect.any(String) }],
-    });
+    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(0);
     await expect(readFile(out, "utf8")).resolves.toContain("project-state");
   });
 
-  it("should draw the board and exit 6 when only some streams are legacy", async () => {
+  it("should draw the board and exit 0 when only some streams are legacy", async () => {
     await stream("state/works/alpha", "working");
     await fixture(root, "state/works/old/state.md", "# Work state\n");
     const out = join(root, "out.json");
 
-    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(6);
+    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(0);
     await expect(readFile(out, "utf8")).resolves.toContain("project-state");
   });
 
-  it("should exit 6 on legacy state at the state root", async () => {
+  it("should list legacy state at the state root and exit 0", async () => {
     await stream("state/works/alpha", "working");
     await fixture(root, "state/overview.md", "# Overview\n");
+    const out = join(root, "out.json");
 
-    expect(await main([join(root, "state"), "-o", join(root, "out.json")], NOW)).toBe(6);
-    expect(JSON.parse(said.slice(1).join("\n"))).toMatchObject({
-      issues: [{ code: "migration_required", path: "overview.md" }],
-    });
+    expect(await main([join(root, "state"), "-o", out], NOW)).toBe(0);
+    await expect(readFile(out, "utf8")).resolves.toContain("overview.md");
   });
 
   it("should refuse a run with no output path, and print how to give one", async () => {

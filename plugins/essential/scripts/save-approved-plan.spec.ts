@@ -219,13 +219,14 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
 
     it("should exit 6 without writing while the stream still holds legacy Markdown state", () => {
       const sandbox = pristineSandbox();
-      writeFileSync(resolve(sandbox.work, "plan.md"), "# Legacy plan\n");
+      rmSync(resolve(sandbox.work, "state.mdcx"));
+      writeFileSync(resolve(sandbox.work, "state.md"), "# Legacy state\n");
       const before = canonicalBytes(sandbox);
 
       const result = save(sandbox);
 
       expect(result.status).toBe(6);
-      expect(JSON.parse(String(result.stdout))).toEqual({ status: "error", error: expect.stringMatching(/^migration_required: .*plan\.md/s) });
+      expect(JSON.parse(String(result.stdout))).toEqual({ status: "legacy_stream", issues: [expect.objectContaining({ code: "legacy_stream", path: expect.stringMatching(/state\.md$/) })] });
       expect(canonicalBytes(sandbox)).toEqual(before);
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });

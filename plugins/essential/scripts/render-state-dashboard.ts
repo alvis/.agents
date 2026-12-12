@@ -41,14 +41,14 @@ export interface DashboardTarget {
 export type DashboardOutcome =
   | { readonly status: "rendered"; readonly html: string }
   | {
-      readonly status: "invalid" | "migration_required";
+      readonly status: "invalid";
       readonly issues: readonly StateIssue[];
     };
 
 /** the stream areas a directory target may sit in */
 const STREAM_AREAS = new Set(["works", "archive"]);
 
-/** entries whose presence makes a directory a state root; a legacy overview still names one, so it can be refused as migration_required */
+/** entries whose presence makes a directory a state root; a legacy overview still names one, so it is listed as a legacy stream */
 const STATE_ROOT_MARKERS = ["overview.mdcx", "overview.md", "works"];
 
 /**
@@ -171,29 +171,43 @@ function liveStreams(stateRoot: string): string[] {
  */
 export function renderDashboard(target: DashboardTarget): DashboardOutcome {
   const graph = loadStateGraph(target.stateRoot, entriesOf(target));
-  const found = graph.issues.length ? graph.issues : checkInvariants(graph);
-  // a legacy file is refused once as an entry and again wherever an entry or a
-  // link reaches its missing successor; report each refusal once
-  const issues = [
-    ...new Map(found.map((issue) => [describeIssue(issue), issue])).values(),
-  ];
+  // a legacy file is reported once as an entry and again wherever an entry or a
+  // link reaches its missing successor; list each once and read the rest on
+  const legacy = unique(graph.issues.filter(isLegacy));
+  const refused = unique(graph.issues.filter((issue) => !isLegacy(issue)));
+  const issues = refused.length ? refused : unique(checkInvariants(graph));
 
   if (!issues.length)
     return {
       status: "rendered",
-      html: renderStateDashboard(graph, target.scope || "State root"),
+      html: renderStateDashboard(graph, target.scope || "State root", legacy),
     };
 
-  return {
-    status: issues.some((issue) => issue.code === "migration_required")
-      ? "migration_required"
-      : "invalid",
-    issues,
-  };
+  return { status: "invalid", issues };
+}
+
+/**
+ * tells a legacy-stream issue from a refusal
+ * @param issue codec issue
+ * @returns true for `legacy_stream`
+ */
+function isLegacy(issue: StateIssue): boolean {
+  return issue.code === "legacy_stream";
+}
+
+/**
+ * drops repeats of one reported refusal
+ * @param issues codec issues
+ * @returns the issues with each description once
+ */
+function unique(issues: readonly StateIssue[]): StateIssue[] {
+  return [
+    ...new Map(issues.map((issue) => [describeIssue(issue), issue])).values(),
+  ];
 }
 
 const USAGE =
-  "usage: render-state-dashboard.ts <state root | works/<id> or archive/<id> directory | state document> [--output <file>]\nexit 0 rendered, 1 invalid, 2 usage, 6 migration_required";
+  "usage: render-state-dashboard.ts <state root | works/<id> or archive/<id> directory | state document> [--output <file>]\nexit 0 rendered, 1 invalid, 2 usage";
 
 if (import.meta.main) {
   let parsed: { values: { output?: string }; positionals: string[] };
@@ -222,7 +236,7 @@ if (import.meta.main) {
 
   if (outcome.status !== "rendered") {
     console.error(JSON.stringify(outcome, null, 2));
-    process.exit(outcome.status === "migration_required" ? 6 : 1);
+    process.exit(1);
   }
 
   const output =

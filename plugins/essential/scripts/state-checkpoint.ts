@@ -31,10 +31,11 @@ import {
   isLegacyStatePath,
   kindForPath,
   legacyPredecessor,
+  legacyStreamIssue,
   resolveLink,
 } from "./state-codec.ts";
 
-import type { DecodedDocument, DecodeResult } from "./state-codec.ts";
+import type { DecodedDocument, DecodeResult, StateIssue } from "./state-codec.ts";
 import type { DocumentKind } from "./state-model.ts";
 
 type Action =
@@ -85,16 +86,19 @@ interface CheckpointParams {
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SCHEMA = "state-checkpoint/v1";
 
-/** a legacy Markdown state document stands where an acknowledged document belongs */
-class MigrationRequired extends Error {
+/** a legacy Markdown state document stands where an acknowledged document belongs; carried to the command line, which prints it as a `legacy_stream` result */
+class LegacyStream extends Error {
+  readonly issue: StateIssue;
+
   /**
    * names the legacy document
    * @param legacy state-root-relative `.md` path
    */
   constructor(legacy: string) {
-    super(
-      `migration_required: ${legacy} is a legacy Markdown state document; route it to essential:doctor`,
-    );
+    const issue = legacyStreamIssue(legacy);
+
+    super(issue.message);
+    this.issue = issue;
   }
 }
 
@@ -560,7 +564,7 @@ function readStateBytes(stateRoot: string, path: string): Buffer {
   const legacy = isLegacyStatePath(path)
     ? path
     : legacyPredecessor(stateRoot, path);
-  if (legacy) throw new MigrationRequired(legacy);
+  if (legacy) throw new LegacyStream(legacy);
   if (!existsSync(absolute)) throw new Error(`missing checkpoint file ${path}`);
   return readFileSync(absolute);
 }
@@ -665,7 +669,13 @@ function isAction(value: string | undefined): value is Action {
 try {
   main();
 } catch (error) {
-  // invalid evidence is diagnostic, never an invented owned obligation.
-  console.error(`state-checkpoint: ${(error as Error).message}`);
-  process.exitCode = error instanceof MigrationRequired ? 6 : 1;
+  if (error instanceof LegacyStream) {
+    // a legacy stream is handled by hand, so no checkpoint is recorded for it
+    console.log(JSON.stringify({ status: "legacy_stream", issues: [error.issue] }));
+    process.exitCode = 6;
+  } else {
+    // invalid evidence is diagnostic, never an invented owned obligation.
+    console.error(`state-checkpoint: ${(error as Error).message}`);
+    process.exitCode = 1;
+  }
 }

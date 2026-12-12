@@ -26,7 +26,7 @@
 # offering the next task. One stream at a time.
 ```
 
-A `reviewing` or `completed` stream is **not** an error: it stays an awaiting or index-only row and gets no refresh. An archived stream lives outside `works/` and is not indexed. Invalid work IDs and a missing Essential contract path are explicit errors. Every chartered stream records its specification provenance in `goal.mdcx`, including source kind `none` when no specification applies. Legacy Markdown state is never read: a stream still holding it reports `migration_required` and is routed to `essential:doctor`.
+A `reviewing` or `completed` stream is **not** an error: it stays an awaiting or index-only row and gets no refresh. An archived stream lives outside `works/` and is not indexed. Invalid work IDs and a missing Essential contract path are explicit errors. Every chartered stream records its specification provenance in `goal.mdcx`, including source kind `none` when no specification applies. A stream still holding legacy Markdown state reports `legacy_stream` and gets no MDCX refresh; its legacy files are handled by hand.
 
 ## Two streams
 

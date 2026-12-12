@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 
-import { decodeAnyDocument, isLegacyStatePath, kindForPath } from "./document.ts";
+import {
+  decodeAnyDocument,
+  isLegacyStatePath,
+  kindForPath,
+  legacyStreamIssue,
+} from "./document.ts";
 import { documentReferences, resolveLink, streamOf } from "./links.ts";
 import { legacyPredecessor } from "./scope.ts";
 
@@ -35,7 +40,7 @@ export interface StateGraph {
   readonly checksums: ReadonlyMap<string, string>;
   /** links that stay inside the state root and inside their work stream */
   readonly links: readonly StateLink[];
-  /** every parse, schema, graph, and migration issue found on the walk */
+  /** every parse, schema, graph, and legacy-stream issue found on the walk */
   readonly issues: readonly StateIssue[];
 }
 
@@ -131,7 +136,9 @@ function visitDocument(walk: GraphWalk, path: string): void {
   }
 
   if ("issue" in read) {
-    walk.issues.push(read.issue);
+    // one legacy stream is reached through many of its locations; name it once
+    if (!walk.issues.some(({ code, path: seen }) => code === read.issue.code && seen === read.issue.path))
+      walk.issues.push(read.issue);
 
     return;
   }
@@ -291,7 +298,7 @@ function present(
  * @param stateRoot absolute state root
  * @param path state-root-relative path to read
  * @param staged overlay content
- * @returns the source, its checksum, and bound kind, the migration issue a legacy document raises, or why the location is refused
+ * @returns the source, its checksum, and bound kind, the `legacy_stream` issue a legacy document raises, or why the location is refused
  */
 function readDocument(
   stateRoot: string,
@@ -305,7 +312,7 @@ function readDocument(
     }
   | { readonly issue: StateIssue }
   | { readonly refusal: string } {
-  if (isLegacyStatePath(path)) return migration(path);
+  if (isLegacyStatePath(path)) return { issue: legacyStreamIssue(path) };
 
   const kind = kindForPath(path);
 
@@ -317,7 +324,7 @@ function readDocument(
 
   const legacy = legacyPredecessor(stateRoot, path);
 
-  if (legacy) return migration(legacy);
+  if (legacy) return { issue: legacyStreamIssue(legacy) };
 
   const content = staged?.get(path);
 
@@ -342,21 +349,6 @@ function readDocument(
  */
 function sha256(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-/**
- * refuses a legacy Markdown state document
- * @param legacy state-root-relative `.md` path
- * @returns the migration issue naming it
- */
-function migration(legacy: string): { readonly issue: StateIssue } {
-  return {
-    issue: {
-      code: "migration_required",
-      path: legacy,
-      message: `${legacy} is a legacy Markdown state document; migrate it to ${legacy}cx`,
-    },
-  };
 }
 
 /**

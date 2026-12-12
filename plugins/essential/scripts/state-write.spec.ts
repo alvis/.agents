@@ -426,7 +426,7 @@ describe("cmd:state-write typed state documents", () => {
     expect(existsSync(resolve(harness.workDirectory, target))).toBe(false);
   });
 
-  it("should refuse a legacy Markdown state document as migration_required", () => {
+  it("should refuse a legacy Markdown state document as legacy_stream", () => {
     const harness = new StateWriteHarness();
     const token = harness.acquire();
 
@@ -435,11 +435,11 @@ describe("cmd:state-write typed state documents", () => {
     expect(result).toEqual({
       exitCode: 6,
       payload: {
-        status: "migration_required",
+        status: "legacy_stream",
         target: "state.md",
         issues: [
           expect.objectContaining({
-            code: "migration_required",
+            code: "legacy_stream",
             path: "works/demo/state.md",
           }),
         ],
@@ -464,16 +464,29 @@ describe("cmd:state-write typed state documents", () => {
     ).toBe("# Report\n");
   });
 
-  it("should refuse a legacy global target as migration_required", () => {
+  it("should refuse a legacy global target as legacy_stream", () => {
     const harness = globalHarness();
 
     const result = writeGlobal(harness, "overview.md");
 
     expect(result.status).toBe(6);
     expect(JSON.parse(result.stdout)).toMatchObject({
-      status: "migration_required",
+      status: "legacy_stream",
     });
     expect(existsSync(resolve(harness.state, "overview.md"))).toBe(false);
+  });
+});
+
+describe("cmd:state-write beside legacy root documents", () => {
+  it.each(["overview", "actors"])("should write %s.mdcx and leave the legacy %s.md byte-identical", (name) => {
+    const harness = globalHarness();
+    writeFileSync(resolve(harness.state, `${name}.md`), "# Legacy\n");
+
+    const result = writeGlobal(harness, `${name}.mdcx`);
+
+    expect(result.status, result.stdout || result.stderr).toBe(0);
+    expect(existsSync(resolve(harness.state, `${name}.mdcx`))).toBe(true);
+    expect(readFileSync(resolve(harness.state, `${name}.md`), "utf8")).toBe("# Legacy\n");
   });
 });
 

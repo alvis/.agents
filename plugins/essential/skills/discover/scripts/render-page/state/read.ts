@@ -6,6 +6,7 @@ import {
   checkInvariants,
   describeIssue,
   legacyStatePaths,
+  legacyStreamIssue,
   loadStateGraph,
   scopeFiles,
 } from "../../../../../scripts/state-codec.ts";
@@ -69,8 +70,8 @@ export interface Tree {
  * whole — every state document in its directory, linked or not — and its
  * cross-document invariants are checked. A stream whose root `state.mdcx`
  * decodes is drawn, with every remaining issue of its record flagged beside
- * it; one whose root does not decode — a legacy `state.md` that needs
- * migration, a symbolic link, a schema violation — is set aside with every
+ * it; one whose root does not decode — a legacy `state.md` listed as a
+ * `legacy_stream`, a symbolic link, a schema violation — is set aside with every
  * issue the codec gave, so one broken stream never hides the others. A stream
  * is dropped for one other reason: it says it is `completed` and has not been
  * touched for three days. Legacy Markdown state at the state root is reported
@@ -110,8 +111,8 @@ export async function readTree(stateDir: string, now: Date): Promise<Tree> {
       excluded.push({
         id: entry,
         reason: `completed and last updated ${read.stream.updated}, past the ${GRACE_DAYS}-day window`,
-        // set aside for its age, not its record; legacy state still has to reach the exit code
-        issues: read.issues.filter(({ code }) => code === "migration_required"),
+        // set aside for its age, not its record; a legacy stream is still listed as one
+        issues: read.issues.filter(({ code }) => code === "legacy_stream"),
       });
       continue;
     }
@@ -128,11 +129,7 @@ export async function readTree(stateDir: string, now: Date): Promise<Tree> {
     streams,
     excluded,
     flagged,
-    legacy: legacyStatePaths(stateRoot, "").map((path) => ({
-      code: "migration_required",
-      path,
-      message: `${path} is a legacy Markdown state document; migrate it to ${path}cx`,
-    })),
+    legacy: legacyStatePaths(stateRoot, "").map(legacyStreamIssue),
     leases,
     leaseProblems,
   };
@@ -155,9 +152,11 @@ function readStream(
   // the root is always an entry, so a directory without one says so
   const rooted = entries.includes(path) || entries.includes(`${directory}/state.md`);
   const graph = loadStateGraph(stateRoot, rooted ? entries : [...entries, path]);
-  const issues = [...graph.issues, ...checkInvariants(graph)];
+  const found = [...graph.issues, ...checkInvariants(graph)];
   const document = graph.documents.get(path);
   const stream = document?.kind === "stream" ? streamFrom(id, document) : undefined;
+  // a legacy file beside a decoded root stays as written; it is no gap in the record
+  const issues = document ? found.filter(({ code }) => code !== "legacy_stream") : found;
   if (stream) return { stream, issues };
   if (document)
     return { id, reason: `${path} is a child mirror rather than a root registry`, issues };
@@ -168,14 +167,10 @@ function readStream(
 /**
  * says what is wrong with a stream's record in one sentence
  * @param issues the codec's issues
- * @returns the issues, led by the need to migrate where legacy state remains
+ * @returns the issues, each as the codec describes it
  */
 function describe(issues: readonly StateIssue[]): string {
-  const described = issues.map(describeIssue).join("; ");
-
-  return issues.some(({ code }) => code === "migration_required")
-    ? `needs migration to MDCX before it can be read: ${described}`
-    : described;
+  return issues.map(describeIssue).join("; ");
 }
 
 /**

@@ -40,10 +40,10 @@ naming_reference, workspace_label, suggested_work_id, and existing_work_ids —
 every stream on disk under works/ and archive/, to check a proposed ID against
 for collision, never a set of format examples), remote_required (exit 5, with
 remote_candidates; the repository has no usable network remote, so add an
-origin remote and rerun — a name is never guessed), migration_required (exit 6,
-with work_dir and legacy_paths — legacy Markdown state documents under the
-state root or the selected work directory that no reader accepts; nothing is
-bootstrapped; route them to essential:doctor), invalid (exit 2, with error;
+origin remote and rerun — a name is never guessed), legacy_stream (exit 6,
+with work_dir and legacy_paths — the legacy Markdown state documents of the
+selected stream, which is handled by hand under the state-write lease; nothing
+is bootstrapped), invalid (exit 2, with error;
 includes a state folder that cannot be created or written, naming it).
 
 --bootstrap writes the state root's actors.mdcx when it is missing, then
@@ -536,20 +536,19 @@ require_safe_entrypoint "$work_dir/state.mdcx"
 require_safe_entrypoint "$work_dir/goal.mdcx"
 require_safe_entrypoint "$work_dir/state/journal.mdcx"
 
-# Legacy Markdown state is never read as state. The codec owns the one definition
-# of legacy presence (legacyStatePaths) over the state-root documents outside
-# every stream and the selected stream's own documents.
+# A legacy Markdown stream is handled by hand, so no MDCX state is bootstrapped
+# beside it. The codec owns the one definition of legacy presence
+# (legacyPredecessor): a stream is legacy only with state.md and no state.mdcx,
+# and a legacy root document never blocks a stream.
 if [[ -d "$state_root" ]]; then
   legacy_paths_json="$(STATE_CODEC="$SCRIPTS_DIR/state-codec.ts" \
     STATE_ROOT="$state_root" WORK_SCOPE="works/$work_id" bun --install=force --eval '
-      const { legacyStatePaths } = await import(process.env.STATE_CODEC);
+      const { legacyPredecessor, legacyStatePaths, legacyStreamIssue } = await import(process.env.STATE_CODEC);
       const { STATE_ROOT: root, WORK_SCOPE: scope } = process.env;
-      console.log(JSON.stringify([
-        ...legacyStatePaths(root, ""),
-        ...legacyStatePaths(root, scope),
-      ]));
+      const paths = legacyPredecessor(root, `${scope}/state.mdcx`) ? legacyStatePaths(root, scope) : [];
+      console.log(JSON.stringify({ paths, issues: paths.map(legacyStreamIssue) }));
     ')" || invalid "cannot classify legacy state documents with the state codec"
-  if [[ "$legacy_paths_json" != "[]" ]]; then
+  if [[ "$(jq -c '.paths' <<<"$legacy_paths_json")" != "[]" ]]; then
     jq -n \
       --arg vcs "$vcs" \
       --arg active_workspace "$active_workspace" \
@@ -558,13 +557,14 @@ if [[ -d "$state_root" ]]; then
       --arg work_id "$work_id" \
       --arg work_id_source "$work_id_source" \
       --arg work_dir "$work_dir" \
-      --argjson legacy_paths "$legacy_paths_json" \
-      '{status:"migration_required", vcs:$vcs,
+      --argjson legacy_paths "$(jq -c '.paths' <<<"$legacy_paths_json")" \
+      --argjson issues "$(jq -c '.issues' <<<"$legacy_paths_json")" \
+      '{status:"legacy_stream", vcs:$vcs,
         durable_root:$active_workspace, active_workspace:$active_workspace,
         state_key:$state_key, state_root:$state_root,
         work_id:$work_id, work_id_source:$work_id_source, work_dir:$work_dir,
-        legacy_paths:$legacy_paths,
-        error:"legacy Markdown state is not readable as state; route legacy_paths to essential:doctor"}'
+        legacy_paths:$legacy_paths, issues:$issues,
+        error:"stream \($work_id) is a legacy Markdown stream, handled by hand under the state-write lease; nothing was bootstrapped"}'
     exit 6
   fi
 fi

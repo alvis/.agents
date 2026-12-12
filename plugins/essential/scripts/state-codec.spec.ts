@@ -12,6 +12,7 @@ import {
   isFilesystemMetadata,
   kindForPath,
   legacyStatePaths,
+  legacyStreamIssue,
   loadStateGraph,
   scopeFiles,
   StateValidationFailure,
@@ -95,6 +96,20 @@ describe("fn:isFilesystemMetadata", () => {
     ["a name with an inner `._`", `${work}/decisions/0001-a._b.mdcx`],
   ])("should pass %s", (_, path) => {
     expect(isFilesystemMetadata(path)).toBe(false);
+  });
+});
+
+describe("fn:legacyStreamIssue", () => {
+  it("should name the stream and the legacy path when the path sits in a stream", () => {
+    expect(legacyStreamIssue("works/atlas/state.md")).toEqual({
+      code: "legacy_stream",
+      path: "works/atlas/state.md",
+      message: expect.stringContaining("stream atlas: works/atlas/state.md"),
+    });
+  });
+
+  it("should name only the path outside every stream", () => {
+    expect(legacyStreamIssue("overview.md").message).toMatch(/^overview\.md is a legacy/);
   });
 });
 
@@ -441,17 +456,17 @@ describe("fn:loadStateGraph", () => {
     expect(graph.issues).toEqual([issue("parse_error", `${work}/goal.mdcx`)]);
   });
 
-  it("should require migration for a legacy entry", () => {
+  it("should report a legacy entry as a legacy stream", () => {
     const tree = createStateTree();
 
     const graph = loadStateGraph(tree.root, `${work}/state.md`);
 
     expect(graph.issues).toEqual([
-      issue("migration_required", `${work}/state.md`),
+      issue("legacy_stream", `${work}/state.md`),
     ]);
   });
 
-  it("should require migration where only the legacy sibling exists", () => {
+  it("should report a stream holding only state.md as legacy where a link reaches it", () => {
     const tree = createStateTree();
     rmSync(join(tree.root, work, "state.mdcx"));
     tree.write(`${work}/state.md`, "# Legacy\n");
@@ -459,7 +474,7 @@ describe("fn:loadStateGraph", () => {
     const graph = loadStateGraph(tree.root, "overview.mdcx");
 
     expect(graph.issues).toEqual([
-      issue("migration_required", `${work}/state.md`),
+      issue("legacy_stream", `${work}/state.md`),
     ]);
   });
 
@@ -478,13 +493,13 @@ describe("fn:loadStateGraph", () => {
     ]);
   });
 
-  it("should require migration where a legacy document sits beside its successor", () => {
+  it("should read a document whose legacy sibling sits beside it, without refusing it", () => {
     const tree = createStateTree();
     tree.write(`${work}/goal.md`, "# Legacy\n");
 
     const graph = loadStateGraph(tree.root, `${work}/state.mdcx`);
 
-    expect(graph.issues).toEqual([issue("migration_required", `${work}/goal.md`)]);
+    expect(graph.issues).toEqual([]);
   });
 
   it("should refuse an entry outside the state root", () => {
@@ -736,19 +751,20 @@ describe("fn:checkDocument", () => {
     ).toEqual({ status: "valid", issues: [] });
   });
 
-  it("should refuse a legacy state target with migration_required", () => {
+  it("should refuse a legacy state target with legacy_stream", () => {
     const tree = createStateTree();
 
     expect(
       checkDocument(`${work}/state.md`, "# Legacy\n", { stateRoot: tree.root }),
     ).toEqual({
-      status: "migration_required",
-      issues: [issue("migration_required", `${work}/state.md`)],
+      status: "legacy_stream",
+      issues: [issue("legacy_stream", `${work}/state.md`)],
     });
   });
 
-  it("should refuse a target whose legacy predecessor is still present", () => {
+  it("should refuse a target inside a stream that holds only state.md", () => {
     const tree = createStateTree();
+    rmSync(join(tree.root, work, "state.mdcx"));
     tree.write(`${work}/state.md`, "# Legacy\n");
 
     expect(
@@ -756,9 +772,18 @@ describe("fn:checkDocument", () => {
         stateRoot: tree.root,
       }),
     ).toEqual({
-      status: "migration_required",
-      issues: [issue("migration_required", `${work}/state.md`)],
+      status: "legacy_stream",
+      issues: [issue("legacy_stream", `${work}/state.md`)],
     });
+  });
+
+  it("should accept a root document beside its legacy Markdown counterpart", () => {
+    const tree = createStateTree();
+    tree.write("overview.md", "# Legacy\n");
+
+    expect(
+      checkDocument("overview.mdcx", example("overview"), { stateRoot: tree.root }).status,
+    ).toBe("valid");
   });
 
   it("should refuse a location that holds no kind", () => {
@@ -827,7 +852,7 @@ describe("cmd:state-codec check", () => {
   it.each([
     ["a valid document", "state.mdcx", example("stream"), 0, "valid"],
     ["an invalid document", "state.mdcx", "not mdcx", 1, "invalid"],
-    ["a legacy target", "state.md", "# Legacy\n", 6, "migration_required"],
+    ["a legacy target", "state.md", "# Legacy\n", 6, "legacy_stream"],
   ])("should exit with the verdict's code for %s", (_, file, content, exitCode, status) => {
     const tree = createStateTree();
     const completed = spawnSync(

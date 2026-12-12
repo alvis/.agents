@@ -117,8 +117,8 @@ describe("state-doctor codec findings", () => {
 
     expect(run.findings).toEqual([
       expect.objectContaining({
-        severity: "error",
-        check: "migration_required",
+        severity: "info",
+        check: "legacy_stream",
         path: `works/${ID}/state/plan.md`,
       }),
       expect.objectContaining({
@@ -148,14 +148,14 @@ describe("state-doctor codec findings", () => {
     expect(runDoctor("--state-dir", state.root, "--json", "--strict")).toMatchObject({ status: 0, findings: [] });
   });
 
-  it("reports a stream with only a legacy root once, as migration", () => {
+  it("reports a stream with only a legacy root once, as a legacy stream", () => {
     const state = new StateRoot();
     const workDir = join(state.root, "works", ID);
 
     state.file(`works/${ID}/state.md`, "# Work state\n");
 
     expect(checks(runDoctor("--work-dir", workDir, "--json").findings)).toEqual([
-      "error migration_required",
+      "info legacy_stream",
     ]);
   });
 
@@ -231,7 +231,7 @@ describe("state-doctor overview rules", () => {
     ]);
   });
 
-  it("refuses a legacy Markdown overview and exits 6", () => {
+  it("reports a legacy Markdown overview as a legacy stream without failing", () => {
     const state = new StateRoot();
 
     state.file("overview.md", "# Overview\n");
@@ -241,11 +241,11 @@ describe("state-doctor overview rules", () => {
     expect(run.findings).toEqual([
       expect.objectContaining({
         work: "state-root",
-        check: "migration_required",
+        check: "legacy_stream",
         path: "overview.md",
       }),
     ]);
-    expect(run.status).toBe(6);
+    expect(run.status).toBe(0);
   });
 
   it("checks the state-root documents nothing in the overview links to", () => {
@@ -259,12 +259,12 @@ describe("state-doctor overview rules", () => {
 
     expect(new Set(run.findings.map(({ check, path }) => `${check} ${path}`))).toEqual(
       new Set([
-        "migration_required backlogs.md",
-        "migration_required memories/tech-lead/MEMORY.md",
+        "legacy_stream backlogs.md",
+        "legacy_stream memories/tech-lead/MEMORY.md",
         "schema_violation traps.mdcx",
       ]),
     );
-    expect(run.status).toBe(6);
+    expect(run.status).toBe(0);
   });
 
   it("reports a broken stream root reached from the overview once, under its stream", () => {
@@ -313,7 +313,7 @@ describe("state-doctor lease rules", () => {
 });
 
 describe("state-doctor exit codes", () => {
-  it("exits 6 on legacy stream state, after printing every finding", () => {
+  it("lists legacy stream state without failing, even under --strict", () => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -321,7 +321,7 @@ describe("state-doctor exit codes", () => {
 
     const run = runDoctor("--work-dir", workDir, "--strict");
 
-    expect(run.status).toBe(6);
-    expect(run.stdout).toMatch(/^error: \[atlas-billing\] migration_required: /m);
+    expect(run.status).toBe(0);
+    expect(run.stdout).toMatch(/^info: \[atlas-billing\] legacy_stream: /m);
   });
 });

@@ -31,6 +31,8 @@ import { parseArgs } from "node:util";
 import {
   checkInvariants,
   isFilesystemMetadata,
+  isLegacyStatePath,
+  legacyPredecessor,
   loadStateGraph,
   scopeFiles,
   streamOf,
@@ -85,8 +87,8 @@ export type TransactionOutcome =
   | { readonly status: "committed"; readonly written: readonly string[] }
   /** a staged document or the overlaid stream was refused; nothing was written */
   | {
-      /** `migration_required` when any issue names a legacy Markdown state document */
-      readonly status: "invalid" | "migration_required";
+      /** `legacy_stream` when any issue names a legacy Markdown state document */
+      readonly status: "invalid" | "legacy_stream";
       readonly issues: readonly StateIssue[];
     }
   /** the lease was lost mid-way; earlier writes stay because no write is authorized */
@@ -108,7 +110,7 @@ export type TransactionOutcome =
 /** a refusal before any write: a staged document or the overlaid stream failed */
 export type TransactionRefusal = Extract<
   TransactionOutcome,
-  { readonly status: "invalid" | "migration_required" }
+  { readonly status: "invalid" | "legacy_stream" }
 >;
 
 /**
@@ -170,10 +172,14 @@ export function checkStateTransaction(
       })),
     };
 
+  // a legacy `.md` document beside an MDCX stream stays as written and is not part of its graph
+  const legacyStream = legacyPredecessor(stateRoot, `${stream}/state.mdcx`) !== undefined;
   // the stream's unstaged documents link into the staged ones, so the check loads them all
   const entries = [
     ...new Set([
-      ...scopeFiles(stateRoot, stream).entries,
+      ...scopeFiles(stateRoot, stream).entries.filter(
+        (path) => legacyStream || !isLegacyStatePath(path),
+      ),
       ...paths,
       `${stream}/state.mdcx`,
     ]),
@@ -185,8 +191,8 @@ export function checkStateTransaction(
 
   return refused.length
     ? {
-        status: refused.some((issue) => issue.code === "migration_required")
-          ? "migration_required"
+        status: refused.some((issue) => issue.code === "legacy_stream")
+          ? "legacy_stream"
           : "invalid",
         issues: refused,
       }
@@ -457,11 +463,11 @@ const EXIT_CODES = {
   rolled_back: 1,
   invalid: 2,
   lease_lost: 4,
-  migration_required: 6,
+  legacy_stream: 6,
 } as const satisfies Record<TransactionOutcome["status"], number>;
 
 const USAGE =
-  'usage: state-transaction.ts --work-dir <state-root>/works/<id> (--token <token> | --check) --staged <dir mirroring the state root>\n--check validates without writing and prints {"status":"valid"} on success\nexit 0 committed or valid, 1 rolled back, 2 invalid or unusable input (nothing written), 4 lease lost, 6 migration_required';
+  'usage: state-transaction.ts --work-dir <state-root>/works/<id> (--token <token> | --check) --staged <dir mirroring the state root>\n--check validates without writing and prints {"status":"valid"} on success\nexit 0 committed or valid, 1 rolled back, 2 invalid or unusable input (nothing written), 4 lease lost, 6 legacy_stream';
 
 /**
  * runs the command line

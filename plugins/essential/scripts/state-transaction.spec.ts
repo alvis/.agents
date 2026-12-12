@@ -235,7 +235,7 @@ describe("fn:commitStateTransaction", () => {
     expect(calls).toEqual([]);
   });
 
-  it("should refuse a legacy Markdown document as migration_required", () => {
+  it("should refuse a legacy Markdown document as legacy_stream", () => {
     const tree = createStateTree();
     const { calls, writer } = recordingWriter(tree);
 
@@ -250,10 +250,10 @@ describe("fn:commitStateTransaction", () => {
     });
 
     expect(outcome).toEqual({
-      status: "migration_required",
+      status: "legacy_stream",
       issues: [
         expect.objectContaining({
-          code: "migration_required",
+          code: "legacy_stream",
           path: `${work}/state/journal.md`,
         }),
       ],
@@ -796,7 +796,7 @@ describe("cmd:state-transaction --check", () => {
       `${work}/state/journal.md`,
       "# Legacy\n",
       6,
-      "migration_required",
+      "legacy_stream",
     ],
   ])(
     "should refuse %s with its exit code",

@@ -1,6 +1,6 @@
 # Work-memory topology
 
-Read this when creating or locating local state. `state-systems.md` owns system selection and access, `state.md` owns the lifecycle and resolver, `state-format.md` owns state semantics, and [`scripts/state-model.ts`](../scripts/state-model.ts) binds each `.mdcx` path to its document kind. Every `.mdcx` file is typed state read through the codec; a legacy `.md` file where an `.mdcx` belongs is `migration_required`. JSON files and `artifacts/` keep their native formats.
+Read this when creating or locating local state. `state-systems.md` owns system selection and access, `state.md` owns the lifecycle and resolver, `state-format.md` owns state semantics, and [`scripts/state-model.ts`](../scripts/state-model.ts) binds each `.mdcx` path to its document kind. Every `.mdcx` file is typed state read through the codec; a legacy `.md` file where an `.mdcx` belongs is a `legacy_stream`, left to hand editing ([state-format.md](state-format.md#read-and-write-through-the-codec)). JSON files and `artifacts/` keep their native formats.
 
 ```text
 <state-root>/                           # ~/.agents/states/<host>/<path>/ operational work memory, defined in state.md
