@@ -41,7 +41,7 @@ export type ResidueReason =
   | "unbound_evidence"
   /** a link to a document that will not exist as MDCX */
   | "unresolved_link"
-  /** a whole file no kind migration accepts: ad hoc notes, AppleDouble metadata */
+  /** a whole file no kind migration accepts: ad hoc notes, binary content */
   | "unsupported_document"
   /** a schema-required value the legacy file never stated, filled from recorded evidence or the schema's explicit unrecorded value */
   | "derived_field";

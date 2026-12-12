@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
 import { cpSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { HARNESS_ROOT_VARIABLES } from "../../../scripts/harness_contract.ts";
 import { createTemporaryDirectory, removeTemporaryDirectory } from "../../../scripts/test-support.ts";
-import { example } from "./state-codec/test-support.ts";
+import { APPLE_DOUBLE, example } from "./state-codec/test-support.ts";
 import { createHarness, journal, plugin, stream } from "./state-checkpoint/test-support.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
@@ -138,6 +138,19 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const harness = await createHarness(context, plugin, true);
     harness.track();
     harness.dirty();
+
+    expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
+      decision: "block",
+    });
+  });
+
+  it("should request the repair beside AppleDouble sidecars of the works folder and its streams", async (context) => {
+    const harness = await createHarness(context);
+    harness.track();
+    harness.dirty();
+    const works = dirname(harness.work);
+    writeFileSync(join(dirname(works), "._works"), APPLE_DOUBLE);
+    writeFileSync(join(works, `._${basename(harness.work)}`), APPLE_DOUBLE);
 
     expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
       decision: "block",

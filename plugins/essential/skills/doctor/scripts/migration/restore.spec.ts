@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { isFilesystemMetadata } from "../../../../scripts/state-codec.ts";
+import { APPLE_DOUBLE } from "../../../../scripts/state-codec/test-support.ts";
 import { stateWriter } from "../../../../scripts/state-transaction.ts";
 import { stateLeases } from "./apply.ts";
 import { manifestDigest, RUN_LOCK, takeRunLock, verifyBackup } from "./backup.ts";
@@ -119,6 +121,23 @@ describe("fn:restoreMigration", () => {
 
     expect(restore(fixture)).toMatchObject({ status: "restored" });
     expect(snapshot(fixture.root, withoutLeases)).toEqual(fixture.pristine);
+  });
+
+  it("should back up no AppleDouble sidecar and restore beside the ones macOS wrote after the migration, leaving them in place", () => {
+    const fixture = planned("sidecars");
+    const sidecars = ["works/alpha/._goal.mdcx", "works/alpha/._legacy", "works/alpha/legacy/._state.mdcx", "works/alpha/._.state.mdcx.migrate.4242", "._overview.mdcx"];
+    const withoutSidecars = (path: string): boolean => withoutLeases(path) || isFilesystemMetadata(path);
+
+    expect(apply(fixture)).toMatchObject({ status: "applied" });
+    mkdirSync(join(fixture.root, "works/alpha/legacy"), { recursive: true });
+    for (const path of sidecars) writeFileSync(join(fixture.root, path), APPLE_DOUBLE);
+
+    const backup = verifyBackup(fixture.backupDir, fixture.root);
+
+    expect(backup.status === "verified" && [...backup.manifest.files.map(({ path }) => path), ...backup.manifest.folders].filter(isFilesystemMetadata)).toEqual([]);
+    expect(restore(fixture)).toMatchObject({ status: "restored" });
+    for (const path of [...sidecars, "works/beta/._goal.md", "works/._beta"]) expect(existsSync(join(fixture.root, path)), path).toBe(true);
+    expect(snapshot(fixture.root, withoutSidecars)).toEqual(Object.fromEntries(Object.entries(fixture.pristine).filter(([path]) => !isFilesystemMetadata(path))));
   });
 
   it("should refuse a manifest digest the backup does not have", () => {

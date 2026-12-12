@@ -171,13 +171,21 @@ export class StateValidationFailure extends Error {
 }
 
 /**
+ * tells whether a state-root entry is filesystem metadata that every state reader skips: macOS writes an AppleDouble `._<name>` sidecar beside each file and folder it touches on a non-HFS volume (WebDAV, SMB, FAT), so a path with a `._` segment is never state, never legacy, and never residue
+ * @param path entry name or state-root-relative path, `/`-separated
+ * @returns true when the path or any folder above it is named `._<name>`
+ */
+export function isFilesystemMetadata(path: string): boolean {
+  return /(?:^|\/)\._/.test(path);
+}
+
+/**
  * names the document kind a state-root location holds
  * @param path state-root-relative path
  * @returns the kind bound to the location, or undefined when no kind lives there
  */
 export function kindForPath(path: string): DocumentKind | undefined {
-  // macOS writes an AppleDouble `._<name>` sidecar beside files on non-HFS volumes (WebDAV, SMB, FAT); it is metadata, never a state document
-  if (/(?:^|\/)\._[^/]*$/.test(path)) return undefined;
+  if (isFilesystemMetadata(path)) return undefined;
 
   // retirement moves a whole works/<id>/ directory into archive/<id>/ unchanged
   const live = path.replace(/^archive\//, "works/");

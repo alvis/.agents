@@ -8,7 +8,7 @@ import { registry } from "./kinds/index.ts";
 import { appendSweepEvent } from "./kinds/journal.ts";
 import { CONTRACT_REVISION, FIXTURE_ROOT, PLANNED_AT } from "./kinds/test-support.ts";
 import { unexplainedFacts } from "./parity.ts";
-import { planMigration, reportOf, retainedPath } from "./plan.ts";
+import { planMigration, reportOf } from "./plan.ts";
 import { scratch } from "./test-support.ts";
 
 import type { MigrationPlan } from "./plan.ts";
@@ -98,21 +98,23 @@ describe("op:planMigration", () => {
     expect(archived?.writes.map(({ path }) => path)).toContain("archive/harbor-sketch/state.mdcx");
   });
 
-  it("should retain and report AppleDouble sidecars without writing a history document for them", () => {
+  it("should ignore AppleDouble sidecars of files and folders, planning a stream holding nothing else as no scope", () => {
     const sidecars = planSyntheticRoot((stateRoot) => {
       // the AppleDouble magic, then a resource-fork name a text decoder would read as prose
       writeFileSync(join(stateRoot, "works/lantern-index/._notes.md"), Buffer.from([0, 5, 22, 7, 0, 2, 0, 0]));
       writeFileSync(join(stateRoot, "works/lantern-index/._goal.md"), "Mac OS X        ATTR\n");
+      writeFileSync(join(stateRoot, "works/lantern-index/._state"), Buffer.from([0, 5, 22, 7]));
+      mkdirSync(join(stateRoot, "works/quiet-sidecars/legacy"), { recursive: true });
+      for (const path of ["._state.mdcx", "._legacy", "legacy/._journal.mdcx"])
+        writeFileSync(join(stateRoot, "works/quiet-sidecars", path), Buffer.from([0, 5, 22, 7]));
+      writeFileSync(join(stateRoot, "._works"), Buffer.from([0, 5, 22, 7]));
     }, "plan-history-sidecars");
-    const scope = scopeOf(sidecars, "lantern-index");
-    const sidecar = (path: string) => scope?.sources.find((source) => source.path === path);
+    const mentioned = sidecars.scopes.flatMap(({ sources, writes }) => [...sources.map(({ path }) => path), ...writes.map(({ path }) => path)]);
 
-    for (const path of ["works/lantern-index/._notes.md", "works/lantern-index/._goal.md"]) {
-      expect(sidecar(path)).toMatchObject({ status: "unsupported", residue: [expect.objectContaining({ path, reason: "unsupported_document" })] });
-      expect(reportOf(sidecars).residue).toContainEqual(expect.objectContaining({ path, reason: "unsupported_document" }));
-      expect(retainedPath("works/lantern-index", path)).toBe(path.replace("lantern-index/", "lantern-index/artifacts/legacy-state/"));
-    }
-    expect(scope?.writes.map(({ path }) => path).filter((path) => path.includes("._"))).toEqual([]);
+    expect(mentioned.filter((path) => path.includes("._"))).toEqual([]);
+    expect(reportOf(sidecars).residue.filter(({ path }) => path.includes("._"))).toEqual([]);
+    expect(scopeOf(sidecars, "lantern-index")?.sources).toEqual(scopeOf(plan, "lantern-index")?.sources);
+    expect(scopeOf(sidecars, "quiet-sidecars")).toBeUndefined();
   });
 
   it("should block a stream with no state file before apply, because its transaction has no root to validate", () => {

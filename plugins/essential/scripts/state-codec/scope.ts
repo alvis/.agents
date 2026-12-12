@@ -1,7 +1,11 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 
-import { isLegacyStatePath, kindForPath } from "./document.ts";
+import {
+  isFilesystemMetadata,
+  isLegacyStatePath,
+  kindForPath,
+} from "./document.ts";
 
 /** the files of one scope the codec reads, and the files no state kind owns */
 export interface ScopeFiles {
@@ -24,7 +28,7 @@ const GLOBAL_SKIPPED = new Set(["works", "archive"]);
  * enumerates every state document of a scope, so a check sees documents nothing links to
  * @param stateRoot absolute state root
  * @param scope `works/<id>` or `archive/<id>` for one stream, or `""` for the state-root documents outside every stream
- * @returns the scope's entries and its unrecognized files; symlinks are entries so the graph refuses them
+ * @returns the scope's entries and its unrecognized files, never filesystem metadata; symlinks are entries so the graph refuses them
  */
 export function scopeFiles(stateRoot: string, scope: string): ScopeFiles {
   const entries: string[] = [];
@@ -37,6 +41,8 @@ export function scopeFiles(stateRoot: string, scope: string): ScopeFiles {
     if (!lstatSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return;
 
     for (const entry of readdirSync(absolute, { withFileTypes: true })) {
+      if (isFilesystemMetadata(entry.name)) continue;
+
       const path = posix.join(relativeDirectory, entry.name);
       const local = global ? path : posix.relative(scope, path);
 

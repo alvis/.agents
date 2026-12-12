@@ -77,17 +77,17 @@ describe("fn:classify", () => {
     expect(classify(notes)).toMatchObject({ status: "unsupported" });
   });
 
-  it("should report AppleDouble bytes as unsupported whatever their name", () => {
-    expect(classify(appleDouble("works/sample-work/._state.md"))).toEqual({
+  it("should report AppleDouble bytes under a state document's name as unsupported", () => {
+    expect(classify(appleDouble("works/sample-work/state.md"))).toEqual({
       status: "unsupported",
       residue: {
-        path: "works/sample-work/._state.md",
+        path: "works/sample-work/state.md",
         locator: "L1-L1",
         reason: "unsupported_document",
         detail: expect.any(String),
       },
     });
-    expect(classify(appleDouble("._overview.md"))).toMatchObject({
+    expect(classify(appleDouble("overview.md"))).toMatchObject({
       status: "unsupported",
     });
   });

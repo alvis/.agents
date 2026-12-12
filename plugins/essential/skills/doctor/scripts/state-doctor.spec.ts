@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { APPLE_DOUBLE } from "../../../scripts/state-codec/test-support.ts";
 import {
   checks,
   daysAgo,
@@ -126,6 +127,25 @@ describe("state-doctor codec findings", () => {
         path: `works/${ID}/scratch.txt`,
       }),
     ]);
+  });
+
+  it("should report nothing for AppleDouble sidecars of a stream's files and folders, whatever name they shadow", () => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+    const workDir = stream(state, ID, { statusAt: [at] });
+
+    state.overview({
+      [ID]: {
+        phase: "completed",
+        nextAction: "Publish the contract pull request.",
+        lastProgress: at.slice(0, 10),
+      },
+    });
+    for (const path of ["._overview.mdcx", "._works", `works/._${ID}`, `works/${ID}/._state.mdcx`, `works/${ID}/._state.md`, `works/${ID}/._state`, `works/${ID}/state/._journal.mdcx`])
+      state.file(path, APPLE_DOUBLE);
+
+    expect(runDoctor("--work-dir", workDir, "--json", "--strict")).toMatchObject({ status: 0, findings: [] });
+    expect(runDoctor("--state-dir", state.root, "--json", "--strict")).toMatchObject({ status: 0, findings: [] });
   });
 
   it("reports a stream with only a legacy root once, as migration", () => {

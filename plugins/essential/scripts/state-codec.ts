@@ -36,6 +36,7 @@ export {
   describeIssue,
   encodeDocument,
   entitiesOf,
+  isFilesystemMetadata,
   isLegacyStatePath,
   kindForPath,
   StateValidationFailure,

@@ -207,15 +207,12 @@ export function headingSlug(title: string): string {
 }
 
 /**
- * refuses a file that is no Markdown at all: AppleDouble metadata or binary bytes
+ * refuses a file that is no Markdown at all: AppleDouble bytes under another name, or binary bytes
  * @param document legacy file
  * @returns the unconvertible conversion, or undefined for Markdown text
  */
 export function notMarkdown(document: LegacyDocument): { status: "unconvertible"; residue: Residue[] } | undefined {
-  // macOS writes `._<name>` sidecars as AppleDouble metadata, whatever bytes a truncated one is left holding
-  const sidecar = /(?:^|\/)\._[^/]*$/.test(document.path);
-
-  if (sidecar || isAppleDouble(document.bytes) || !isUtf8(document.bytes))
+  if (isAppleDouble(document.bytes) || !isUtf8(document.bytes))
     return {
       status: "unconvertible",
       residue: [

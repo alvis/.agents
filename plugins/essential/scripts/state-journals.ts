@@ -14,6 +14,7 @@ import {
   describeIssue,
   encodeDocument,
   entitiesOf,
+  isFilesystemMetadata,
   isLegacyStatePath,
   legacyPredecessor,
 } from "./state-codec.ts";
@@ -225,12 +226,16 @@ function readExistingSummaries(stateRoot: string): Summary[] {
   if (!inspectPath(journalRoot, "directory", false)) return [];
   const summaries: Summary[] = [];
   const ids = new Set<string>();
-  for (const domain of readdirSync(journalRoot).sort()) {
+  const listing = (folder: string): string[] =>
+    readdirSync(folder)
+      .filter((name) => !isFilesystemMetadata(name))
+      .sort();
+  for (const domain of listing(journalRoot)) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(domain))
       fail("invalid_history", `unexpected journal domain: ${domain}`);
     const folder = join(journalRoot, domain);
     inspectPath(folder, "directory", true);
-    for (const name of readdirSync(folder).sort()) {
+    for (const name of listing(folder)) {
       const target = `journals/${domain}/${name}`;
       if (isLegacyStatePath(target))
         fail(

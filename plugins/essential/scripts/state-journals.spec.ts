@@ -16,7 +16,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { decodeDocument, encodeDocument, entitiesOf } from "./state-codec.ts";
-import { createStateTree, WORK } from "./state-codec/test-support.ts";
+import { APPLE_DOUBLE, createStateTree, WORK } from "./state-codec/test-support.ts";
 
 import type { DocumentKind } from "./state-model.ts";
 
@@ -174,6 +174,19 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     // every non-landed block survives the refresh
     expect(entitiesOf(overview, "awaiting")).toHaveLength(1);
     expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
+  });
+
+  it("should publish beside AppleDouble sidecars of journal domains and retrospectives, leaving them in place", () => {
+    const harness = new JournalHarness();
+    const sidecars = [
+      "journals/._essential",
+      "journals/essential/._2026-12-01-state-lease.mdcx",
+    ];
+    for (const path of sidecars) writeFileSync(join(harness.state, path), APPLE_DOUBLE);
+
+    expect(harness.publish()).toMatchObject({ status: 0, payload: { status: "published", entries: 2 } });
+    for (const path of sidecars)
+      expect(readFileSync(join(harness.state, path), "utf8")).toBe(APPLE_DOUBLE);
   });
 
   it("republishes one stream without duplicating its history", () => {

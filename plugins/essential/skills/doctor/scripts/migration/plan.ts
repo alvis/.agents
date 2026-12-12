@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   decodeAnyDocument,
@@ -364,18 +364,14 @@ export function relocationsOf(plan: Pick<MigrationPlan, "scopes">): Map<Migratio
 }
 
 /**
- * the legacy files a scope retires: legacy state documents, ad hoc Markdown no kind owns, and AppleDouble siblings
+ * the legacy files a scope retires: legacy state documents and ad hoc Markdown no kind owns
  * @param stateRoot absolute state root
  * @param scope the scope
  * @returns sorted state-root-relative paths
  */
 export function legacyFiles(stateRoot: string, scope: MigrationScope): string[] {
   const { entries, unrecognized } = scopeFiles(stateRoot, scope);
-  const stray = unrecognized.filter((path) => {
-    const name = posix.basename(path);
-
-    return name.startsWith("._") || name.endsWith(".md");
-  });
+  const stray = unrecognized.filter((path) => path.endsWith(".md"));
 
   return [...entries.filter(isLegacyStatePath), ...stray].sort();
 }
@@ -456,7 +452,7 @@ function convertOne(
   const kind = target === undefined ? undefined : kindForPath(target);
   const migration = kind === undefined ? undefined : options.dependencies.registry[kind];
 
-  // AppleDouble sidecars and binary bytes are no state document whatever their name
+  // binary bytes are no state document whatever their name
   if (!kind || !migration || target === undefined || notMarkdown(document)) return unsupportedConversion(document, context, base);
 
   const conversion = (migration as KindMigration).convert(document, context);

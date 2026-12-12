@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, st
 import { join } from "node:path";
 
 import { bootstrapDocuments } from "../../../../scripts/state-bootstrap.ts";
-import { decodeDocument, encodeDocument } from "../../../../scripts/state-codec.ts";
+import { decodeDocument, encodeDocument, isFilesystemMetadata } from "../../../../scripts/state-codec.ts";
 import { SCHEMA_ID } from "../../../../scripts/state-model/scalars.ts";
 import { UNRECORDED_ACTOR } from "./kinds/coverage.ts";
 
@@ -51,7 +51,7 @@ export function actorLinks(stateRoot: string, refs: readonly string[]): string[]
   return readdirSync(stateRoot, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(".mdcx"))
     .map((entry) => join(entry.parentPath, entry.name).slice(stateRoot.length + 1))
-    .filter((path) => path !== ACTORS_PATH)
+    .filter((path) => path !== ACTORS_PATH && !isFilesystemMetadata(path))
     .flatMap((path) => {
       const linked = [...new Set([...readFileSync(join(stateRoot, path), "utf8").matchAll(pattern)].map(([, ref]) => ref))];
 

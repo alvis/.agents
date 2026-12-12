@@ -18,6 +18,7 @@ import {
   stateWriter,
 } from "./state-transaction.ts";
 import {
+  APPLE_DOUBLE,
   createStateTree,
   edit,
   example,
@@ -852,6 +853,14 @@ describe("fn:readStagedDirectory", () => {
       root,
       unresolved,
     ]);
+    expect(readStagedDirectory(directory)).toEqual(STAGED);
+  });
+
+  it("should skip AppleDouble sidecars of staged files and folders", () => {
+    const directory = stagingDirectory(STAGED);
+    for (const path of [`${work}/._state.mdcx`, `${work}/._decisions`, `${work}/decisions/._new-call.mdcx`])
+      writeFileSync(join(directory, path), APPLE_DOUBLE);
+
     expect(readStagedDirectory(directory)).toEqual(STAGED);
   });
 });

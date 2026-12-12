@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveDashboardTarget } from "./render-state-dashboard.ts";
 import {
+  APPLE_DOUBLE,
   createStateTree,
   edit,
   example,
@@ -147,6 +148,19 @@ describe("cmd:render-state-dashboard", () => {
     expect(readFileSync(output, "utf8")).toContain(
       `id="doc-works-${WORK}-state-mdcx"`,
     );
+  });
+
+  it("should render a state root and a stream beside AppleDouble sidecars of their files and folders", () => {
+    const tree = createStateTree();
+    for (const path of ["._overview.mdcx", "._overview.md", "._works", `works/._${WORK}`, `${work}/._state.mdcx`, `${work}/._state.md`, `${work}/._state`])
+      tree.write(path, APPLE_DOUBLE);
+
+    for (const target of [tree.root, join(tree.root, work)]) {
+      const output = join(tree.root, "dashboard.html");
+
+      expect(run(target, output)).toEqual({ exitCode: 0, stdout: { status: "rendered", output }, stderr: "" });
+      expect(readFileSync(output, "utf8")).not.toContain("._");
+    }
   });
 
   it("should exit 6 on a legacy overview beside the migrated one", () => {

@@ -18,6 +18,7 @@ import {
 } from "node:fs";
 import { join, posix } from "node:path";
 
+import { isFilesystemMetadata } from "../../../../scripts/state-codec.ts";
 import {
   auxiliaryPaths,
   backupFile,
@@ -243,6 +244,8 @@ function strayTemporaries(stateRoot: string, paths: readonly string[]): string[]
 
     return readdirSync(join(stateRoot, folder))
       .filter((entry) => {
+        if (isFilesystemMetadata(entry)) return false;
+
         const temporary = /^\.(.+)\.(?:migrate|backup)\.[^.]+$/.exec(entry);
 
         if (/^\.state-write\.[A-Za-z0-9]+$/.test(entry)) return /^(?:works|archive)\/[^/]+$/.test(folder);
