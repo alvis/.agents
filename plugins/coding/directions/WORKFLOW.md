@@ -52,6 +52,7 @@ Skills own actions; never delegate work “to” a skill or pass a skill name as
 | Review code | [Review](review.md) | `coding:review-code` |
 | Save or reshape local history | [History](history.md) | `coding:commit` or `coding:finalize-commits` |
 | Work with a pull request or stack | [Publication](publication.md) | `coding:pr author\|create\|update\|review\|merge` |
+| Finalize finished coding work: settle, link, confirm with the user, merge, record, and clean up | [Finalize](finalize.md) | `coding:finalize` |
 | Create, update, find, or triage an issue | Selected skill | `coding:issue create\|update\|lookup\|triage` |
 | Triage a backlog into GitHub Projects | Selected skill | `coding:triage` |
 | Deliver a project's next task, an issue, or a problem | Selected skill | `coding:advance` |

@@ -63,6 +63,7 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode support targets 
 | `coding:complete-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-complete-code`. Source: [SKILL.md](plugins/coding/skills/complete-code/SKILL.md). |
 | `coding:document` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-document`. Source: [SKILL.md](plugins/coding/skills/document/SKILL.md). |
 | `coding:draft-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-draft-code`. Source: [SKILL.md](plugins/coding/skills/draft-code/SKILL.md). |
+| `coding:finalize` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires authenticated GitHub tooling. OpenCode name: `coding-finalize`. Source: [SKILL.md](plugins/coding/skills/finalize/SKILL.md). |
 | `coding:finalize-commits` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-finalize-commits`. Source: [SKILL.md](plugins/coding/skills/finalize-commits/SKILL.md). |
 | `coding:find-unused` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-find-unused`. Source: [SKILL.md](plugins/coding/skills/find-unused/SKILL.md). |
 | `coding:fix` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `coding-fix`. Source: [SKILL.md](plugins/coding/skills/fix/SKILL.md). |
@@ -86,6 +87,7 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode support targets 
 | `essential:deep-research` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-deep-research`. Source: [SKILL.md](plugins/essential/skills/deep-research/SKILL.md). |
 | `essential:discover` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-discover`. Source: [SKILL.md](plugins/essential/skills/discover/SKILL.md). |
 | `essential:doctor` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-doctor`. Source: [SKILL.md](plugins/essential/skills/doctor/SKILL.md). |
+| `essential:finalize` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-finalize`. Source: [SKILL.md](plugins/essential/skills/finalize/SKILL.md). |
 | `essential:handoff` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-handoff`. Source: [SKILL.md](plugins/essential/skills/handoff/SKILL.md). |
 | `essential:handover` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | OpenCode name: `essential-handover`. Source: [SKILL.md](plugins/essential/skills/handover/SKILL.md). |
 | `essential:install` skill | ✅ Native | ✅ Native | ✅ Native | ❌ Unavailable | Owns native agents; only Grok also receives the startup attachment. OpenCode agents remain projector-owned. Source: [SKILL.md](plugins/essential/skills/install/SKILL.md). |

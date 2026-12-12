@@ -32,8 +32,9 @@ Two mechanisms make saves and publication safe around AI-driven edits:
 | `coding:triage` | Backlog triage across repositories: investigate issues through `coding:issue`, file them under GitHub Projects, and launch delivery. |
 | `coding:advance` | Deliver a project's next unblocked task, an issue, or a problem from discovery boards to merge-ready PRs. |
 | `coding:pr` | Create or update PRs initially as drafts, promote approved surfaces to ready for review, publish external reviews, and merge linear stacks through explicit subcommands. |
+| `coding:finalize` | Finished coding work only: settles, links, and merges its PRs after the user confirms, then updates trackers and the work stream and cleans up its checkouts. |
 | `coding:setup-project` | Project/monorepo scaffolding when structure is missing. |
-| `coding:cleanup` | Evidence-based retirement of stale branches, worktrees, and work dirs. |
+| `coding:cleanup` | Evidence-based retirement of abandoned worktrees and workspaces, orphan branches, and work dirs, for one work stream or a whole repository. |
 | `coding:find-unused` | Read-only dead-code discovery. |
 | `coding:sync-tool` | Installing/updating registered CLI tools (brew, jj, gh, …). |
 
