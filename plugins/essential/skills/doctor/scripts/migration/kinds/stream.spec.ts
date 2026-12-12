@@ -104,6 +104,41 @@ describe("op:streamMigration", () => {
     expect(run).toMatchObject({ status: "converted", unexplained: [] });
   });
 
+  it("should keep an escaped pipe inside its task cell, so it adds no dependency", () => {
+    const row = "| IDX03 | ✓ | done | Rewrite the cadence (`daily\\|weekly\\|never`), keep `p|q` and x \\| y [targets: src/cadence.ts] | IDX01, IDX02 | yes | SC-1 | role: Engineer | unit run green |";
+    const source = fixture("works/lantern-index/state.md").source.replace(/^(\| idx-extra .*)$/m, `${row}\n$1`);
+    const run = runMigration(streamMigration, legacy("works/lantern-index/state.md", source));
+
+    expect(run.status === "converted" && run.legacyFacts.edges.filter((edge) => edge.startsWith("depends:task:IDX03->"))).toEqual([
+      "depends:task:IDX03->task:IDX01",
+      "depends:task:IDX03->task:IDX02",
+    ]);
+    expect(run.status === "converted" && entitiesOf(run.document, "task").find(({ ref }) => ref === "task-IDX03")?.attributes).toMatchObject({
+      summary: "Rewrite the cadence (daily|weekly|never), keep p|q and x | y",
+    });
+    expect(run).toMatchObject({ status: "converted", unexplained: [] });
+  });
+
+  it("should never read an assumption table's ids and statuses as tasks", () => {
+    const extra = "\n## Context\n\nThe index serves note search.\n\n### Assumptions\n\n| ID | Assumption | Verified by | Status |\n| --- | --- | --- | --- |\n| A1 | Titles fit in memory. | IDX01 | verified |\n| A2 | Bodies stay under 1 MB. | — | disproved; corrected by IDX02 |\n";
+    const run = runMigration(streamMigration, legacy("works/lantern-index/state.md", `${fixture("works/lantern-index/state.md").source}${extra}`));
+
+    expect(run.status === "converted" && [...run.legacyFacts.ids, ...run.legacyFacts.statuses].filter((fact) => fact.startsWith("task:A"))).toEqual([]);
+    expect(run).toMatchObject({ status: "converted", unexplained: [] });
+  });
+
+  it("should read a task table whose header is written with code or emphasis marks as tasks", () => {
+    const extra = "\n## Side tasks\n\n| `ID` | **Status** | Task | Depends on |\n| --- | --- | --- | --- |\n| IDX07 | done | Sketch the stemmer | IDX01 |\n";
+    const run = runMigration(streamMigration, legacy("works/lantern-index/state.md", `${fixture("works/lantern-index/state.md").source}${extra}`));
+
+    expect(run.status === "converted" && run.legacyFacts).toMatchObject({
+      ids: expect.arrayContaining(["task:IDX07"]),
+      statuses: expect.arrayContaining(["task:IDX07=done"]),
+      edges: expect.arrayContaining(["depends:task:IDX07->task:IDX01"]),
+    });
+    expect(run).toMatchObject({ status: "converted", unexplained: [] });
+  });
+
   it("should keep a task row that repeats an earlier row's id raw, accounting for its status", () => {
     const source = fixture("works/lantern-index/state.md").source;
     const row = source.split("\n").find((line) => line.startsWith("| IDX02 |"))!;
@@ -296,6 +331,68 @@ describe("op:streamMigration root header completion", () => {
 
     expect(run.status === "converted" && run.document.attributes).toMatchObject({ writtenUnder: CONTRACT_REVISION });
     expect(derived(run.residue)).toEqual([expect.objectContaining({ field: "writtenUnder" })]);
+  });
+
+  it.each([
+    ["an actor", "`pm`", "pm"],
+    ["a skill", "`coding:fix`", "coding:fix"],
+    ["a lease", "`<id>` lease (pm)", "<id> lease (pm)"],
+  ])("should stamp a Written under that names %s instead of a revision with the contract revision, keeping the value", (_, written, kept) => {
+    const run = runMigration(streamMigration, rootWithout(["Written under"], `- Written under: ${written}\n`));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ writtenUnder: CONTRACT_REVISION, origin: { original: { writtenUnder: kept } } });
+    expect(derived(run.residue)).toEqual([expect.objectContaining({ field: "writtenUnder", values: [kept] })]);
+  });
+
+  it("should read a Written under that states a positive integer as that numeric revision", () => {
+    const run = runMigration(streamMigration, rootWithout(["Written under"], "- Written under: `12`\n"));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ writtenUnder: 12 });
+    expect(derived(run.residue)).toEqual([]);
+  });
+
+  it("should take an unstated Updated from the latest event time of the segments a journal index links", () => {
+    const root = rootWithout(["Updated"]);
+    const index = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\nAppend-only history is segmented, oldest first.\n\n- [01-journal-2026-03-01.md](01-journal-2026-03-01.md) — revisions 1–3.\n- [02-journal-2026-03-02.md](02-journal-2026-03-02.md) — current append target.\n",
+    );
+    const older = legacy("works/beacon-sweep/state/01-journal-2026-03-01.md", "# Journal\n\n- 2026-03-01T08:00:00Z lead@pm rev:3 status task-B1: Done\n");
+    const newer = legacy("works/beacon-sweep/state/02-journal-2026-03-02.md", "# Journal\n\n- 2026-03-02T09:00:00Z lead@pm rev:4 status task-B2: Done\n- 2026-03-02T10:00:00+00:00 lead@pm rev:5 evidence: task-B2 benchmark recorded\n");
+    const run = runMigration(streamMigration, root, context({ documents: [root, index, older, newer] }));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ updated: "2026-03-02T10:00:00Z" });
+    expect(derived(run.residue)).toEqual([
+      expect.objectContaining({ field: "updated", values: ["2026-03-02T10:00:00+00:00"], detail: expect.stringContaining("works/beacon-sweep/state/02-journal-2026-03-02.md L4") }),
+    ]);
+  });
+
+  it("should never take an unstated Updated from a document a journal index links outside its folder", () => {
+    const root = rootWithout(["Updated"]);
+    const index = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- [01-journal-2026-03-01.md](01-journal-2026-03-01.md) — revisions 1–3.\n- [the sibling stream's journal](../../harbor-sketch/state/journal.md)\n",
+    );
+    const segment = legacy("works/beacon-sweep/state/01-journal-2026-03-01.md", "# Journal\n\n- 2026-03-01T08:00:00Z lead@pm rev:3 status task-B1: Done\n");
+    const sibling = legacy("works/harbor-sketch/state/journal.md", "# Journal\n\n- 2026-03-09T08:00:00Z lead@pm rev:9 status task-H1: Done\n");
+    const run = runMigration(streamMigration, root, context({ documents: [root, index, segment, sibling] }));
+
+    expect(run.status === "converted" && run.document.attributes).toMatchObject({ updated: "2026-03-01T08:00:00Z" });
+  });
+
+  it("should leave an unstated Updated absent when a journal index links a segment the scope does not hold", () => {
+    const root = rootWithout(["Updated"]);
+    const index = legacy(
+      "works/beacon-sweep/state/journal.md",
+      "# Journal\n\n- [01-journal-2026-03-01.md](01-journal-2026-03-01.md) — revisions 1–3.\n- [02-journal-2026-03-02.md](02-journal-2026-03-02.md) — current append target.\n",
+    );
+    const segment = legacy("works/beacon-sweep/state/01-journal-2026-03-01.md", "# Journal\n\n- 2026-03-01T08:00:00Z lead@pm rev:3 status task-B1: Done\n");
+    const conversion = streamMigration.convert(root, context({ documents: [root, index, segment] }));
+
+    expect(conversion.status).toBe("unconvertible");
+    expect(conversion.history?.input.blocks).toContainEqual(
+      expect.objectContaining({ type: "stream", attributes: expect.objectContaining({ unmet: ["updated"] }) }),
+    );
   });
 
   it("should take an unstated Updated from the latest event time the stream's journal records", () => {

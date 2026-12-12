@@ -14,6 +14,8 @@
  * nodes.
  */
 
+import { posix } from "node:path";
+
 import { entitiesOf } from "../../../../../scripts/state-codec.ts";
 import { STATE_DOCUMENTS } from "../../../../../scripts/state-model.ts";
 import { HistoryBuilder, legacyTime } from "../history.ts";
@@ -70,6 +72,9 @@ const RECOMPUTED_KEYS = new Set([
 
 /** a stream root file, `works/<id>/state.md` or `archive/<id>/state.md`, capturing the Work ID its folder names; a `state/<name>.md` child never matches */
 const ROOT_FILE = /^(?:works|archive)\/([^/]+)\/state\.md$/;
+
+/** a relative Markdown link to a `.md` file, capturing its target without anchor */
+const MARKDOWN_LINK = /\]\(([^)#\s:]+\.md)(?:#[^)]*)?\)/g;
 
 /** text a header value spells to say it holds nothing */
 const PLACEHOLDER = /^(?:none\.?|—|-|n\/a)$/i;
@@ -160,6 +165,29 @@ interface RootEvidence {
   readonly workId: string;
 }
 
+/** one event time a legacy journal records, with the file and line that record it */
+interface JournalEvent {
+  readonly at: string;
+  readonly line: number;
+  /** state-root-relative path of the journal or segment holding the line */
+  readonly path: string;
+}
+
+/** one required root value a completion fills, with the evidence its residue quotes */
+interface RootFill {
+  /** the root attribute filled */
+  readonly name: string;
+  /** the header key a legacy file would have stated it under */
+  readonly label: string;
+  readonly value: unknown;
+  /** where the filled value comes from */
+  readonly source: string;
+  /** the value the legacy file wrote, kept as the residue's value */
+  readonly legacy?: string;
+  /** why a value the header states cannot stand, which the fill then replaces */
+  readonly unusable?: string;
+}
+
 /**
  * maps a stream file's header onto root attributes, completing a root file's required values the file never stated
  * @param document the legacy file
@@ -194,21 +222,21 @@ function completeRoot(mapping: HeaderMapping, evidence: RootEvidence): Pick<Head
   const first = markdown.metadata[0]?.line ?? 1;
   const header = `L${first}-L${markdown.metadata.at(-1)?.line ?? first}`;
   const derived: Residue[] = [];
-  const fill = (name: string, label: string, value: unknown, source: string, legacy?: string): void => {
+  const fill = ({ name, label, value, source, legacy, unusable }: RootFill): void => {
     mapping.attributes[name] = value;
     derived.push({
       path: document.path,
       locator: header,
       reason: "derived_field",
-      detail: `header states no ${label}; ${name} is ${String(value)}, from ${source}`,
+      detail: `header states ${unusable === undefined ? `no ${label}` : `a ${label} that ${unusable}`}; ${name} is ${String(value)}, from ${source}`,
       field: name,
       ...(legacy !== undefined && { values: [legacy] }),
     });
   };
   const absent = (name: string): boolean => mapping.attributes[name] === undefined;
 
-  if (absent("role")) fill("role", "State role", "root", "the file's place at the stream root");
-  if (absent("workId")) fill("workId", "Work ID", workId, "the stream's folder name");
+  if (absent("role")) fill({ name: "role", label: "State role", value: "root", source: "the file's place at the stream root" });
+  if (absent("workId")) fill({ name: "workId", label: "Work ID", value: workId, source: "the stream's folder name" });
   if (absent("phase")) {
     const status = statusPhase(markdown);
 
@@ -224,26 +252,41 @@ function completeRoot(mapping: HeaderMapping, evidence: RootEvidence): Pick<Head
       });
     }
   }
-  if (absent("syncState")) fill("syncState", "Sync state", UNRECORDED, "the schema's unrecorded value");
-  if (absent("reviewState")) fill("reviewState", "Review state", UNRECORDED, "the schema's unrecorded value");
-  if (absent("writtenUnder")) fill("writtenUnder", "Written under", context.contractRevision, "the state contract revision the migration rewrites it under");
+  if (absent("syncState")) fill({ name: "syncState", label: "Sync state", value: UNRECORDED, source: "the schema's unrecorded value" });
+  if (absent("reviewState")) fill({ name: "reviewState", label: "Review state", value: UNRECORDED, source: "the schema's unrecorded value" });
+  if (absent("writtenUnder")) {
+    const stated = mapping.original.writtenUnder;
+
+    fill({
+      name: "writtenUnder",
+      label: "Written under",
+      value: context.contractRevision,
+      source: "the state contract revision the migration rewrites it under",
+      ...(stated !== undefined && { legacy: stated, unusable: "names no single revision" }),
+    });
+  }
 
   if (!absent("updated")) return { derived, gaps: [] };
 
   const journal = document.path.replace(/state\.md$/, "state/journal.md");
-  const latest = latestEvent(context.documents.get(journal)?.source ?? "");
+  const { events, missing } = journalEvents(journal, context);
+
+  // a linked segment the scope lacks may hold the latest event, so no earlier one stands in for it
+  if (missing.length > 0) return { derived, gaps: [`updated: the header states no Updated and ${journal} links segments the scope does not hold: ${missing.join(", ")}`] };
+
+  const latest = latestEvent(events);
   // `+00:00` names the same UTC instant `Z` does, so only that offset is respelled; any other offset is no UTC instant and leaves `updated` absent
   const time = latest && legacyTime(latest.at.replace(/\+00:00$/, "Z"));
 
-  if (!latest) return { derived, gaps: [`updated: the header states no Updated and ${journal} records no event time`] };
+  if (!latest) return { derived, gaps: [`updated: the header states no Updated and neither ${journal} nor a segment it links records an event time`] };
 
   if (!time || time.atPrecision !== undefined)
     return {
       derived,
-      gaps: [`updated: the header states no Updated and the event time ${journal} records that may be the latest, ${latest.at} at L${latest.line}, is no second-precision UTC instant`],
+      gaps: [`updated: the header states no Updated and the event time ${latest.path} records that may be the latest, ${latest.at} at L${latest.line}, is no second-precision UTC instant`],
     };
 
-  fill("updated", "Updated", time.at, `the latest event time in ${journal} L${latest.line}, written ${latest.at}`, latest.at);
+  fill({ name: "updated", label: "Updated", value: time.at, source: `the latest event time in ${latest.path} L${latest.line}, written ${latest.at}`, legacy: latest.at });
 
   return { derived, gaps: [] };
 }
@@ -293,17 +336,41 @@ function zonelessBound([, day, time]: RegExpExecArray): number {
 }
 
 /**
- * finds the latest event time a legacy journal's grammar lines record, whatever its spelling; the caller takes it
- * only as a second-precision UTC instant, so an earlier exact stamp never understates a later one, and a zoneless
- * stamp that may be the latest is returned so the caller blocks instead of guessing its zone
- * @param source the journal's text
- * @returns the time as written with its line, or nothing when no grammar line records an ISO-8601 time
+ * the event times a stream's journal records; a journal that records none indexes its segments, the `.md` files it
+ * links beside it, and yields theirs
+ * @param journal state-root-relative path of the stream's `state/journal.md`
+ * @param context the scope's converter context
+ * @returns each event time with the file and line recording it, and the linked segments the scope lacks
  */
-function latestEvent(source: string): { readonly at: string; readonly line: number } | undefined {
-  const events = legacyEventTimes(source);
+function journalEvents(journal: string, context: ConvertContext): { readonly events: JournalEvent[]; readonly missing: string[] } {
+  const source = context.documents.get(journal)?.source ?? "";
+  const own = legacyEventTimes(source).map((event) => ({ ...event, path: journal }));
+
+  if (own.length > 0) return { events: own, missing: [] };
+
+  const folder = `${posix.dirname(journal)}/`;
+  // a link out of the journal's folder names another document, never a segment of this journal
+  const segments = [
+    ...new Set([...source.matchAll(MARKDOWN_LINK)].map(([, target]) => posix.normalize(posix.join(folder, target!)))),
+  ].filter((path) => path.startsWith(folder) && !path.slice(folder.length).includes("/") && path !== journal);
+
+  return {
+    events: segments.flatMap((path) => legacyEventTimes(context.documents.get(path)?.source ?? "").map((event) => ({ ...event, path }))),
+    missing: segments.filter((path) => !context.documents.has(path)),
+  };
+}
+
+/**
+ * finds the latest of a legacy journal's event times, whatever its spelling; the caller takes it only as a
+ * second-precision UTC instant, so an earlier exact stamp never understates a later one, and a zoneless stamp that
+ * may be the latest is returned so the caller blocks instead of guessing its zone
+ * @param events the event times the journal's grammar lines record
+ * @returns the time as written with its place, or nothing when no grammar line records an ISO-8601 time
+ */
+function latestEvent(events: readonly JournalEvent[]): JournalEvent | undefined {
   const zoned = events
     .filter(({ at }) => ZONED_TIME.test(at) && !Number.isNaN(Date.parse(at)))
-    .reduce<{ readonly at: string; readonly line: number } | undefined>(
+    .reduce<JournalEvent | undefined>(
       (latest, event) => (latest && Date.parse(latest.at) >= Date.parse(event.at) ? latest : event),
       undefined,
     );
@@ -398,7 +465,10 @@ function mapStreamField(entry: MetadataEntry, markdown: LegacyMarkdown, mapping:
 }
 
 /**
- * maps a revision field: only one revision token names the revision; prose around it stays in origin.original
+ * maps a revision field: one revision token or a positive integer names the revision, and prose around a token
+ * stays in origin.original; an integer of seven or more digits also reads as a hex token, so it stays a string. A
+ * value naming no single revision stays in origin.original alone, which leaves a root's `writtenUnder` for the root
+ * completion to stamp, and an empty one reads as unstated
  * @param entry the header field
  * @param name `writtenUnder` or `repositoryRevision`
  * @param mapping the header mapping's accumulators
@@ -408,7 +478,10 @@ function mapRevisionField(entry: MetadataEntry, name: "writtenUnder" | "reposito
   const tokens = value.match(REVISION_TOKEN) ?? [];
 
   if (tokens.length === 1) setField(mapping, name, tokens[0], value);
-  else if (name === "writtenUnder") setField(mapping, name, value, value);
+  else if (/^\d+$/.test(value) && Number(value) > 0) setField(mapping, name, Number(value), value);
+  else if (name === "writtenUnder") {
+    if (value.trim() !== "") mapping.original.writtenUnder = value;
+  }
   else keepOriginal(mapping, entry);
 }
 

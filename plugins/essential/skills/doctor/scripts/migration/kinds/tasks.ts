@@ -12,6 +12,7 @@ import { posix } from "node:path";
 import { TaskAttributes } from "../../../../../scripts/state-model/stream.ts";
 import { legacyCriteria } from "./charter.ts";
 import { headingSlug } from "./coverage.ts";
+import { tableCells } from "./row-facts.ts";
 
 import type { EntityBlockInput } from "../../../../../scripts/state-codec.ts";
 import type {
@@ -686,7 +687,8 @@ export function statusFact(text: string): string | undefined {
 
 /**
  * scans legacy lines for task-table facts, independently of the reader: the
- * id, status, and edges of every row under a `| ID | … | Status | … |` header
+ * id, status, and edges of every row of a table {@link isTaskTable} accepts, so
+ * an assumption or issue table of ids and statuses never reads as tasks
  * @param source legacy text
  * @returns ids, statuses, and edges
  */
@@ -704,14 +706,13 @@ export function legacyTaskFacts(
       continue;
     }
 
-    const cells = line
-      .trim()
-      .replace(/^\||\|$/g, "")
-      .split("|")
-      .map((value) => value.trim());
+    const cells = tableCells(line);
 
     if (!columns) {
-      columns = cells[0] === "ID" && cells.includes("Status") ? cells : [];
+      // the converter tests a header's plain text, so code and emphasis marks never hide a task table here
+      const header = cells.map((value) => value.replace(/[`*]/g, "").trim());
+
+      columns = isTaskTable(header) ? header : [];
       continue;
     }
 

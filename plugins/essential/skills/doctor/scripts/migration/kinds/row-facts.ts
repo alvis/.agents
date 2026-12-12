@@ -75,13 +75,84 @@ function topLevelItems(lines: readonly string[]): { readonly text: string; reado
 }
 
 /**
+ * the cells of one raw table line as the converters' Markdown reader splits them: a pipe ends a cell only outside
+ * a code span, a link label, and a `{…}` mapping, and never when backslash-escaped; an escaped pipe reads as a bare
+ * pipe, and a span or label left open runs to the line's end
+ * @param line a table line, its outer pipes optional
+ * @returns the trimmed cells in column order
+ */
+export function tableCells(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let brackets = 0;
+  // the length of the open code span's backtick run, 0 outside a span
+  let ticks = 0;
+  let index = 0;
+
+  while (index < line.length) {
+    const char = line[index]!;
+    const mapping = !ticks && char === "{" ? mappingEnd(line, index) : undefined;
+
+    if (!ticks && char === "\\") index += 2;
+    else if (char === "`") {
+      let end = index;
+
+      while (line[end] === "`") end++;
+      // only a run of the opening run's length closes a span
+      ticks = ticks ? (ticks === end - index ? 0 : ticks) : end - index;
+      index = end;
+    } else if (ticks) index++;
+    else if (mapping !== undefined) index = mapping;
+    else {
+      if (char === "[") brackets++;
+      else if (char === "]") brackets = Math.max(0, brackets - 1);
+      else if (char === "|" && !brackets) {
+        parts.push(line.slice(start, index));
+        start = index + 1;
+      }
+
+      index++;
+    }
+  }
+
+  parts.push(line.slice(start));
+
+  // the outer pipes are optional, so a blank first or last part is no cell
+  if (!parts[0]?.trim()) parts.shift();
+  if (!parts.at(-1)?.trim()) parts.pop();
+
+  return parts.map((part) => part.replace(/\\\|/g, "|").trim());
+}
+
+/**
+ * the end of a `{…}` attribute mapping a table cell holds, its nested braces and brackets matched
+ * @param line a table line
+ * @param open index of the opening brace
+ * @returns the index after the closing brace, or undefined when the mapping never closes
+ */
+function mappingEnd(line: string, open: number): number | undefined {
+  const stack: string[] = [];
+
+  for (let index = open; index < line.length; index++) {
+    const char = line[index]!;
+
+    if (char === "{" || char === "[") stack.push(char === "{" ? "}" : "]");
+    else if (char === "}" || char === "]") {
+      if (stack.pop() !== char) return undefined;
+      if (stack.length === 0) return index + 1;
+    }
+  }
+
+  return undefined;
+}
+
+/**
  * the tables of a source, by raw pipe lines
  * @param lines unfenced lines
  * @returns each table's header cells and body rows' cells
  */
 function tables(lines: readonly string[]): { readonly header: string[]; readonly rows: string[][] }[] {
   const found: { header: string[]; rows: string[][] }[] = [];
-  const cells = (line: string): string[] => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
   let current: { header: string[]; rows: string[][] } | undefined;
 
   lines.forEach((line, index) => {
@@ -94,12 +165,12 @@ function tables(lines: readonly string[]): { readonly header: string[]; readonly
     if (!current) {
       const next = lines[index + 1]?.trim() ?? "";
 
-      if (/^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(next)) found.push((current = { header: cells(line), rows: [] }));
+      if (/^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(next)) found.push((current = { header: tableCells(line), rows: [] }));
 
       return;
     }
 
-    if (!/^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(line.trim())) current.rows.push(cells(line));
+    if (!/^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/.test(line.trim())) current.rows.push(tableCells(line));
   });
 
   return found;

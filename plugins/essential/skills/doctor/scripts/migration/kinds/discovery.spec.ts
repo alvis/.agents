@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { decodeDocument, encodeDocument, entitiesOf } from "../../../../../scripts/state-codec.ts";
 import { discoveryMigration } from "./discovery.ts";
-import { context, fixture } from "./test-support.ts";
+import { context, fixture, legacy } from "./test-support.ts";
 
 /**
  * converts the fixture discovery file and decodes its history document
@@ -46,6 +46,13 @@ describe("op:discoveryMigration", () => {
 
   it("should account for every ledger row", () => {
     const document = fixture("works/lantern-index/state/discovery.md");
+
+    expect(discoveryMigration.legacyFacts(document).ids).toEqual(expect.arrayContaining(["observation:F1", "observation:F2"]));
+  });
+
+  it("should account for every row of a ledger written without closing pipes", () => {
+    const source = fixture("works/lantern-index/state/discovery.md").source.replace(/ \|$/gm, "");
+    const document = legacy("works/lantern-index/state/discovery.md", source);
 
     expect(discoveryMigration.legacyFacts(document).ids).toEqual(expect.arrayContaining(["observation:F1", "observation:F2"]));
   });
