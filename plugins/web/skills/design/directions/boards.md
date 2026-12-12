@@ -34,7 +34,7 @@ Open the rendered page and look at it before the user does: broken layout, missi
 ## Capture the decision
 
 <decision>
-The board's generated reply carries the user's selection, kept and stolen traits, rejections, and annotations. When the reply comes back, return immediately for the main agent to record in the design child's decision log: every presented concept's concrete details, the chosen concept, rejected concepts with one-line reasons, retained traits, and confirmation or assumption notes. When the user answers outside the board, ask through the harness's structured question tool under `essential:directions/questions.md`, putting the recommendation first and giving a free-text escape for mixes.
+The board's generated reply carries the user's selection, kept and stolen traits, rejections, and annotations. When the reply comes back, return immediately for the main agent to record in the design child's decision log: every presented concept's concrete details, the chosen concept, rejected concepts with one-line reasons, retained traits, and confirmation or assumption notes. When the user declines or abandons the board, ask its open choices once through the harness's structured question tool under `essential:directions/questions.md`, putting the recommendation first and giving a free-text escape for mixes.
 
 Ask only when the user requested a visual choice or a major decision genuinely needs their judgment. Otherwise select under existing authorization and present the board as a record of the choice and its alternatives.
 </decision>
