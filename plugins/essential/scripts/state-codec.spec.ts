@@ -475,6 +475,87 @@ describe("fn:loadStateGraph", () => {
       issue("graph_violation", "../overview.mdcx"),
     ]);
   });
+
+  describe("moved evidence", () => {
+    const EVIDENCE = ":: state:evidence {summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]} #ev-contract-tests\n  The contract suite run that closed the contract task.\n";
+
+    /**
+     * one sweep event moving the example's evidence node between two journal-relative documents
+     * @param ref event ref
+     * @param from document the node left
+     * @param to document the node moved to
+     * @returns the MDCX block
+     */
+    const sweep = (ref: string, from: string, to: string): string =>
+      `\n:: state:event {at: 2026-12-07T09:00:00Z, actor: doctor, capability: "essential:doctor", eventType: sweep, subject: ${WORK}, summary: Moved evidence, moves: [{from: ${from}, to: ${to}, refs: [ev-contract-tests]}]} #${ref}\n`;
+
+    /**
+     * a child stream document holding the example's evidence node
+     * @returns the MDCX source
+     */
+    const child = (): string =>
+      ["---", "kind: state", "type: stream", "schema: essential.state/v1", `workId: ${WORK}`, "role: child", "parentTask: task-LFE", "stateRevision: 8", "updated: 2026-12-07T09:00:00Z", "---", "# Moved evidence", "", EVIDENCE].join("\n");
+
+    /**
+     * the example tree with the evidence node gone from the root and a journal holding the given sweeps
+     * @param sweeps sweep event blocks appended to the journal
+     * @returns the tree
+     */
+    const movedTree = (sweeps: readonly string[]): ReturnType<typeof createStateTree> => {
+      const tree = createStateTree();
+
+      tree.write(`${work}/state.mdcx`, edit("stream", EVIDENCE, ""));
+      tree.write(`${work}/state/journal.mdcx`, `${example("journal")}${sweeps.join("")}`);
+
+      return tree;
+    };
+
+    /**
+     * the journal's dangling-link messages for the moved node
+     * @param tree state tree
+     * @returns the messages reported at the journal's path
+     */
+    const journalDangling = (tree: ReturnType<typeof createStateTree>): string[] =>
+      loadStateGraph(tree.root, `${work}/state/journal.mdcx`)
+        .issues.filter((found) => found.path === `${work}/state/journal.mdcx` && found.message.includes("#ev-contract-tests"))
+        .map((found) => found.message);
+
+    it("should report a link dangling when its move records form a cycle", () => {
+      const tree = movedTree([sweep("event-8-1", "../state.mdcx", "a.mdcx"), sweep("event-8-2", "a.mdcx", "../state.mdcx")]);
+
+      expect(journalDangling(tree)).toEqual([`${work}/state.mdcx#ev-contract-tests does not exist (moved by event-8-1, event-8-2)`]);
+    });
+
+    it("should report a link dangling once its move records run past eight hops", () => {
+      const chain = (hops: number): ReturnType<typeof createStateTree> => {
+        const tree = movedTree(
+          Array.from({ length: hops }, (_, index) => sweep(`event-8-${index + 1}`, index ? `hop-${index}.mdcx` : "../state.mdcx", `hop-${index + 1}.mdcx`)),
+        );
+
+        tree.write(`${work}/state/hop-${hops}.mdcx`, child());
+
+        return tree;
+      };
+
+      expect(journalDangling(chain(8))).toEqual([]);
+      expect(journalDangling(chain(9))).toEqual([
+        `${work}/state.mdcx#ev-contract-tests does not exist (moved by ${Array.from({ length: 9 }, (_, index) => `event-8-${index + 1}`).join(", ")})`,
+      ]);
+    });
+
+    it("should resolve a link through a move recorded in a journal segment", () => {
+      const tree = movedTree([]);
+
+      tree.write(`${work}/state/journal.mdcx`, edit("journal", `workId: ${WORK}\n---`, `workId: ${WORK}\nsegments: [8-journal.mdcx]\n---`));
+      tree.write(
+        `${work}/state/8-journal.mdcx`,
+        `---\nkind: state\ntype: journal\nschema: essential.state/v1\nworkId: ${WORK}\n---\n# Journal\n${sweep("event-8-1", "../state.mdcx", "done.mdcx")}`,
+      );
+      tree.write(`${work}/state/done.mdcx`, child());
+
+      expect(loadStateGraph(tree.root, `${work}/state/journal.mdcx`).issues).toEqual([]);
+    });
+  });
 });
 
 describe("fn:checkInvariants", () => {
