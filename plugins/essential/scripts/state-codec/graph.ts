@@ -95,8 +95,156 @@ export function loadStateGraph(
     documents,
     checksums,
     links,
-    issues: [...issues, ...walkRefusals(walk, entries), ...danglingRefs(links, documents)],
+    issues: [...issues, ...walkRefusals(walk, entries), ...danglingRefs(links, relocatingLocator(walk))],
   };
+}
+
+/** where a link's ref was found: the document holding it, the node, and the move records followed to reach it */
+interface LocatedRef {
+  readonly node: { readonly type: string } | undefined;
+  readonly moves: readonly string[];
+}
+
+/** the most moves one ref may be followed through, so a cycle of move records cannot loop */
+const MAX_MOVES = 8;
+
+/**
+ * builds the ref lookup the dangling check uses: the target document first, then any journal `moves`
+ * record of the target's stream that sent the ref elsewhere, so a journal link written before a sweep
+ * moved its evidence still resolves without the journal being rewritten
+ * @param walk the finished walk
+ * @returns a lookup of the node a link names, undefined when its target document never decoded
+ */
+function relocatingLocator(
+  walk: GraphWalk,
+): (target: string, ref: string) => LocatedRef | undefined {
+  const side = new Map<string, AnyDecodedDocument | null>();
+  const decoded = (path: string): AnyDecodedDocument | undefined => {
+    const walked = walk.documents.get(path);
+
+    if (walked) return walked;
+    if (!side.has(path)) side.set(path, sideRead(walk, path));
+
+    return side.get(path) ?? undefined;
+  };
+  const moves = new Map<string, ReadonlyMap<string, ResolvedMove>>();
+  const movesOf = (stream: string): ReadonlyMap<string, ResolvedMove> => {
+    const known = moves.get(stream);
+
+    if (known) return known;
+
+    const found = streamMoves(stream, decoded);
+
+    moves.set(stream, found);
+
+    return found;
+  };
+
+  return (target, ref) => {
+    if (!walk.documents.has(target)) return undefined;
+
+    const followed: string[] = [];
+    let at = target;
+
+    while (followed.length <= MAX_MOVES) {
+      const node = nodeOf(decoded(at), ref);
+
+      if (node) return { node, moves: followed };
+
+      const stream = streamOf(at);
+      const move = stream && movesOf(stream).get(`${at}#${ref}`);
+
+      if (!move || followed.includes(move.event)) return { node: undefined, moves: followed };
+
+      followed.push(move.event);
+      at = move.target;
+    }
+
+    return { node: undefined, moves: followed };
+  };
+}
+
+/** one journal move record, resolved against the journal holding it */
+interface ResolvedMove {
+  /** state-root-relative document the evidence now lives in */
+  readonly target: string;
+  /** ref of the journal event that recorded the move */
+  readonly event: string;
+}
+
+/**
+ * collects every move record a stream's journal and its segments hold, keyed by the old `<document>#<ref>`
+ * @param stream `works/<id>` or `archive/<id>`
+ * @param decoded document lookup
+ * @returns the new home of each moved ref; a later record wins
+ */
+function streamMoves(
+  stream: string,
+  decoded: (path: string) => AnyDecodedDocument | undefined,
+): ReadonlyMap<string, ResolvedMove> {
+  const found = new Map<string, ResolvedMove>();
+  const main = `${stream}/state/journal.mdcx`;
+  const journal = decoded(main);
+  const segments =
+    journal?.kind === "journal"
+      ? (journal.attributes.segments ?? []).flatMap((link) => {
+          const resolved = resolveLink(main, link);
+
+          return resolved ? [resolved.target] : [];
+        })
+      : [];
+
+  for (const path of [...segments, main]) {
+    const document = decoded(path);
+
+    if (document?.kind !== "journal") continue;
+
+    for (const block of document.blocks) {
+      if (!("type" in block) || block.type !== "event") continue;
+
+      for (const move of block.attributes.moves ?? []) {
+        const from = resolveLink(path, move.from);
+        const to = resolveLink(path, move.to);
+
+        if (!from || !to || streamOf(to.target) !== stream) continue;
+
+        for (const ref of move.refs) found.set(`${from.target}#${ref}`, { target: to.target, event: block.ref });
+      }
+    }
+  }
+
+  return found;
+}
+
+/**
+ * reads and decodes a document the walk did not reach, for ref lookup only; its own issues are left to a walk that enters it
+ * @param walk the walk's state root and overlay
+ * @param path state-root-relative path
+ * @returns the decoded document, or null when it is absent or does not decode
+ */
+function sideRead(walk: GraphWalk, path: string): AnyDecodedDocument | null {
+  const read = readDocument(walk.stateRoot, path, walk.staged);
+
+  if (!("source" in read)) return null;
+
+  const decoded = decodeAnyDocument(read.source, read.kind, path);
+
+  return decoded.status === "decoded" ? decoded.document : null;
+}
+
+/**
+ * finds the typed entity block carrying a ref
+ * @param document decoded document
+ * @param ref entity ref
+ * @returns the block, or undefined
+ */
+function nodeOf(
+  document: AnyDecodedDocument | undefined,
+  ref: string,
+): { readonly type: string } | undefined {
+  const node = document?.blocks.find((block) => "ref" in block && block.ref === ref);
+
+  return node && "type" in node ? node : undefined;
 }
 
 /** the graph walk's accumulators, which each visit extends */
@@ -381,37 +529,36 @@ function symlinkedComponent(
 }
 
 /**
- * reports links naming a ref their decoded target does not contain, or a node of another type than the link's scalar names
+ * reports links naming a ref their decoded target does not contain, even through the journal's move records,
+ * or a node of another type than the link's scalar names
  * @param links resolved links
- * @param documents decoded documents
+ * @param locate the node a link names, following move records
  * @returns one graph violation per dangling or mistyped ref
  */
 function danglingRefs(
   links: readonly StateLink[],
-  documents: ReadonlyMap<string, AnyDecodedDocument>,
+  locate: (target: string, ref: string) => LocatedRef | undefined,
 ): StateIssue[] {
   return links.flatMap((link) => {
-    const target = documents.get(link.target);
+    const found = link.targetRef ? locate(link.target, link.targetRef) : undefined;
 
-    if (!link.targetRef || !target) return [];
+    if (!link.targetRef || !found) return [];
 
-    const node = target.blocks.find(
-      (block) => "ref" in block && block.ref === link.targetRef,
-    );
     const located = {
       code: "graph_violation" as const,
       path: link.from,
       ...(link.ref && { ref: link.ref }),
     };
+    const via = found.moves.length ? ` (moved by ${found.moves.join(", ")})` : "";
 
-    if (!node || !("type" in node))
-      return [{ ...located, message: `${link.target}#${link.targetRef} does not exist` }];
+    if (!found.node)
+      return [{ ...located, message: `${link.target}#${link.targetRef} does not exist${via}` }];
 
-    return link.node && node.type !== link.node
+    return link.node && found.node.type !== link.node
       ? [
           {
             ...located,
-            message: `${link.target}#${link.targetRef} is a ${node.type}, not the ${link.node} its link names`,
+            message: `${link.target}#${link.targetRef} is a ${found.node.type}, not the ${link.node} its link names${via}`,
           },
         ]
       : [];

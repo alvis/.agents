@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { SIZE_LIMIT } from "./state-doctor.ts";
 import {
   checks,
   daysAgo,
@@ -357,6 +358,22 @@ describe("state-doctor lifecycle rules", () => {
     );
 
     expect(checks(diagnose(workDir).findings)).toEqual(["warning journal-segments"]);
+  });
+
+  it("should flag a root registry near the size limit and any stream document over it", () => {
+    const near = stream(new StateRoot(), ID);
+    const over = stream(new StateRoot(), ID);
+    const pad = (workDir: string, bytes: number): void => {
+      const path = join(workDir, "state.mdcx");
+
+      appendFileSync(path, `\n${"x".repeat(bytes - statSync(path).size - 2)}\n`);
+    };
+
+    pad(near, SIZE_LIMIT - 500);
+    pad(over, SIZE_LIMIT + 100);
+
+    expect(checks(diagnose(near).findings)).toEqual(["warning size"]);
+    expect(checks(diagnose(over).findings)).toEqual(["error size"]);
   });
 
   it("checks the lease against the revision it guards", () => {

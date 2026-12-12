@@ -23,22 +23,33 @@ type EventInput = EntityBlockInput<"journal", "event">;
 const SWEEP_REF_DIGITS = 12;
 
 /**
- * names the evidence node a sweep's plan and backup become in the stream root
+ * names the evidence node a sweep's plan and backup become
  * @param planDigest hex SHA-256 of the plan
- * @returns the `ev-sweep-<digest prefix>` ref
+ * @param family the sweep family the ref names, `sweep` for a migration
+ * @returns the `ev-<family>-<digest prefix>` ref
  */
-export function sweepEvidenceRef(planDigest: string): string {
-  return `ev-sweep-${planDigest.slice(0, SWEEP_REF_DIGITS)}`;
+export function sweepEvidenceRef(planDigest: string, family = "sweep"): string {
+  return `ev-${family}-${planDigest.slice(0, SWEEP_REF_DIGITS)}`;
+}
+
+/** how a sweep other than a migration names and describes its evidence node */
+export interface SweepEvidenceLabel {
+  /** the node's ref; defaults to the migration's `ev-sweep-<digest prefix>` */
+  readonly ref?: string;
+  /** the node's summary; defaults to the migration's */
+  readonly summary?: string;
 }
 
 /**
  * builds the evidence node the sweep event links: the run's plan and backup, bound to the plan digest;
- * the commit writes it into the stream's `state.mdcx` in the same transaction as the journal
- * @param sweep the migration run
- * @returns the stream-root evidence entity
+ * the migration's commit writes it into the stream's `state.mdcx` in the same transaction as the journal
+ * @param sweep the run's backup directory and plan digest
+ * @param label the node's ref and summary, when not the migration's
+ * @returns the evidence entity
  */
 export function sweepEvidence(
-  sweep: SweepEvent,
+  sweep: Pick<SweepEvent, "backupDir" | "planDigest">,
+  label: SweepEvidenceLabel = {},
 ): EntityBlockInput<"stream", "evidence"> {
   const plan = {
     uri: `${sweep.backupDir.replace(/\/+$/, "")}/plan.json`,
@@ -47,9 +58,9 @@ export function sweepEvidence(
 
   return {
     type: "evidence",
-    ref: sweepEvidenceRef(sweep.planDigest),
+    ref: label.ref ?? sweepEvidenceRef(sweep.planDigest),
     attributes: {
-      summary: "state migration plan and backup",
+      summary: label.summary ?? "state migration plan and backup",
       locator: plan,
       inputs: [plan],
     },
@@ -94,26 +105,39 @@ const EMPTY: ParityFacts = {
   links: [],
 };
 
+/** what a sweep other than a migration books differently */
+export interface SweepBooking {
+  /** the state revision the event is booked at; defaults to the highest already booked */
+  readonly revision?: number;
+  /** the journal-relative link to the sweep's evidence node; defaults to the migration's node in `state.mdcx` */
+  readonly evidence?: string;
+  /** the evidence the sweep moved between documents */
+  readonly moves?: NonNullable<EventInput["attributes"]["moves"]>;
+}
+
 /**
- * appends the migration's own `sweep` event (Doctor: bulk repair is `sweep`, never `status`)
- * @param input the converted journal
+ * appends one `sweep` event (Doctor: bulk repair is `sweep`, never `status`), by default the migration's own
+ * @param input the journal
  * @param sweep the run's clock, summary, backup directory, and plan digest
- * @returns the journal with one more event, numbered after the highest state revision already booked
+ * @param booking the revision, evidence link, and moves, when not the migration's
+ * @returns the journal with one more event, numbered after the highest state revision already booked unless a revision is named
  */
 export function appendSweepEvent(
   input: DocumentInput<"journal">,
   sweep: SweepEvent,
+  booking: SweepBooking = {},
 ): DocumentInput<"journal"> {
   const event: EventInput = {
     type: "event",
-    ref: nextEventRef(input),
+    ref: nextEventRef(input, booking.revision),
     attributes: {
       at: sweep.at,
       ...SWEEPER,
       eventType: "sweep",
       subject: input.attributes.workId,
       summary: sweep.summary,
-      evidence: [`../state.mdcx#${sweepEvidenceRef(sweep.planDigest)}`],
+      evidence: [booking.evidence ?? `../state.mdcx#${sweepEvidenceRef(sweep.planDigest)}`],
+      ...(booking.moves && { moves: booking.moves }),
     },
   };
 
@@ -121,18 +145,19 @@ export function appendSweepEvent(
 }
 
 /**
- * picks the next `event-<stateRevision>-<sequence>` ref: the highest revision
- * already booked (`1` for an empty journal) and the next unused sequence in it
+ * picks the next `event-<stateRevision>-<sequence>` ref: the named revision, else the highest
+ * already booked (`1` for an empty journal), and the next unused sequence in it
  * @param input the journal
+ * @param named the state revision to book at
  * @returns a ref no existing event carries
  */
-function nextEventRef(input: DocumentInput<"journal">): string {
+function nextEventRef(input: DocumentInput<"journal">, named?: number): string {
   const booked = input.blocks.flatMap((block) => {
     const match = "ref" in block ? EVENT_REF.exec(block.ref) : null;
 
     return match ? [[Number(match[1]), Number(match[2])] as const] : [];
   });
-  const revision = Math.max(1, ...booked.map(([value]) => value));
+  const revision = named ?? Math.max(1, ...booked.map(([value]) => value));
   const sequence = Math.max(
     0,
     ...booked.filter(([value]) => value === revision).map(([, value]) => value),

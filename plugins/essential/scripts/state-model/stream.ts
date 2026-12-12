@@ -397,6 +397,20 @@ export const journal = document(
         summary: Text,
         evidence: z.array(EvidenceLink).optional(),
         invalidates: z.array(Text).optional(),
+        /** evidence a sweep moved between documents; an older link to `<from>#<ref>` resolves in `to`, so the journal is never rewritten */
+        moves: z
+          .array(
+            z.strictObject({
+              from: DocumentLink.refine((link) => !link.includes("#"), "names the document the evidence left, without a ref"),
+              to: DocumentLink.refine((link) => !link.includes("#"), "names the document the evidence moved to, without a ref"),
+              refs: z.array(z.string().regex(REF.prefixed("ev"))).nonempty(),
+            }),
+          )
+          .nonempty()
+          .optional(),
+      }).refine((event) => event.moves === undefined || event.eventType === "sweep", {
+        path: ["moves"],
+        message: "only a sweep event moves evidence",
       }),
     ),
   },
