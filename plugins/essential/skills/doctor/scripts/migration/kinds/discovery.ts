@@ -11,6 +11,7 @@
 import { HistoryBuilder } from "../history.ts";
 import { readLegacyMarkdown } from "../legacy-markdown.ts";
 import { Coverage, headingSlug, notMarkdown } from "./coverage.ts";
+import { tableCells } from "./row-facts.ts";
 import { placeStreamBody, placeStreamHistory, withHistory } from "./stream.ts";
 import { legacyTaskFacts } from "./tasks.ts";
 
@@ -84,7 +85,7 @@ function ledgerFacts(source: string): string[] {
       continue;
     }
 
-    const cells = line.split("|").slice(1, -1).map((cell) => cell.trim());
+    const cells = tableCells(line);
 
     if (LEDGER_COLUMNS.every((column) => cells.includes(column))) ledger = cells[0] === "ID";
     else if (ledger && cells[0] && !/^:?-+:?$/.test(cells[0])) facts.push(`observation:${cells[0]}`);
