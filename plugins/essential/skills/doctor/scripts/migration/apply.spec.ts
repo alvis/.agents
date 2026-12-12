@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { isFilesystemMetadata } from "../../../../scripts/state-codec.ts";
+import { APPLE_DOUBLE } from "../../../../scripts/state-codec/test-support.ts";
 import { stateWriter } from "../../../../scripts/state-transaction.ts";
 import { LEASE_LEDGER, stateLeases } from "./apply.ts";
 import { planMigration } from "./plan.ts";
@@ -26,8 +28,10 @@ describe("fn:applyMigration", () => {
     const tree = snapshot(fixture.root, withoutLiveState);
 
     expect(result).toMatchObject({ status: "applied" });
-    expect(Object.keys(tree).filter((path) => /\.md$/.test(path) && !path.includes("/artifacts/"))).toEqual([]);
-    expect(tree).toHaveProperty(["works/beta/artifacts/legacy-state/._goal.md"]);
+    expect(Object.keys(tree).filter((path) => /\.md$/.test(path) && !path.includes("/artifacts/") && !isFilesystemMetadata(path))).toEqual([]);
+    expect(tree).toHaveProperty(["works/beta/._goal.md"]);
+    expect(tree).toHaveProperty(["works/._beta"]);
+    expect(Object.keys(tree).filter((path) => path.includes("/artifacts/") && isFilesystemMetadata(path))).toEqual([]);
     expect(tree).toHaveProperty(["overview.mdcx"]);
     expect(journal.match(/eventType: sweep/g)).toHaveLength(1);
     expect(journal).toContain(`../state.mdcx#${evidence}`);
@@ -50,6 +54,17 @@ describe("fn:applyMigration", () => {
 
     expect(apply(fixture)).toMatchObject({ status: "applied" });
     expect(marker()).toEqual(expect.objectContaining({ status: "committed", planDigest: fixture.digest }));
+  });
+
+  it("should verify a migrated root beside AppleDouble sidecars of legacy names, files, and folders", () => {
+    const fixture = planned("run");
+
+    expect(apply(fixture)).toMatchObject({ status: "applied" });
+    mkdirSync(join(fixture.root, "works/alpha/legacy"), { recursive: true });
+    for (const path of ["._overview.md", "works/alpha/._state.md", "works/alpha/._legacy", "works/alpha/legacy/._state.mdcx"])
+      writeFileSync(join(fixture.root, path), APPLE_DOUBLE);
+
+    expect(verifyMigration({ stateRoot: fixture.root, backupDir: fixture.backupDir, dependencies: fakeDependencies })).toMatchObject({ status: "verified" });
   });
 
   it("should report a legacy state document left at the state root after the global scope sealed", () => {

@@ -252,14 +252,32 @@ describe("lease-guarded state writing", () => {
       expect(hiddenEntries(harness.workDirectory)).toEqual([]);
     });
 
+    it("should not need cp, which also copies extended attributes a WebDAV volume refuses", () => {
+      const harness = new StateWriteHarness();
+      const token = harness.acquire();
+      writeFileSync(resolve(harness.workDirectory, "notes.txt"), "old state\n");
+      const env = harness.withFakeCommands({
+        mv: refusingMv,
+        cp: 'echo "cp: could not copy extended attributes: Operation not permitted" >&2\nexit 1\n',
+      });
+
+      const result = harness.write(token, "notes.txt", "new state\n", env);
+
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(
+        readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8"),
+      ).toBe("new state\n");
+      expect(hiddenEntries(harness.workDirectory)).toEqual([]);
+    });
+
     it("should restore the previous content when the fallback copy fails partway", () => {
       const harness = new StateWriteHarness();
       const token = harness.acquire();
       writeFileSync(resolve(harness.workDirectory, "notes.txt"), "old state\n");
       const env = harness.withFakeCommands({
         mv: refusingMv,
-        // tears the target when copying the staged state-write content, as a dropped connection would
-        cp: 'source="${@: -2:1}" target="${@: -1}"\ncase "$(basename "$source")" in .state-write.*) printf "torn" >"$target"; exit 1 ;; esac\nexec /bin/cp "$@"\n',
+        // tears the target while writing the staged state-write content, as a dropped connection would
+        cat: 'for source; do :; done\ncase "$(basename "$source")" in .state-write.*) printf "torn"; exit 1 ;; esac\nexec /bin/cat "$@"\n',
       });
 
       const result = harness.write(token, "notes.txt", "new state\n", env);

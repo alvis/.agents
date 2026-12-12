@@ -53,7 +53,7 @@ const STREAM_CHILD = /^(?:works|archive)\/[^/]+\/state\/[^/]+\.md$/;
  * Content rules, each because a location alone misleads:
  * - bytes opening with the AppleDouble magic, or bytes that are not UTF-8, are
  *   filesystem metadata or binary data, never a state document, whatever their
- *   name (`._state.md` matches the stream glob);
+ *   name (a `._<name>` sidecar never gets here: every state reader skips it);
  * - `works/<id>/state/<name>.md` matches the stream glob, but the legacy format
  *   made a file there a stream child only when it declares `State role`; one
  *   without that declaration is ad hoc notes (sync logs, monitors), which no

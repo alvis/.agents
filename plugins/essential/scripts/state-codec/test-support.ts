@@ -16,6 +16,9 @@ import type { DocumentKind } from "../state-model.ts";
 /** the Work ID every fixture stream uses */
 export const WORK = "atlas-billing";
 
+/** the header macOS writes into an AppleDouble `._<name>` sidecar: magic, version, padding */
+export const APPLE_DOUBLE = "\u0000\u0005\u0016\u0007\u0000\u0002\u0000\u0000Mac OS X        ";
+
 /** where each fixture document sits, and which example supplies it */
 const LAYOUT: readonly (readonly [string, DocumentKind])[] = [
   ["overview.mdcx", "overview"],

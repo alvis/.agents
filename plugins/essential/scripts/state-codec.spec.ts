@@ -9,6 +9,7 @@ import {
   checkInvariants,
   decodeDocument,
   encodeDocument,
+  isFilesystemMetadata,
   kindForPath,
   legacyStatePaths,
   loadStateGraph,
@@ -16,6 +17,7 @@ import {
   StateValidationFailure,
 } from "./state-codec.ts";
 import {
+  APPLE_DOUBLE,
   createStateTree,
   edit,
   example,
@@ -76,6 +78,25 @@ const issue = (
     ...(ref ? { ref } : {}),
     message: expect.any(String),
   });
+
+describe("fn:isFilesystemMetadata", () => {
+  it.each([
+    ["a bare sidecar name", "._state.mdcx"],
+    ["a sidecar of a stream document", `${work}/._goal.mdcx`],
+    ["a sidecar of a folder", `${work}/._legacy`],
+    ["a file under a sidecar-named folder", `${work}/._legacy/journal.mdcx`],
+  ])("should flag %s", (_, path) => {
+    expect(isFilesystemMetadata(path)).toBe(true);
+  });
+
+  it.each([
+    ["a state document", `${work}/goal.mdcx`],
+    ["a state-write staging folder", `${work}/.state-write.abc123`],
+    ["a name with an inner `._`", `${work}/decisions/0001-a._b.mdcx`],
+  ])("should pass %s", (_, path) => {
+    expect(isFilesystemMetadata(path)).toBe(false);
+  });
+});
 
 describe("fn:kindForPath", () => {
   it.each([
@@ -850,6 +871,33 @@ describe("fn:scopeFiles", () => {
     expect(entries).toContain("traps.md");
     expect(entries).toContain("memories/critic/MEMORY.mdcx");
     expect(entries.some((path) => path.startsWith("works/"))).toBe(false);
+  });
+
+  it("should skip AppleDouble sidecars of files and folders in a stream and at the state root", () => {
+    const tree = createStateTree();
+    tree.write(`${work}/._goal.mdcx`, APPLE_DOUBLE);
+    tree.write(`${work}/._state.md`, APPLE_DOUBLE);
+    tree.write(`${work}/._state`, APPLE_DOUBLE);
+    tree.write(`${work}/state/._working.mdcx`, APPLE_DOUBLE);
+    tree.write("._overview.mdcx", APPLE_DOUBLE);
+    tree.write("._works", APPLE_DOUBLE);
+
+    const stream = scopeFiles(tree.root, work);
+    const global = scopeFiles(tree.root, "");
+
+    expect([...stream.entries, ...stream.unrecognized].filter(isFilesystemMetadata)).toEqual([]);
+    expect([...global.entries, ...global.unrecognized].filter(isFilesystemMetadata)).toEqual([]);
+    expect(stream.unrecognized).toEqual([]);
+    expect(legacyStatePaths(tree.root, work)).toEqual([]);
+  });
+
+  it("should skip every file under a folder named as a sidecar", () => {
+    const tree = createStateTree();
+    tree.write(`${work}/._state/journal.md`, "not state");
+
+    const { entries, unrecognized } = scopeFiles(tree.root, work);
+
+    expect([...entries, ...unrecognized].filter(isFilesystemMetadata)).toEqual([]);
   });
 
   it("should treat a Markdown file beside its migrated successor as legacy", () => {

@@ -132,8 +132,8 @@ function legacify(root: string): void {
 }
 
 /**
- * builds a two-stream legacy state root plus an AppleDouble sibling at a fixed location,
- * so independent runs produce identical bytes
+ * builds a two-stream legacy state root plus AppleDouble sidecars of a file and a folder that
+ * every step must leave in place, at fixed locations, so independent runs produce identical bytes
  * @param base absolute folder reused across runs
  * @returns the fixture
  */
@@ -149,6 +149,7 @@ export function legacyFixture(base: string): LegacyFixture {
   state.overview({ alpha: {}, beta: {} });
   legacify(state.root);
   state.file("works/beta/._goal.md", Buffer.from([0, 5, 22, 7]));
+  state.file("works/._beta", Buffer.from([0, 5, 22, 7]));
 
   const root = join(realpathSync(base), "state");
 

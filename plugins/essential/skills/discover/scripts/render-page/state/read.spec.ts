@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { encodeDocument } from "../../../../../scripts/state-codec.ts";
 import {
+  APPLE_DOUBLE,
   createStateTree,
   edit,
   example,
@@ -311,6 +312,16 @@ describe("fn:readTree", () => {
 
     expect(tree.streams.map(({ id }) => id)).toStrictEqual(["real"]);
     expect(tree.excluded).toStrictEqual([]);
+  });
+
+  it("should ignore AppleDouble sidecars of the workstreams and their files and folders", async () => {
+    await stream("works/real", "working");
+    for (const path of ["._works", "works/._real", "works/real/._state.mdcx", "works/real/._state.md", "works/real/._state", "._overview.md"])
+      await fixture(root, path, APPLE_DOUBLE);
+
+    const tree = await readTree(root, NOW);
+
+    expect(tree).toMatchObject({ streams: [{ id: "real" }], excluded: [], flagged: [], legacy: [] });
   });
 
   it("should refuse a directory that is not a state tree, naming what it looked for", async () => {

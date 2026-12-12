@@ -19,7 +19,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
-import { scopeFiles } from "../../../../scripts/state-codec.ts";
+import { isFilesystemMetadata, scopeFiles } from "../../../../scripts/state-codec.ts";
 import { z } from "zod@4.6.7";
 import { ACTORS_PATH } from "./actors.ts";
 import {
@@ -148,7 +148,7 @@ export function assertBackupLocation(
 }
 
 /**
- * every regular file under a folder
+ * every regular file under a folder, filesystem metadata aside
  * @param stateRoot absolute state root
  * @param folder state-root-relative folder
  * @returns state-root-relative paths
@@ -160,7 +160,8 @@ function filesUnder(stateRoot: string, folder: string): string[] {
 
   return readdirSync(absolute, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => posix.join(folder, relative(absolute, join(entry.parentPath, entry.name)).split(sep).join("/")));
+    .map((entry) => posix.join(folder, relative(absolute, join(entry.parentPath, entry.name)).split(sep).join("/")))
+    .filter((path) => !isFilesystemMetadata(path));
 }
 
 /**
@@ -445,7 +446,7 @@ export function createBackup(options: {
 }
 
 /**
- * every real folder under a state root, the state-write actors lock aside
+ * every real folder under a state root, the state-write actors lock and filesystem metadata aside
  * @param stateRoot absolute state root
  * @returns sorted state-root-relative folders
  */
@@ -453,7 +454,7 @@ function foldersOf(stateRoot: string): string[] {
   return readdirSync(stateRoot, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => relative(stateRoot, join(entry.parentPath, entry.name)).split(sep).join("/"))
-    .filter((folder) => !folder.split("/").includes(".actors.mdcx.lock"))
+    .filter((folder) => !folder.split("/").includes(".actors.mdcx.lock") && !isFilesystemMetadata(folder))
     .sort();
 }
 

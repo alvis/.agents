@@ -137,6 +137,8 @@ describe("actors pre-step", () => {
     // a stream the migration never touched, so the file is no restore conflict
     mkdirSync(join(fixture.root, "works/gamma"));
     writeFileSync(join(fixture.root, "works/gamma/notes.mdcx"), "[approver](../../actors.mdcx#unrecorded)\n");
+    // a sidecar of that document, whose bytes would name the actor were they read as text
+    writeFileSync(join(fixture.root, "works/gamma/._notes.mdcx"), "[approver](../../actors.mdcx#unrecorded)\n");
 
     const result = restore(fixture);
 

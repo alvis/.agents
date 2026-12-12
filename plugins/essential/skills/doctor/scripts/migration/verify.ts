@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describeIssue, isLegacyStatePath, legacyStatePaths } from "../../../../scripts/state-codec.ts";
+import { describeIssue, isFilesystemMetadata, isLegacyStatePath, legacyStatePaths } from "../../../../scripts/state-codec.ts";
 import { ACTORS_PATH } from "./actors.ts";
 import { verifyBackup } from "./backup.ts";
 import { materializeWrites } from "./plan.ts";
@@ -57,7 +57,7 @@ const RAW_LINE = /^:+ state:raw \{.*\breason: ([a-z-]+)/;
 const UNVERIFIED = /\bverification: unverified\b/;
 
 /**
- * every regular file under a scope folder, state-root-relative
+ * every regular file under a scope folder, state-root-relative, filesystem metadata aside
  * @param stateRoot absolute state root
  * @param scope stream or archive scope
  * @returns the paths; empty when the folder is gone
@@ -66,7 +66,8 @@ function filesOf(stateRoot: string, scope: MigrationScope): string[] {
   try {
     return readdirSync(join(stateRoot, scope), { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name).slice(stateRoot.length + 1));
+      .map((entry) => join(entry.parentPath, entry.name).slice(stateRoot.length + 1))
+      .filter((path) => !isFilesystemMetadata(path));
   } catch {
     return [];
   }

@@ -30,6 +30,7 @@ import { parseArgs } from "node:util";
 
 import {
   checkInvariants,
+  isFilesystemMetadata,
   loadStateGraph,
   scopeFiles,
   streamOf,
@@ -423,7 +424,7 @@ export function stateWriter(
 }
 
 /**
- * reads every regular file under a staging directory as state-root-relative documents
+ * reads every regular file under a staging directory as state-root-relative documents, skipping filesystem metadata
  * @param directory staging directory mirroring the state root
  * @returns path → content, in code-unit order of the path
  */
@@ -438,13 +439,13 @@ export function readStagedDirectory(
   return new Map(
     entries
       .filter((entry) => entry.isFile())
-      .map((entry) => {
+      .flatMap((entry) => {
         const absolute = join(entry.parentPath, entry.name);
+        const path = relative(directory, absolute).split("\\").join("/");
 
-        return [
-          relative(directory, absolute).split("\\").join("/"),
-          readFileSync(absolute, "utf8"),
-        ] as const;
+        return isFilesystemMetadata(path)
+          ? []
+          : [[path, readFileSync(absolute, "utf8")] as const];
       })
       .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
   );
