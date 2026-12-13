@@ -47,14 +47,14 @@ describe("fn:recordPlanApproval", () => {
         ref: "approval-charter-3",
         attributes: expect.objectContaining({
           state: "approved",
-          subject: { uri: "goal.mdcx", hash: HASH.goal },
+          subject: { uri: "goal.mdcx", hash: `file:sha256:${HASH.goal}` },
           approver: "../../actors.mdcx#owner",
-          receipt: APPROVAL.receipt,
+          receipt: { uri: APPROVAL.receipt.uri, hash: `file:sha256:${HASH.receipt}` },
         }),
       }),
       expect.objectContaining({
         ref: "approval-plan-3",
-        attributes: expect.objectContaining({ subject: { uri: "plan.mdcx", hash: HASH.plan } }),
+        attributes: expect.objectContaining({ subject: { uri: "plan.mdcx", hash: `file:sha256:${HASH.plan}` } }),
       }),
     ]);
   });
@@ -75,6 +75,12 @@ describe("fn:recordPlanApproval", () => {
     const once = recordPlanApproval(undefined, APPROVAL);
 
     expect(recordPlanApproval(once, { ...APPROVAL, decidedAt: "2026-12-07T10:00:00Z" })).toBe(once);
+  });
+
+  it("should return the same bytes when a retry finds its nodes recorded with untagged hashes", () => {
+    const untagged = recordPlanApproval(undefined, APPROVAL).replaceAll("file:sha256:", "");
+
+    expect(recordPlanApproval(untagged, APPROVAL)).toBe(untagged);
   });
 
   it("should refuse a retry whose receipt differs from the one the node binds", () => {

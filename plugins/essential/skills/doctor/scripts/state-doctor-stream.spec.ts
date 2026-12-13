@@ -195,6 +195,30 @@ describe("state-doctor lifecycle rules", () => {
     ]);
   });
 
+  it("should verify a materialization receipt recorded as a tagged whole-file hash", () => {
+    const receipt = "artifacts/spec-sync/materializations/rev-12.json";
+    const bytes = '{"base":"rev-12"}\n';
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const workDir = stream(new StateRoot(), ID, {
+      charter: {
+        specification: {
+          sourceKind: "external",
+          canonical: "https://example.com/specs/state",
+          acceptedBase: "rev-12",
+          verificationStatus: "verified",
+          verifiedAt: daysAgo(3),
+          materialization: { copy: "spec/", receipt: { uri: receipt, hash: `file:sha256:${digest}`, base: "rev-12" } },
+        },
+      },
+    });
+
+    mkdirSync(join(workDir, "spec"));
+    mkdirSync(join(workDir, "artifacts/spec-sync/materializations"), { recursive: true });
+    writeFileSync(join(workDir, receipt), bytes);
+
+    expect(diagnose(workDir).findings).toEqual([]);
+  });
+
   it("never reads a receipt reached through a linked directory outside the stream", () => {
     // the schema pins the receipt under artifacts/spec-sync/materializations/, so a link is the only way out
     const state = new StateRoot();

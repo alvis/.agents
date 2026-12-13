@@ -354,14 +354,50 @@ describe("fn:stateMdcxSchema", () => {
     });
 
     it.each([
-      ["neither a revision nor a hash", "{uri: ci/runs/4821}"],
       ["a branch name as its revision", "{uri: ci/runs/4821, revision: main}"],
       ["a non-http scheme", "{uri: 'javascript:alert(1)', revision: afc05d67}"],
-    ])("should reject a locator bound to %s", (_, value) => {
+      ["a hash that is neither tagged nor sha256 hex", "{uri: ci/runs/4821, hash: c0ffee}"],
+      ["a tagged hash without a digest", "{uri: ci/runs/4821, hash: 'mdcx-c1:sha256:'}"],
+      ["a sha256 digest shorter than 64 hex digits", "{uri: ci/runs/4821, hash: 'mdcx-c1:sha256:ab'}"],
+    ])("should reject a locator with %s", (_, value) => {
       const source = edit("environment", locator, value);
 
       expect(() => validate("environment", source)).toThrow(
         violation({ selector: "state:claim", attribute: "evidence" }),
+      );
+    });
+
+    it("should accept a locator that is a URI alone or carries a tagged receipt hash", () => {
+      const source = edit(
+        "environment",
+        `inputs: [${input}]`,
+        `inputs: [{uri: ci/runs/4821}, {uri: 'state.mdcx#ev-contract-tests', hash: 'mdcx-c1:sha256:${"ab".repeat(32)}'}]`,
+      );
+
+      expect(
+        validate("environment", source).get("env-bun-runtime", "state"),
+      ).toMatchObject({ attributes: { statement: expect.any(String) } });
+    });
+
+    it("should accept a materialization receipt bound by a tagged whole-file hash", () => {
+      const source = edit(
+        "charter",
+        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
+        "hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
+      );
+
+      expect(() => validate("charter", source)).not.toThrow();
+    });
+
+    it("should reject a materialization receipt bound by a node hash", () => {
+      const source = edit(
+        "charter",
+        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
+        "hash: 'mdcx-c1:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
+      );
+
+      expect(() => validate("charter", source)).toThrow(
+        violation({ selector: "state:charter", attribute: "specification" }),
       );
     });
 
@@ -696,6 +732,18 @@ describe("fn:stateMdcxSchema", () => {
         "scope: The full remainder} #approval-plan-1-request",
         "scope: The full remainder, receipt: {uri: artifacts/plan-approvals/1.json, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0}} #approval-plan-1-request",
         "approval-plan-1-request",
+      ],
+      [
+        "a subject bound by a node hash",
+        "subject: {uri: plan.mdcx, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0}, approver: ../../actors.mdcx#owner, requestedBy",
+        "subject: {uri: plan.mdcx, hash: 'mdcx-c1:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0'}, approver: ../../actors.mdcx#owner, requestedBy",
+        "approval-plan-1-request",
+      ],
+      [
+        "a receipt bound by an unknown tag",
+        "receipt: {uri: artifacts/plan-approvals/1.json, hash: 6f32860910ca0fb2a20c7fda143666b09dbf8db5238195c90a586fb542ff0cad}",
+        "receipt: {uri: artifacts/plan-approvals/1.json, hash: 'mdcx-c9:blake3:6f32860910ca0fb2a20c7fda143666b09dbf8db5238195c90a586fb542ff0cad'}",
+        "approval-plan-1",
       ],
     ])("should reject %s", (_, from, to, ref) => {
       const source = edit("approvals", from, to);

@@ -17,7 +17,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import { decodeDocument, encodeDocument } from "./state-codec.ts";
+import { decodeDocument, encodeDocument, fileDigestOf, fileHash } from "./state-codec.ts";
 
 import type { DocumentInput, EntityBlockInput } from "./state-codec.ts";
 
@@ -93,17 +93,17 @@ function approvalNode({ path, approval, recorded, uri }: {
   readonly uri: keyof typeof NODE_NAMES;
 }): EntityBlockInput<"approvals", "approval">[] {
   const ref = `approval-${NODE_NAMES[uri]}-${approval.revision}`;
-  const subject = { uri, hash: approval.subjects[uri] };
   const named = recorded.get(ref);
 
   if (named) {
     const receipt = "receipt" in named ? named.receipt : undefined;
 
+    // a node recorded before receipt hashes were tagged binds the same digest untagged
     if (
-      named.subject.uri !== subject.uri ||
-      named.subject.hash !== subject.hash ||
+      named.subject.uri !== uri ||
+      fileDigestOf(named.subject.hash) !== approval.subjects[uri] ||
       receipt?.uri !== approval.receipt.uri ||
-      receipt.hash !== approval.receipt.hash
+      fileDigestOf(receipt.hash) !== approval.receipt.hash
     )
       throw new Error(`${path}#${ref} already names other content or another receipt`);
 
@@ -116,12 +116,12 @@ function approvalNode({ path, approval, recorded, uri }: {
       ref,
       attributes: {
         state: "approved",
-        subject,
+        subject: { uri, hash: fileHash(approval.subjects[uri]) },
         approver: OWNER,
         decidedAt: approval.decidedAt,
         scope: `The approved plan, publication revision ${approval.revision}`,
         exceptions: [],
-        receipt: approval.receipt,
+        receipt: { uri: approval.receipt.uri, hash: fileHash(approval.receipt.hash) },
       },
       body: "Recorded by save-approved-plan from the user's plan approval.",
     },
@@ -132,7 +132,7 @@ function approvalNode({ path, approval, recorded, uri }: {
 export interface ReceiptBinding {
   /** when that node was decided; the save that wrote it created the receipt at that instant */
   readonly decidedAt: string;
-  /** sha256 hex the node binds the receipt's bytes to; absent when it binds none */
+  /** sha256 hex digest the node binds the receipt's bytes to, tagged or not as recorded; absent when it binds none */
   readonly hash?: string;
 }
 
@@ -153,7 +153,11 @@ export function receiptBinding(current: string, receiptUri: string): ReceiptBind
 
     const { decidedAt, receipt } = block.attributes;
 
-    if (receipt?.uri === receiptUri) return { decidedAt, ...(receipt.hash && { hash: receipt.hash }) };
+    if (receipt?.uri !== receiptUri) continue;
+
+    const digest = fileDigestOf(receipt.hash);
+
+    return { decidedAt, ...(digest && { hash: digest }) };
   }
 
   return undefined;

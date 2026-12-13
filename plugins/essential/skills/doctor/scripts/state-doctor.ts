@@ -20,6 +20,7 @@ import {
   checkInvariants,
   describeIssue,
   entitiesOf,
+  fileDigestOf,
   loadStateGraph,
   resolveLink,
   scopeFiles,
@@ -516,9 +517,9 @@ function checkSpecification(
 
   const digest = createHash("sha256").update(readFileSync(receiptPath)).digest("hex");
 
-  if (digest !== receipt.hash)
+  if (digest !== fileDigestOf(receipt.hash))
     finding(
-      `materialization receipt ${receipt.uri} hashes to ${digest}, not the recorded ${receipt.hash}`,
+      `materialization receipt ${receipt.uri} changed since recorded`,
       "Re-materialize the specification; never edit the recorded hash to match.",
     );
 }

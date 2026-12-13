@@ -2,6 +2,8 @@ import { z } from "zod@4.6.7";
 
 import {
   CapabilityId,
+  FileReceiptHash,
+  ReceiptHash,
   Revision,
   SCHEMA_ID,
   Sha256,
@@ -13,15 +15,24 @@ import {
 } from "./scalars.ts";
 
 /**
- * a path or URL bound to an immutable revision, a content hash, or both;
- * an unbound locator cannot prove what was observed
+ * a path or URL, which alone locates what was observed; `revision` is the
+ * commit it was observed at, a change hint only, and `hash` a receipt hash
+ * that only the tools write
  */
-export const Locator = z.union([
-  z.strictObject({ uri: Uri, revision: Revision, hash: Sha256.optional() }),
-  z.strictObject({ uri: Uri, hash: Sha256 }),
-]);
+export const Locator = z.strictObject({
+  uri: Uri,
+  revision: Revision.optional(),
+  hash: ReceiptHash.optional(),
+});
 
-/** an observed result, where it is recorded, and the bound inputs it judged */
+/** a locator bound to a whole file, as an approval names the file it approves */
+export const FileLocator = z.strictObject({
+  uri: Uri,
+  revision: Revision.optional(),
+  hash: FileReceiptHash.optional(),
+});
+
+/** an observed result, where it is recorded, and the inputs it judged */
 export const Evidence = z.strictObject({
   summary: Text,
   locator: Locator,
@@ -112,7 +123,7 @@ const Materialization = z.strictObject({
       .string()
       .regex(/^artifacts\/spec-sync\/materializations\/[A-Za-z0-9_.-]+\.json$/)
       .brand<"MaterializationReceipt">(),
-    hash: Sha256,
+    hash: FileReceiptHash,
     base: Text,
   }),
 });
