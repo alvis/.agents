@@ -462,7 +462,7 @@ function isRange(ref: StateReadInput["ref"]): ref is { readonly from: string; re
  * @param where the filter an agent wrote
  * @returns the filter `select` takes, undefined for none
  */
-function whereOf(where: StateWhere | undefined): NodeQuery["where"] {
+export function whereOf(where: StateWhere | undefined): NodeQuery["where"] {
   if (where === undefined) return undefined;
 
   return Object.fromEntries(
@@ -672,7 +672,7 @@ function suggest(ref: string, loaded: LoadedDocument): string {
  * @param right the other
  * @returns true when the refs are a likely typo of each other
  */
-function isTypo(left: string, right: string): boolean {
+export function isTypo(left: string, right: string): boolean {
   return left.length === right.length && [...left].filter((char, index) => char !== right[index]).length <= TYPO_DISTANCE;
 }
 
