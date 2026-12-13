@@ -4,7 +4,7 @@ import {
   parse,
   stringify,
   ValidationError,
-} from "contextual-markdown@1.0.0";
+} from "contextual-markdown@1.1.0";
 import { STATE_DOCUMENTS, stateMdcxSchema } from "../state-model.ts";
 
 import type { z } from "zod@4.6.7";

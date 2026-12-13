@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { stateMdcxSchema } from "./state-model.ts";
-import { parse } from "contextual-markdown@1.0.0";
+import { parse } from "contextual-markdown@1.1.0";
 
 import type { DocumentKind } from "./state-model.ts";
 
