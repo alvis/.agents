@@ -694,7 +694,7 @@ area: correctness
     it("should word a changed receipt of the charter's materialization", () => {
       const tree = createStateTree();
 
-      tree.write(`works/${WORK}/goal.mdcx`, edit("charter", "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0", `hash: file:sha256:${"0".repeat(64)}`));
+      tree.write(`works/${WORK}/goal.mdcx`, edit("charter", "hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0'", `hash: 'file:sha256:${"0".repeat(64)}'`));
       tree.write(`works/${WORK}/artifacts/spec-sync/materializations/rev-12.json`, "{}");
 
       const result = stateRead(tree.root, { stream: WORK, doc: "charter" });

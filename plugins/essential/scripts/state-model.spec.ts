@@ -15,7 +15,7 @@ const input =
   "{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}";
 const evidence = `{summary: Contract tests pass, locator: ${locator}, inputs: [${input}]}`;
 const receipt =
-  "receipt: {uri: artifacts/spec-sync/materializations/rev-12.json, hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12}";
+  "receipt: {uri: artifacts/spec-sync/materializations/rev-12.json, hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12}";
 
 const read = (kind: DocumentKind): string =>
   readFileSync(resolve(examples, `${kind}.mdcx`), "utf8");
@@ -276,7 +276,7 @@ describe("fn:stateMdcxSchema", () => {
     it("should reject a receipt that is not hash-bound", () => {
       const source = edit(
         "charter",
-        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
+        "hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
         "base: rev-12",
       );
 
@@ -379,11 +379,11 @@ describe("fn:stateMdcxSchema", () => {
       ).toMatchObject({ attributes: { statement: expect.any(String) } });
     });
 
-    it("should accept a materialization receipt bound by a tagged whole-file hash", () => {
+    it("should accept a materialization receipt an existing file binds by an untagged hash", () => {
       const source = edit(
         "charter",
-        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
         "hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
+        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
       );
 
       expect(() => validate("charter", source)).not.toThrow();
@@ -392,7 +392,7 @@ describe("fn:stateMdcxSchema", () => {
     it("should reject a materialization receipt bound by a node hash", () => {
       const source = edit(
         "charter",
-        "hash: 1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0, base: rev-12",
+        "hash: 'file:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
         "hash: 'mdcx-c1:sha256:1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0', base: rev-12",
       );
 
