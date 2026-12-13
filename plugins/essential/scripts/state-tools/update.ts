@@ -1,0 +1,1942 @@
+/**
+ * the write engine behind `state_update`: a list of node-addressed ops applied
+ * atomically through contextual-markdown's `patch` and `state-transaction.ts`,
+ * with stale guards, a dry run, derived-document rebuilds, the size limits, and
+ * the nodes citing what changed. ADR-4 owns the tool; this module owns what a
+ * write does and replies.
+ */
+
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { basename, join, posix, sep } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { ParseError, parse, PatchError, patch, select } from "contextual-markdown@1.1.0";
+
+import { decodeAnyDocument, encodeDocument, kindForPath, legacyStreamIssue } from "../state-codec/document.ts";
+import { resolveLink } from "../state-codec/links.ts";
+import { receiptHasher } from "../state-codec/receipt.ts";
+import { legacyPredecessor } from "../state-codec/scope.ts";
+import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
+import { chooseDocument, describeParseFailure, isParseFailure, openSession, resolveScope } from "./documents.ts";
+import { bodyOf } from "./prose.ts";
+import { isTypo, STREAM_ARGUMENT } from "./read.ts";
+
+import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
+
+import type { StateIssue } from "../state-codec/document.ts";
+import type { ReceiptHashResult } from "../state-codec/receipt.ts";
+import type { DocumentKind } from "../state-model.ts";
+import type { StateWriter, TransactionOutcome } from "../state-transaction.ts";
+import type { StateSession } from "./documents.ts";
+import type { NodeView } from "./prose.ts";
+
+/** a JSON value an op writes */
+export type StateValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly StateValue[]
+  | { readonly [key: string]: StateValue };
+
+/** a node an op inserts */
+export interface NodeInput {
+  /** node type, with or without the `state:` prefix */
+  readonly type: string;
+  /** the new node's ref */
+  readonly ref: string;
+  /** its attributes; a locator is a uri alone, the tools fill in any hash */
+  readonly attrs?: Readonly<Record<string, StateValue>>;
+  /** its prose; blank lines separate paragraphs */
+  readonly body?: string;
+}
+
+/** the document an op edits, when not the call's own */
+interface OpTarget {
+  /** a document kind or path, as `state_read` takes it */
+  readonly doc?: string;
+  /** picks one file of a kind that has several */
+  readonly slug?: string;
+}
+
+/** one op of a `state_update` call */
+export type UpdateOp = OpTarget &
+  (
+    | {
+        /** `<ref>.<attribute>`, or `@<attribute>` for front matter */
+        readonly set: string;
+        readonly to: StateValue;
+        /** the value the agent read; a mismatch refuses the call as stale */
+        readonly expect?: StateValue;
+      }
+    | {
+        /** `<ref>` or `<ref>.body` */
+        readonly replace: string;
+        /** text that must occur exactly once in the node */
+        readonly old: string;
+        readonly new: string;
+      }
+    | { readonly insert: NodeInput; readonly before?: string; readonly after?: string }
+    | {
+        readonly append: NodeInput;
+        /** heading whose section the node ends; default the end of the document */
+        readonly section?: string;
+      }
+    | { readonly remove: string }
+  );
+
+/** the `state_update` input */
+export interface StateUpdateInput {
+  /** Work ID of the stream whose lease the write holds */
+  readonly stream?: string;
+  /** the document every op edits unless it names its own; default `stream` */
+  readonly doc?: string;
+  /** picks one file of a kind that has several */
+  readonly slug?: string;
+  /** the agent whose `memory` to edit */
+  readonly agent?: string;
+  /** validate and describe; write nothing */
+  readonly dryRun?: boolean;
+  /** applied in order, all or none */
+  readonly ops: readonly UpdateOp[];
+}
+
+/** a node that changed or went: its document and ref */
+export interface CitedNode {
+  /** state-root-relative document path */
+  readonly path: string;
+  readonly ref: string;
+}
+
+/** a node that cites a traced node, directly or through other citing nodes; ENG03's `backlinks.ts` shape */
+export interface CitingNode {
+  /** state-root-relative path of the document holding the citing node */
+  readonly path: string;
+  /** ref of the citing node, or of the nearest node above it that has one; absent for prose under a heading */
+  readonly ref?: string;
+  /** node type of the citing node, or of the prose block that holds the citation when no node above has a ref */
+  readonly type?: string;
+  /** heading the citation sits under, named only when no node has a ref */
+  readonly section?: string;
+  /** the ref it reaches: a traced node at depth 1, a citing node of the previous hop beyond */
+  readonly cites: string;
+  /** hops from the traced node; 1 is a direct citation */
+  readonly depth: number;
+  /** where a holder without a ref sits: its path from the document root */
+  readonly at?: readonly (string | number)[];
+  /** names the holder across documents: `<path>#<ref>`, or `<path>@<node path>` for prose */
+  readonly key: string;
+}
+
+/** what a trace found, and what it could not read */
+export interface Citations {
+  /** the citing nodes in discovery order */
+  readonly nodes: readonly CitingNode[];
+  /** state-root-relative paths of documents that write a traced ref but do not parse, so their citations are unknown */
+  readonly unreadable: readonly string[];
+}
+
+/** the back-link trace `state_find` owns, with its `citingNodes` signature */
+export type CitingTrace = (session: StateSession, refs: readonly CitedNode[], depth: number) => Citations;
+
+/** whether the session still holds the stream's lease, and for how long */
+export type LeaseGrant =
+  | { readonly status: "held"; readonly token: string; readonly remainingMs: number }
+  | { readonly status: "lost"; readonly detail: string };
+
+/** the stream tool's lease, which the engine asks about and renews but never owns */
+export interface LeaseAccess {
+  /** the lease as it stands */
+  readonly status: (workId: string) => LeaseGrant;
+  /** heartbeats the lease, extending it */
+  readonly renew: (workId: string) => LeaseGrant;
+}
+
+/** what the write engine is handed rather than owning */
+export interface UpdateDeps {
+  /** the session's lease on a stream; the stream tool owns it */
+  readonly lease: LeaseAccess;
+  /** the back-link trace */
+  readonly citing: CitingTrace;
+  /** a test seam replacing the lease-verified state-write writer; the server never passes it, so every write checks the lease */
+  readonly writer?: (workDirectory: string, token: string) => StateWriter;
+  /** the clock derived timestamps read */
+  readonly now?: () => Date;
+}
+
+/** how a write ended */
+export type StateUpdateStatus =
+  | "ok"
+  | "dry_run"
+  | "stale"
+  | "refused"
+  | "not_found"
+  | "parse_error"
+  | "legacy_stream"
+  | "lease_lost"
+  | "write_failed";
+
+/** what a write returns: prose for the agent, and the outcome in machine form */
+export interface StateUpdateResult {
+  readonly status: StateUpdateStatus;
+  readonly text: string;
+}
+
+/** the largest state document in bytes, per `essential:references/output-manifest.md` */
+const DOCUMENT_LIMIT = 16_384;
+
+/** the ceiling of a size-exempt document: four times the limit leaves working memory and the root indexes room to grow while bounding what one call makes the server parse */
+const EXEMPT_CEILING = 4 * DOCUMENT_LIMIT;
+
+/** the most ops one call carries: a real handover writes a few dozen, so a hundred never binds a legitimate call */
+const OP_LIMIT = 100;
+
+/** the most bytes of ops one call carries: the largest real stream's whole `state.mdcx` is ~73 KB, so a legitimate call never nears it */
+const INPUT_LIMIT = 262_144;
+
+/** the lease time a commit needs: it writes a handful of files through state-write, each heartbeating the lease, so a minute covers one stalled on a slow network volume */
+const LEASE_MARGIN_MS = 60_000;
+
+/** the most lines an agent memory keeps, per `essential:templates/memory.md` */
+const MEMORY_LINE_LIMIT = 150;
+
+/** links the citing trace follows: a reply names what a change touches directly; `state_find` traces further on request */
+const CITING_DEPTH = 1;
+
+/** kinds this tool never writes, with the route that owns them */
+const REFUSED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
+  plan: "plan changes only through essential:plan and state_stream approve-plan",
+  charter: "charter changes only through essential:plan and state_stream approve-plan",
+  history: "history is read-only",
+  approvals: "approvals change only through state_stream approve-plan",
+  actors: "actors changes only through state bootstrap and the state-write CLI",
+};
+
+/** front-matter keys only the tools write: identity, and what the engine derives */
+const ENGINE_KEYS: ReadonlySet<string> = new Set([
+  "workId",
+  "kind",
+  "type",
+  "schema",
+  "stateRevision",
+  "planRevision",
+  "updated",
+  "writtenUnder",
+  "segments",
+]);
+
+/** the derived counts of one review area summary */
+const COUNTS = ["open", "fixed", "acknowledged", "deferred", "skipped", "closed", "outstanding"] as const;
+
+/** a numbered journal segment's file name */
+const SEGMENT = /^(\d{3})-journal\.mdcx$/;
+
+/** a URI with a scheme, which is never fetched or hashed */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+const NOTHING_WRITTEN = "nothing written";
+
+/** a document staged by the call */
+interface Draft {
+  readonly path: string;
+  readonly kind: DocumentKind;
+  /** bytes on disk before the call */
+  readonly original: string;
+  /** digest of the bytes the call read, undefined when the file was absent */
+  readonly read: string | undefined;
+  /** bytes after the ops so far */
+  source: string;
+  /** the parse of `source` a patch last returned, so the next step need not parse again */
+  parsed?: { readonly source: string; readonly document: Mdcx<ParsedNamespace> };
+}
+
+/** what one op did, for the reply and the citing trace */
+interface Applied {
+  /** the op's position, 0-based */
+  readonly index: number;
+  readonly path: string;
+  /** the ref it touched, when it addressed a node */
+  readonly ref?: string;
+  /** what it did, in words */
+  readonly change: string;
+  /** whether existing content changed or went, so its citers matter */
+  readonly cites: boolean;
+  /** whether it added a node */
+  readonly added: boolean;
+}
+
+/** a reply that ends the call */
+class Halt extends Error {
+  constructor(public readonly result: StateUpdateResult) {
+    super(result.text);
+  }
+}
+
+/** the call's working set */
+interface Call {
+  readonly session: StateSession;
+  readonly scope: string;
+  readonly drafts: Map<string, Draft>;
+  readonly applied: Applied[];
+  /** derived rebuilds, in words */
+  readonly derived: string[];
+  /** attributes whose locators get their receipt hashes once every op has run */
+  readonly fills: Fill[];
+  /** `<path>#<ref>` of a node a journal roll moved → the segment it went to */
+  readonly moved: Map<string, string>;
+  /** a rolled journal → the segment its new events went to */
+  readonly rolledInto: Map<string, string>;
+  /** reply lines about what the call left out, such as a hash it would not compute */
+  readonly notes: string[];
+  readonly now: Date;
+}
+
+/** attributes an op wrote whose locators need receipt hashes */
+interface Fill {
+  readonly path: string;
+  /** the node, undefined for front matter */
+  readonly ref?: string;
+  readonly keys: readonly string[];
+}
+
+/**
+ * applies a list of ops to state, all or none
+ * @param root absolute state root
+ * @param input the stream, document, ops, and whether to only preview
+ * @param deps the lease, the citing trace, the writer, and the clock
+ * @returns the reply and how the write ended
+ */
+export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateDeps): StateUpdateResult {
+  try {
+    const call = openCall(root, input, deps);
+
+    input.ops.forEach((op, index) => applyOp(call, input, op, index));
+
+    const engine = rebuildDerived(call);
+
+    fillHashes(call);
+    checkLimits(call, engine);
+    checkGraph(call);
+
+    const citing = citersOf(call, deps);
+    const header = headerOf(call, input);
+
+    if (input.dryRun === true) return { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) };
+
+    return commit(call, deps, reply(`ok · ${header}`, call, citing));
+  } catch (exception) {
+    if (exception instanceof Halt) return exception.result;
+
+    throw exception;
+  }
+}
+
+/**
+ * checks the call can start and opens its working set
+ * @param root absolute state root
+ * @param input the call
+ * @param deps the clock
+ * @returns the working set
+ */
+function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call {
+  if (input.ops.length === 0) throw new Halt({ status: "refused", text: "refused · no ops" });
+
+  if (input.ops.length > OP_LIMIT) {
+    throw new Halt({ status: "refused", text: `refused · ${input.ops.length} ops; a call carries at most ${OP_LIMIT}` });
+  }
+
+  const inputBytes = byteLength(JSON.stringify(input.ops));
+
+  if (inputBytes > INPUT_LIMIT) {
+    throw new Halt({ status: "refused", text: `refused · the ops are ${grouped(inputBytes)} bytes; a call carries at most ${grouped(INPUT_LIMIT)}` });
+  }
+
+  if (input.stream === undefined) {
+    throw new Halt({ status: "refused", text: "refused · pass stream: writes hold that stream's lease" });
+  }
+
+  if (!STREAM_ARGUMENT.test(input.stream)) {
+    throw new Halt({ status: "refused", text: `refused · stream '${input.stream}' is not a Work ID (lowercase words joined by hyphens)` });
+  }
+
+  const session = openSession(root);
+  const resolved = resolveScope(session, input.stream);
+
+  if ("known" in resolved) {
+    throw new Halt({ status: "not_found", text: `no stream '${input.stream}'. Streams: ${resolved.known.join(", ") || "none"}` });
+  }
+
+  if (resolved.scope.startsWith("archive/")) {
+    throw new Halt({ status: "refused", text: `refused · ${posix.basename(resolved.scope)} is archived; archived streams are read-only` });
+  }
+
+  const legacy = legacyPredecessor(root, `${resolved.scope}/state.mdcx`);
+
+  if (legacy !== undefined) {
+    throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${legacyStreamIssue(legacy).message}` });
+  }
+
+  return {
+    session,
+    scope: resolved.scope,
+    drafts: new Map(),
+    applied: [],
+    derived: [],
+    fills: [],
+    moved: new Map(),
+    rolledInto: new Map(),
+    notes: [],
+    now: deps.now?.() ?? new Date(),
+  };
+}
+
+/**
+ * stages one op on its document
+ * @param call the working set
+ * @param input the call, naming the default document
+ * @param op the op
+ * @param index its position
+ */
+function applyOp(call: Call, input: StateUpdateInput, op: UpdateOp, index: number): void {
+  const draft = draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent);
+  const document = parsedOf(draft);
+  const label = `op ${index + 1} ${labelOf(op)}`;
+  const step = stepOf(call, draft, document, op, index);
+
+  try {
+    const patched = patch(draft.source, step.edits);
+
+    draft.source = patched.source;
+    draft.parsed = { source: patched.source, document: patched.document };
+  } catch (exception) {
+    throw new Halt(patchFailure(call, draft, document, op, index, exception));
+  }
+
+  const decoded = decodeAnyDocument(draft.source, draft.kind, draft.path);
+
+  if (decoded.status === "invalid") {
+    throw new Halt(refusedLines([`${label}: ${decoded.issues.map((issue) => issue.message).join("; ")}`]));
+  }
+
+  call.applied.push({ index, path: draft.path, ...step.applied });
+
+  // checked after every op, so a call that outgrows a document stops there rather than parsing the rest
+  const refusal = limitRefusal(call, draft);
+
+  if (refusal !== undefined) throw new Halt(refusedLines([`${label}: ${refusal}`]));
+}
+
+/**
+ * parses a draft's current bytes, reusing the parse a patch returned for them
+ * @param draft the document
+ * @returns its parse
+ */
+function parsedOf(draft: Draft): Mdcx<ParsedNamespace> {
+  if (draft.parsed?.source === draft.source) return draft.parsed.document;
+
+  const document = parse(draft.source);
+
+  draft.parsed = { source: draft.source, document };
+
+  return document;
+}
+
+/** the edits one op makes and what it did */
+interface Step {
+  readonly edits: readonly PatchEdit[];
+  readonly applied: Omit<Applied, "index" | "path">;
+}
+
+/**
+ * plans one op's edits against the document's current source
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse
+ * @param op the op
+ * @param index its position
+ * @returns the edits and the op's account
+ */
+function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: UpdateOp, index: number): Step {
+  if ("set" in op) return setStep(call, draft, document, op, index);
+
+  if ("replace" in op) {
+    const ref = op.replace.replace(/\.(?:body|text)$/, "");
+    const target = nodeOf(document, ref, index);
+
+    return {
+      edits: [{ action: "replaceText", target, search: op.old, replacement: op.new }],
+      applied: { ref, change: `${ref} text edited`, cites: true, added: false },
+    };
+  }
+
+  if ("insert" in op) return insertStep(call, draft, document, op, index);
+
+  if ("append" in op) return appendStep(call, draft, document, op, index);
+
+  if ("remove" in op) {
+    return {
+      edits: [{ action: "remove", target: nodeOf(document, op.remove, index) }],
+      applied: { ref: op.remove, change: `-${op.remove}`, cites: true, added: false },
+    };
+  }
+
+  throw new Halt(
+    refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove. See essential:references/state-tools.md`]),
+  );
+}
+
+/**
+ * plans a `set`, refusing a stale `expect` and an agent-written hash
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse
+ * @param op the op
+ * @param index its position
+ * @returns the edit and the op's account
+ */
+function setStep(
+  call: Call,
+  draft: Draft,
+  document: Mdcx<ParsedNamespace>,
+  op: Extract<UpdateOp, { readonly set: string }>,
+  index: number,
+): Step {
+  const front = op.set.startsWith("@");
+  const dot = op.set.indexOf(".");
+  const ref = front ? undefined : op.set.slice(0, Math.max(dot, 0));
+  const key = front ? op.set.slice(1) : op.set.slice(dot + 1);
+
+  if (!front && (dot <= 0 || key === "")) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: name an attribute as <ref>.<attribute>`]));
+  }
+
+  const target = ref === undefined ? rootOf(document, draft.kind) : nodeOf(document, ref, index);
+  const node = target.node as NodeView;
+  const current = node.attributes?.[key];
+
+  if (front ? ENGINE_KEYS.has(key) : node.type === "area-summary" && (COUNTS as readonly string[]).includes(key)) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${key} is written by the tools, never set by an op`]));
+  }
+
+  if ("expect" in op && !expected(current, op.expect)) {
+    throw new Halt(stale(call, `op ${index + 1} ${labelOf(op)}: is ${shown(current)}, expected ${shown(op.expect)}`, target.node as NodeView));
+  }
+
+  const value = refuseHash(op.to, op, index);
+
+  if (holdsUri(value)) call.fills.push({ path: draft.path, ...(ref === undefined ? {} : { ref }), keys: [key] });
+
+  return {
+    edits: [{ action: "setAttribute", target, key, value: value as never }],
+    applied: {
+      ...(ref === undefined ? {} : { ref }),
+      change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}`,
+      cites: ref !== undefined,
+      added: false,
+    },
+  };
+}
+
+/**
+ * tells whether an attribute holds what an op expects, `null` standing for absent too
+ * @param current the attribute as it stands
+ * @param expect the value the agent read
+ * @returns true when they agree
+ */
+function expected(current: unknown, expect: StateValue | undefined): boolean {
+  return expect === null ? current === undefined || current === null : isDeepStrictEqual(current, expect);
+}
+
+/**
+ * plans an `insert` beside a ref
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse
+ * @param op the op
+ * @param index its position
+ * @returns the edit and the op's account
+ */
+function insertStep(
+  call: Call,
+  draft: Draft,
+  document: Mdcx<ParsedNamespace>,
+  op: Extract<UpdateOp, { readonly insert: NodeInput }>,
+  index: number,
+): Step {
+  const anchor = op.before ?? op.after;
+
+  if (anchor === undefined) throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: name before or after`]));
+
+  return {
+    edits: [
+      {
+        action: "insert",
+        target: nodeOf(document, anchor, index),
+        position: op.before === undefined ? "after" : "before",
+        content: nodeShape(call, draft, document, op.insert, op, index),
+      },
+    ],
+    applied: addedNode(op.insert.ref),
+  };
+}
+
+/**
+ * plans an `append` at the end of a section or of the document
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse
+ * @param op the op
+ * @param index its position
+ * @returns the edit and the op's account
+ */
+function appendStep(
+  call: Call,
+  draft: Draft,
+  document: Mdcx<ParsedNamespace>,
+  op: Extract<UpdateOp, { readonly append: NodeInput }>,
+  index: number,
+): Step {
+  const content = nodeShape(call, draft, document, op.append, op, index);
+
+  if (op.section === undefined) {
+    return {
+      edits: [{ action: "insert", target: rootOf(document, draft.kind), position: "last", content }],
+      applied: addedNode(op.append.ref),
+    };
+  }
+
+  const owned = select(document, { section: op.section });
+  const [heading] = owned;
+
+  if (heading === undefined) {
+    const headings = select(document, { node: "common:heading" }).map((match) => bodyOf(match.node as NodeView));
+
+    throw new Halt({
+      status: "not_found",
+      text: `refused · ${NOTHING_WRITTEN}\nop ${index + 1} ${labelOf(op)}: no section '${op.section}'. Headings: ${headings.join(", ")}`,
+    });
+  }
+
+  const siblings = owned.filter((match) => match.path.length === heading.path.length);
+
+  return {
+    edits: [{ action: "insert", target: siblings.at(-1) as NodeMatch, position: "after", content }],
+    applied: addedNode(op.append.ref),
+  };
+}
+
+/**
+ * accounts for a node an op added
+ * @param ref the new node's ref
+ * @returns the account
+ */
+function addedNode(ref: string): Step["applied"] {
+  return { ref, change: `+${ref}`, cites: false, added: true };
+}
+
+/**
+ * builds the node an insert writes, refusing a ref already taken and an agent-written hash
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse
+ * @param input the node
+ * @param op the op
+ * @param index its position
+ * @returns the node
+ */
+function nodeShape(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, input: NodeInput, op: UpdateOp, index: number): NodeShape {
+  if (select(document, { ref: input.ref }).length > 0) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${input.ref} already exists`]));
+  }
+
+  const attributes = input.attrs === undefined ? undefined : refuseHash(input.attrs, op, index);
+
+  const children = bodyNodes(input.body ?? "", op, index);
+
+  const keys = Object.entries(attributes ?? {}).filter(([, value]) => holdsUri(value));
+
+  if (keys.length > 0) call.fills.push({ path: draft.path, ref: input.ref, keys: keys.map(([key]) => key) });
+
+  return {
+    kind: "state",
+    type: input.type.replace(/^state:/, ""),
+    form: "block",
+    ref: input.ref,
+    ...(attributes === undefined ? {} : { attributes }),
+    children,
+  } as unknown as NodeShape;
+}
+
+/** a node of a parsed body, as `json()` gives it */
+interface BodyNode {
+  readonly kind?: string;
+  readonly children?: readonly BodyNode[];
+}
+
+/**
+ * parses a node's body as Markdown, so its links are real links, refusing anything that would add MDCX structure
+ * @param body the agent's Markdown
+ * @param op the op
+ * @param index its position
+ * @returns the body's nodes
+ */
+function bodyNodes(body: string, op: UpdateOp, index: number): readonly BodyNode[] {
+  if (body.trim() === "") return [];
+
+  const refusal = refusedLines([
+    `op ${index + 1} ${labelOf(op)}: body is Markdown; MDCX annotations, custom blocks and front matter are refused; put such text in a code block`,
+  ]);
+  const children = markdownOf(body);
+
+  // a body that does not parse holds an MDCX marker without its block, such as a stray `;;` or an unclosed `{`
+  if (children === undefined || /^\s*---\s*\n/.test(body) || children.some(isAnnotated)) throw new Halt(refusal);
+
+  return children;
+}
+
+/**
+ * parses a body on its own
+ * @param body the agent's Markdown
+ * @returns its top-level nodes, or undefined when it does not parse
+ */
+function markdownOf(body: string): readonly BodyNode[] | undefined {
+  try {
+    return (parse(body).json() as BodyNode).children ?? [];
+  } catch (exception) {
+    if (exception instanceof ParseError) return undefined;
+
+    throw exception;
+  }
+}
+
+/**
+ * tells whether a body node or any node inside it is an MDCX annotation or custom block
+ * @param node the node
+ * @returns true when a namespace other than `common` appears
+ */
+function isAnnotated(node: BodyNode): boolean {
+  return (node.kind !== undefined && node.kind !== "common") || (node.children ?? []).some(isAnnotated);
+}
+
+/**
+ * finds the one node a ref names
+ * @param document the parse
+ * @param ref the ref
+ * @param index the op's position
+ * @returns the match
+ */
+function nodeOf(document: Mdcx<ParsedNamespace>, ref: string, index: number): NodeMatch {
+  const matches = select(document, { ref });
+  const [match] = matches;
+
+  if (match === undefined) {
+    const near = select(document, { node: "state:*" })
+      .map((candidate) => (candidate.node as NodeView).ref)
+      .find((candidate): candidate is string => candidate !== undefined && isTypo(ref, candidate));
+
+    throw new Halt({
+      status: "not_found",
+      text: `refused · ${NOTHING_WRITTEN}\nop ${index + 1}: ${ref} not found${near === undefined ? "" : ` (did you mean ${near}?)`}`,
+    });
+  }
+
+  if (matches.length > 1) throw new Halt(refusedLines([`op ${index + 1}: ${ref} names ${matches.length} nodes`]));
+
+  return match;
+}
+
+/**
+ * finds a document's root node
+ * @param document the parse
+ * @param kind the document kind, which is the root's type
+ * @returns the match
+ */
+function rootOf(document: Mdcx<ParsedNamespace>, kind: DocumentKind): NodeMatch {
+  return select(document, { node: `state:${kind}` }).find((match) => match.path.length === 0) as NodeMatch;
+}
+
+/**
+ * loads, once per call, the document an op names
+ * @param call the working set
+ * @param doc the kind or path
+ * @param slug the file of a kind that has several
+ * @returns the staged document
+ */
+function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
+  const refusal = Object.hasOwn(REFUSED_KINDS, doc) ? REFUSED_KINDS[doc as DocumentKind] : undefined;
+
+  if (refusal !== undefined) throw new Halt({ status: "refused", text: `refused · ${refusal}` });
+
+  const choice = chooseDocument(call.session, { doc, scope: call.scope, slug });
+
+  if (choice.status === "legacy_stream") {
+    throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${choice.issue.message}` });
+  }
+
+  if (choice.status === "missing") throw new Halt({ status: "not_found", text: choice.message });
+
+  if (choice.status === "listing") {
+    const names = choice.paths.map((path) => basename(path, ".mdcx"));
+
+    throw new Halt({ status: "not_found", text: `${choice.kind} names several documents; pass slug: ${names.join(", ")}` });
+  }
+
+  const routed = REFUSED_KINDS[choice.kind];
+
+  if (routed !== undefined) throw new Halt({ status: "refused", text: `refused · ${routed}` });
+
+  // new events go to the newest segment unless the op names a file
+  const path = doc === "journal" && slug === undefined ? newestSegment(call, choice.path) : choice.path;
+
+  return loadDraft(call, path, choice.kind);
+}
+
+/**
+ * returns a document's draft, staging it from disk the first time; a document that does not parse refuses the call
+ * @param call the working set
+ * @param path state-root-relative path of a file that exists
+ * @param kind its kind
+ * @returns the staged document
+ */
+function loadDraft(call: Call, path: string, kind: DocumentKind): Draft {
+  const staged = call.drafts.get(path);
+
+  if (staged !== undefined) return staged;
+
+  const loaded = call.session.load(path) as NonNullable<ReturnType<StateSession["load"]>>;
+
+  if (isParseFailure(loaded)) {
+    throw new Halt({ status: "parse_error", text: `${describeParseFailure(loaded)}; writes to it refused` });
+  }
+
+  return stage(call, path, kind);
+}
+
+/**
+ * stages a document that parses, as it stands on disk
+ * @param call the working set
+ * @param path state-root-relative path
+ * @param kind its kind
+ * @returns the staged document
+ */
+function stage(call: Call, path: string, kind: DocumentKind): Draft {
+  const original = call.session.content(path) as string;
+  const draft: Draft = { path, kind, original, read: digest(original), source: original };
+
+  call.drafts.set(path, draft);
+
+  return draft;
+}
+
+/**
+ * picks the journal file new events go to: the newest numbered segment, else the journal itself
+ * @param call the working set
+ * @param journal the stream's `state/journal.mdcx`
+ * @returns the path
+ */
+function newestSegment(call: Call, journal: string): string {
+  const [newest] = segmentsOf(call).slice(-1);
+
+  return newest === undefined ? journal : `${call.scope}/state/${newest}`;
+}
+
+/**
+ * lists the stream's numbered journal segments
+ * @param call the working set
+ * @returns their file names in order
+ */
+function segmentsOf(call: Call): readonly string[] {
+  return call.session
+    .documents(call.scope)
+    .map((path) => posix.basename(path))
+    .filter((name) => SEGMENT.test(name))
+    .sort();
+}
+
+/**
+ * refuses a value carrying a `hash` beside a `uri`: agents write evidence as a uri alone
+ * @param value the value an agent wrote
+ * @param op the op
+ * @param index its position
+ * @returns the value unchanged
+ */
+function refuseHash<Value>(value: Value, op: UpdateOp, index: number): Value {
+  if (carriesHash(value)) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: evidence is written as a uri alone; the tools fill in any hash`]));
+  }
+
+  return value;
+}
+
+/**
+ * tells whether a value holds a locator with a hash
+ * @param value the value
+ * @returns true when any object in it has both `uri` and `hash`
+ */
+function carriesHash(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(carriesHash);
+
+  if (typeof value !== "object" || value === null) return false;
+
+  return ("uri" in value && "hash" in value) || Object.values(value).some(carriesHash);
+}
+
+/** a cited document's receipt hasher, kept while its bytes stay the same */
+interface Hasher {
+  readonly source: string | Uint8Array;
+  readonly hash: (uri: string) => ReceiptHashResult;
+}
+
+/** the attribute of one node whose locators an op wrote */
+interface Holder {
+  /** `<path>#<ref>`, or `<path>#` for front matter */
+  readonly id: string;
+  readonly path: string;
+  readonly ref?: string;
+  readonly key: string;
+  readonly value: unknown;
+  /** what the reply calls it: `<ref>.<key>`, or `@<key>` for front matter */
+  readonly label: string;
+}
+
+/**
+ * fills in the receipt hash of every locator the ops wrote, against the bytes the call leaves, so op order never matters:
+ * the holders form a citation graph, filled once with what each cites first; locators that cite each other through
+ * that graph can never all match, so they are left without a hash
+ * @param call the working set
+ */
+function fillHashes(call: Call): void {
+  const holders = holdersOf(call);
+
+  if (holders.length === 0) return;
+
+  const graph = citationGraph(call, holders);
+  const components = stronglyConnected(graph);
+  const component = new Map(components.flatMap((members, index) => members.map((id) => [id, index] as const)));
+  const hashers = new Map<string, Hasher>();
+  // a level holds components citing only lower levels, so one patch per document fills a level against final targets
+  for (const level of levelsOf(graph, components, component)) {
+    const edits = new Map<string, PatchEdit[]>();
+
+    const members = new Set(level);
+
+    // in op order, so the reply lists what it left out as the ops wrote it
+    for (const holder of holders.filter((candidate) => members.has(candidate.id))) {
+      const draft = call.drafts.get(holder.path) as Draft;
+      const cyclic = (uri: string): boolean =>
+        (graph.get(holder.id)?.get(uri) ?? []).some((cited) => component.get(cited) === component.get(holder.id));
+      const hashed = filled(call, draft, holder, holder.value, cyclic, hashers);
+
+      if (isDeepStrictEqual(hashed, holder.value)) continue;
+
+      const target = holder.ref === undefined ? rootOf(parsedOf(draft), draft.kind) : { ref: holder.ref };
+
+      edits.set(holder.path, [...(edits.get(holder.path) ?? []), { action: "setAttribute", target, key: holder.key, value: hashed as never }]);
+    }
+
+    for (const [path, batch] of edits) {
+      const draft = call.drafts.get(path) as Draft;
+      const patched = patch(draft.source, batch);
+
+      draft.source = patched.source;
+      draft.parsed = { source: patched.source, document: patched.document };
+    }
+  }
+}
+
+/**
+ * groups holders into levels: a component's level is one above the highest component it cites outside itself
+ * @param graph holder id → uri → cited holder ids
+ * @param components the components, cited first
+ * @param component holder id → its component's index
+ * @returns the holder ids of each level, lowest first
+ */
+function levelsOf(
+  graph: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>,
+  components: readonly (readonly string[])[],
+  component: ReadonlyMap<string, number>,
+): readonly (readonly string[])[] {
+  const levels: number[] = [];
+
+  components.forEach((members, index) => {
+    const cited = members.flatMap((id) => [...(graph.get(id)?.values() ?? [])].flat()).map((id) => component.get(id) as number);
+
+    levels[index] = Math.max(-1, ...cited.filter((other) => other !== index).map((other) => levels[other] as number)) + 1;
+  });
+
+  return [...Map.groupBy(components.keys(), (index) => levels[index] as number).entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([, indexes]) => indexes.flatMap((index) => components[index] as readonly string[]));
+}
+
+/**
+ * reads every attribute whose locators an op wrote, parsing each document once
+ * @param call the working set
+ * @returns the holders, skipping nodes a later op removed
+ */
+function holdersOf(call: Call): readonly Holder[] {
+  return call.fills.flatMap((fill) => {
+    const path = call.moved.get(`${fill.path}#${fill.ref}`) ?? fill.path;
+    const draft = call.drafts.get(path) as Draft;
+    const document = parsedOf(draft);
+
+    const target = fill.ref === undefined ? rootOf(document, draft.kind) : select(document, { ref: fill.ref })[0];
+
+    // a later op removed the node
+    if (target === undefined) return [];
+
+    return fill.keys.map((key) => ({
+      id: `${path}#${fill.ref ?? ""}`,
+      path,
+      ...(fill.ref === undefined ? {} : { ref: fill.ref }),
+      key,
+      value: (target.node as NodeView).attributes?.[key],
+      label: fill.ref === undefined ? `@${key}` : `${fill.ref}.${key}`,
+    }));
+  });
+}
+
+/**
+ * links each holder, by each uri it writes, to the holders whose bytes that uri's hash covers: the cited node, or every
+ * holder of a cited whole document
+ * @param call the working set
+ * @param holders the holders
+ * @returns holder id → uri → cited holder ids
+ */
+function citationGraph(call: Call, holders: readonly Holder[]): ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> {
+  const ids = new Set(holders.map((holder) => holder.id));
+  const graph = new Map<string, Map<string, readonly string[]>>();
+
+  for (const holder of holders) {
+    const edges = graph.get(holder.id) ?? new Map<string, readonly string[]>();
+
+    for (const uri of urisOf(holder.value)) {
+      const resolved = SCHEME.test(uri) ? undefined : resolveLink(holder.path, uri);
+      const cited =
+        resolved === undefined
+          ? []
+          : resolved.targetRef === undefined
+            ? // a document citing itself whole is left out by hashOf, never filled
+              resolved.target === holder.path
+              ? []
+              : [...ids].filter((id) => id.startsWith(`${resolved.target}#`))
+            : [`${resolved.target}#${resolved.targetRef}`].filter((id) => ids.has(id));
+
+      edges.set(uri, cited);
+    }
+
+    graph.set(holder.id, edges);
+  }
+
+  return graph;
+}
+
+/**
+ * lists the uris a value holds
+ * @param value an attribute's value
+ * @returns every string `uri` inside it
+ */
+function urisOf(value: unknown): readonly string[] {
+  if (Array.isArray(value)) return value.flatMap(urisOf);
+
+  if (typeof value !== "object" || value === null) return [];
+
+  const uri = (value as { readonly uri?: unknown }).uri;
+
+  return [...(typeof uri === "string" ? [uri] : []), ...Object.values(value).flatMap(urisOf)];
+}
+
+/**
+ * splits a citation graph into strongly connected components (Tarjan), each listed after every component it cites
+ * @param graph holder id → uri → cited holder ids
+ * @returns the components, cited first
+ */
+function stronglyConnected(graph: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>): readonly (readonly string[])[] {
+  const order = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const components: string[][] = [];
+
+  const visit = (id: string): void => {
+    order.set(id, order.size);
+    low.set(id, order.get(id) as number);
+    stack.push(id);
+
+    for (const cited of new Set([...(graph.get(id)?.values() ?? [])].flat())) {
+      if (!order.has(cited)) {
+        visit(cited);
+        low.set(id, Math.min(low.get(id) as number, low.get(cited) as number));
+      } else if (stack.includes(cited)) {
+        low.set(id, Math.min(low.get(id) as number, order.get(cited) as number));
+      }
+    }
+
+    if (low.get(id) !== order.get(id)) return;
+
+    const component: string[] = [];
+
+    for (let member = stack.pop(); member !== undefined; member = member === id ? undefined : stack.pop()) component.push(member);
+
+    components.push(component);
+  };
+
+  for (const id of graph.keys()) if (!order.has(id)) visit(id);
+
+  return components;
+}
+
+/**
+ * fills in the receipt hash of every locator in a value that cites a state document the call can read
+ * @param call the working set
+ * @param draft the document the value goes into
+ * @param holder the attribute holding it, which the reply names
+ * @param value the value
+ * @param cyclic tells whether a uri cites back into the holder's own cycle
+ * @param hashers each cited document's hasher, parsed once per version of its bytes
+ * @returns the value with hashes added
+ */
+function filled<Value>(
+  call: Call,
+  draft: Draft,
+  holder: Holder,
+  value: Value,
+  cyclic: (uri: string) => boolean,
+  hashers: Map<string, Hasher>,
+): Value {
+  if (Array.isArray(value)) return value.map((item: unknown) => filled(call, draft, holder, item, cyclic, hashers)) as Value;
+
+  if (typeof value !== "object" || value === null) return value;
+
+  const record = value as Readonly<Record<string, unknown>>;
+  const entries = Object.fromEntries(Object.entries(record).map(([key, item]) => [key, filled(call, draft, holder, item, cyclic, hashers)]));
+
+  if (typeof record.uri !== "string") return entries as Value;
+
+  if (cyclic(record.uri)) {
+    note(call, `${holder.label} ${record.uri} left without a hash: what it cites cites it back`);
+
+    return entries as Value;
+  }
+
+  const hash = hashOf(call, draft, holder, record.uri, hashers);
+
+  return (hash === undefined ? entries : { ...entries, hash }) as Value;
+}
+
+/**
+ * computes the receipt hash for a uri citing a state document: a node's tagged canonical hash, or a whole file's `file:sha256`
+ * @param call the working set
+ * @param draft the document holding the uri
+ * @param holder the attribute holding it, which the reply names
+ * @param uri the uri as written
+ * @param hashers each cited document's hasher, parsed once per version of its bytes
+ * @returns the hash, or undefined for a uri outside the state root, an absent target, or a node that cannot be hashed
+ */
+function hashOf(
+  call: Call,
+  draft: Draft,
+  holder: Holder,
+  uri: string,
+  hashers: Map<string, Hasher>,
+): string | undefined {
+  const resolved = SCHEME.test(uri) ? undefined : resolveLink(draft.path, uri);
+
+  if (resolved === undefined) return undefined;
+
+  // writing the hash would change the bytes it hashes
+  if (resolved.targetRef === undefined && resolved.target === draft.path) {
+    note(call, `${holder.label} ${uri} left without a hash: a document cannot hash itself`);
+
+    return undefined;
+  }
+
+  const staged = call.drafts.get(resolved.target)?.source;
+
+  if (staged === undefined && !isContained(call.session.root, resolved.target)) {
+    note(call, `${holder.label} ${uri} left without a hash: not a regular file inside the state root`);
+
+    return undefined;
+  }
+
+  const source = staged ?? call.session.bytes(resolved.target);
+
+  if (source === undefined || source === "unreadable") return undefined;
+
+  const cached = hashers.get(resolved.target);
+  const hasher =
+    cached?.source === source ? cached : { source, hash: receiptHasher(typeof source === "string" ? new TextEncoder().encode(source) : source) };
+
+  hashers.set(resolved.target, hasher);
+
+  const result = hasher.hash(resolved.targetRef === undefined ? resolved.target : `${resolved.target}#${resolved.targetRef}`);
+
+  return result.status === "hashed" ? result.hash : undefined;
+}
+
+/**
+ * tells whether a cited path may be hashed: absent, or a regular file whose real path stays under the state root
+ * @param root absolute state root
+ * @param path state-root-relative path
+ * @returns false for a symlink out of the root, a directory, or any other non-regular file
+ */
+function isContained(root: string, path: string): boolean {
+  const file = join(root, path);
+  const entry = lstatSync(file, { throwIfNoEntry: false });
+
+  if (entry === undefined) return true;
+
+  const real = realpathSync(file);
+
+  return real.startsWith(`${realpathSync(root)}${sep}`) && lstatSync(real).isFile();
+}
+
+/**
+ * tells whether a value holds a locator, so its hash needs filling
+ * @param value the value an op wrote
+ * @returns true when any object in it has a string `uri`
+ */
+function holdsUri(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsUri);
+
+  if (typeof value !== "object" || value === null) return false;
+
+  return typeof (value as { readonly uri?: unknown }).uri === "string" || Object.values(value).some(holdsUri);
+}
+
+/**
+ * adds a reply line once, however many locators find it
+ * @param call the working set
+ * @param line the line
+ */
+function note(call: Call, line: string): void {
+  if (!call.notes.includes(line)) call.notes.push(line);
+}
+
+/**
+ * words a refused patch
+ * @param call the working set
+ * @param draft the document
+ * @param document its parse before the op
+ * @param op the op
+ * @param index its position
+ * @param exception what `patch` threw
+ * @returns the reply
+ */
+function patchFailure(
+  call: Call,
+  draft: Draft,
+  document: Mdcx<ParsedNamespace>,
+  op: UpdateOp,
+  index: number,
+  exception: unknown,
+): StateUpdateResult {
+  const label = `op ${index + 1} ${labelOf(op)}`;
+
+  if ("replace" in op && exception instanceof PatchError && exception.code === "no-match") {
+    const [match] = select(document, { ref: op.replace.replace(/\.(?:body|text)$/, "") });
+    const node = (match as NodeMatch).node as NodeView;
+
+    return stale(call, `${label}: '${op.old}' matches nothing`, node, bodyOf(node));
+  }
+
+  if ("replace" in op && exception instanceof PatchError && exception.code === "ambiguous") {
+    return refusedLines([`${label}: '${op.old}' matches more than once; quote more of the text`]);
+  }
+
+  return refusedLines([`${label}: ${(exception as Error).message} (${draft.path})`]);
+}
+
+/**
+ * words a stale op with the current value and the journal event that last touched the node
+ * @param call the working set
+ * @param line the op's own line
+ * @param node the node as it stands
+ * @param body the node's text, for a stale replace
+ * @returns the reply
+ */
+function stale(call: Call, line: string, node: NodeView, body?: string): StateUpdateResult {
+  const event = node.ref === undefined ? undefined : lastEvent(call, node.ref);
+  const attributes = node.attributes ?? {};
+  const summary = [node.ref, attributes.status, attributes.summary].filter((part) => typeof part === "string");
+
+  return {
+    status: "stale",
+    text: [
+      `stale · ${NOTHING_WRITTEN}`,
+      line,
+      ...(event === undefined ? [] : [`  (changed by ${event})`]),
+      ...(summary.length > 0 ? [summary.join(" · ")] : []),
+      ...(body === undefined ? [] : [body]),
+    ].join("\n"),
+  };
+}
+
+/**
+ * finds the newest journal event about a ref
+ * @param call the working set
+ * @param ref the subject
+ * @returns `<event> at <time>`, or undefined when no event names it
+ */
+function lastEvent(call: Call, ref: string): string | undefined {
+  const events = call.session
+    .documents(call.scope)
+    .filter((path) => kindForPath(path) === "journal")
+    .flatMap((path) => {
+      const loaded = call.session.load(path);
+
+      return loaded === undefined || isParseFailure(loaded)
+        ? []
+        : select(loaded.document, { node: "state:event", where: { subject: ref } }).map((match) => match.node as NodeView);
+    })
+    .sort((left, right) => String(left.attributes?.at).localeCompare(String(right.attributes?.at)));
+  const newest = events.at(-1);
+
+  if (newest === undefined) return undefined;
+
+  const at = String(newest.attributes?.at);
+
+  return `${newest.ref} at ${at.slice(0, 10)} ${at.slice(11, 16)}`;
+}
+
+/**
+ * rebuilds what the ops make stale: a full journal's segment, the review roll-up, the stream revision, and update times
+ * @param call the working set
+ * @returns path → bytes these writes added, which the size limit leaves out
+ */
+function rebuildDerived(call: Call): ReadonlyMap<string, number> {
+  const before = new Map([...call.drafts.values()].map((draft) => [draft.path, byteLength(draft.source)]));
+
+  rollJournals(call);
+  rebuildReview(call);
+  bumpRevision(call);
+  stampUpdated(call);
+
+  return new Map(
+    [...call.drafts.values()].map((draft) => [draft.path, byteLength(draft.source) - (before.get(draft.path) ?? byteLength(draft.original))]),
+  );
+}
+
+/**
+ * sets the update time of every changed document whose root carries one
+ * @param call the working set
+ */
+function stampUpdated(call: Call): void {
+  for (const draft of changedDrafts(call)) {
+    const attributes = (rootOf(parsedOf(draft), draft.kind).node as NodeView).attributes ?? {};
+
+    if ("updated" in attributes) setRoot(draft, "updated", timestamp(call.now));
+  }
+}
+
+/**
+ * bumps the stream's revision and update time once for a call that changes anything, per `essential:references/state-format.md`
+ * @param call the working set
+ */
+function bumpRevision(call: Call): void {
+  if (changedDrafts(call).length === 0) return;
+
+  const draft = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+
+  const attributes = (rootOf(parsedOf(draft), draft.kind).node as NodeView).attributes ?? {};
+  const revision = attributes.stateRevision;
+
+  if (typeof revision === "number") setRoot(draft, "stateRevision", revision + 1);
+}
+
+/**
+ * sets one front-matter attribute of a staged document in place
+ * @param draft the document
+ * @param key the attribute
+ * @param value its value
+ */
+function setRoot(draft: Draft, key: string, value: StateValue): void {
+  draft.source = patch(draft.source, [
+    { action: "setAttribute", target: rootOf(parsedOf(draft), draft.kind), key, value: value as never },
+  ]).source;
+}
+
+/**
+ * writes a time as state stores it
+ * @param now the time
+ * @returns ISO 8601 in UTC to the second
+ */
+function timestamp(now: Date): string {
+  return now.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/**
+ * recounts every area summary of the review roll-up whose area the ops changed
+ * @param call the working set
+ */
+function rebuildReview(call: Call): void {
+  const areas = [...call.drafts.values()].filter((draft) => draft.kind === "review-area" && draft.source !== draft.original);
+
+  if (areas.length === 0) return;
+
+  const path = `${call.scope}/review.mdcx`;
+
+  if (!call.drafts.has(path) && call.session.content(path) === undefined) return;
+
+  const draft = loadDraft(call, path, "review");
+
+  for (const summary of select(parse(draft.source), { node: "state:area-summary" })) {
+    const attributes = (summary.node as NodeView).attributes ?? {};
+    const area = areas.find((candidate) => candidate.path === resolveLink(path, String(attributes.path))?.target);
+
+    if (area === undefined) continue;
+
+    const counts = countsOf(area.source);
+
+    for (const key of COUNTS.filter((name) => attributes[name] !== counts[name])) {
+      draft.source = patch(draft.source, [
+        { action: "setAttribute", target: { ref: summary.node.ref as string }, key, value: counts[key] },
+      ]).source;
+    }
+  }
+
+  if (draft.source !== draft.original) call.derived.push("review.mdcx rebuilt");
+}
+
+/**
+ * counts a review area's findings by disposition
+ * @param source the area's source
+ * @returns the five counts and the two derived ones
+ */
+function countsOf(source: string): Readonly<Record<(typeof COUNTS)[number], number>> {
+  const statuses = select(parse(source), { node: "state:finding" }).map((match) => (match.node as NodeView).attributes?.status);
+  const count = (status: string): number => statuses.filter((value) => value === status).length;
+  const [open, fixed, acknowledged, deferred, skipped] = ["open", "fixed", "acknowledged", "deferred", "skipped"].map(count) as [
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+
+  return { open, fixed, acknowledged, deferred, skipped, closed: fixed + acknowledged + skipped, outstanding: open + deferred };
+}
+
+/**
+ * moves the events added to a full journal into a new numbered segment and links it from the journal index
+ * @param call the working set
+ */
+function rollJournals(call: Call): void {
+  const names: string[] = [];
+
+  for (const draft of [...call.drafts.values()]) {
+    const ops = call.applied.filter((applied) => applied.path === draft.path);
+    const full = draft.kind === "journal" && byteLength(draft.source) > DOCUMENT_LIMIT;
+
+    if (!full || !ops.every((applied) => applied.added)) continue;
+
+    const patched = parse(draft.source);
+    const nodes = ops.map((applied) => {
+      const range = (select(patched, { ref: applied.ref as string })[0] as NodeMatch).range as NonNullable<NodeMatch["range"]>;
+
+      return draft.source.slice(range.start.offset, range.end.offset);
+    });
+    // segments this loop already opened count too, so two rolls in one call never share a number
+    const numbers = [...segmentsOf(call), ...names].map((name) => Number(SEGMENT.exec(name)?.[1]));
+    const name = `${String(Math.max(0, ...numbers) + 1).padStart(3, "0")}-journal.mdcx`;
+    const segment = `${call.scope}/state/${name}`;
+
+    draft.source = draft.original;
+    names.push(name);
+    ops.forEach((applied) => call.moved.set(`${draft.path}#${applied.ref}`, segment));
+    call.rolledInto.set(draft.path, segment);
+    call.drafts.set(segment, {
+      path: segment,
+      kind: "journal",
+      original: "",
+      read: undefined,
+      source: segmentSource(call.scope, nodes),
+    });
+    call.derived.push(`journal rolled into state/${name}`);
+  }
+
+  if (names.length > 0) linkSegments(call, names);
+}
+
+/**
+ * lists new segments in the journal index, after every roll so a rolled index keeps them
+ * @param call the working set
+ * @param names the new segments' file names
+ */
+function linkSegments(call: Call, names: readonly string[]): void {
+  const index = `${call.scope}/state/journal.mdcx`;
+  const journal = call.drafts.get(index) ?? stage(call, index, "journal");
+  const linked = (rootOf(parse(journal.source), "journal").node as NodeView).attributes?.segments;
+
+  setRoot(journal, "segments", [...((linked as readonly string[] | undefined) ?? []), ...names]);
+}
+
+/**
+ * writes a new journal segment holding events
+ * @param scope the stream directory
+ * @param nodes the events' source
+ * @returns the segment's source
+ */
+function segmentSource(scope: string, nodes: readonly string[]): string {
+  const shell = encodeDocument("journal", {
+    attributes: { schema: "essential.state/v1", workId: posix.basename(scope) },
+    blocks: [{ prose: "# Journal" }],
+  });
+
+  return nodes.reduce(
+    (source, node) => patch(source, [{ action: "insert", target: rootOf(parse(source), "journal"), position: "last", content: node }]).source,
+    shell,
+  );
+}
+
+/**
+ * words an op that takes its document past a limit: an agent memory's lines, the events a rolling journal's segment
+ * takes, or any other document's bytes
+ * @param call the working set
+ * @param draft the document after the op
+ * @returns the refusal line, or undefined when the document is within its limit
+ */
+function limitRefusal(call: Call, draft: Draft): string | undefined {
+  if (draft.kind === "memory") {
+    const lines = draft.source.replace(/\n$/, "").split("\n").length;
+
+    return lines > MEMORY_LINE_LIMIT
+      ? `${draft.path} would be ${lines} of ${MEMORY_LINE_LIMIT} lines; archive stale claims or move detail to topics/`
+      : undefined;
+  }
+
+  if (draft.kind !== "journal" || !call.applied.every((applied) => applied.path !== draft.path || applied.added)) {
+    return sizeRefusal(call, draft, byteLength(draft.source));
+  }
+
+  // a full journal rolls its new events into a segment of their own, which holds what one document does
+  const added = byteLength(draft.source) - byteLength(draft.original);
+
+  return added > DOCUMENT_LIMIT
+    ? `the events this call adds to ${displayOf(call, draft.path)} come to ${grouped(added)} bytes, over the ${grouped(DOCUMENT_LIMIT)} one journal segment holds; send them over more calls`
+    : undefined;
+}
+
+/**
+ * refuses a document the call leaves past its byte limit, counting what the ops and their hashes add but not the
+ * engine's derived writes; a rolled journal is left out, since its events moved to a segment checked whole
+ * @param call the working set
+ * @param engine path → bytes the derived writes added
+ */
+function checkLimits(call: Call, engine: ReadonlyMap<string, number>): void {
+  const segments = new Set(call.rolledInto.values());
+
+  for (const draft of changedDrafts(call)) {
+    if (call.rolledInto.has(draft.path)) continue;
+
+    const bytes = byteLength(draft.source) - (segments.has(draft.path) ? 0 : (engine.get(draft.path) as number));
+    const refusal = sizeRefusal(call, draft, bytes);
+
+    if (refusal !== undefined) throw new Halt(refusedLines([refusal]));
+  }
+}
+
+/**
+ * words a write that grows a document past its limit; a document already over it may take writes that do not grow it
+ * @param call the working set
+ * @param draft the document
+ * @param bytes its size as the check counts it
+ * @returns the refusal line, or undefined when the size is acceptable
+ */
+function sizeRefusal(call: Call, draft: Draft, bytes: number): string | undefined {
+  const before = byteLength(draft.original);
+  const limit = limitOf(draft.path);
+
+  if (bytes <= limit || bytes <= before) return undefined;
+
+  const where = displayOf(call, draft.path);
+  const next = isExempt(draft.path) ? "move content to a child document" : "move content to a child document under state/";
+
+  return before > limit
+    ? `${where} would grow from ${grouped(before)} to ${grouped(bytes)} bytes, over the ${grouped(limit)} limit; ${next}`
+    : `${where} would be ${grouped(bytes)} of ${grouped(limit)} bytes; ${next}`;
+}
+
+/**
+ * finds a document's byte limit
+ * @param path state-root-relative path
+ * @returns the ceiling for a size-exempt document, otherwise the limit
+ */
+function limitOf(path: string): number {
+  return isExempt(path) ? EXEMPT_CEILING : DOCUMENT_LIMIT;
+}
+
+/**
+ * tells whether a document is exempt from the byte limit, per `essential:references/output-manifest.md`
+ * @param path state-root-relative path
+ * @returns true for working memory and the two root indexes
+ */
+function isExempt(path: string): boolean {
+  return path.endsWith("/state/working.mdcx") || path === "journals.mdcx" || path === "backlogs.mdcx";
+}
+
+/**
+ * validates the staged set against the whole stream it overlays
+ * @param call the working set
+ */
+function checkGraph(call: Call): void {
+  const refusal = checkStateTransaction({ workDirectory: join(call.session.root, call.scope), documents: stagedOf(call) });
+
+  if (refusal !== undefined) throw new Halt(issueReply(call, refusal.issues));
+}
+
+/**
+ * words graph issues, naming the op that caused each where one did
+ * @param call the working set
+ * @param issues the issues
+ * @returns the refusal
+ */
+function issueReply(call: Call, issues: readonly StateIssue[]): StateUpdateResult {
+  const lines = issues.map((issue) => {
+    const ops = call.applied.filter((applied) => applied.path === issue.path);
+    const cause = ops.findLast((applied) => applied.ref === issue.ref) ?? ops.at(-1);
+
+    return cause === undefined
+      ? `${displayOf(call, issue.path)}${issue.ref === undefined ? "" : `#${issue.ref}`}: ${issue.message}`
+      : `op ${cause.index + 1} ${labelAt(cause)}: ${issue.message}`;
+  });
+
+  return refusedLines([...new Set(lines)]);
+}
+
+/**
+ * asks the trace for every node citing a changed or removed node
+ * @param call the working set
+ * @param deps the trace
+ * @returns the citing nodes
+ */
+function citersOf(call: Call, deps: UpdateDeps): Citations {
+  const cited = call.applied
+    .filter((applied) => applied.cites)
+    .map((applied) => ({ path: applied.path, ref: applied.ref as string }))
+    .filter((node, index, all) => all.findIndex((other) => other.path === node.path && other.ref === node.ref) === index);
+
+  return cited.length === 0 ? { nodes: [], unreadable: [] } : deps.citing(call.session, cited, CITING_DEPTH);
+}
+
+/**
+ * writes the staged set under the lease
+ * @param call the working set
+ * @param deps the lease and the writer
+ * @param success the reply when every document lands
+ * @returns the reply
+ */
+function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResult {
+  const workDirectory = join(call.session.root, call.scope);
+  const grant = leaseFor(call, deps);
+
+  if (grant.status === "lost") return leaseLost(call, [], grant.detail);
+
+  const changed = changedDrafts(call).filter((draft) => digest(onDisk(call, draft.path)) !== draft.read);
+
+  if (changed.length > 0) return changedSince(call, changed);
+
+  const outcome: TransactionOutcome = commitStateTransaction({
+    workDirectory,
+    token: grant.token,
+    documents: stagedOf(call),
+    // state-write checks each target still holds what the call read, closing the gap after the check above
+    expected: new Map(changedDrafts(call).map((draft) => [draft.path, draft.read ?? "none"])),
+    ...(deps.writer === undefined ? {} : { writer: deps.writer(workDirectory, grant.token) }),
+  });
+
+  switch (outcome.status) {
+    case "committed":
+      return { status: "ok", text: success };
+    case "lease_lost":
+      return leaseLost(call, outcome.written, outcome.detail);
+    case "rolled_back":
+      return rolledBack(call, outcome);
+    default:
+      return issueReply(call, outcome.issues);
+  }
+}
+
+/**
+ * words documents another writer changed after the call read them
+ * @param call the working set
+ * @param drafts the changed documents
+ * @returns the stale reply
+ */
+function changedSince(call: Call, drafts: readonly Draft[]): StateUpdateResult {
+  return {
+    status: "stale",
+    text: [
+      `stale · ${NOTHING_WRITTEN}`,
+      ...drafts.map((draft) => `${displayOf(call, draft.path)} changed since this call read it; read it again, then resend`),
+    ].join("\n"),
+  };
+}
+
+/**
+ * words a commit whose earlier writes were rolled back
+ * @param call the working set
+ * @param outcome the rollback
+ * @returns stale when state-write refused a target another writer changed, else the failure
+ */
+function rolledBack(call: Call, outcome: Extract<TransactionOutcome, { readonly status: "rolled_back" }>): StateUpdateResult {
+  if (outcome.unrestored.length > 0) {
+    return {
+      status: "write_failed",
+      text: `write failed: ${outcome.detail}; not restored: ${outcome.unrestored.map((path) => displayOf(call, path)).join(", ")}`,
+    };
+  }
+
+  // state-write refused a target that changed since the call read it, and the rollback left that writer's bytes in place
+  if (outcome.stale === true) return changedSince(call, [call.drafts.get(outcome.failed) as Draft]);
+
+  return { status: "write_failed", text: `write failed · ${NOTHING_WRITTEN}: ${outcome.detail}` };
+}
+
+/**
+ * words a lost lease
+ * @param call the working set
+ * @param written paths written before the loss
+ * @param detail why the lease is gone
+ * @returns the reply
+ */
+function leaseLost(call: Call, written: readonly string[], detail: string): StateUpdateResult {
+  if (written.length === 0) {
+    return { status: "lease_lost", text: `lease_lost · ${NOTHING_WRITTEN}: ${detail}. Run state_stream lease ensure, then resend` };
+  }
+
+  // the margin keeps expiry out of a commit, so only an explicit takeover mid-commit reaches here
+  const wrote = written.map((path) => displayOf(call, path)).join(", ");
+
+  return {
+    status: "lease_lost",
+    text: `lease_lost · incomplete write: wrote ${wrote} before the lease was taken: ${detail}. Run state_stream check, then resend`,
+  };
+}
+
+/**
+ * makes sure the lease outlives the commit, renewing it when it is close to expiry
+ * @param call the working set
+ * @param deps the lease
+ * @returns a grant good for the whole commit, or why there is none
+ */
+function leaseFor(call: Call, deps: UpdateDeps): LeaseGrant {
+  const workId = posix.basename(call.scope);
+  const current = timed(deps.lease.status(workId));
+  const grant = current.status === "held" && current.remainingMs < LEASE_MARGIN_MS ? timed(deps.lease.renew(workId)) : current;
+
+  if (grant.status === "held" && grant.remainingMs < LEASE_MARGIN_MS) {
+    return {
+      status: "lost",
+      detail: `the lease has ${Math.floor(grant.remainingMs / 1000)} s left after renewal; a commit needs ${LEASE_MARGIN_MS / 1000} s`,
+    };
+  }
+
+  return grant;
+}
+
+/**
+ * treats a held grant without a usable remaining time as lost, so a bad report never passes the margin
+ * @param grant the grant as the lease reported it
+ * @returns the grant, or a loss naming the bad time
+ */
+function timed(grant: LeaseGrant): LeaseGrant {
+  return grant.status === "held" && !Number.isFinite(grant.remainingMs)
+    ? { status: "lost", detail: `the lease reports ${grant.remainingMs} ms left, which is not a time` }
+    : grant;
+}
+
+/**
+ * reads a document as it stands on disk now
+ * @param call the working set
+ * @param path state-root-relative path
+ * @returns its content, or undefined when absent
+ */
+function onDisk(call: Call, path: string): string | undefined {
+  const file = join(call.session.root, path);
+
+  return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+}
+
+/**
+ * digests content the call read
+ * @param content the content, undefined for an absent file
+ * @returns its SHA-256 hex, or undefined for an absent file
+ */
+function digest(content: string | undefined): string | undefined {
+  return content === undefined ? undefined : createHash("sha256").update(content).digest("hex");
+}
+
+/**
+ * collects the documents the call changes
+ * @param call the working set
+ * @returns path → new source
+ */
+function stagedOf(call: Call): ReadonlyMap<string, string> {
+  return new Map(changedDrafts(call).map((draft) => [draft.path, draft.source]));
+}
+
+/**
+ * lists the staged documents whose bytes differ from disk
+ * @param call the working set
+ * @returns the drafts
+ */
+function changedDrafts(call: Call): readonly Draft[] {
+  return [...call.drafts.values()].filter((draft) => draft.source !== draft.original);
+}
+
+/**
+ * writes the reply's first line after its status: the stream, its revision, and the main document's size
+ * @param call the working set
+ * @param input the call
+ * @returns the header
+ */
+function headerOf(call: Call, input: StateUpdateInput): string {
+  const rootPath = `${call.scope}/state.mdcx`;
+  const rootSource = call.drafts.get(rootPath)?.source ?? (call.session.content(rootPath) as string);
+  const revision = (rootOf(parse(rootSource), "stream").node as NodeView).attributes?.stateRevision;
+  const [first] = call.applied;
+  const path = (first as Applied).path;
+  // after a roll the new events live in the segment, which is what the size describes
+  const main = call.drafts.get(call.rolledInto.get(path) ?? path) as Draft;
+  const size = sizeOf(main);
+
+  return [
+    `${posix.basename(call.scope)}${typeof revision === "number" ? ` state r${revision}` : ""}`,
+    `${displayOf(call, main.path)} ${size}`,
+  ].join(" · ");
+}
+
+/**
+ * words a document's size in the reply header
+ * @param draft the document
+ * @returns its bytes, against the limit unless it is exempt, and how far over when it is over
+ */
+function sizeOf(draft: Draft): string {
+  const bytes = byteLength(draft.source);
+
+  if (isExempt(draft.path)) return `${grouped(bytes)} bytes`;
+
+  const size = `${grouped(bytes)} of ${grouped(DOCUMENT_LIMIT)} bytes`;
+
+  return bytes > DOCUMENT_LIMIT
+    ? `${size}, ${grouped(bytes - DOCUMENT_LIMIT)} over; move content to a child document under state/`
+    : size;
+}
+
+/**
+ * writes the reply: header, what changed, what was rebuilt, and who cites it
+ * @param header the first line
+ * @param call the working set
+ * @param citing the citing nodes
+ * @returns the reply text
+ */
+function reply(header: string, call: Call, citing: Citations): string {
+  const [first] = call.applied;
+  const main = (first as Applied).path;
+  const changes = call.applied.map((applied) =>
+    applied.path === main ? applied.change : `${basename(applied.path, ".mdcx")} ${applied.change}`,
+  );
+
+  return [
+    header,
+    [...changes, ...call.derived].join(" · "),
+    ...call.notes,
+    ...citing.nodes.map(
+      (node) =>
+        `cited by: ${displayOf(call, node.path)}${whereIn(node)} (cites ${node.cites}${node.depth > 1 ? `, ${node.depth} links away` : ""})`,
+    ),
+    ...(citing.unreadable.length === 0 ? [] : [`citing trace could not read: ${citing.unreadable.map((path) => displayOf(call, path)).join(", ")}`]),
+  ].join("\n");
+}
+
+/**
+ * places a citing node inside its document
+ * @param node the citing node
+ * @returns `#ref`, else ` § heading`, else nothing
+ */
+function whereIn(node: CitingNode): string {
+  if (node.ref !== undefined) return `#${node.ref}`;
+
+  return node.section === undefined ? "" : ` § ${node.section}`;
+}
+
+/**
+ * names an op in a reply line
+ * @param op the op
+ * @returns `<verb> <target>`
+ */
+function labelOf(op: UpdateOp): string {
+  if ("set" in op) return `set ${op.set}`;
+
+  if ("replace" in op) return `replace ${op.replace}`;
+
+  if ("insert" in op) return `insert ${op.insert.ref}`;
+
+  if ("append" in op) return `append ${op.append.ref}`;
+
+  return `remove ${op.remove}`;
+}
+
+/**
+ * names an applied op by its account
+ * @param applied the account
+ * @returns `<verb> <target>`
+ */
+function labelAt(applied: Applied): string {
+  const change = applied.change;
+
+  if (change.startsWith("+")) return `add ${applied.ref}`;
+
+  if (change.startsWith("-")) return `remove ${applied.ref}`;
+
+  return change.endsWith(" text edited") ? `replace ${applied.ref}` : `set ${change.split(" → ")[0]}`;
+}
+
+/**
+ * wraps refusal lines
+ * @param lines the reasons
+ * @returns the refusal
+ */
+function refusedLines(lines: readonly string[]): StateUpdateResult {
+  return { status: "refused", text: [`refused · ${NOTHING_WRITTEN}`, ...lines].join("\n") };
+}
+
+/**
+ * writes a path the way a reply names it
+ * @param call the working set
+ * @param path state-root-relative path
+ * @returns the path inside the stream, or as given for a root document
+ */
+function displayOf(call: Call, path: string): string {
+  return path.startsWith(`${call.scope}/`) ? path.slice(call.scope.length + 1) : path;
+}
+
+/**
+ * writes a value in a reply line
+ * @param value the value
+ * @returns a string as written, `absent` for undefined, otherwise JSON
+ */
+function shown(value: unknown): string {
+  if (value === undefined) return "absent";
+
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * writes a count with thousands separators
+ * @param count the count
+ * @returns e.g. `16,384`
+ */
+function grouped(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
+/**
+ * measures text in UTF-8
+ * @param text the text
+ * @returns its byte length
+ */
+function byteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
+}

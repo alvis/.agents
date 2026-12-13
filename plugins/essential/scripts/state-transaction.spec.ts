@@ -356,6 +356,44 @@ describe("fn:commitStateTransaction", () => {
     expect(existsSync(join(tree.root, decision))).toBe(false);
   });
 
+  it("should restore a path its writer left partly written before failing", () => {
+    const tree = createStateTree();
+    const before = { root: tree.read(root), unresolved: tree.read(unresolved) };
+    const { writer } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root || "remove" in operation || "restore" in operation) return undefined;
+
+      // a copy fallback that dies midway leaves neither the prior nor the staged bytes
+      tree.write(root, operation.content.slice(0, 200));
+
+      return { status: "failed", detail: "EIO: copy failed midway" };
+    });
+
+    const outcome = commitStateTransaction({ workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO: copy failed midway", unrestored: [] });
+    expect({ root: tree.read(root), unresolved: tree.read(unresolved) }).toEqual(before);
+  });
+
+  it("should leave a target another writer changed in place, rolling back only the earlier writes", () => {
+    const tree = createStateTree();
+    const before = tree.read(unresolved);
+    const concurrent = `${tree.read(root)}\n`;
+    const { writer, calls } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root || "remove" in operation || "restore" in operation) return undefined;
+
+      tree.write(root, concurrent);
+
+      return { status: "stale", detail: "state.mdcx changed" };
+    });
+
+    const outcome = commitStateTransaction({ workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "state.mdcx changed", unrestored: [], stale: true });
+    expect(calls).toEqual([decision, unresolved, root, unresolved, decision]);
+    expect(tree.read(root)).toBe(concurrent);
+    expect(tree.read(unresolved)).toBe(before);
+  });
+
   it("should not list a path as unrestored when its restoring writer puts the prior bytes back and then reports failure", () => {
     const tree = createStateTree();
     const before = { root: tree.read(root), unresolved: tree.read(unresolved) };

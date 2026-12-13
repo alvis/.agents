@@ -210,7 +210,7 @@ export function chooseDocument(session: StateSession, request: DocumentRequest):
 
   if (doc.includes("/") || doc.endsWith(".mdcx")) return choosePath(session, request);
 
-  if (!(doc in STATE_DOCUMENTS)) {
+  if (!Object.hasOwn(STATE_DOCUMENTS, doc)) {
     return {
       status: "missing",
       message: `unknown document '${doc}'. Kinds: ${Object.keys(STATE_DOCUMENTS).join(", ")}`,

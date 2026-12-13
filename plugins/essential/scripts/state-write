@@ -19,7 +19,8 @@ usage() {
   cat >&2 <<'USAGE'
 usage: state-write --work-dir <dir> --token <token> \
          <--target <work-relative path>|--state-target <state-relative path>> \
-         [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>]
+         [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>] \
+         [--expect-sha256 <hex>|none]
 Global targets: overview.mdcx, journals.mdcx, backlogs.mdcx, actors.mdcx,
 journals/<domain>/<YYYY-MM-DD>-<owned-work-id>.mdcx, or
 backlogs/backlog-<n>-<slug>.mdcx under the state root.
@@ -31,9 +32,14 @@ document is checked against in place of the one on disk. --remove deletes a
 approvals.mdcx is also checked through the graph its links reach: an approver
 that does not resolve to an actor, or an origin-gated node that reaches no source,
 refuses it.
+--expect-sha256 names the SHA-256 of the bytes the writer read from the target,
+or none when it read no file; the write is refused when the target holds
+anything else just before the replace, so a write another stream made since is
+never overwritten.
 An actors.mdcx write holds <state-root>/.actors.mdcx.lock from its check to its
 replace and is refused when another write holds it for 3s.
-Exit codes: 0 written or removed, 2 invalid usage or content, 4 lease
+Exit codes: 0 written or removed, 2 invalid usage or content, 3 stale (the
+target no longer holds the expected bytes), 4 lease
 free/expired, 5 foreign lease or wrong token, 6 legacy_stream (the target is,
 or stands beside, a legacy .md state document the tools leave to hand editing).
 USAGE
@@ -52,6 +58,15 @@ sha256_hex() {
   fi
 }
 
+# file_sha256 <path>: the SHA-256 hex of a file's bytes
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 work_dir=""
 token=""
 target=""
@@ -59,6 +74,7 @@ state_target=""
 content_file=""
 registry_file=""
 remove=0
+expected=""
 ttl=1800
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -75,6 +91,8 @@ while [[ $# -gt 0 ]]; do
     --registry-file) [[ $# -ge 2 ]] || invalid "--registry-file requires a value"; registry_file="$2"; shift 2 ;;
     --registry-file=*) registry_file="${1#--registry-file=}"; shift ;;
     --remove) remove=1; shift ;;
+    --expect-sha256) [[ $# -ge 2 ]] || invalid "--expect-sha256 requires a value"; expected="$2"; shift 2 ;;
+    --expect-sha256=*) expected="${1#--expect-sha256=}"; shift ;;
     --ttl) [[ $# -ge 2 ]] || invalid "--ttl requires a value"; ttl="$2"; shift 2 ;;
     --ttl=*) ttl="${1#--ttl=}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -90,6 +108,8 @@ done
 [[ -z "$target" || -z "$state_target" ]] || invalid "--target and --state-target are mutually exclusive"
 [[ "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 0 ]] || invalid "--ttl must be a positive integer"
 [[ $remove -eq 0 || -z "$content_file" ]] || invalid "--remove takes no content"
+[[ -z "$expected" || "$expected" == none || "$expected" =~ ^[0-9a-f]{64}$ ]] ||
+  invalid "--expect-sha256 must be a lowercase SHA-256 hex digest or none"
 [[ -z "$registry_file" || ( -f "$registry_file" && ! -L "$registry_file" ) ]] ||
   invalid "registry file is not a regular file: $registry_file"
 
@@ -198,6 +218,18 @@ refuse() {
   exit "$2"
 }
 
+# verify_expected: refuses, writing nothing, when the target no longer holds the
+# bytes the writer read; runs last before the replace to keep the window short.
+verify_expected() {
+  [[ -n "$expected" ]] || return 0
+  local actual=none
+  [[ ! -f "$target_path" ]] || actual="$(file_sha256 "$target_path")"
+  [[ "$actual" != "$expected" ]] || return 0
+  jq -n --arg target "$selected_target" --arg expected "$expected" --arg actual "$actual" \
+    '{status: "stale", target: $target, expected: $expected, actual: $actual}'
+  exit 3
+}
+
 [[ -f "$lease_path" ]] || refuse lease_free 4
 lease="$(jq -e . "$lease_path" 2>/dev/null)" || refuse lease_corrupt 4
 expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
@@ -209,6 +241,7 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 if [[ $remove -eq 1 ]]; then
   "$(dirname "$0")/state-lease" heartbeat \
     --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+  verify_expected
   rm -f -- "$target_path"
   jq -n --arg status removed --arg target "$target_path" \
     --argjson lease "$(jq -e . "$lease_path")" \
@@ -266,11 +299,7 @@ changed=true
 if [[ -f "$target_path" ]]; then
   # Only journal advancement consumes a prior-content hash.
   if [[ "$target" == state/journal.mdcx || "$target" =~ ^state/[^/]+-journal\.mdcx$ ]]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      previous_hash="$(sha256sum "$target_path" | awk '{print $1}')"
-    else
-      previous_hash="$(shasum -a 256 "$target_path" | awk '{print $1}')"
-    fi
+    previous_hash="$(file_sha256 "$target_path")"
   fi
   cmp -s "$temp" "$target_path" && changed=false
 fi
@@ -282,6 +311,7 @@ now="$(date +%s)"
   --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
+verify_expected
 replace_file "$temp" "$target_path"
 temp=""
 cleanup

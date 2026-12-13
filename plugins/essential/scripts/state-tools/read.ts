@@ -193,7 +193,7 @@ function windowIssue(input: StateReadInput): string | undefined {
 }
 
 /** a stream argument: a Work ID, alone or under its `works/` or `archive/` folder */
-const STREAM_ARGUMENT = /^(?:(?:works|archive)\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const STREAM_ARGUMENT = /^(?:(?:works|archive)\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * resolves the stream argument

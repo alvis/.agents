@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -75,6 +76,7 @@ class StateWriteHarness {
     target: string,
     content = "content\n",
     env: NodeJS.ProcessEnv = process.env,
+    args: readonly string[] = [],
   ) {
     const completed = spawnSync(
       "/bin/bash",
@@ -86,6 +88,7 @@ class StateWriteHarness {
         token,
         "--target",
         target,
+        ...args,
       ],
       { encoding: "utf8", input: content, env },
     );
@@ -487,6 +490,81 @@ describe("cmd:state-write beside legacy root documents", () => {
     expect(result.status, result.stdout || result.stderr).toBe(0);
     expect(existsSync(resolve(harness.state, `${name}.mdcx`))).toBe(true);
     expect(readFileSync(resolve(harness.state, `${name}.md`), "utf8")).toBe("# Legacy\n");
+  });
+});
+
+describe("cmd:state-write expected previous bytes", () => {
+  const sha256 = (path: string): string =>
+    createHash("sha256").update(readFileSync(path)).digest("hex");
+
+  it("should write a global target that still holds the bytes the writer read", () => {
+    const harness = globalHarness();
+    const path = resolve(harness.state, "journals.mdcx");
+    expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
+    writeFileSync(path, "stale\n");
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", sha256(path));
+
+    expect(result.status, result.stdout || result.stderr).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(contentFor("journals.mdcx"));
+  });
+
+  it("should refuse a global target whose bytes changed since the writer read them, writing nothing", () => {
+    const harness = globalHarness();
+    const path = resolve(harness.state, "journals.mdcx");
+    expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
+    const read = sha256(path);
+    writeFileSync(path, "another stream's write\n");
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", read);
+
+    expect(result.status).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "stale", target: "journals.mdcx", expected: read });
+    expect(readFileSync(path, "utf8")).toBe("another stream's write\n");
+  });
+
+  it("should refuse creating a target the writer read as absent once it exists", () => {
+    const harness = globalHarness();
+    expect(writeGlobal(harness, "backlogs.mdcx").status).toBe(0);
+
+    const result = writeGlobal(harness, "backlogs.mdcx", "--expect-sha256", "none");
+
+    expect(result.status).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "stale", expected: "none" });
+  });
+
+  it("should create a target the writer read as absent", () => {
+    const harness = globalHarness();
+
+    const result = writeGlobal(harness, "backlogs.mdcx", "--expect-sha256", "none");
+
+    expect(result.status, result.stdout || result.stderr).toBe(0);
+  });
+
+  it("should verify a stream target the same way", () => {
+    const harness = new StateWriteHarness();
+    const token = harness.acquire();
+    const path = resolve(harness.workDirectory, "notes.txt");
+    harness.write(token, "notes.txt", "first\n");
+    const read = sha256(path);
+    writeFileSync(path, "second\n");
+
+    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", read])).toMatchObject({
+      exitCode: 3,
+      payload: { status: "stale" },
+    });
+    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", sha256(path)])).toMatchObject({
+      exitCode: 0,
+      payload: { status: "written" },
+    });
+  });
+
+  it("should refuse an expected digest that is not a SHA-256", () => {
+    const harness = globalHarness();
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", "abc");
+
+    expect(result.status).toBe(2);
   });
 });
 

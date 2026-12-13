@@ -72,12 +72,34 @@ const LEGACY: ReceiptVerdict = { status: "legacy", wording: "unverified (legacy 
  * @returns the tagged hash, or `missing`, `ambiguous` or `unparsable` when the uri cites a node that cannot be hashed
  */
 export function receiptHash(uri: string, content: Uint8Array): ReceiptHashResult {
-  const ref = NODE_URI.exec(uri)?.[1];
+  return receiptHasher(content)(uri);
+}
 
-  if (ref === undefined) return { status: "hashed", hash: fileHash(sha256(content)) };
+/**
+ * computes receipt hashes for many locators citing one file, parsing it at most once
+ * @param content the cited file's current bytes
+ * @returns {@link receiptHash} for any uri citing these bytes
+ */
+export function receiptHasher(content: Uint8Array): (uri: string) => ReceiptHashResult {
+  let parsed: { readonly document: Mdcx<string> | undefined } | undefined;
 
-  const nodes = citedNodes(ref, content);
+  return (uri) => {
+    const ref = NODE_URI.exec(uri)?.[1];
 
+    if (ref === undefined) return { status: "hashed", hash: fileHash(sha256(content)) };
+
+    parsed ??= { document: readDocument(content) };
+
+    return hashedNode(parsed.document?.select({ ref }).map(({ node }) => node));
+  };
+}
+
+/**
+ * hashes the one node a ref names
+ * @param nodes the nodes carrying the ref, or undefined when the file does not parse
+ * @returns the hash, or why there is none
+ */
+function hashedNode(nodes: readonly HashInput[] | undefined): ReceiptHashResult {
   if (nodes === undefined) return { status: "unparsable" };
 
   const [node, ...others] = nodes;
