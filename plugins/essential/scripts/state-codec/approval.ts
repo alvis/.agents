@@ -1,5 +1,5 @@
 import { entitiesOf } from "./document.ts";
-import { resolveLink, streamOf } from "./links.ts";
+import { locatorTarget, streamOf } from "./links.ts";
 import { fileDigestOf } from "./receipt.ts";
 
 import type { EntityBlock } from "./document.ts";
@@ -96,13 +96,13 @@ function migratedSource(attributes: unknown): Bound | undefined {
 }
 
 /**
- * resolves a state locator's uri against the directory of the document holding it, the rule links follow
+ * resolves a state locator's uri by {@link locatorTarget}
  * @param from state-root-relative path of the holding document
  * @param uri the locator's uri as written
  * @returns the state-root-relative path, or undefined for a URL or a path escaping the state root
  */
 function locate(from: string, uri: string): string | undefined {
-  return /^[a-z][a-z0-9+.-]*:/i.test(uri) ? undefined : resolveLink(from, uri)?.target;
+  return locatorTarget(from, uri)?.target;
 }
 
 /**
