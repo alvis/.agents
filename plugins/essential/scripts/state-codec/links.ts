@@ -127,6 +127,25 @@ export function resolveLink(
   return targetRef ? { target, targetRef } : { target };
 }
 
+/** a path whose directory is the state root, so a link resolved from it is relative to the root */
+const STATE_ROOT_ANCHOR = "state.mdcx";
+
+/**
+ * resolves a locator's uri: against the citing document like a link, except that a uri starting at `works` names a path from the state root, as migrated evidence locators are written; a document under `archive/<id>/` reads `works/<id>/` as its own `archive/<id>/`, so archiving a stream keeps its receipts
+ * @param from state-root-relative path of the citing document
+ * @param uri the locator's uri as written
+ * @returns the target, or undefined for a URL or a path leaving the state root
+ */
+export function locatorTarget(from: string, uri: string): ResolvedLink | undefined {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(uri)) return undefined;
+
+  const cited = /^works\/([^/]+)\//.exec(uri)?.[1];
+
+  if (cited === undefined) return resolveLink(from, uri);
+
+  return resolveLink(STATE_ROOT_ANCHOR, from.startsWith(`archive/${cited}/`) ? `archive/${uri.slice("works/".length)}` : uri);
+}
+
 /**
  * names the stream directory a path belongs to, live or archived
  * @param path state-root-relative path
