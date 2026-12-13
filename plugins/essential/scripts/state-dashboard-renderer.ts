@@ -4,7 +4,7 @@
  * @module
  */
 
-import { parse } from "contextual-markdown@1.0.0";
+import { parse } from "contextual-markdown@1.1.0";
 import {
   approvalOf,
   documentReferences,

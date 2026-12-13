@@ -1,7 +1,7 @@
 import { describe, expectTypeOf, it } from "vitest";
 
 import { stateMdcxSchema } from "./state-model.ts";
-import { parse } from "contextual-markdown@1.0.0";
+import { parse } from "contextual-markdown@1.1.0";
 
 import type {
   DocumentAttributes,

@@ -191,7 +191,7 @@ describe("fn:decodeDocument", () => {
             type: "criterion",
             ref: "sc-1",
             attributes: { expectedEvidence: "One fixture per kind validates" },
-            body: String.raw`Every document kind validates\.`,
+            body: "Every document kind validates.",
           }),
           { prose: "## Scope" },
           expect.objectContaining({ type: "scope", ref: "scope-contract" }),
