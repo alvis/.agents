@@ -139,6 +139,65 @@ describe("fn:approvalOf", () => {
     });
   });
 
+  it("should approve a file whose current checksum an approved node names as a tagged whole-file hash", () => {
+    const tree = createStateTree();
+    tree.write(plan, example("plan"));
+    writeLedger(tree, `file:sha256:${sha256(example("plan"))}`);
+
+    expect(statusOf(tree, plan)).toMatchObject({ approved: true, decision: { ref: "approval-plan-1" } });
+  });
+
+  it("should match a legacy node to a migrated source whichever of them is tagged", () => {
+    const tree = createStateTree();
+    tree.write(charter, migratedCharter());
+    writeOnly(tree, [
+      {
+        type: "approval",
+        ref: "approval-charter-1",
+        attributes: {
+          state: "legacy",
+          subject: { uri: LEGACY.uri, hash: `file:sha256:${LEGACY.hash}` },
+          approver: "../../actors.mdcx#unrecorded",
+          quote: "Approved, go ahead",
+          origin: { line: 5 },
+        },
+        body: "",
+      },
+    ]);
+
+    expect(statusOf(tree, charter)).toMatchObject({ approved: true, decision: { ref: "approval-charter-1" } });
+  });
+
+  it("should not match a migrated source whose hash is no whole-file hash", () => {
+    const tree = createStateTree();
+    tree.write(
+      charter,
+      rewritten("charter", ({ attributes, blocks }) => ({
+        attributes: {
+          ...attributes,
+          origin: { source: { uri: LEGACY.uri, hash: `mdcx-c1:sha256:${LEGACY.hash}` }, migratedAt: "2026-12-04T09:00:00Z" },
+        },
+        blocks,
+      })),
+    );
+    writeOnly(tree, [
+      {
+        type: "approval",
+        ref: "approval-charter-1",
+        attributes: {
+          state: "legacy",
+          subject: { uri: LEGACY.uri },
+          approver: "../../actors.mdcx#unrecorded",
+          quote: "Approved, go ahead",
+          origin: { line: 5 },
+        },
+        body: "",
+      },
+    ]);
+
+    expect(statusOf(tree, charter)).toEqual({ approved: false, lapsed: false });
+  });
+
   it("should lapse an approval once the file is edited", () => {
     const tree = createStateTree();
     const edited = rewritten("plan", (input) => ({

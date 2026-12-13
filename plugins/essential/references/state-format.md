@@ -21,6 +21,12 @@ A charter is approved only when the user agreed to its success criteria, as [app
 
 The charter's `specification` attribute owns every specification anchor, and every stream carries it, including a generic coding stream with source kind `none`. The local materialization and its receipt are revision-bound partners: agents consume `spec/` only while the receipt's base equals the accepted base. A new stream may stay `pending` until the user decides, but not after active execution begins. The global overview records only whether an external authority exists; it never duplicates these anchors.
 
+## Locators and receipt hashes
+
+An agent cites evidence by URI alone; `revision` is only a hint that the target may have changed. A receipt hash is written by the tools and never by an agent, as `<tag>:<hex>`; a `sha256` digest has exactly 64 hex digits. `mdcx-c1:sha256` digests the canonical content of the one node a `<path>.mdcx#<ref>` URI cites, without its position, so a change to any other node leaves it unchanged; `c1` is contextual-markdown's normalizer version. `file:sha256` digests the bytes of a whole file, for any other URI, including a fragment on a file that is not MDCX. Approval subjects and receipts and the charter's materialization receipt hold whole-file hashes; a binding compares their digest, so an untagged hash an existing file holds still binds the same bytes. Recorded hashes are never rewritten. The tools keep a hasher for every tag still in use: a library upgrade that changes the canonical form adds a new tag and keeps the old version computing its own.
+
+A check looks for the cited file and node first, then words its result and never prints a hash: present (a URI alone), removed since recorded, unchanged, changed since recorded, or unverified (legacy hash) for an untagged SHA-256, which is never a mismatch. It reports cannot verify, with the reason, for an unknown tag, a node tag on a whole file or a file tag on a node, a malformed digest, a cited document that no longer parses, a target that could not be read, or a ref several nodes carry when none of them matches. [`state-codec/receipt.ts`](../scripts/state-codec/receipt.ts) computes and checks them.
+
 ## Phase and blockers
 
 Where a stream sits in the pipeline and what is stopping it are independent facts, so they are separate attributes. Carried in one field, a stream blocked on an operator either lies as "active" or, marked "blocked", loses its place in the pipeline.

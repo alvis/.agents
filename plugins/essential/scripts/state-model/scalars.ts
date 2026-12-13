@@ -42,6 +42,33 @@ export const Sha256 = z
   .regex(/^[a-f0-9]{64}$/)
   .brand<"Sha256">();
 
+/**
+ * a receipt hash: `<tag>:<hex>` as the tools write it, where the tag names the
+ * canonical form and algorithm (`references/state-format.md` owns the tags), or
+ * a legacy untagged SHA-256 hex, which is read as written and never verified;
+ * a `sha256` digest has exactly 64 hex digits
+ */
+export const ReceiptHash = z.union([
+  Sha256,
+  z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]*:(?:sha256:[a-f0-9]{64}|(?!sha256:)[a-z0-9-]+:[a-f0-9]+)$/)
+    .brand<"TaggedHash">(),
+]);
+
+/**
+ * a whole-file receipt hash: `file:sha256:<hex>` as the tools write it, or a
+ * legacy untagged SHA-256 hex; approvals and materializations bind whole files,
+ * so a node or unknown tag there is refused rather than silently unmatched
+ */
+export const FileReceiptHash = z.union([
+  Sha256,
+  z
+    .string()
+    .regex(/^file:sha256:[a-f0-9]{64}$/)
+    .brand<"TaggedHash">(),
+]);
+
 /** lowercase kebab-case identity such as a Work ID, domain, or agent name */
 export const Slug = z
   .string()

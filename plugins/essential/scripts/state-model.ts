@@ -194,7 +194,7 @@ export type EntityAttributesInput<
   Entity extends EntityKind<Kind>,
 > = z.input<EntitySchema<Kind, Entity>>;
 
-/** a revision- or hash-bound path or URL */
+/** a path or URL with optional change hints */
 export type Locator = z.infer<typeof Locator>;
 /** an observed result bound to its inputs */
 export type Evidence = z.infer<typeof Evidence>;

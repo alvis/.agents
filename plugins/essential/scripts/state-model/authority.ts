@@ -1,7 +1,7 @@
 import { z } from "zod@4.6.7";
 
 import { document, entity, preamble, root } from "./definition.ts";
-import { header, Locator, Origin, traced } from "./provenance.ts";
+import { FileLocator, header, Origin, traced } from "./provenance.ts";
 import {
   ActorLink,
   CapabilityId,
@@ -52,7 +52,7 @@ export const ApprovalAttributes = z.discriminatedUnion("state", [
   z.strictObject({
     ...traced,
     state: z.literal("requested"),
-    subject: Locator,
+    subject: FileLocator,
     approver: ActorLink,
     requestedBy: ActorLink,
     requestedAt: Timestamp,
@@ -61,17 +61,17 @@ export const ApprovalAttributes = z.discriminatedUnion("state", [
   z.strictObject({
     ...traced,
     state: z.literal("approved"),
-    subject: Locator,
+    subject: FileLocator,
     approver: ActorLink,
     decidedAt: Timestamp,
     scope: Statement,
     exceptions: z.array(Statement),
-    receipt: Locator.optional(),
+    receipt: FileLocator.optional(),
   }),
   z.strictObject({
     ...traced,
     state: z.literal("rejected"),
-    subject: Locator,
+    subject: FileLocator,
     approver: ActorLink,
     decidedAt: Timestamp,
     reason: Statement,
@@ -79,7 +79,7 @@ export const ApprovalAttributes = z.discriminatedUnion("state", [
   z.strictObject({
     ...traced,
     state: z.literal("withdrawn"),
-    subject: Locator,
+    subject: FileLocator,
     by: ActorLink,
     at: Timestamp,
     reason: Statement,
@@ -87,7 +87,7 @@ export const ApprovalAttributes = z.discriminatedUnion("state", [
   // a legacy file's approval words, naming the legacy file it approved
   z.strictObject({
     state: z.literal("legacy"),
-    subject: Locator,
+    subject: FileLocator,
     approver: ActorLink,
     quote: Text,
     recordedAt: Timestamp.optional(),

@@ -35,7 +35,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
           decision: {
             attributes: {
               approver: "../../actors.mdcx#owner",
-              receipt: { uri: `artifacts/plan-approvals/${String(result.sha256)}.json`, hash: digest(receipt) },
+              receipt: { uri: `artifacts/plan-approvals/${String(result.sha256)}.json`, hash: `file:sha256:${digest(receipt)}` },
             },
           },
         });
