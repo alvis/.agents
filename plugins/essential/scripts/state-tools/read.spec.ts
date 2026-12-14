@@ -420,7 +420,7 @@ describe("fn:stateRead", () => {
     });
 
     it("should refuse an unknown view and name the views", () => {
-      expect(readTree({ view: "diff" })).toEqual({ status: "refused", text: "unsupported view 'diff'. Views: brief, runnable, outline" });
+      expect(readTree({ view: "diff" })).toEqual({ status: "refused", text: "unsupported view 'diff'. Views: brief, runnable, outline, task" });
     });
 
     it("should orient with the brief: owner, next action, counts, open tasks, and the latest events", () => {

@@ -22,7 +22,7 @@ import {
   slugOf,
 } from "./documents.ts";
 import { FIND_FIELDS, findWith } from "./find.ts";
-import { briefView, runnableView } from "./presets.ts";
+import { briefView, newTaskSeen, runnableView, taskParts, taskView } from "./presets.ts";
 import { isTypo, whereOf } from "./query.ts";
 import {
   bodyOf,
@@ -103,6 +103,8 @@ export interface StateReadInput {
   readonly cursor?: string;
   /** every field of each node, and no summary cap */
   readonly full?: boolean;
+  /** the parts a `view: "task"` read adds to the task, its parent, dependencies and verdict: `plan`, `cites`, `events`, or `all` */
+  readonly include?: string | readonly string[];
   /** the reads and searches of one call: each item overrides these fields, and `stream` defaults every item that names none */
   readonly items?: readonly ReadItem[];
 }
@@ -140,7 +142,7 @@ export interface StateReadResult {
 }
 
 /** views the engine serves */
-const VIEWS: readonly string[] = ["brief", "runnable", "outline"];
+const VIEWS: readonly string[] = ["brief", "runnable", "outline", "task"];
 
 /** longest list of refs or headings a no-match reply names */
 const SUGGESTION_LIMIT = 20;
@@ -155,7 +157,7 @@ const TIME_ATTRIBUTES: readonly string[] = ["at", "decidedAt", "recordedAt", "re
 const READ_FIELDS: ReadonlySet<string> = new Set(
   Object.keys({
     stream: 0, doc: 0, slug: 0, agent: 0, view: 0, ref: 0, span: 0, type: 0, where: 0, fields: 0, section: 0, row: 0,
-    around: 0, since: 0, until: 0, tail: 0, limit: 0, cursor: 0, full: 0,
+    around: 0, since: 0, until: 0, tail: 0, limit: 0, cursor: 0, full: 0, include: 0,
   } satisfies Record<keyof Omit<StateReadInput, "items">, 0>),
 );
 
@@ -244,7 +246,9 @@ function readOne(session: StateSession, input: StateReadInput): StateReadResult 
     return refused(`unsupported view '${view}'. Views: ${VIEWS.join(", ")}`);
   }
 
-  const doc = view === "brief" || view === "runnable" ? "stream" : (input.doc ?? "stream");
+  if (input.include !== undefined && view !== "task") return refused("include applies to view 'task'");
+
+  const doc = view === "brief" || view === "runnable" || view === "task" ? "stream" : (input.doc ?? "stream");
   const choice = chooseDocument(session, { doc, scope, slug: input.slug ?? input.agent });
 
   return choice.status === "found" ? readDocument(session, scope, choice.path, input) : answer(session, choice, input);
@@ -411,12 +415,44 @@ function readDocument(
 
   const params = { where: whereOf(input.where), limit: input.limit };
   const context = contextFor(session, new Map(), path);
+  const home = scope ?? streamOf(path);
 
   if (input.view === "brief") return ok(briefView(session, loaded, { ...params, context }));
 
   if (input.view === "runnable") return ok(runnableView(loaded, { ...params, context }));
 
-  return selectDocument(session, scope ?? streamOf(path), loaded, input);
+  if (input.view === "task") return taskRead(session, home, loaded, input);
+
+  return selectDocument(session, home, loaded, input);
+}
+
+/**
+ * reads the working context of the tasks a `view: "task"` read names
+ * @param session the state root
+ * @param scope the stream directory
+ * @param loaded the stream's `state.mdcx`
+ * @param input the read, whose `ref` names one task or a list of tasks
+ * @returns the reply; a list answers one section per task
+ */
+function taskRead(session: StateSession, scope: string | undefined, loaded: LoadedDocument, input: StateReadInput): StateReadResult {
+  const ref = input.ref;
+
+  if (ref === undefined || (Array.isArray(ref) && ref.length === 0)) return refused("view 'task' needs a ref: one task ref or a list of them");
+
+  if (isRange(ref)) return refused("view 'task' takes a task ref or a list of them, not a from/to run");
+
+  const parts = taskParts(input.include);
+
+  if (typeof parts === "string") return refused(parts);
+
+  const read = (document: LoadedDocument, part: StateReadInput) => selectDocument(session, scope, document, part);
+  const refs = typeof ref === "string" ? [ref] : (ref as readonly string[]);
+
+  const options = { parts, fields: input.fields, seen: newTaskSeen() };
+
+  if (typeof ref === "string") return taskView(session, loaded, ref, read, { ...options, list: false }) as StateReadResult;
+
+  return runBatch(refs, (index) => taskView(session, loaded, refs[index] as string, read, { ...options, list: true }) as StateReadResult);
 }
 
 /**
