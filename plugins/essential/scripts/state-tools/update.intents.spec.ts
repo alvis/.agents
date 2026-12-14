@@ -103,6 +103,7 @@ function depsFor(tree: StateTree): UpdateDeps {
   const held = { status: "held", token: "token", remainingMs: 1_800_000 } as const;
 
   return {
+    caller: { role: "main" },
     lease: { status: () => held, renew: () => held },
     citing: () => ({ nodes: [], unreadable: [] }),
     writer: () => (operation) => {

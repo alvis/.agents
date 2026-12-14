@@ -28,7 +28,9 @@ const TOKEN_SHAPE = /\b[0-9a-f]{32}\b/;
  * @returns the session
  */
 function sessionOn(root: string, runtime: string, options: { readonly role?: "main" | "subagent"; readonly now?: Date } = {}): StreamSession {
-  return newStreamSession(root, { runtime, role: options.role, clock: () => options.now ?? NOW });
+  const caller = options.role === "subagent" ? ({ role: "subagent", agent: "tech-lead" } as const) : ({ role: "main" } as const);
+
+  return newStreamSession(root, { runtime, caller, clock: () => options.now ?? NOW });
 }
 
 /**
@@ -38,7 +40,7 @@ function sessionOn(root: string, runtime: string, options: { readonly role?: "ma
  * @returns the session
  */
 function liveOn(root: string, runtime: string): StreamSession {
-  return newStreamSession(root, { runtime });
+  return newStreamSession(root, { runtime, caller: { role: "main" } });
 }
 
 /**
@@ -122,7 +124,7 @@ describe("fn:stateStream lease", () => {
   it("should revive its own expired lease and refuse another session's expired one", () => {
     const tree = createStateTree();
     let current = NOW;
-    const holder = newStreamSession(tree.root, { runtime: "session-a", clock: () => current });
+    const holder = newStreamSession(tree.root, { runtime: "session-a", caller: { role: "main" }, clock: () => current });
 
     stateStream(holder, { action: "lease", stream: WORK, op: "ensure" });
     current = LATER;
@@ -149,7 +151,7 @@ describe("fn:stateStream lease", () => {
   it("should tell the engine a lapsed or foreign lease is lost and a held one is not", () => {
     const tree = createStateTree();
     let current = NOW;
-    const holder = newStreamSession(tree.root, { runtime: "session-a", clock: () => current });
+    const holder = newStreamSession(tree.root, { runtime: "session-a", caller: { role: "main" }, clock: () => current });
     const access = holder.leases.access((workId) => join(tree.root, "works", workId));
 
     expect(access.status(WORK)).toEqual({ status: "lost", detail: `${WORK} has no lease` });
@@ -1015,6 +1017,7 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
     let swapped = false;
     const session = newStreamSession(tree.root, {
       runtime: "session-a",
+      caller: { role: "main" },
       clock: () => {
         // once the directory has moved, another holder takes the archived lease
         if (!swapped && !existsSync(work) && existsSync(archived)) {
