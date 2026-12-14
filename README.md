@@ -66,12 +66,14 @@ In T3-hosted Plan Mode, Codex emits the plan without a plan-transition tool call
 
 ### Grok Build
 
+Grok Build 2.0 is required. Switch with `grok update --channel unified`; the stable channel still serves 1.x, which is unsupported.
+
 ```bash
-cd /path/to/claude-marketplace-checkout
-grok plugin install plugins/specification --trust
+grok plugin marketplace add <source>
+grok plugin install essential@<source-name> --trust
 ```
 
-Grok reads `.grok-plugin/marketplace.json`, a structural projection of the authoritative Claude catalog, and validates each plugin's thin `.grok-plugin/plugin.json` adapter. Install is source-scoped: `grok plugin install` takes a local path directly and `--trust` enables it, while `marketplace add` only lists discovery entries.
+Grok reads `.claude-plugin/marketplace.json` and each plugin's `.claude-plugin/plugin.json` directly; the repository ships no Grok-specific manifest. Pin `@<source-name>` on every install, because a bare plugin name can fail with "Couldn't scan every marketplace".
 
 Grok 2.0 also auto-loads every plugin installed in Claude Code. When the same name exists in both, Grok uses Claude Code's copy and ignores its own install, so using both apps means the Claude Code copy wins. To use only the Grok copy, uninstall the plugin in Claude Code; listing names under `[plugins] disabled` in `~/.grok/config.toml` disables every copy with that name.
 
@@ -182,7 +184,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 
 A cross-harness agent team is organized into a main-session Project Manager, domain leads, and their teammates. Shared operation lives in `plugins/essential/hooks/ALLAGENT.md` and `plugins/essential/hooks/MAINAGENT.md`, subagent conduct lives in `plugins/essential/directions/subagent.md`, a subagent's one mandated pre-read from `plugins/essential/hooks/SUBAGENT.md`, the scripted-execution proxy protocol lives in `plugins/essential/references/scripted-execution.md`, owner-specific routing lives in each contributing plugin's `plugins/<owner>/hooks/ALLAGENT.md`, and per-agent delegation topology lives in each agent definition. A plugin that owns an injected domain policy carries a `plugins/<owner>/hooks/MAINAGENT.md`, injected at `SessionStart` only: `coding` selects topology by semantic risk and `web` binds design initiatives to `design-lead`. Each lead wraps its `## Collaboration` map in an `<IMPORTANT>` tag, marking it as the map the lead routes from.
 
-Use [essential:install](plugins/essential/skills/install/SKILL.md) to install or refresh agents in Claude Code, Codex, Grok Build, or OpenCode V2. It stages definitions from the canonical split templates, protects conflicting files, and records ownership for [essential:uninstall](plugins/essential/skills/uninstall/SKILL.md). Uninstall preserves edited and unrelated files. Grok installation also manages its startup attachment; the other harnesses never touch Grok configuration. OpenCode installation writes only agents and prints the `opencode.json` entry that loads the plugins. Changes take effect in the next session.
+Use [essential:install](plugins/essential/skills/install/SKILL.md) to install or refresh agents in Claude Code, Codex, Grok Build, or OpenCode V2. It stages definitions from the canonical split templates, protects conflicting files, and records ownership for [essential:uninstall](plugins/essential/skills/uninstall/SKILL.md). Uninstall preserves edited and unrelated files. On Grok it installs only from enabled, trusted plugins of this marketplace, and the other harnesses never touch Grok configuration. OpenCode installation writes only agents and prints the `opencode.json` entry that loads the plugins. Changes take effect in the next session.
 
 ### Roster
 
@@ -307,7 +309,7 @@ These checks require the installed harness CLIs and stay outside the suite:
 
 ```bash
 claude plugin validate --strict .
-grok plugin validate plugins/<p>
+grok plugin validate plugins/<p>   # reads .claude-plugin
 ```
 
 Each runs against its installed CLI by hand before publishing a manifest change.

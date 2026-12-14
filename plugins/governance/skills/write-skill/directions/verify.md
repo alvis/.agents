@@ -10,7 +10,7 @@ Loaded by `SKILL.md` when the requested action is `verify`. Validate a new or ch
 - The Agent Skills specification owns the portable directory, required frontmatter, and supporting-file contract.
 - Claude Code's validator owns Claude manifest and frontmatter schema correctness only.
 - `quick_validate.ts` owns repository policies only; it must not duplicate the evolving Claude schema. Its default run delegates schema validation to Claude; `--policy-only` is the bounded path when that validator is not available.
-- Codex and Grok Build validation use the documented Agent Skills contract and each harness's documented behavior. Do not invent a `codex plugin validate` command or infer support from a Claude-only field; Grok Build's documented `grok plugin validate` may be used where that CLI is installed.
+- Codex and Grok Build validation use the documented Agent Skills contract and each harness's documented behavior. Do not invent a `codex plugin validate` command or infer support from a Claude-only field; Grok Build 2.0's `grok plugin validate plugins/<p>` (which reads `.claude-plugin`) may be used where that CLI is installed.
 - Functional and trigger checks are required when behavior or discovery changed, not for a wording-only edit with unchanged meaning.
 - The cold-start release gate in `directions/functional-mode.md` applies to every `create`, operational `update`, and standalone verification claiming behavioral self-sufficiency. Optional harness runtime evaluation is a separate check.
 - Structural mode checks structure and policy only. It may return structural `PASS`, but cannot claim behavioral or self-sufficiency validation.

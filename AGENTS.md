@@ -14,7 +14,7 @@ Give every fact one authoritative file. A second mention links to that authority
 
 Do not hard-wrap prose: every paragraph occupies one source line. Within a plugin, relative file references stay inside that plugin; name a cross-plugin file as `<plugin>:<path-within-plugin>` instead of escaping through `../` or spelling a repository-relative `plugins/<plugin>/...` path.
 
-A plugin may load or execute scripts only inside itself or a declared dependency. Resolve a dependency with the invoking plugin's `scripts/plugin-root <plugin>` projection; never infer sibling or cache layouts in a hook. [`ADR-2`](docs/architecture/decisions/harness/adr-2-declared-marketplace-plugin-resolution.md) owns the accepted resolver design and its single duplication exception.
+A plugin may load or execute scripts only inside itself or a declared dependency. Resolve a dependency with the invoking plugin's `scripts/plugin-root <plugin>` projection; never infer sibling or cache layouts in a hook. [`ADR-5`](docs/architecture/decisions/harness/adr-5-install-record-plugin-resolution.md) owns the accepted resolver design and its single duplication exception.
 
 ## Route the task
 
@@ -30,12 +30,11 @@ Start with [project documentation](docs/README.md), then read the authority for 
 
 | Artifact | Path |
 | --- | --- |
-| Claude marketplace manifest | `.claude-plugin/marketplace.json` |
+| Claude marketplace manifest | `.claude-plugin/marketplace.json` (Grok Build 2.0 installs from it too) |
 | Codex marketplace projection | `.agents/plugins/marketplace.json` |
-| Grok marketplace projection | `.grok-plugin/marketplace.json` |
 | OpenCode V2 adapter | `scripts/opencode/` + `scripts/opencode_contract.json` + `scripts/opencode_hook_receipts.ts` |
 | Harness compatibility matrix | `COMPATIBILITY.md` |
-| Plugin manifests | `plugins/<p>/.{claude,codex,grok}-plugin/plugin.json` |
+| Plugin manifests | `plugins/<p>/.{claude,codex}-plugin/plugin.json` (Grok Build 2.0 reads `.claude-plugin`) |
 | Skill | `plugins/<p>/skills/<name>/SKILL.md` plus its content directories |
 | Agent | `plugins/<p>/agents/<name>/base.md` + `frontmatter/{meta,claude,codex,grok}.json` |
 | Standard | `plugins/<p>/standards/<name>/{meta,scan,write}.md` + `rules/` |

@@ -2,7 +2,7 @@
 
 This manually maintained matrix covers every skill and agent this repository ships. Update it when source manifests or harness documentation change.
 
-Claude Code, Codex, and Grok Build are native targets. OpenCode V2 is a compatibility target: its adapter in `scripts/opencode/` loads this marketplace in place from a source checkout ([Harness projections](docs/architecture/harness-projections.md#opencode-in-place-loading)). An OpenCode hook that runs only during a model turn is proven by specs against a fake V2 plugin context, not live; its row stays at or below 🟡 and says so, and a row whose adapter relies on an `experimental.*` V2 API is 🧪.
+Claude Code, Codex, and Grok Build are native targets. Grok Build 2.0 or later is required (`grok update --channel unified`; the stable channel still serves 1.x), and 1.x is unsupported. OpenCode V2 is a compatibility target: its adapter in `scripts/opencode/` loads this marketplace in place from a source checkout ([Harness projections](docs/architecture/harness-projections.md#opencode-in-place-loading)). An OpenCode hook that runs only during a model turn is proven by specs against a fake V2 plugin context, not live; its row stays at or below 🟡 and says so, and a row whose adapter relies on an `experimental.*` V2 API is 🧪.
 
 ## Legend
 
@@ -155,4 +155,4 @@ Claude Code, Codex, and Grok Build are native targets. OpenCode V2 is a compatib
 ## Documentation sources
 
 - OpenCode V2: [Harness projections](docs/architecture/harness-projections.md#upstream-documentation) names the published 2.5.1 packages and the live check behind these rows.
-- Grok Build: [xAI skills, plugins, and marketplaces](https://docs.x.ai/build/features/skills-plugins-marketplaces).
+- Grok Build: [Grok Build skills, plugins, and marketplaces](https://docs.grok.com/build/features/skills-plugins-marketplaces).
