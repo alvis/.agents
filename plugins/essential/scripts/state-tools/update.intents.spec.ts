@@ -885,6 +885,27 @@ describe("fn:stateUpdate intents", () => {
       expect(tree.read(decision("zod-only"))).toBe(before);
     });
 
+    it.each(["affects", "invalidates", "preserves", "supersedes"])("should refuse a generic set of %s on a decision that left proposed, naming supersession", (key) => {
+      const tree = releaseTree();
+      const before = tree.read(decision("zod-only"));
+
+      const result = run(tree, [{ doc: "decision", slug: "zod-only", set: `@${key}`, to: ["task-REL"] } as UpdateOp]);
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toContain(`${key} is fixed once zod-only leaves proposed; record the change as a successor's decide with supersedes: zod-only`);
+      expect(tree.read(decision("zod-only"))).toBe(before);
+    });
+
+    it("should let a generic set name what a proposed decision affects, for its acceptance to sweep", () => {
+      const tree = releaseTree();
+
+      run(tree, [VENDOR]);
+      const result = run(tree, [{ doc: "decision", slug: "vendor-zod", set: "@affects", to: ["task-REL"] } as UpdateOp]);
+
+      expect(result.status).toBe("ok");
+      expect(frontOf(tree.read(decision("vendor-zod")), "decision")).toMatchObject({ status: "proposed", affects: ["task-REL"] });
+    });
+
     /**
      * a release tree whose notes are finished, so the tag is next
      * @returns the tree

@@ -2053,7 +2053,7 @@ describe("fn:stateUpdate", () => {
           dryRun: true,
           ops: [
             { create: "change", slug: "zod-v4", attrs, body: "# Pin Zod 4\n\nZod 4 it is." },
-                      ],
+          ],
           read: [{ doc: "change", slug: "zod-v4" }],
         },
         depsFor(tree),
