@@ -46,6 +46,15 @@ Native hooks execute only plugin-local scripts or scripts in declared dependenci
 
 The resolver takes one plugin name and returns that plugin's canonical installed root. The lookup targets the marketplace that the invoking plugin's manifest declares for that dependency, or the invoking plugin's own marketplace otherwise. Claude Code uses its installed-plugin registry, Codex uses the target marketplace cache with ambiguity rejection, and Grok Build uses the source-shaped plugin set of the enclosing marketplace. Every candidate is verified against its harness manifest, and an absent or ambiguous dependency exits 1 with empty stdout.
 
+## State tools and guard
+
+Essential's `state` MCP server ([state-tools.md](../../plugins/essential/references/state-tools.md)) and its `state-guard` PreToolUse hook ([ADR-4](decisions/state/adr-4-state-tools.md)) project differently per harness, and [`COMPATIBILITY.md`](../../COMPATIBILITY.md) records the resulting support:
+
+- Claude Code reads the server from the Claude manifest's `.mcp.json`, whose launcher receives `${CLAUDE_PLUGIN_ROOT}` and sets `ESSENTIAL_STATE_GUARD=enforced`. The guard writes a caller record for each state tool call, keyed by the `tool_use_id` the server receives as `claudecode/toolUseId`.
+- Codex reads `.codex-mcp.json`, named by the Codex manifest, because Codex starts a plugin's server in the plugin folder and passes no plugin-root variable; the launcher takes that folder, and the server resolves the state root from the directory the guard records with each call.
+- Grok Build loads the Claude manifest's `.mcp.json`, falling back to `GROK_PLUGIN_ROOT`. Its PreToolUse validators run, but its MCP tool names do not match the guard's registrations, so no caller is recorded and the enforced server refuses every write.
+- OpenCode V1's adapter substitutes the projected bundle path for the plugin root and applies `opencode_mcp_environment` from `scripts/opencode_contract.json`, which sets `ESSENTIAL_STATE_GUARD=advisory`; it projects no guard, so the server treats every call as the main agent's.
+
 ## Conditional domain context
 
 Essential's static payload remains universal. The client, coding, creative, governance, maths, React, specification, and web plugins instead own deterministic request, operation, and agent-role matchers in their local `plugins/<p>/hooks/context.json`. <!-- doc-path-gate: ignore --> Matching a domain activates its `ALLAGENT.md` plus the audience payload for the current context lifetime. Activated domains are sticky: later evidence may add another domain without a restart, while an unchanged payload identity is not delivered again. `startup` and `clear` begin a fresh lifetime; `resume` and `compact` retain acknowledged delivery. Missing, malformed, or mismatched identity evidence fails safe by emitting applicable instructions again.
@@ -108,7 +117,7 @@ Agent names remain canonical because routing payloads refer to them. A duplicate
 
 OpenCode V1 loads `plugins/alvis-marketplace.js` without extra npm dependencies. <!-- doc-path-gate: ignore --> The adapter validates the manifest's resolved hook receipts, then:
 
-- adds absent MCP definitions to the merged configuration, mapping Claude HTTP servers to OpenCode remote servers and command definitions to local arrays;
+- adds absent MCP definitions to the merged configuration, mapping Claude HTTP servers to OpenCode remote servers and command definitions to local arrays with the projected bundle path substituted for the plugin root and the contract's `opencode_mcp_environment` applied;
 - preserves an existing user or project MCP entry with the same name and logs a warning;
 - builds root, child, and unresolved universal context from each receipt's audience, then reconstructs only the active domain context for the current request;
 - executes receipt-bound context scripts and payloads through `experimental.chat.system.transform`, mutating `output.system` in place;
