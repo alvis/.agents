@@ -59,36 +59,52 @@ export function runBatch<Status extends string>(
 ): BatchOutcome<Status> {
   const finished: BatchItemResult<Status>[] = [];
   const sections: string[] = [];
+  const total = labels.length;
+  const size = (parts: readonly string[]): number => parts.join("\n").length;
 
   for (const index of labels.keys()) {
-    // an item is not run once the budget is spent, so a spent budget costs nothing more
-    if (index > 0 && sections.join("\n").length >= REPLY_BUDGET) break;
+    // the first item is kept whole whatever its size, so a batch always answers something; the rest wait for a later call
+    // an item is not run once the notice for the rest would no longer fit, so a spent budget costs nothing more
+    if (index > 0 && size([...sections, noticeOf(index + 1, total)]) > REPLY_BUDGET) break;
 
     const item = run(index);
     const section = sectionOf(labels, index, item.status, item.text);
+    // what the rest of the batch costs when it is dropped from the next item on
+    const rest = index + 1 < total ? [noticeOf(index + 2, total)] : [];
 
-    // the first item is kept whole whatever its size, so a batch always answers something; the rest wait for a later call
-    if (index > 0 && sections.join("\n").length + section.length + 1 > REPLY_BUDGET) break;
+    if (index > 0 && size([...sections, section, ...rest]) > REPLY_BUDGET) break;
 
     finished.push(item);
     sections.push(section);
   }
 
-  const first = finished.length + 1;
-  const dropped = labels.slice(finished.length);
-  const where = dropped.length === 1 ? `item ${first}` : `items ${first}..${labels.length}`;
-  const notices = dropped.map((_label, offset) => sectionOf(labels, finished.length + offset, TRUNCATED, `continue with ${where}`));
+  const dropped = total - finished.length;
   const issues = finished.flatMap((item) => item.issues ?? []);
-  const statuses = [...finished.map((item) => item.status), ...dropped.map(() => TRUNCATED)];
+  const statuses = [...finished.map((item) => item.status), ...Array.from({ length: dropped }, () => TRUNCATED)];
   // `ok` ranks last, so a batch of ok items is ok and any other outcome outranks it
   const worst = [...SEVERITY, "ok"].find((status) => statuses.includes(status as Status));
 
   return {
     status: worst as Status | "truncated",
-    text: labels.length === 1 ? (finished[0] as BatchItemResult<Status>).text : [...sections, ...notices].join("\n"),
+    text:
+      total === 1
+        ? (finished[0] as BatchItemResult<Status>).text
+        : [...sections, ...(dropped > 0 ? [noticeOf(finished.length + 1, total)] : [])].join("\n"),
     results: statuses.map((status, index) => ({ label: labels[index] as string, status: status as Status | "truncated" })),
     ...(issues.length === 0 ? {} : { issues }),
   };
+}
+
+/**
+ * words the one notice that stands for every item left for a later call
+ * @param first the 1-based index of the first item left
+ * @param last the 1-based index of the last item
+ * @returns a `truncated` section naming the items to continue with
+ */
+function noticeOf(first: number, last: number): string {
+  return first === last
+    ? `## ${first} · ${TRUNCATED}\ncontinue with item ${first}`
+    : `## ${first}..${last} · ${TRUNCATED}\ncontinue with items ${first}..${last}`;
 }
 
 /**
@@ -113,6 +129,16 @@ export function labelsOf(items: readonly { readonly label?: unknown }[]): readon
 }
 
 /**
+ * words the refusal of a list longer than the cap, for the lists of items, searches, and refs alike
+ * @param field the field that lists
+ * @param count how many it listed
+ * @returns the refusal
+ */
+export function overCap(field: string, count: number): string {
+  return `${field} takes at most ${MAX_ITEMS} items, got ${count}`;
+}
+
+/**
  * checks what a batch call must satisfy before any item runs
  * @param session the state root
  * @param input the call
@@ -130,7 +156,7 @@ export function batchRefusal(
 
   if (!Array.isArray(items) || items.length === 0) return { status: "refused", text: `${field} needs at least one item` };
 
-  if (items.length > MAX_ITEMS) return { status: "refused", text: `${field} takes at most ${MAX_ITEMS} items, got ${items.length}` };
+  if (items.length > MAX_ITEMS) return { status: "refused", text: overCap(field, items.length) };
 
   const unknown = Object.keys(input).find((key) => key !== field && !known.has(key));
 

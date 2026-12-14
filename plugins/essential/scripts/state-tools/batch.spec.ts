@@ -242,11 +242,15 @@ describe("the reply budget", () => {
     const batch = read({ items: Array.from({ length: Math.min(count, MAX_ITEMS) }, () => big) }, root);
     const dropped = batch.results?.filter(({ status }) => status === "truncated") ?? [];
 
-    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET + 200);
+    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET);
     expect(dropped.length).toBeGreaterThan(0);
     expect(batch.results?.[0]?.status).toBe("ok");
     expect(batch.status).toBe("truncated");
-    expect(batch.text).toMatch(new RegExp(`## ${batch.results!.length - dropped.length + 1} · truncated\\ncontinue with items ${batch.results!.length - dropped.length + 1}\\.\\.${batch.results!.length}$`, "m"));
+    const first = batch.results!.length - dropped.length + 1;
+    const last = batch.results!.length;
+
+    expect(batch.text.match(/ · truncated/g)).toHaveLength(1);
+    expect(batch.text.endsWith(first === last ? `## ${last} · truncated\ncontinue with item ${last}` : `## ${first}..${last} · truncated\ncontinue with items ${first}..${last}`)).toBe(true);
   });
 });
 
@@ -265,7 +269,7 @@ describe("runBatch", () => {
       { label: "a", status: "ok" },
       { label: "b", status: "truncated" },
     ]);
-    expect(batch.text.endsWith("## b · truncated\ncontinue with item 2")).toBe(true);
+    expect(batch.text.endsWith("## 2 · truncated\ncontinue with item 2")).toBe(true);
   });
 
   it("names a lone dropped item as one item", () => {
@@ -273,6 +277,29 @@ describe("runBatch", () => {
     const batch = runBatch(["a", "b"], () => ({ status: "ok", text: body }));
 
     expect(batch.text.endsWith("continue with item 2")).toBe(true);
+  });
+
+  it("answers a dropped run with one notice, counted inside the budget, and keeps a result per item", () => {
+    const body = "z".repeat(3_000);
+    const labels = Array.from({ length: MAX_ITEMS }, (_, index) => `n${index}`);
+    const batch = runBatch(labels, () => ({ status: "ok", text: body }));
+    const kept = batch.results.filter(({ status }) => status === "ok").length;
+
+    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET);
+    expect(batch.text.match(/ · truncated/g)).toHaveLength(1);
+    expect(batch.results).toHaveLength(MAX_ITEMS);
+    expect(batch.text.endsWith(`## ${kept + 1}..${MAX_ITEMS} · truncated\ncontinue with items ${kept + 1}..${MAX_ITEMS}`)).toBe(true);
+  });
+
+  it("drops an item that would fit only without the notice, at the exact budget", () => {
+    const section = (label: string, text: string): number => `## ${label}\n${text}`.length;
+    const first = "a".repeat(REPLY_BUDGET - 200);
+    // the second would fit whole, but not together with the notice that the third's absence needs
+    const second = "b".repeat(REPLY_BUDGET - section("1", first) - 1 - section("2", "") - 1);
+    const batch = runBatch(["1", "2", "3"], (index) => ({ status: "ok", text: [first, second, "c"][index] as string }));
+
+    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET);
+    expect(batch.results.map(({ status }) => status)).toEqual(["ok", "truncated", "truncated"]);
   });
 
   it("passes the issues of an item on", () => {
@@ -351,7 +378,7 @@ describe("stateFind searches", () => {
     const { root } = tree();
     const batch = stateFind(root, { stream: WORK, text: "a", limit: 60, searches: Array.from({ length: MAX_ITEMS }, () => ({})) });
 
-    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET + 200);
+    expect(batch.text.length).toBeLessThanOrEqual(REPLY_BUDGET);
     expect(batch.results?.some(({ status }) => status === "truncated")).toBe(true);
   });
 });
