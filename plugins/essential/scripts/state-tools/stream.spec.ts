@@ -1109,7 +1109,7 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
     const path = join(tree.root, "works", WORK, "lease.json");
 
-    writeFileSync(path, JSON.stringify({ ...leaseOf(tree.root), pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
+    writeFileSync(path, JSON.stringify({ ...leaseOf(tree.root), server_pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
 
     const restarted = liveOn(tree.root, "session-a");
     const refused = stateStream(restarted, { action: "open", stream: WORK });
@@ -1131,7 +1131,7 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
 
     const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
 
-    writeFileSync(join(tree.root, "works", WORK, "lease.json"), JSON.stringify({ ...leaseOf(tree.root), pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
+    writeFileSync(join(tree.root, "works", WORK, "lease.json"), JSON.stringify({ ...leaseOf(tree.root), server_pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
 
     const result = stateStream(liveOn(tree.root, "session-b"), { action: "open", stream: WORK, takeover: true });
 

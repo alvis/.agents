@@ -244,7 +244,7 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 # no new material change, since the write it undoes already marked the checkpoint.
 if [[ $remove -eq 1 ]]; then
   ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
-    --work-dir "$work_dir" --ttl "$ttl" >/dev/null
+    --work-dir "$work_dir" --ttl "$ttl" >/dev/null || refuse lease_not_renewed 4
   verify_expected
   rm -f -- "$target_path"
   jq -n --arg status removed --arg target "$target_path" \
@@ -312,7 +312,7 @@ fi
 # the write (atomically where the filesystem allows; see replace-file.sh).
 now="$(date +%s)"
 ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
-  --work-dir "$work_dir" --ttl "$ttl" >/dev/null
+  --work-dir "$work_dir" --ttl "$ttl" >/dev/null || refuse lease_not_renewed 4
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
 verify_expected
