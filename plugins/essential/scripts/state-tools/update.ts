@@ -20,7 +20,7 @@ import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { chooseDocument, describeParseFailure, isParseFailure, openSession, overlaySession, resolveScope, slugOf } from "./documents.ts";
-import { isIntent, nextOps, outlook, planIntent, rebased, SUBMISSION_NEXT } from "./intents.ts";
+import { isIntent, nextOps, outlook, planIntent, rebased } from "./intents.ts";
 import { bodyOf, isEntity } from "./prose.ts";
 import { isTypo, readBatch } from "./read.ts";
 
@@ -270,6 +270,9 @@ const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   journal: "journal segments are opened by the tools when a journal fills",
   "evidence-log": "evidence segments and their index are opened by the tools when evidence is recorded",
 };
+
+/** single-file kinds an op may create while absent: the overviews opened with the first child of their folder */
+const LAZY_KINDS: ReadonlySet<DocumentKind> = new Set(["record-index", "review"]);
 
 /** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -824,12 +827,19 @@ function intend(call: Call, op: IntentOp, index: number): void {
   let run: Run | undefined;
 
   for (const generic of plan.ops) {
+    if ("create" in generic) {
+      run = flush(call, run);
+      create(call, generic, index);
+      continue;
+    }
+
     const target = generic as OpTarget;
 
     run = joinRun(call, run, draftOf(call, target.doc ?? "stream", target.slug), generic, index);
   }
 
   flush(call, run);
+  call.derived.push(...(plan.notes ?? []));
 }
 
 /**
@@ -841,14 +851,25 @@ function intend(call: Call, op: IntentOp, index: number): void {
 function intentState(call: Call, stream: Draft, op: IntentOp, index: number): IntentState {
   const root = (rootOf(parsedOf(stream), "stream").node as NodeView).attributes ?? {};
   const pending = new Map<string, number>();
+  // an intent may append several events, all planned before the first is applied
+  let issued = 0;
 
   return {
     streamPath: stream.path,
     tasks: tasksOf(stream),
     evidence: evidenceRefs(call),
-    event: () => eventRef(call, root.stateRevision),
+    event: () => {
+      const [, at, sequence] = /^event-(\d+)-(\d+)$/.exec(eventRef(call, root.stateRevision)) as RegExpExecArray;
+
+      issued += 1;
+
+      return `event-${at}-${Number(sequence) + issued - 1}`;
+    },
     evidenceHome: (node) => evidenceHome(call, nodeBytes(call, node, op as UpdateOp, index), pending).path,
     now: timestamp(call.now),
+    revision: typeof root.stateRevision === "number" ? root.stateRevision : 0,
+    read: (path) => call.drafts.get(path)?.source ?? call.session.content(path),
+    list: (folder) => [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((path) => path.startsWith(`${folder}/`)),
   };
 }
 
@@ -1173,7 +1194,10 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   const kind = op.create as DocumentKind;
   const patterns = STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`)).filter((pattern) => pattern.includes("*"));
 
-  if (patterns.length === 0) throw refuse(`${kind} has one file; edit it rather than create one`);
+  // an overview is opened with the first child of its folder, per essential:references/overviews.md
+  const lazy = patterns.length === 0 && LAZY_KINDS.has(kind) ? STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`)) : undefined;
+
+  if (patterns.length === 0 && lazy === undefined) throw refuse(`${kind} has one file; edit it rather than create one`);
 
   const uncreated = UNCREATED_KINDS[kind];
 
@@ -1182,15 +1206,11 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   // the lease guards this stream's folder only, so a file elsewhere is never this call's to make
   const inside = patterns.filter((pattern) => pattern.startsWith(`${call.scope}/`));
 
-  if (inside.length === 0) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
+  if (inside.length === 0 && lazy === undefined) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
 
-  if (op.slug === undefined) throw refuse("name the new file with slug");
+  const path = lazy === undefined ? slugged(kind, inside, op.slug, refuse) : lazy.find((candidate) => (lazy.length === 1 ? op.slug === undefined : posix.basename(candidate, ".mdcx") === op.slug));
 
-  if (!op.slug.split("/").every((segment) => SLUG.test(segment))) throw refuse(`slug '${op.slug}' is not lowercase words joined by hyphens`);
-
-  const path = inside.map((pattern) => pathOf(pattern, op.slug as string)).find((candidate) => candidate !== undefined && kindForPath(candidate) === kind);
-
-  if (path === undefined) throw refuse(`slug '${op.slug}' names no ${kind} file; ${kind} files live at ${inside.join(", ")}`);
+  if (path === undefined) throw refuse(`${kind} is one of ${lazy?.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
     throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
@@ -1252,6 +1272,26 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
  * @param refuse words a refusal of the create
  * @returns the keys and their values
  */
+/**
+ * places a new file of a kind with many files by its slug
+ * @param kind the kind
+ * @param inside its path patterns inside the stream's folder
+ * @param slug the slug the op gives
+ * @param refuse words a refusal
+ * @returns the path
+ */
+function slugged(kind: DocumentKind, inside: readonly string[], slug: string | undefined, refuse: (reason: string) => Halt): string {
+  if (slug === undefined) throw refuse("name the new file with slug");
+
+  if (!slug.split("/").every((segment) => SLUG.test(segment))) throw refuse(`slug '${slug}' is not lowercase words joined by hyphens`);
+
+  const path = inside.map((pattern) => pathOf(pattern, slug)).find((candidate) => candidate !== undefined && kindForPath(candidate) === kind);
+
+  if (path === undefined) throw refuse(`slug '${slug}' names no ${kind} file; ${kind} files live at ${inside.join(", ")}`);
+
+  return path;
+}
+
 function toolWritten(call: Call, kind: DocumentKind, refuse: (reason: string) => Halt): Readonly<Record<string, StateValue>> {
   const declared = attributeNames(kind, STATE_DOCUMENTS[kind].root);
   const values: Readonly<Record<string, () => StateValue>> = {
@@ -1441,6 +1481,14 @@ function setStep(
   }
 
   const value = refuseHash(op.to, op, index);
+
+  // null removes the attribute, as `expect` reads null for absent
+  if (value === null) {
+    return {
+      edits: current === undefined ? [] : [{ action: "deleteAttribute", target, key }],
+      applied: { ...(ref === undefined ? {} : { ref }), change: `${op.set.replace(/^@/, "")} → absent`, cites: ref !== undefined, added: false },
+    };
+  }
 
   return {
     edits: [{ action: "setAttribute", target, key, value: value as never }],
@@ -2436,15 +2484,30 @@ function timestamp(now: Date): string {
  * @param call the working set
  */
 function rebuildReview(call: Call): void {
-  const areas = [...call.drafts.values()].filter((draft) => draft.kind === "review-area" && draft.source !== draft.original);
+  const changed = [...call.drafts.values()].filter((draft) => draft.kind === "review-area" && draft.source !== draft.original);
 
-  if (areas.length === 0) return;
+  if (changed.length === 0) return;
 
   const path = `${call.scope}/review.mdcx`;
 
   if (!call.drafts.has(path) && call.session.content(path) === undefined) return;
 
   const draft = loadDraft(call, path, "review");
+  // a roll-up this call opens covers every area, the unchanged ones too
+  const areas =
+    draft.created === undefined
+      ? changed
+      : [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((area) => kindForPath(area) === "review-area").toSorted().map((area) => loadDraft(call, area, "review-area"));
+  const summaries = select(parse(draft.source), { node: "state:area-summary" });
+
+  // an area the roll-up does not list yet gets its row, counted below with the rest
+  for (const area of areas) {
+    if (summaries.some((summary) => resolveLink(path, String((summary.node as NodeView).attributes?.path))?.target === area.path)) continue;
+
+    const content = { kind: "state", type: "area-summary", form: "block", ref: posix.basename(area.path, ".mdcx"), attributes: { path: posix.relative(posix.dirname(path), area.path), ...countsOf(area.source) }, children: [] };
+
+    draft.source = patch(draft.source, [{ action: "insert", target: rootOf(parse(draft.source), "review"), position: "last", content: content as unknown as NodeShape }]).source;
+  }
 
   for (const summary of select(parse(draft.source), { node: "state:area-summary" })) {
     const attributes = (summary.node as NodeView).attributes ?? {};
@@ -3016,7 +3079,8 @@ function reply(header: string, call: Call, citing: Citations): string {
   const shown = call.applied.filter((applied, position) => {
     const later = "set" in applied.op ? call.applied.slice(position + 1).find((other) => other.path === applied.path && "set" in other.op && other.op.set === (applied.op as { readonly set: string }).set) : undefined;
 
-    if (later !== undefined) collapsed.add(applied.index).add(later.index);
+    // a node's attribute, such as a task's status, two intents changed; a front-matter key says nothing of which op is which
+    if (later !== undefined && !(applied.op as { readonly set: string }).set.startsWith("@")) collapsed.add(applied.index).add(later.index);
 
     return later === undefined;
   });
@@ -3027,7 +3091,8 @@ function reply(header: string, call: Call, citing: Citations): string {
     const intent = collapsed.has(applied.index) && "append" in applied.op && applied.op.append.type.replace(/^state:/, "") === "event" ? call.intents.get(applied.index) : undefined;
     const change = intent === undefined ? applied.change : `${applied.change} (${intent})`;
 
-    return applied.path === main ? change : `${basename(applied.path, ".mdcx")} ${change}`;
+    // a created document's change is its path already
+    return applied.path === main || "create" in applied.op ? change : `${basename(applied.path, ".mdcx")} ${change}`;
   });
   // a journal event is history: it records what held when it was written, so a hash it holds going stale is expected
   const listed = citing.nodes.filter((node) => kindForPath(node.path) !== "journal");
@@ -3078,6 +3143,10 @@ function labelOf(op: UpdateOp): string {
   if ("start" in op) return `start ${op.start}`;
 
   if ("record" in op) return `record ${op.record}`;
+
+  if ("decide" in op) return `decide ${op.decide}`;
+
+  if ("review" in op) return `review ${op.review}`;
 
   return `remove ${op.remove}`;
 }

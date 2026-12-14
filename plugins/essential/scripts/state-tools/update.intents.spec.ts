@@ -1,4 +1,7 @@
 import { parse, select } from "contextual-markdown@1.1.0";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { createStateTree, edit, WORK } from "../state-codec/test-support.ts";
@@ -28,6 +31,10 @@ const state = `${work}/state.mdcx`;
 const journal = `${work}/state/journal.mdcx`;
 const evidenceIndex = `${work}/state/evidence.mdcx`;
 const segment = (number: string): string => `${work}/state/${number}-evidence.mdcx`;
+const decisionsIndex = `${work}/decisions.mdcx`;
+const decision = (slug: string): string => `${work}/decisions/${slug}.mdcx`;
+const reviewRollUp = `${work}/review.mdcx`;
+const area = (name: string): string => `${work}/reviews/${name}.mdcx`;
 
 /**
  * an evidence-log document
@@ -126,6 +133,25 @@ function run(tree: StateTree, ops: readonly UpdateOp[], extra: { readonly dryRun
  */
 function attributesOf(source: string, ref: string): Readonly<Record<string, unknown>> {
   return ((select(parse(source), { ref })[0]?.node as { readonly attributes?: Readonly<Record<string, unknown>> } | undefined)?.attributes) ?? {};
+}
+
+/**
+ * reads a document's front matter
+ * @param source the document
+ * @param type its root type, without the `state:` prefix
+ * @returns its attributes
+ */
+function frontOf(source: string, type: string): Readonly<Record<string, unknown>> {
+  return ((select(parse(source), { node: `state:${type}` })[0]?.node as { readonly attributes?: Readonly<Record<string, unknown>> } | undefined)?.attributes) ?? {};
+}
+
+/**
+ * reads a document's headings
+ * @param source the document
+ * @returns their text, in order
+ */
+function headingsOf(source: string): readonly string[] {
+  return source.split("\n").filter((line) => line.startsWith("#")).map((line) => line.replace(/^#+ /, ""));
 }
 
 /**
@@ -738,12 +764,271 @@ describe("fn:stateUpdate intents", () => {
     it("should refuse an event type outside the journal's", () => {
       const tree = releaseTree();
 
-      const result = run(tree, [{ record: "review", subject: "task-REL", summary: "Round 2" }]);
+      const result = run(tree, [{ record: "approval", subject: "task-REL", summary: "Round 2" }]);
 
       expect(result).toEqual({
         status: "refused",
-        text: "refused · nothing written\nop 1 record review: no event type 'review'. Types: status, decision, revision, sync, sweep, lease",
+        text: "refused · nothing written\nop 1 record approval: no event type 'approval'. Types: status, decision, revision, sync, sweep, review, lease",
       });
+    });
+  });
+
+  describe("decide", () => {
+    const VENDOR: UpdateOp = { decide: "vendor-zod", headline: "Vendor Zod", decision: "Vendor Zod 4 into the plugin.", rationale: "The registry was down twice.", provenance: ["User approval 2026-12-13"] };
+    const SWEEP: UpdateOp = { ...VENDOR, status: "accepted", affects: ["task-LFE@7"], invalidates: ["state.mdcx#ev-contract-tests"] } as UpdateOp;
+
+    it("should write the decision from the template, its overview row and its event under one revision", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ ...VENDOR, alternatives: "Keep the registry.", tradeoffs: ["A larger plugin"], impact: "Installs work offline." } as UpdateOp]);
+      const [, changes, ...rest] = result.text.split("\n");
+      const source = tree.read(decision("vendor-zod"));
+
+      expect(result.status).toBe("ok");
+      expect(frontOf(source, "decision")).toEqual({
+        headline: "Vendor Zod",
+        owner: "main-agent",
+        created: "2026-12-13T10:00:00Z",
+        provenance: ["User approval 2026-12-13"],
+        schema: "essential.state/v1",
+        status: "proposed",
+      });
+      expect(headingsOf(source)).toEqual(["Vendor Zod", "✅ Decision", "🧭 Rationale", "🔀 Alternatives considered", "🤝 Accepted Trade Offs", "⚖️ Impact"]);
+      expect(source).toContain("A larger plugin");
+      expect(attributesOf(tree.read(decisionsIndex), "vendor-zod")).toEqual({ path: "decisions/vendor-zod.mdcx" });
+      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "decision", subject: WORK, summary: "proposed decisions/vendor-zod.mdcx: Vendor Zod" });
+      expect(tree.read(journal)).not.toContain("eventType: sweep");
+      expect(tree.read(state)).toContain("stateRevision: 8");
+      expect(changes?.split(" · ")).toEqual(["+decisions/vendor-zod.mdcx", "decisions +vendor-zod", "decisions lastReconciled → 2026-12-13T10:00:00Z", "journal +event-8-1"]);
+      expect(rest.join("\n")).toContain("verified · state.mdcx, decisions/vendor-zod.mdcx, decisions.mdcx, state/journal.mdcx");
+    });
+
+    it("should open the decisions overview with a row for every decision when the stream has none", () => {
+      const tree = releaseTree();
+
+      rmSync(join(tree.root, decisionsIndex));
+
+      const result = run(tree, [VENDOR]);
+      const index = tree.read(decisionsIndex);
+
+      expect(result.status).toBe("ok");
+      expect(index).toContain("records: decisions");
+      expect(select(parse(index), { node: "state:record-row" }).map((match) => match.node.ref).toSorted()).toEqual(["json-schema", "vendor-zod", "zod-only"]);
+    });
+
+    it("should stale the done task and evidence an accepted decision invalidates, and block what waits on them", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [SWEEP]);
+      const source = tree.read(state);
+      const changes = result.text.split("\n")[1]?.split(" · ") ?? [];
+      const unblock = "revalidate against decisions/vendor-zod.mdcx";
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-LFE")).toMatchObject({ status: "done", validity: { state: "stale", reason: "decisions/vendor-zod.mdcx" } });
+      expect(attributesOf(source, "task-REL01")).toMatchObject({ status: "blocked", unblock });
+      expect(attributesOf(source, "task-REL02")).toMatchObject({ status: "blocked", unblock });
+      expect(attributesOf(source, "task-REL")).toMatchObject({ status: "blocked", unblock });
+      // the changelog waits on the release, not on the decision's targets
+      expect(attributesOf(source, "task-CDR")).toMatchObject({ status: "planned" });
+      expect(attributesOf(tree.read(journal), "event-8-2")).toMatchObject({
+        eventType: "sweep",
+        invalidates: ["task-LFE", "ev-contract-tests"],
+        summary: "decisions/vendor-zod.mdcx: stale task-LFE; blocked task-REL01, task-REL02; evidence invalidated ev-contract-tests",
+      });
+      expect(changes).toEqual(expect.arrayContaining(["state task-REL01.status → blocked", "state task-REL.status → blocked", "journal +event-8-2", "ev-contract-tests stale (sweep)"]));
+      expect(source).toContain("stateRevision: 8");
+    });
+
+    it("should supersede a decision and refuse to supersede it again", () => {
+      const tree = releaseTree();
+
+      // the example decision is itself superseded; its successor stands accepted
+      tree.write(decision("zod-only"), tree.read(decision("zod-only")).replace("status: superseded\nsupersededBy: zod-only.mdcx", "status: accepted"));
+
+      const first = run(tree, [{ ...VENDOR, supersedes: "zod-only" } as UpdateOp]);
+      const second = run(tree, [{ ...VENDOR, decide: "zod-native", supersedes: "vendor-zod" } as UpdateOp]);
+      const again = run(tree, [{ ...VENDOR, decide: "zod-again", supersedes: "zod-only" } as UpdateOp]);
+
+      expect([first, second]).toMatchObject([{ status: "ok" }, { status: "ok" }]);
+      expect(frontOf(tree.read(decision("zod-only")), "decision")).toMatchObject({ status: "superseded", supersededBy: "vendor-zod.mdcx" });
+      expect(frontOf(tree.read(decision("vendor-zod")), "decision")).toMatchObject({ status: "superseded", supersededBy: "zod-native.mdcx", supersedes: ["zod-only.mdcx"] });
+      expect(frontOf(tree.read(decision("zod-native")), "decision")).toMatchObject({ status: "proposed", supersedes: ["vendor-zod.mdcx"] });
+      expect(again).toEqual({ status: "refused", text: "refused · nothing written\nop 1 decide zod-again: decisions/zod-only.mdcx is already superseded by vendor-zod.mdcx; supersede that decision instead" });
+    });
+
+    it.each([
+      ["no headline", { headline: " " }, "refused", "name the decision's headline"],
+      ["no provenance", { provenance: [] }, "refused", "name the decision's provenance: the approval, question, or source it came from"],
+      ["a status it does not write", { status: "rejected" }, "refused", "status 'rejected' is not one a decide writes: proposed, accepted"],
+      ["a missing predecessor", { supersedes: "missing" }, "not_found", "no decision decisions/missing.mdcx to supersede"],
+      ["a superseded predecessor", { supersedes: "json-schema" }, "refused", "decisions/json-schema.mdcx is already superseded by zod-only.mdcx; supersede that decision instead"],
+    ] as const)("should refuse a decision with %s, writing nothing", (_, change, status, reason) => {
+      const tree = releaseTree();
+      const before = tree.read(state);
+
+      const result = run(tree, [{ ...VENDOR, ...change } as UpdateOp]);
+
+      expect(result).toEqual({ status, text: `refused · nothing written\nop 1 decide vendor-zod: ${reason}` });
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it("should refuse a decision whose file exists", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ ...VENDOR, decide: "zod-only" } as UpdateOp]);
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toContain("decisions/zod-only.mdcx already exists");
+    });
+
+    it("should preview an accepted decision and its sweep under a dry run, writing nothing", () => {
+      const tree = releaseTree();
+      const before = [tree.read(state), tree.read(journal), tree.read(decisionsIndex)];
+
+      const result = run(tree, [SWEEP], { dryRun: true });
+
+      expect(result.status).toBe("dry_run");
+      expect(result.text.split("\n")[1]).toContain("+decisions/vendor-zod.mdcx");
+      expect(result.text.split("\n")[1]).toContain("ev-contract-tests stale (sweep)");
+      expect([tree.read(state), tree.read(journal), tree.read(decisionsIndex)]).toEqual(before);
+      expect(() => tree.read(decision("vendor-zod"))).toThrow();
+    });
+  });
+
+  describe("review", () => {
+    const REVIEWER = { identity: "coding:review-code", authority: "Delegated testing review" };
+    const TESTING: UpdateOp = {
+      review: "testing",
+      round: 2,
+      reviewer: REVIEWER,
+      findings: [
+        { severity: "P2", status: "open", summary: "Edge case untested", location: "update.ts:120" },
+        { severity: "P3", status: "fixed", summary: "Flaky retry", evidence: [{ uri: "https://ci.example.com/runs/2" }] },
+        { severity: "P2", status: "skipped", summary: "Old fixture", rationale: "Removed next release", owner: "Tech lead", recheck: "At the next release" },
+      ],
+    } as UpdateOp;
+
+    it("should open the area with its findings, add it to the roll-up and record one review event", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [TESTING]);
+      const source = tree.read(area("testing"));
+
+      expect(result.status).toBe("ok");
+      expect(source).toContain("area: testing");
+      expect(source).toContain("reviewedRevision: 7");
+      expect(source).toMatch(/taskDefinitionHash: [0-9a-f]{64}/);
+      expect(source).toContain("# Testing");
+      expect(source).toContain("Location: update.ts:120");
+      expect(attributesOf(source, "finding-edge-case-untested")).toEqual({ severity: "P2", status: "open", summary: "Edge case untested" });
+      expect(attributesOf(source, "finding-flaky-retry")).toMatchObject({ status: "fixed", evidence: [{ summary: "Flaky retry", locator: { uri: "https://ci.example.com/runs/2" } }] });
+      expect(attributesOf(tree.read(reviewRollUp), "testing")).toEqual({ path: "reviews/testing.mdcx", open: 1, fixed: 1, acknowledged: 0, deferred: 0, skipped: 1, closed: 2, outstanding: 1 });
+      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "review", subject: WORK, summary: "testing round 2: 1 open, 1 fixed, 1 skipped" });
+      expect(tree.read(state)).toContain("stateRevision: 8");
+      expect(result.text.split("\n")[1]).toContain("review.mdcx rebuilt");
+      expect(result.text).toContain("verified ·");
+    });
+
+    it("should update findings by ref, dropping what a disposition no longer carries, and recompute the roll-up", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [
+        {
+          review: "correctness",
+          findings: [
+            { ref: "finding-cross-entity", status: "fixed", evidence: [{ uri: "https://ci.example.com/runs/3", summary: "Invariant tests pass" }] },
+            { ref: "finding-html-comments", status: "open" },
+            { severity: "P2", status: "deferred", summary: "Slow decode" },
+          ],
+        } as UpdateOp,
+      ]);
+      const source = tree.read(area("correctness"));
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "finding-html-comments")).toEqual({ severity: "P2", status: "open", summary: "HTML comments are rejected" });
+      expect(attributesOf(source, "finding-cross-entity")).toMatchObject({ status: "fixed", evidence: [{ summary: "Invariant tests pass" }] });
+      expect(attributesOf(source, "finding-slow-decode")).toEqual({ severity: "P2", status: "deferred", summary: "Slow decode" });
+      expect(source).toContain("reviewedRevision: 7");
+      expect(attributesOf(tree.read(reviewRollUp), "correctness")).toMatchObject({ open: 1, fixed: 2, acknowledged: 0, deferred: 1, closed: 2, outstanding: 2 });
+      expect(result.text.split("\n")[1]).toContain("finding-html-comments.rationale → absent");
+    });
+
+    it("should open the roll-up with every area when the stream has none", () => {
+      const tree = releaseTree();
+
+      rmSync(join(tree.root, reviewRollUp));
+
+      const result = run(tree, [{ review: "creative:render", reviewer: REVIEWER, findings: [{ severity: "P3", status: "open", summary: "Banding in renders" }] } as UpdateOp]);
+      const rollUp = tree.read(reviewRollUp);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(area("creative-render"))).toContain("area: creative-render");
+      expect(attributesOf(rollUp, "creative-render")).toMatchObject({ path: "reviews/creative-render.mdcx", open: 1, outstanding: 1 });
+      expect(attributesOf(rollUp, "correctness")).toMatchObject({ open: 1, fixed: 1, acknowledged: 1 });
+    });
+
+    it.each([
+      ["fixed without evidence", { severity: "P2", status: "fixed", summary: "Gap" }, "finding 1 (finding-gap): fixed is closed only by evidence of the fix"],
+      ["acknowledged without a recheck", { severity: "P2", status: "acknowledged", summary: "Gap", rationale: "Low risk", owner: "Tech lead" }, "finding 1 (finding-gap): acknowledged needs a rationale, an owner and a recheck; missing recheck"],
+      [
+        "a P1 skipped without risk acceptance",
+        { severity: "P1", status: "skipped", summary: "Gap", rationale: "Low risk", owner: "Tech lead", recheck: "Next release" },
+        "finding 1 (finding-gap): skipped at P1 needs riskAcceptance, the approval accepting the risk",
+      ],
+      ["no severity", { status: "open", summary: "Gap" }, "finding 1 (finding-gap): give a severity of P0, P1, P2 or P3"],
+    ] as const)("should refuse a finding %s, writing nothing", (_, finding, reason) => {
+      const tree = releaseTree();
+      const before = tree.read(state);
+
+      const result = run(tree, [{ review: "testing", reviewer: REVIEWER, findings: [finding] } as UpdateOp]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 review testing: ${reason}` });
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it.each([
+      ["an area outside the seven and no plugin", { review: "audit", reviewer: REVIEWER }, "no review area 'audit'; name alignment, correctness, security, quality, testing, docs, style, or <plugin>:<area>"],
+      ["a new area without a reviewer", { review: "testing" }, "name the reviewer {identity, authority} of a new area; reviews/testing.mdcx does not exist yet"],
+    ] as const)("should refuse a review of %s", (_, change, reason) => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ findings: [{ severity: "P2", status: "open", summary: "Gap" }], ...change } as UpdateOp]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 review ${change.review}: ${reason}` });
+    });
+
+    it("should preview findings under a dry run, writing nothing", () => {
+      const tree = releaseTree();
+      const before = [tree.read(state), tree.read(journal), tree.read(reviewRollUp)];
+
+      const result = run(tree, [TESTING], { dryRun: true });
+
+      expect(result.status).toBe("dry_run");
+      expect(result.text.split("\n")[1]).toContain("+reviews/testing.mdcx");
+      expect([tree.read(state), tree.read(journal), tree.read(reviewRollUp)]).toEqual(before);
+      expect(() => tree.read(area("testing"))).toThrow();
+    });
+  });
+
+  describe("mixed", () => {
+    it("should finish a task, record a decision and review findings under one revision", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [
+        FINISH_NOTES,
+        { decide: "vendor-zod", headline: "Vendor Zod", decision: "Vendor Zod 4.", rationale: "Outages.", provenance: ["User approval"] },
+        { review: "correctness", findings: [{ ref: "finding-cross-entity", status: "deferred" }] },
+      ] as readonly UpdateOp[]);
+      const events = select(parse(tree.read(journal)), { node: "state:event" }).map((match) => match.node.ref);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toContain("stateRevision: 8");
+      expect(events.filter((ref) => ref?.startsWith("event-8-"))).toEqual(["event-8-1", "event-8-2", "event-8-3"]);
+      expect(tree.read(decision("vendor-zod"))).toContain("status: proposed");
+      expect(attributesOf(tree.read(area("correctness")), "finding-cross-entity")).toMatchObject({ status: "deferred" });
+      expect(result.text).toContain("verified ·");
+      expect(result.text).toContain("## next runnable");
     });
   });
 });

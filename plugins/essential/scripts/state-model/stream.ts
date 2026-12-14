@@ -394,6 +394,7 @@ export const journal = document(
           "revision",
           "sync",
           "sweep",
+          "review",
           "lease",
         ]),
         subject: Text,
