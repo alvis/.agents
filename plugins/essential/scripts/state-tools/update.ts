@@ -228,6 +228,18 @@ const MEMORY_LINE_LIMIT = 150;
 /** links the citing trace follows: a reply names what a change touches directly; `state_find` traces further on request */
 const CITING_DEPTH = 1;
 
+/** citers a reply names one per line: past three, one counted line keeps a widely cited node from flooding the reply */
+const CITER_LINES = 3;
+
+/** what next runnable shows of a task the change line already names: where it works and what it must meet, which that line never states */
+const NAMED_TASK_FIELDS: readonly string[] = ["targets", "acceptance"];
+
+/** what next runnable shows of any other task */
+const TASK_FIELDS: readonly string[] = ["status", "summary", "acceptance", "targets", "owner"];
+
+/** keys a node input carries beside its attributes; an attribute of the same name would collide with the node's own */
+const NODE_KEYS: ReadonlySet<string> = new Set(["kind", "type", "ref", "form"]);
+
 /** kinds this tool never writes, with the route that owns them */
 const REFUSED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   plan: "plan changes only through essential:plan and state_stream approve-plan",
@@ -256,10 +268,8 @@ const COUNTS = ["open", "fixed", "acknowledged", "deferred", "skipped", "closed"
 /** kinds with many files that an op still never creates, with the reason */
 const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   journal: "journal segments are opened by the tools when a journal fills",
+  "evidence-log": "evidence segments and their index are opened by the tools when evidence is recorded",
 };
-
-/** front-matter keys a created document gets from the tools */
-const CREATED_KEYS: ReadonlySet<string> = new Set(["kind", "type", "schema"]);
 
 /** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -343,6 +353,8 @@ interface Call {
   readonly rolledInto: Map<string, string>;
   /** reply lines about what the call left out, such as a hash it would not compute */
   readonly notes: string[];
+  /** files a failed commit left written */
+  readonly landed: string[];
   readonly now: Date;
 }
 
@@ -363,16 +375,48 @@ interface Fill {
  */
 export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateDeps): StateUpdateResult {
   const { result, call } = write(root, input, deps);
-  // a landed or previewed write is read through its drafts; anything else reads the state as it stands on disk
-  const landed = call !== undefined && (result.status === "ok" || result.status === "unverified" || result.status === "dry_run");
-  const next = landed && input.ops.some((op) => "finish" in op) ? nextAfter(call, input, deps) : undefined;
+  // a verified or previewed write is read through its drafts, which are what disk holds or would hold; anything else reads disk
+  const drafted = call !== undefined && (result.status === "ok" || result.status === "dry_run");
+  const next = drafted && input.ops.some((op) => "finish" in op) ? guarded("next runnable", () => nextAfter(call, input, deps)) : undefined;
+  const sections = next === undefined ? [] : [next];
 
-  if (input.read === undefined || input.read.length === 0) return next === undefined ? result : { ...result, text: `${result.text}\n${next}` };
+  if (input.read !== undefined && input.read.length > 0) {
+    const session = drafted ? overlaySession(call.session, call.drafts) : openSession(root);
 
-  const session = landed ? overlaySession(call.session, call.drafts) : openSession(root);
-  const suffix = result.status === "dry_run" ? " (dry run)" : landed ? "" : " (unwritten state)";
+    sections.push(guarded("read", () => reads(session, input, suffixOf(result.status, call), deps)) as string);
+  }
 
-  return { ...result, text: [result.text, ...(next === undefined ? [] : [next]), reads(session, input, suffix, deps)].join("\n") };
+  return sections.length === 0 ? result : { ...result, text: [result.text, ...sections].join("\n") };
+}
+
+/**
+ * words which state the reads of a call saw
+ * @param status how the write ended
+ * @param call the working set, when the call opened one
+ * @returns the suffix their headers carry
+ */
+function suffixOf(status: StateUpdateStatus, call: Call | undefined): string {
+  if (status === "dry_run") return " (dry run)";
+
+  if (status === "ok") return "";
+
+  if (status === "unverified") return " (on disk, unverified)";
+
+  return call !== undefined && call.landed.length > 0 ? " (partly written state)" : " (unwritten state)";
+}
+
+/**
+ * renders a section of a reply whose outcome is already settled, so a failing render never loses that outcome
+ * @param label what the section shows
+ * @param render renders it
+ * @returns the section, or one line saying it could not be rendered
+ */
+function guarded(label: string, render: () => string | undefined): string | undefined {
+  try {
+    return render();
+  } catch (exception) {
+    return `${label} not rendered: ${(exception as Error).message}`;
+  }
 }
 
 /**
@@ -393,10 +437,17 @@ function nextAfter(call: Call, input: StateUpdateInput, deps: UpdateDeps): strin
   if ((input.read ?? []).some((item) => "view" in item && item.view === "runnable")) return undefined;
 
   const session = overlaySession(call.session, call.drafts);
-  const item = { ref: runnable.map((task) => task.ref), fields: ["status", "summary", "acceptance", "targets", "owner"] };
-  const rendered = readBatch(session, { stream: posix.basename(call.scope), items: [item] }, deps.read ?? {});
+  const line = call.applied.map((applied) => applied.change).join(" ");
+  const named = (ref: string): boolean => call.applied.some((applied) => applied.ref === ref) || new RegExp(`(?<![\\w-])${ref}(?![\\w-])`).test(line);
+  const groups = [
+    { tasks: runnable.filter((task) => named(task.ref)), fields: NAMED_TASK_FIELDS },
+    { tasks: runnable.filter((task) => !named(task.ref)), fields: TASK_FIELDS },
+  ].filter(({ tasks }) => tasks.length > 0);
+  const rendered = groups.map(
+    ({ tasks, fields }) => readBatch(session, { stream: posix.basename(call.scope), items: [{ ref: tasks.map((task) => task.ref), fields }] }, deps.read ?? {}).text,
+  );
 
-  return `## next runnable\n${rendered.text}`;
+  return `## next runnable\n${rendered.join("\n")}`;
 }
 
 /**
@@ -527,6 +578,7 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     moved: new Map(),
     rolledInto: new Map(),
     notes: [],
+    landed: [],
     now: deps.now?.() ?? new Date(),
   };
 }
@@ -1003,23 +1055,28 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 
   if (uncreated !== undefined) throw refuse(uncreated);
 
+  // the lease guards this stream's folder only, so a file elsewhere is never this call's to make
+  const inside = patterns.filter((pattern) => pattern.startsWith(`${call.scope}/`));
+
+  if (inside.length === 0) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
+
   if (op.slug === undefined) throw refuse("name the new file with slug");
 
   if (!op.slug.split("/").every((segment) => SLUG.test(segment))) throw refuse(`slug '${op.slug}' is not lowercase words joined by hyphens`);
 
-  const path = patterns.map((pattern) => pathOf(pattern, op.slug as string)).find((candidate) => candidate !== undefined && kindForPath(candidate) === kind);
+  const path = inside.map((pattern) => pathOf(pattern, op.slug as string)).find((candidate) => candidate !== undefined && kindForPath(candidate) === kind);
 
-  if (path === undefined) throw refuse(`slug '${op.slug}' names no ${kind} file; ${kind} files live at ${patterns.join(", ")}`);
+  if (path === undefined) throw refuse(`slug '${op.slug}' names no ${kind} file; ${kind} files live at ${inside.join(", ")}`);
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
     throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
   }
 
-  const engine = Object.keys(op.attrs).find((key) => CREATED_KEYS.has(key));
+  const engine = Object.keys(op.attrs).find((key) => ENGINE_KEYS.has(key));
 
   if (engine !== undefined) throw refuse(`${engine} is written by the tools, never set by an op`);
 
-  const attributes = refuseHash(op.attrs, op, index);
+  const attributes = { ...refuseHash(op.attrs, op, index), ...toolWritten(call, kind) };
   const nodes = op.nodes ?? [];
   const twice = nodes.find((node, position) => nodes.findIndex((other) => other.ref === node.ref) !== position);
 
@@ -1048,6 +1105,50 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 
   call.drafts.set(path, draft);
   record(call, draft, { op, index, step: { edits: [], applied: { change: `+${displayOf(call, path)}`, cites: false, added: false }, fills } });
+}
+
+/**
+ * writes the front-matter keys a created document's kind declares that only the tools write: the stream it belongs to,
+ * the revision this call writes, and the time
+ * @param call the working set
+ * @param kind the created document's kind
+ * @returns the keys and their values
+ */
+function toolWritten(call: Call, kind: DocumentKind): Readonly<Record<string, StateValue>> {
+  const declared = attributeNames(kind, STATE_DOCUMENTS[kind].root);
+  const values: Readonly<Record<string, () => StateValue>> = {
+    workId: () => posix.basename(call.scope),
+    // stampRoots raises the registry's revision by one for the call, which a document the call creates is written under
+    stateRevision: () => (rootOf(parsedOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")), "stream").node as NodeView).attributes?.stateRevision as number + 1,
+    updated: () => timestamp(call.now),
+  };
+
+  return Object.fromEntries(Object.entries(values).filter(([key]) => declared.includes(key)).map(([key, value]) => [key, value()]));
+}
+
+/**
+ * lists the attributes a node type of a kind declares
+ * @param kind the document kind
+ * @param type the node type, such as `state:event`
+ * @returns the attribute names, empty when the schema does not list them
+ */
+function attributeNames(kind: DocumentKind, type: string): readonly string[] {
+  const nodes = STATE_DOCUMENTS[kind].nodes as Readonly<Record<string, { readonly attributes?: unknown } | undefined>>;
+
+  return namesOf(nodes[type]?.attributes);
+}
+
+/**
+ * reads the keys of an object schema, or of every object of a union
+ * @param schema the schema
+ * @returns the keys
+ */
+function namesOf(schema: unknown): readonly string[] {
+  const { shape, options } = (schema ?? {}) as { readonly shape?: object; readonly options?: readonly unknown[] };
+
+  if (shape !== undefined) return Object.keys(shape);
+
+  return Array.isArray(options) ? [...new Set(options.flatMap(namesOf))] : [];
 }
 
 /**
@@ -1203,7 +1304,8 @@ function setStep(
     applied: {
       ...(ref === undefined ? {} : { ref }),
       change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}`,
-      cites: ref !== undefined,
+      // a citer relies on a node's summary; another attribute changing leaves what it cites in place
+      cites: ref !== undefined && key === "summary",
       added: false,
     },
   };
@@ -1321,6 +1423,18 @@ function nodeShape(
 ): { readonly content: NodeShape; readonly fills: readonly Fill[] } {
   if (select(document, { ref: input.ref }).length > 0) {
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${input.ref} already exists`]));
+  }
+
+  const clash = Object.keys(input.attrs ?? {}).find((key) => NODE_KEYS.has(key));
+
+  if (clash !== undefined) {
+    const type = `state:${input.type.replace(/^state:/, "")}`;
+    const names = attributeNames(draft.kind, type);
+    const accepted = `send {type: "${input.type}", ref: "${input.ref}", attrs: {…}, body: "…"}`;
+
+    throw new Halt(
+      refusedLines([`op ${index + 1} ${labelOf(op)}: ${clash} names the node, not an attribute; ${accepted}${names.length === 0 ? "" : ` with ${type} attributes: ${names.join(", ")}`}`]),
+    );
   }
 
   const attributes = input.attrs === undefined ? undefined : refuseHash(input.attrs, op, index);
@@ -2448,8 +2562,12 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
     case "committed":
       return verified(call, success);
     case "lease_lost":
+      call.landed.push(...outcome.written);
+
       return leaseLost(call, outcome.written, outcome.detail);
     case "rolled_back":
+      call.landed.push(...outcome.unrestored);
+
       return rolledBack(call, outcome);
     default:
       return issueReply(call, outcome.issues);
@@ -2457,42 +2575,51 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
 }
 
 /**
- * re-reads every file the call wrote: a file whose bytes differ from what the call staged is named, otherwise the reply
- * says so and renders the nodes the ops touched from that re-read
+ * re-reads every file the call wrote: when each holds the bytes the call staged the reply says so, since its change
+ * line already states every value; a file that differs is named, with what disk holds for the nodes the ops touched
  * @param call the working set
  * @param success the reply when every document landed
- * @returns the reply
+ * @returns the reply, never thrown away by a failing re-read or render once the files are written
  */
 function verified(call: Call, success: string): StateUpdateResult {
   const written = changedDrafts(call);
-  const differ = written.filter((draft) => digest(onDisk(call, draft.path)) !== digest(draft.source));
 
-  if (differ.length > 0) {
-    return {
-      status: "unverified",
-      text: [
-        success.replace(/^ok · /, "unverified · "),
-        ...differ.map((draft) => `unverified · ${displayOf(call, draft.path)} on disk does not match what this call wrote; read it before writing again`),
-      ].join("\n"),
-    };
+  if (written.length === 0) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
+
+  const unverified = (lines: readonly string[]): StateUpdateResult => ({ status: "unverified", text: [success.replace(/^ok · /, "unverified · "), ...lines].join("\n") });
+  let differ: readonly Draft[];
+
+  try {
+    differ = written.filter((draft) => bytesOnDisk(call, draft.path)?.equals(Buffer.from(draft.source, "utf8")) !== true);
+  } catch (exception) {
+    return unverified([`unverified · could not re-read what this call wrote: ${(exception as Error).message}; read it before writing again`]);
   }
+
+  if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}` };
 
   const touched = Map.groupBy(
     call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-")),
     (applied) => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path,
   );
-  const items = [...touched].map(([path, applied]) => ({ doc: path, ref: [...new Set(applied.map(({ ref }) => ref as string))], label: displayOf(call, path) }));
-  const rendered = items.length === 0 ? undefined : readBatch(openSession(call.session.root), { items });
-  const [only] = items;
+  const items = differ.flatMap((draft) => {
+    const applied = touched.get(draft.path);
 
-  return {
-    status: "ok",
-    text: [
-      success,
-      `verified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}`,
-      ...(rendered === undefined ? [] : [items.length === 1 ? `## ${only?.label}\n${rendered.text}` : rendered.text]),
-    ].join("\n"),
-  };
+    return applied === undefined ? [] : [{ doc: draft.path, ref: [...new Set(applied.map(({ ref }) => ref as string))], label: `${displayOf(call, draft.path)} (on disk)` }];
+  });
+  const [only] = items;
+  const rendered =
+    items.length === 0
+      ? undefined
+      : guarded(items.map(({ label }) => label).join(", "), () => {
+          const batch = readBatch(openSession(call.session.root), { items });
+
+          return items.length === 1 ? `## ${only?.label}\n${batch.text}` : batch.text;
+        });
+
+  return unverified([
+    ...differ.map((draft) => `unverified · ${displayOf(call, draft.path)} on disk does not match what this call wrote; read it before writing again`),
+    ...(rendered === undefined ? [] : [rendered]),
+  ]);
 }
 
 /**
@@ -2597,6 +2724,18 @@ function onDisk(call: Call, path: string): string | undefined {
 }
 
 /**
+ * reads a document's raw bytes as they stand on disk now, so a damaged byte never decodes into a match
+ * @param call the working set
+ * @param path state-root-relative path
+ * @returns its bytes, or undefined when absent
+ */
+function bytesOnDisk(call: Call, path: string): Buffer | undefined {
+  const file = join(call.session.root, path);
+
+  return existsSync(file) ? readFileSync(file) : undefined;
+}
+
+/**
  * digests content the call read
  * @param content the content, undefined for an absent file
  * @returns its SHA-256 hex, or undefined for an absent file
@@ -2681,10 +2820,12 @@ function reply(header: string, call: Call, citing: Citations): string {
     header,
     [...changes, ...call.derived].join(" · "),
     ...call.notes,
-    ...citing.nodes.map(
-      (node) =>
-        `cited by: ${displayOf(call, node.path)}${whereIn(node)} (cites ${node.cites}${node.depth > 1 ? `, ${node.depth} links away` : ""})`,
-    ),
+    ...(citing.nodes.length > CITER_LINES
+      ? [`cited by: ${citing.nodes.length} (${citing.nodes.slice(0, CITER_LINES).map((node) => `${displayOf(call, node.path)}${whereIn(node)}`).join(", ")}, …)`]
+      : citing.nodes.map(
+          (node) =>
+            `cited by: ${displayOf(call, node.path)}${whereIn(node)} (cites ${node.cites}${node.depth > 1 ? `, ${node.depth} links away` : ""})`,
+        )),
     ...(citing.unreadable.length === 0 ? [] : [`citing trace could not read: ${citing.unreadable.map((path) => displayOf(call, path)).join(", ")}`]),
   ].join("\n");
 }
