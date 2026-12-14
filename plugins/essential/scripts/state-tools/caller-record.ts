@@ -37,7 +37,7 @@ export interface CallerRecordOptions {
  */
 export const CALLER_BASE = "/tmp";
 
-/** milliseconds a record stays valid: the hook runs immediately before the call, so an older record belongs to a call that never arrived. The guard answers a recorded call with the harness's allow decision where the harness takes one (Claude Code), so no permission prompt waits between the record and the call; under Codex, which refuses a bare allow, a prompt answered after this TTL leaves the call unidentified and a write is refused, never misattributed */
+/** milliseconds a record stays valid: the hook runs immediately before the call, so an older record belongs to a call that never arrived. The guard answers a recorded call with the harness's allow decision where the harness takes one (Claude Code), so no permission prompt waits between the record and the call; under Codex, which refuses a bare allow, the server's tool approval mode removes the prompt; a call that still arrives after this TTL is unidentified and a write is refused, never misattributed */
 export const RECORD_TTL_MS = 60_000;
 
 /** milliseconds a record may be dated ahead of the reader's clock: the guard and the server share one host clock, so more than this is a forged or corrupt record, which would otherwise never expire */
