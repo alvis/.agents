@@ -210,7 +210,7 @@ const TASK_EVENTS = 5;
 /** the fields a task view shows of the task itself unless the caller names others: ADR-4 makes reads default to narrow fields */
 const TASK_FIELDS: readonly string[] = ["status", "summary", "acceptance"];
 
-/** what the tasks of one reply have already printed, so a later task names it instead of repeating it */
+/** what the tasks of one reply have already printed, so a later task names it instead of repeating it; every entry is keyed by its stream, as `<stream directory>#<ref or heading>`, because two streams reuse task codes */
 export interface TaskSeen {
   /** plan sections, by heading or ref */
   readonly plans: Set<string>;
@@ -238,6 +238,25 @@ export interface TaskViewOptions {
  */
 export function newTaskSeen(): TaskSeen {
   return { plans: new Set(), parents: new Set(), dependencies: new Set() };
+}
+
+/**
+ * remembers what a reply has printed so far
+ * @param seen the record
+ * @returns a function that puts the record back as it was, for a section the reply then drops
+ */
+export function snapshotSeen(seen: TaskSeen): () => void {
+  const saved = { plans: [...seen.plans], parents: [...seen.parents], dependencies: [...seen.dependencies] };
+  const put = (set: Set<string>, entries: readonly string[]): void => {
+    set.clear();
+    for (const entry of entries) set.add(entry);
+  };
+
+  return () => {
+    put(seen.plans, saved.plans);
+    put(seen.parents, saved.parents);
+    put(seen.dependencies, saved.dependencies);
+  };
 }
 
 /** reads a node of a document the way `state_read` would, so a part of a task view renders as the same read does */
@@ -315,6 +334,9 @@ export function taskView(
   }
 
   const { parts, seen } = options;
+  const scope = posix.dirname(loaded.path);
+  // two streams reuse task codes, so what a reply printed is kept per stream
+  const keyed = (name: string): string => `${scope}#${name}`;
   const shown = read(loaded, { ref, fields: options.fields ?? TASK_FIELDS }).text;
   const head = options.list && shown.startsWith(`${ref} · `) ? shown.slice(ref.length + 3) : shown;
   // the cites keep the columns their own types have; the task above them is left to the read with the task's fields
@@ -346,9 +368,9 @@ export function taskView(
         const node = graph.byRef.get(one);
         const done = node !== undefined && graph.done.has(one);
         const line = node === undefined ? `${one} (not in this stream)` : `${one} (${fieldText(node, "status")})`;
-        const summary = node === undefined || done || seen.dependencies.has(one) ? "" : ` ${cap(fieldText(node, "summary"))}`;
+        const summary = node === undefined || done || seen.dependencies.has(keyed(one)) ? "" : ` ${cap(fieldText(node, "summary"))}`;
 
-        seen.dependencies.add(one);
+        seen.dependencies.add(keyed(one));
 
         return `${line}${summary}`;
       });
@@ -357,16 +379,15 @@ export function taskView(
     parent === undefined || settled
       ? []
       : [
-          `parent ${parent.ref} (${fieldText(parent, "status")})${seen.parents.has(parent.ref) || graph.done.has(parent.ref) ? "" : `: ${cap(fieldText(parent, "summary"))}`}`,
+          `parent ${parent.ref} (${fieldText(parent, "status")})${seen.parents.has(keyed(parent.ref)) || graph.done.has(parent.ref) ? "" : `: ${cap(fieldText(parent, "summary"))}`}`,
         ];
 
-  if (parent !== undefined && !settled) seen.parents.add(parent.ref);
+  if (parent !== undefined && !settled) seen.parents.add(keyed(parent.ref));
 
-  const scope = posix.dirname(loaded.path);
   const plan = (parts.has("plan") ? planParts(session, scope, ref, read) : []).map((part) => {
-    const named = seen.plans.has(part.key);
+    const named = seen.plans.has(keyed(part.key));
 
-    seen.plans.add(part.key);
+    seen.plans.add(keyed(part.key));
 
     return named ? `${part.key} (shown above)` : part.text;
   });
@@ -382,7 +403,8 @@ export function taskView(
       clip(head),
       ...parentLine,
       ...(dependencies.length > 0 ? ["Dependencies:", ...dependencies] : []),
-      verdict,
+      // a task with no status has no verdict to print
+      ...(verdict === "" ? [] : [verdict]),
       ...(plan.length === 0 ? [] : [`Plan:\n${clip(plan.join("\n"))}`]),
       ...(cites === "" ? [] : [`Cites:\n${clip(cites)}`]),
       ...(events.length === 0

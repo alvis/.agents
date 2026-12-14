@@ -127,6 +127,19 @@ function task(input: StateReadInput, files: Record<string, string> = {}) {
   return stateRead(tree.root, { stream: WORK, view: "task", include: "all", ...input });
 }
 
+/** a parent task and subtasks whose summaries fill the cap on a task's own text, so a few of them fill a reply */
+function bigStream(count: number): string {
+  const long = "x".repeat(1_700);
+  const node = (ref: string, summary: string): string =>
+    `:: state:task {status: planned, summary: ${summary}, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #${ref}\n`;
+  const bigs = Array.from({ length: count }, (_, index) => node(`task-BIG${String(index + 1).padStart(2, "0")}`, long));
+
+  return `${HEAD}\n${node("task-PAR", "Parent summary")}\n${bigs.join("\n")}\n${node("task-PAR01", long)}\n${node("task-PAR02", "Small child")}`;
+}
+
+/** fifteen big tasks fill a reply to within a small task of its budget, so the next big one is dropped */
+const BIG_REFS = [...Array.from({ length: 15 }, (_, index) => `task-BIG${String(index + 1).padStart(2, "0")}`), "task-PAR01"];
+
 describe("state_read view task", () => {
   it("answers one task whole: the task, dependencies and verdict, plan section, cites, and recent events in order", () => {
     const result = task({ ref: "task-PRB", fields: ["status", "summary", "owner", "acceptance", "targets"] });
@@ -405,5 +418,49 @@ describe("state_read view task", () => {
 
     expect(result.results?.map(({ status }) => status)).toEqual(["ok", "ok"]);
     expect(result.text).toContain("already done");
+  });
+
+  it("keys what a reply has printed by stream, so another stream's parent and plan section are printed in full", () => {
+    const other = "other-stream";
+    const files = {
+      [`works/${other}/state.mdcx`]: HEAD.replace(`workId: ${WORK}`, `workId: ${other}`).replace("Run the work", "Run the other work"),
+      [`works/${other}/state/plan.mdcx`]: PLAN.replace(`workId: ${WORK}`, `workId: ${other}`).replace("Parent notes.", "Parent notes of the other stream."),
+    };
+    const item = (stream: string) => ({ stream, view: "task" as const, ref: "task-RUN01", include: "plan" });
+    const text = task({ view: undefined, include: undefined, items: [item(WORK), item(other)] }, files).text;
+    const [, second = ""] = text.split(/^## 2$/m);
+
+    expect(second).toContain("parent task-RUN (planned): Run the other work");
+    expect(second).toContain("Parent notes of the other stream.");
+    expect(second).not.toContain("(shown above)");
+  });
+
+  it("marks a parent as printed only when the section that printed it is kept", () => {
+    const text = task(
+      { view: undefined, include: undefined, items: [{ view: "task", ref: BIG_REFS }, { view: "task", ref: "task-PAR02" }] },
+      { [`works/${WORK}/state.mdcx`]: bigStream(15) },
+    ).text;
+
+    expect(text).toContain("## 1 · truncated");
+    expect(text).toContain("continue with ref task-PAR01");
+    expect(text.split("## 2")[1]).toContain("parent task-PAR (planned): Parent summary");
+  });
+
+  it("names the refs a truncated ref list leaves out", () => {
+    const refs = [...BIG_REFS, "task-PAR02"];
+    const result = task({ ref: refs, include: undefined }, { [`works/${WORK}/state.mdcx`]: bigStream(15) });
+
+    expect(result.status).toBe("truncated");
+    expect(result.text.endsWith("continue with ref task-PAR01, task-PAR02")).toBe(true);
+    expect(result.text).toContain("## 16..17 · truncated");
+  });
+
+  it("prints no verdict line for a task without a status", () => {
+    const bare = HEAD.replace("#task-GOL", "#task-GOL\n\n:: state:task {summary: No status, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-NOS");
+    const result = task({ ref: "task-NOS", include: undefined }, { [`works/${WORK}/state.mdcx`]: bare });
+
+    expect(result.status).toBe("ok");
+    expect(result.text).not.toMatch(/\n$/);
+    expect(result.text).not.toMatch(/\n\n/);
   });
 });

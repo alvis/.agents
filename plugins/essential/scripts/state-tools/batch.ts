@@ -56,6 +56,7 @@ export interface BatchOutcome<Status extends string = string> extends BatchItemR
 export function runBatch<Status extends string>(
   labels: readonly string[],
   run: (index: number) => BatchItemResult<Status>,
+  hooks: BatchHooks = {},
 ): BatchOutcome<Status> {
   const finished: BatchItemResult<Status>[] = [];
   const sections: string[] = [];
@@ -65,14 +66,18 @@ export function runBatch<Status extends string>(
   for (const index of labels.keys()) {
     // the first item is kept whole whatever its size, so a batch always answers something; the rest wait for a later call
     // an item is not run once the notice for the rest would no longer fit, so a spent budget costs nothing more
-    if (index > 0 && size([...sections, noticeOf(index + 1, total)]) > REPLY_BUDGET) break;
+    if (index > 0 && size([...sections, noticeOf(labels, index + 1, hooks.noun)]) > REPLY_BUDGET) break;
 
     const item = run(index);
     const section = sectionOf(labels, index, item.status, item.text);
     // what the rest of the batch costs when it is dropped from the next item on
-    const rest = index + 1 < total ? [noticeOf(index + 2, total)] : [];
+    const rest = index + 1 < total ? [noticeOf(labels, index + 2, hooks.noun)] : [];
 
-    if (index > 0 && size([...sections, section, ...rest]) > REPLY_BUDGET) break;
+    if (index > 0 && size([...sections, section, ...rest]) > REPLY_BUDGET) {
+      // what the dropped item recorded while it ran is not in the reply
+      hooks.discard?.(index);
+      break;
+    }
 
     finished.push(item);
     sections.push(section);
@@ -89,19 +94,33 @@ export function runBatch<Status extends string>(
     text:
       total === 1
         ? (finished[0] as BatchItemResult<Status>).text
-        : [...sections, ...(dropped > 0 ? [noticeOf(finished.length + 1, total)] : [])].join("\n"),
+        : [...sections, ...(dropped > 0 ? [noticeOf(labels, finished.length + 1, hooks.noun)] : [])].join("\n"),
     results: statuses.map((status, index) => ({ label: labels[index] as string, status: status as Status | "truncated" })),
     ...(issues.length === 0 ? {} : { issues }),
   };
 }
 
+/** how a batch names itself and cleans up after an item it drops */
+export interface BatchHooks {
+  /** the noun the notice uses for what it lists when the labels name the items, such as `ref`; the notice names the dropped labels */
+  readonly noun?: string;
+  /** called with the index of an item that ran and was then dropped for the budget, to undo what it recorded */
+  readonly discard?: (index: number) => void;
+}
+
 /**
- * words the one notice that stands for every item left for a later call
- * @param first the 1-based index of the first item left
- * @param last the 1-based index of the last item
- * @returns a `truncated` section naming the items to continue with
+ * words the one notice that stands for every item a batch dropped
+ * @param labels the label of every item
+ * @param first the 1-based index of the first dropped item
+ * @param noun the noun of an item that is named by its label, when it has one
+ * @returns the notice
  */
-function noticeOf(first: number, last: number): string {
+function noticeOf(labels: readonly string[], first: number, noun?: string): string {
+  const last = labels.length;
+  const range = first === last ? `${first}` : `${first}..${last}`;
+
+  if (noun !== undefined) return `## ${range} · ${TRUNCATED}\ncontinue with ${noun} ${labels.slice(first - 1).join(", ")}`;
+
   return first === last
     ? `## ${first} · ${TRUNCATED}\ncontinue with item ${first}`
     : `## ${first}..${last} · ${TRUNCATED}\ncontinue with items ${first}..${last}`;
