@@ -4,7 +4,7 @@ The backbone every other plugin depends on. Essential owns the cross-plugin **st
 
 ## The contracts
 
-Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLAGENT.md`, `hooks/MAINAGENT.md`, and `hooks/SUBAGENT.md` entry points; everything else is read at the moment it matters. Once per session, `hooks/STOP.md` blocks with a state reminder. Grok ignores context-injection and Stop stdout, so the reminder is advisory there.
+Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLAGENT.md`, `hooks/MAINAGENT.md`, and `hooks/SUBAGENT.md` entry points; everything else is read at the moment it matters. Once per session, `hooks/STOP.md` blocks with a state reminder. Grok delivers context through hooks alone, attached to the call after each session's one refused first call and later as PostToolUse context, and ignores `SessionStart`, `UserPromptSubmit`, and `SubagentStart` output.
 
 | Reference | Read when | Owns |
 | --- | --- | --- |
@@ -60,8 +60,8 @@ Templates: `templates/memory.md` (agent memory), `templates/docs/*.template.md` 
 | `essential:takeover` | Resuming paused work from the on-disk work directories: checks leases, resolves blocking decisions, and drives streams to their success criteria. |
 | [`essential:doctor`](skills/doctor/SKILL.md) | Structural diagnosis and scoped repair of the state root. |
 | `essential:handoff` | A zero-context cross-domain orchestration plan another agent can execute verbatim. |
-| `essential:install` | Installing or refreshing native specialist agents and Grok's startup attachment. |
-| `essential:uninstall` | Removing owned agents and the Grok attachment while preserving edited or unrelated files. |
+| `essential:install` | Installing or refreshing native specialist agents. |
+| `essential:uninstall` | Removing owned agents while preserving edited or unrelated files. |
 | `essential:install-output-styles` | Installing bundled Claude Code output styles into `~/.claude/output-styles/`. |
 | `essential:install-statusline` | Installing the bundled Bullet Train statusline. |
 

@@ -6,7 +6,7 @@ Research-grade mathematical work: proposing conjectures, deriving and proving re
 
 ## Usage
 
-Describe the mathematical task, or call a skill by name, for example `/maths:derivation find the stationary law of dX = -kX dt + s dW`. When a request looks like mathematical research, the plugin's context hook tells the agent to read [the workflow](directions/WORKFLOW.md) and invoke the skill that owns the action, following it as [using a skill](directions/WORKFLOW.md#using-a-skill) directs. Grok Build ignores that passive hook output, so on Grok name the skill or ask for the workflow explicitly.
+Describe the mathematical task, or call a skill by name, for example `/maths:derivation find the stationary law of dX = -kX dt + s dW`. When a request looks like mathematical research, the plugin's context hook tells the agent to read [the workflow](directions/WORKFLOW.md) and invoke the skill that owns the action, following it as [using a skill](directions/WORKFLOW.md#using-a-skill) directs. Grok Build never shows the model that SessionStart output, so Essential attaches the plugin's context to the tool call after the session's one refused first call.
 
 [The ledger format](templates/claims.md#command-line) owns the ledger's default location, its fields and rules, and the validator command. The validator checks structure and consistency, never the mathematics itself.
 
