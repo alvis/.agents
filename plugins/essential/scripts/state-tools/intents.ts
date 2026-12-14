@@ -1,6 +1,7 @@
 /**
  * plans the intent ops of `state_update` — finish, start, and record — as the generic ops they stand for, deriving what
- * `essential:references/state-format.md` mandates: roll-ups, the next action, the event and its ref
+ * `essential:references/state-format.md` mandates: roll-ups, the event and its ref, and, once the call's ops have all run,
+ * the next action
  */
 
 import { posix } from "node:path";
@@ -24,7 +25,7 @@ export type IntentOp =
       readonly evidence: readonly EvidenceInput[];
       /** the outcome, which the event and any new evidence node carry */
       readonly summary: string;
-      /** the next action and owner; each one left out is taken from the first runnable task */
+      /** the next action and owner; each one left out is derived once every op of the call has run, and the call's last finish wins */
       readonly next?: { readonly action?: string; readonly owner?: string };
     }
   | {
@@ -48,8 +49,6 @@ export interface IntentState {
   readonly evidence: ReadonlyMap<string, string>;
   /** the state-root-relative path of the evidence segment a new node goes to */
   readonly evidenceHome: (node: NodeInput) => string;
-  /** the stream's front matter */
-  readonly root: Readonly<Record<string, unknown>>;
   /** the ref of the next event this call appends */
   readonly event: () => string;
   /** the time the call writes, as state stores it */
@@ -62,7 +61,7 @@ export type IntentPlan =
   | { readonly refusal: string; readonly status: "refused" | "not_found" };
 
 /** who the tools write as: only the main agent holds the lease a write needs */
-const ACTOR = "main-agent";
+export const ACTOR = "main-agent";
 
 /** the capability the main agent writes state under, as leases record it */
 const CAPABILITY = "essential:main";
@@ -95,7 +94,7 @@ export function planIntent(state: IntentState, op: IntentOp): IntentPlan {
 }
 
 /**
- * plans a finish: the evidence, the task's status, the roll-up, the next action, and the event
+ * plans a finish: the evidence, the task's status, the roll-up, and the event; the next action waits for the whole call
  * @param state the stream
  * @param op the finish
  * @returns the plan
@@ -121,7 +120,6 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
       { doc: "stream", set: `${op.finish}.status`, to: "done" },
       { doc: "stream", set: `${op.finish}.evidence`, to: evidence },
       ...rollUpOps(after, op.finish),
-      ...nextOps(state, after, op.next),
       ...proof.ops,
       eventOp(state, "status", op.finish, op.summary, proof.cited),
     ],
@@ -259,14 +257,14 @@ function evidenceOps(
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /**
- * rewrites a path the op gives relative to the stream directory so it resolves from a document in another folder, as a
+ * rewrites a path an op gives relative to the document it names so it resolves from a document in another folder, as a
  * link does; a URL, an absolute path, and a state-root path under `works/` resolve the same from anywhere
  * @param uri the uri as the op gives it
- * @param stream the stream's `state.mdcx`, whose folder the path is relative to
+ * @param stream the document the op names, whose folder the path is relative to
  * @param folder the folder of the document that will hold it
  * @returns the uri for that document
  */
-function rebased(uri: string, stream: string, folder: string): string {
+export function rebased(uri: string, stream: string, folder: string): string {
   if (SCHEME.test(uri) || uri.startsWith("/") || uri.split("/")[0] === "works") return uri;
 
   const [path = "", ...fragment] = uri.split("#");
@@ -375,24 +373,27 @@ function rollUp(children: readonly TaskNode[], runnable: ReadonlySet<string>): s
   return children.some((task) => status(task) === "working" || runnable.has(task.ref)) ? "working" : "blocked";
 }
 
+/** what the next action says when required work remains yet no task can start */
+export const BLOCKED_NEXT = "No task can start; resolve what the remaining required tasks wait on.";
+
 /**
- * plans the next action and owner: what the op names, else the first runnable task, else submission once no required
- * task remains
- * @param state the stream
- * @param tasks the tasks after the change
- * @param next what the op names
+ * plans the next action and owner from the tasks as the call leaves them: what the op names, else the first runnable
+ * task and its owner's agent or role, which every task names, else submission or the blocked line, both the main agent's
+ * @param root the stream's front matter
+ * @param tasks the tasks after every op of the call
+ * @param next what the call's last finish names
  * @returns the ops for the values that change
  */
-function nextOps(state: IntentState, tasks: readonly TaskNode[], next: { readonly action?: string; readonly owner?: string } | undefined): readonly UpdateOp[] {
+export function nextOps(root: Readonly<Record<string, unknown>>, tasks: readonly TaskNode[], next: { readonly action?: string; readonly owner?: string } | undefined): readonly UpdateOp[] {
   const { runnable, remaining } = outlook(tasks);
   const [first] = runnable;
-  const owner = first?.attributes?.owner as { readonly agent?: string; readonly role?: string } | undefined;
-  const action = next?.action ?? (first === undefined ? (remaining ? undefined : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
-  const nextOwner = next?.owner ?? owner?.agent ?? owner?.role;
+  const owner = first?.attributes?.owner as { readonly agent?: string; readonly role: string } | undefined;
+  const action = next?.action ?? (first === undefined ? (remaining ? BLOCKED_NEXT : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
+  const nextOwner = next?.owner ?? (owner === undefined ? ACTOR : (owner.agent ?? owner.role));
 
   return [
-    ...(action === undefined || action === state.root.nextAction ? [] : [{ doc: "stream", set: "@nextAction", to: action } as UpdateOp]),
-    ...(nextOwner === undefined || nextOwner === state.root.nextOwner ? [] : [{ doc: "stream", set: "@nextOwner", to: nextOwner } as UpdateOp]),
+    ...(action === root.nextAction ? [] : [{ doc: "stream", set: "@nextAction", to: action } as UpdateOp]),
+    ...(nextOwner === root.nextOwner ? [] : [{ doc: "stream", set: "@nextOwner", to: nextOwner } as UpdateOp]),
   ];
 }
 

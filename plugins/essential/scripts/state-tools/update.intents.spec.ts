@@ -188,14 +188,13 @@ describe("fn:stateUpdate intents", () => {
         "task-REL01.status → done",
         "task-REL01.evidence → [\"state/001-evidence.mdcx#ev-rel01\"]",
         "task-REL.status → working",
-        "nextAction → task-REL02: Tag the release",
-        "nextOwner → devops",
         "001-evidence +ev-rel01",
         "journal +event-8-1",
+        "nextAction → task-REL02: Tag the release",
+        "nextOwner → devops",
         "state/evidence.mdcx opened with state/001-evidence.mdcx",
-        "checkpoint marked pending",
       ]);
-      expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
+      expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx · checkpoint marked pending");
     });
 
     it("should carry the next runnable task in full after a finish that only mentions it", () => {
@@ -385,8 +384,69 @@ describe("fn:stateUpdate intents", () => {
       expect(attributesOf(source, "task-REL")).toMatchObject({ status: "done", evidence: ["state/001-evidence.mdcx#ev-rel01", "state/001-evidence.mdcx#ev-rel02"] });
       expect(source).toContain("phase: working");
       expect(source).toContain("stateRevision: 8");
+      expect(source).toContain('nextAction: "Record the submission, then move the stream to reviewing (stream-completion.md)."');
+      // the main agent records the submission
+      expect(source).toContain("nextOwner: main-agent");
       expect(result.text).toContain("next · every required task is done; submission is next: record it, then move the stream to reviewing (stream-completion.md)");
       expect(result.text).not.toContain("## next runnable");
+    });
+
+    it("should derive the next action once a later finish of the call rolls the parent up", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES, { finish: "task-REL02", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Tagged" }]);
+      const source = tree.read(state);
+      const changes = result.text.split("\n")[1]?.split(" · ") ?? [];
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL")).toMatchObject({ status: "done" });
+      expect(source).toContain('nextAction: "task-CDR: Publish the changelog"');
+      expect(source).toContain("nextOwner: tech-lead");
+      // only the value the call writes is reported; tech-lead already owned the next step
+      expect(changes.filter((change) => /^next(?:Action|Owner) /.test(change))).toEqual(["nextAction → task-CDR: Publish the changelog"]);
+      expect(result.text.slice(result.text.indexOf("## next runnable"))).toContain("task-CDR");
+    });
+
+    it("should derive the next action after the roll-up a single finish completes", () => {
+      const tree = releaseTree();
+
+      tree.write(
+        state,
+        tree
+          .read(state)
+          .replace("{status: planned, summary: Release the contract", "{status: working, summary: Release the contract")
+          .replace("{status: planned, summary: Write the release notes", '{status: done, evidence: ["#ev-contract-tests"], summary: Write the release notes'),
+      );
+
+      const result = run(tree, [{ finish: "task-REL02", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Tagged" }]);
+      const source = tree.read(state);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL")).toMatchObject({ status: "done" });
+      expect(source).toContain('nextAction: "task-CDR: Publish the changelog"');
+      expect(result.text.split("\n")[1]).toContain("nextAction → task-CDR: Publish the changelog");
+    });
+
+    it("should name the next runnable task's role as the next owner when it names no agent", () => {
+      const tree = releaseTree();
+
+      tree.write(state, tree.read(state).replace("owner: {role: Release manager, agent: devops}", "owner: {role: Release manager}"));
+
+      const result = run(tree, [FINISH_NOTES]);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toContain("nextOwner: Release manager");
+    });
+
+    it("should trim a runnable task a start of the call set to the fields the change line leaves out", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES, { start: "task-REL02" }]);
+      const next = result.text.slice(result.text.indexOf("## next runnable"));
+
+      expect(next).toContain("task-REL02");
+      expect(next).toContain("Acceptance: the tag points at the merged commit");
+      expect(next).not.toMatch(/Status:|working|Tag the release|devops/);
     });
 
     it("should preview every derived change under a dry run, writing nothing", () => {
@@ -396,8 +456,9 @@ describe("fn:stateUpdate intents", () => {
       const result = run(tree, [FINISH_NOTES], { dryRun: true });
 
       expect(result.status).toBe("dry_run");
-      expect(result.text.split("\n")[1]).toContain("task-REL.status → working · nextAction → task-REL02: Tag the release");
+      expect(result.text.split("\n")[1]).toContain("task-REL.status → working · 001-evidence +ev-rel01 · journal +event-8-1 · nextAction → task-REL02: Tag the release");
       expect(result.text).toContain("## next runnable");
+      expect(result.text).not.toContain("checkpoint");
       expect([tree.read(state), tree.read(journal)]).toEqual(before);
       expect(() => tree.read(evidenceIndex)).toThrow();
     });
@@ -445,6 +506,80 @@ describe("fn:stateUpdate intents", () => {
   });
 
   describe("evidence routing", () => {
+    /** a path locator, as a finish gives it relative to the stream and an evidence-log append relative to the log's folder */
+    const proof = (ref: string): UpdateOp => ({ doc: "evidence-log", append: { type: "evidence", ref, attrs: { summary: "Generic proof", locator: { uri: "../goal.mdcx#sc-1" }, inputs: [{ uri: "../goal.mdcx#sc-1" }] } } });
+
+    it.each([
+      ["two finishes", [FINISH_NOTES, { start: "task-REL02" }, { finish: "task-REL02", evidence: [{ uri: "goal.mdcx#sc-1" }], summary: "Tagged" }]],
+      ["two generic appends", [proof("ev-one"), proof("ev-two")]],
+    ] as const)("should roll rather than refuse when %s together fill the segment, counting the hashes of each", (_, ops) => {
+      const failures: string[] = [];
+
+      // rooms inside the window, measured on these fixtures, where both nodes fit before their hashes are filled and not after
+      for (const room of [470, 530, 590]) {
+        const tree = releaseTree();
+        const shell = evidenceLog("", evidenceNode("ev-pad", ""));
+
+        tree.write(evidenceIndex, evidenceLog("segments: [001-evidence.mdcx]\n"));
+        tree.write(segment("001"), evidenceLog("", evidenceNode("ev-pad", "p".repeat(16_384 - room - Buffer.byteLength(shell)))));
+
+        const result = run(tree, ops as readonly UpdateOp[]);
+        const sizes = ["001", "002"].map((number) => {
+          try {
+            return Buffer.byteLength(tree.read(segment(number)));
+          } catch {
+            return 0;
+          }
+        });
+
+        if (result.status !== "ok" || sizes.some((size) => size > 16_384)) failures.push(`room ${room}: ${result.status} ${sizes.join("/")} ${result.text.split("\n").slice(1, 2).join("")}`);
+      }
+
+      expect(failures).toEqual([]);
+    });
+
+    it.each([
+      ["appended", { doc: "stream", append: { type: "evidence", ref: "ev-manual", attrs: { summary: "Manual check", locator: { uri: "goal.mdcx#sc-1" }, inputs: [{ uri: "goal.mdcx#sc-1" }] } } }],
+      ["inserted", { doc: "stream", insert: { type: "evidence", ref: "ev-manual", attrs: { summary: "Manual check", locator: { uri: "goal.mdcx#sc-1" }, inputs: [{ uri: "goal.mdcx#sc-1" }] } }, after: "ev-contract-tests" }],
+    ] as const)("should route new evidence %s to the registry into the current segment, rebasing its paths", (_, op) => {
+      const tree = releaseTree();
+      const hash = expect.stringMatching(/^mdcx-c1:sha256:[\da-f]{64}$/);
+
+      const result = run(tree, [op as UpdateOp]);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).not.toContain("#ev-manual");
+      expect(attributesOf(tree.read(segment("001")), "ev-manual")).toEqual({
+        summary: "Manual check",
+        locator: { uri: "../goal.mdcx#sc-1", hash },
+        inputs: [{ uri: "../goal.mdcx#sc-1", hash }],
+      });
+      expect(result.text.split("\n")[1]?.split(" · ")[0]).toBe("+ev-manual → state/001-evidence.mdcx");
+    });
+
+    it("should read a path in an evidence-log append relative to the log's folder", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [proof("ev-one")]);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(tree.read(segment("001")), "ev-one")).toMatchObject({ locator: { uri: "../goal.mdcx#sc-1", hash: expect.any(String) } });
+    });
+
+    it.each([
+      ["the registry", "ev-contract-tests", "state.mdcx"],
+      ["a segment", "ev-seg", "state/001-evidence.mdcx"],
+    ])("should refuse new evidence whose ref %s already holds, naming where", (_, ref, where) => {
+      const tree = releaseTree();
+
+      tree.write(evidenceIndex, evidenceLog("segments: [001-evidence.mdcx]\n"));
+      tree.write(segment("001"), evidenceLog("", evidenceNode("ev-seg")));
+
+      const result = run(tree, [{ ...proof(ref), doc: "stream" } as UpdateOp]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 append ${ref}: ${ref} already names evidence in ${where}; pick another ref` });
+    });
+
     it("should route a generic append to the evidence log into its current segment", () => {
       const tree = releaseTree();
       const node = { type: "evidence", ref: "ev-manual", attrs: { summary: "Manual check", locator: { uri: "https://ci.example.com/runs/2" }, inputs: [{ uri: "https://ci.example.com/runs/2" }] } };
@@ -472,7 +607,7 @@ describe("fn:stateUpdate intents", () => {
       const result = run(tree, [{ record: "decision", subject: "task-REL", summary: "Tag from main" }]);
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[1]).toBe("+event-8-1 · checkpoint marked pending");
+      expect(result.text.split("\n")[1]).toBe("+event-8-1");
       expect(attributesOf(tree.read(journal), "event-8-1")).toEqual({
         at: "2026-12-13T10:00:00Z",
         actor: "main-agent",
@@ -506,7 +641,7 @@ describe("fn:stateUpdate intents", () => {
       const result = run(tree, [{ record: "decision", subject: "task-REL", summary: "Tag from main" }]);
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[1]).toBe("+event-8-1 · journal rolled into state/001-journal.mdcx · checkpoint marked pending");
+      expect(result.text.split("\n")[1]).toBe("+event-8-1 · journal rolled into state/001-journal.mdcx");
       expect(attributesOf(tree.read(`${work}/state/001-journal.mdcx`), "event-8-1")).toMatchObject({ eventType: "decision" });
     });
 

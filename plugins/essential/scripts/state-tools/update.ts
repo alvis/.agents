@@ -20,7 +20,7 @@ import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { chooseDocument, describeParseFailure, isParseFailure, openSession, overlaySession, resolveScope, slugOf } from "./documents.ts";
-import { isIntent, outlook, planIntent, SUBMISSION_NEXT } from "./intents.ts";
+import { isIntent, nextOps, outlook, planIntent, rebased, SUBMISSION_NEXT } from "./intents.ts";
 import { bodyOf, isEntity } from "./prose.ts";
 import { isTypo, readBatch } from "./read.ts";
 
@@ -50,7 +50,7 @@ export interface NodeInput {
   readonly type: string;
   /** the new node's ref */
   readonly ref: string;
-  /** its attributes; a locator is a uri alone, the tools fill in any hash */
+  /** its attributes; a locator is a uri alone, the tools fill in any hash; a relative uri resolves against the document the op names, and the tools rebase it onto any other document they place the node in */
   readonly attrs?: Readonly<Record<string, StateValue>>;
   /** its prose; blank lines separate paragraphs */
   readonly body?: string;
@@ -355,6 +355,8 @@ interface Call {
   readonly notes: string[];
   /** files a failed commit left written */
   readonly landed: string[];
+  /** positions of ops whose new evidence the tools sent to a segment instead of the document the op names */
+  readonly rerouted: Set<number>;
   readonly now: Date;
 }
 
@@ -479,9 +481,6 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
 
     const engine = rebuildDerived(call);
 
-    // state-write marks the session's checkpoint pending when it writes canonical state, per `essential:directions/checkpoint.md`
-    if (input.ops.some(isIntent)) call.derived.push("checkpoint marked pending");
-
     fillHashes(call);
     checkLimits(call, engine);
     checkGraph(call);
@@ -491,7 +490,7 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
 
     if (input.dryRun === true) return { result: { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) }, call };
 
-    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing), readRefs(input)), call };
+    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing), readKeys(call, input)), call };
   } catch (exception) {
     if (exception instanceof Halt) return { result: exception.result, ...(call === undefined ? {} : { call }) };
 
@@ -580,6 +579,7 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     rolledInto: new Map(),
     notes: [],
     landed: [],
+    rerouted: new Set(),
     now: deps.now?.() ?? new Date(),
   };
 }
@@ -637,11 +637,13 @@ function applyOps(call: Call, input: StateUpdateInput): void {
 
       const doc = op.doc ?? input.doc ?? "stream";
       const slug = op.slug ?? input.slug ?? input.agent;
-
-      // new evidence appended to the log goes to its current segment, opening or rolling one as it fills
-      if (doc === EVIDENCE.kind && slug === undefined && "append" in op) {
+      if (isNewEvidence(call, op, doc, slug)) {
+        // the segment is measured with every earlier op applied
         run = flush(call, run);
-        run = joinRun(call, run, evidenceHome(call, nodeBytes(call, op.append, op, index), new Map()), op, index);
+
+        const routed = routedEvidence(call, op, doc, slug, index);
+
+        run = joinRun(call, run, routed.draft, routed.op, index);
 
         return;
       }
@@ -649,6 +651,7 @@ function applyOps(call: Call, input: StateUpdateInput): void {
       run = joinRun(call, run, draftOf(call, doc, slug), op, index);
     });
     flush(call, run);
+    deriveNext(call, input);
   } catch (exception) {
     if (!(exception instanceof Halt)) throw exception;
 
@@ -672,6 +675,107 @@ function applyOps(call: Call, input: StateUpdateInput): void {
  */
 function joinRun(call: Call, run: Run | undefined, draft: Draft, op: UpdateOp, index: number): Run {
   return place(call, run?.draft === draft && !reshapes(run, op) ? run : (flush(call, run, draft) as Run), op, index);
+}
+
+/**
+ * tells whether an op adds an evidence node to the stream's registry or to its evidence log as a whole, which the tools
+ * send to the current evidence segment instead
+ * @param call the working set
+ * @param op the op
+ * @param doc the document it names
+ * @param slug the file of a kind that has several
+ * @returns true for an append or insert of `state:evidence` into `state.mdcx`, and an append to the log without a slug
+ */
+function isNewEvidence(call: Call, op: UpdateOp, doc: string, slug: string | undefined): boolean {
+  if (doc === EVIDENCE.kind) return slug === undefined && "append" in op;
+
+  const node = "append" in op ? op.append : "insert" in op ? op.insert : undefined;
+
+  return node !== undefined && node.type.replace(/^state:/, "") === "evidence" && isRegistry(draftOf(call, doc, slug).path);
+}
+
+/**
+ * sends a generic op's new evidence to the current segment: a ref any evidence node of the stream holds is refused, and
+ * a path is rebased from the document the op names onto the segment, as an intent's is
+ * @param call the working set
+ * @param op the append or insert
+ * @param doc the document it names
+ * @param slug the file of a kind that has several
+ * @param index its position
+ * @returns the segment and the append it takes
+ */
+function routedEvidence(call: Call, op: UpdateOp, doc: string, slug: string | undefined, index: number): { readonly draft: Draft; readonly op: UpdateOp } {
+  const node = ("append" in op ? op.append : (op as Extract<UpdateOp, { readonly insert: NodeInput }>).insert) as NodeInput;
+  const holder = evidenceRefs(call).get(node.ref);
+
+  if (holder !== undefined) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${node.ref} already names evidence in ${displayOf(call, holder)}; pick another ref`]));
+  }
+
+  const named = doc === EVIDENCE.kind ? `${call.scope}/state/${EVIDENCE.name}.mdcx` : draftOf(call, doc, slug).path;
+  const folder = `${call.scope}/state`;
+  const moved: NodeInput = node.attrs === undefined ? node : { ...node, attrs: rebasedUris(node.attrs, named, folder) as Readonly<Record<string, StateValue>> };
+  const draft = evidenceHome(call, nodeBytes(call, moved, op, index), new Map());
+
+  call.rerouted.add(index);
+
+  return { draft, op: { doc: draft.path, append: moved } };
+}
+
+/**
+ * rebases every relative uri in a value from one document's folder onto another's
+ * @param value the value
+ * @param from the document the uris are relative to
+ * @param folder the folder of the document that will hold them
+ * @returns the value with each uri rebased
+ */
+function rebasedUris(value: StateValue, from: string, folder: string): StateValue {
+  if (Array.isArray(value)) return value.map((item: StateValue) => rebasedUris(item, from, folder));
+
+  if (typeof value !== "object" || value === null) return value;
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, key === "uri" && typeof item === "string" ? rebased(item, from, folder) : rebasedUris(item, from, folder)]),
+  );
+}
+
+/**
+ * maps every evidence ref of the stream, in its registry and its evidence logs as this call leaves them, to its document
+ * @param call the working set
+ * @returns ref → state-root-relative path, the first document holding it winning
+ */
+function evidenceRefs(call: Call): ReadonlyMap<string, string> {
+  const stream = `${call.scope}/state.mdcx`;
+  const logs = [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((path) => kindForPath(path) === EVIDENCE.kind);
+  const refs = new Map<string, string>();
+
+  for (const [path, parsed] of [[stream, parsedOf(loadDraft(call, stream, "stream"))] as const, ...logs.map((path) => [path, parsedOf(loadDraft(call, path, EVIDENCE.kind))] as const)]) {
+    for (const match of select(parsed, { node: "state:evidence" })) {
+      if (match.node.ref !== undefined && !refs.has(match.node.ref)) refs.set(match.node.ref, path);
+    }
+  }
+
+  return refs;
+}
+
+/**
+ * writes the next action and owner once every op of the call has run, so they follow every roll-up; only a call that
+ * finishes a task derives them
+ * @param call the working set
+ * @param input the call
+ */
+function deriveNext(call: Call, input: StateUpdateInput): void {
+  const index = input.ops.findLastIndex((op) => "finish" in op);
+
+  if (index < 0) return;
+
+  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+  const root = (rootOf(parsedOf(stream), "stream").node as NodeView).attributes ?? {};
+  let run: Run | undefined;
+
+  for (const op of nextOps(root, tasksOf(stream), (input.ops[index] as Extract<IntentOp, { readonly finish: string }>).next)) run = joinRun(call, run, stream, op, index);
+
+  flush(call, run);
 }
 
 /**
@@ -706,23 +810,13 @@ function intend(call: Call, op: IntentOp, index: number): void {
  * @returns the state
  */
 function intentState(call: Call, stream: Draft, op: IntentOp, index: number): IntentState {
-  const document = parsedOf(stream);
-  const root = (rootOf(document, "stream").node as NodeView).attributes ?? {};
-  const logs = [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((path) => kindForPath(path) === EVIDENCE.kind);
-  const evidence = new Map<string, string>();
+  const root = (rootOf(parsedOf(stream), "stream").node as NodeView).attributes ?? {};
   const pending = new Map<string, number>();
-
-  for (const [path, parsed] of [[stream.path, document] as const, ...logs.map((path) => [path, parsedOf(loadDraft(call, path, EVIDENCE.kind))] as const)]) {
-    for (const match of select(parsed, { node: "state:evidence" })) {
-      if (match.node.ref !== undefined && !evidence.has(match.node.ref)) evidence.set(match.node.ref, path);
-    }
-  }
 
   return {
     streamPath: stream.path,
     tasks: tasksOf(stream),
-    evidence,
-    root,
+    evidence: evidenceRefs(call),
     event: () => eventRef(call, root.stateRevision),
     evidenceHome: (node) => evidenceHome(call, nodeBytes(call, node, op as UpdateOp, index), pending).path,
     now: timestamp(call.now),
@@ -1708,7 +1802,8 @@ function nextSegment(family: Family, names: readonly string[]): string {
 
 /**
  * picks the evidence segment new evidence goes to: the newest while it holds the node within the size limit, else a new
- * one, opening the index on first use
+ * one, opening the index on first use; the newest is measured as it will be written, with the receipt hashes of what
+ * earlier ops put in it, which are filled in only after every op has run
  * @param call the working set
  * @param bytes what the node adds, with its receipt hashes
  * @param pending bytes already routed to a segment by ops not yet applied
@@ -1719,7 +1814,7 @@ function evidenceHome(call: Call, bytes: number, pending: Map<string, number>): 
   const newest = names.at(-1);
   const current = newest === undefined ? undefined : loadDraft(call, `${call.scope}/state/${newest}`, "evidence-log");
 
-  if (current !== undefined && byteLength(current.source) + (pending.get(current.path) ?? 0) + bytes <= DOCUMENT_LIMIT) {
+  if (current !== undefined && byteLength(current.source) + unfilledHashes(call, current.path) + (pending.get(current.path) ?? 0) + bytes <= DOCUMENT_LIMIT) {
     pending.set(current.path, (pending.get(current.path) ?? 0) + bytes);
 
     return current;
@@ -1763,6 +1858,18 @@ function nodeBytes(call: Call, node: NodeInput, op: UpdateOp, index: number): nu
   const written = patch(shell, [{ action: "insert", target: rootOf(document, EVIDENCE.kind), position: "last", content }]).source;
 
   return byteLength(written) - byteLength(shell) + HASH_BYTES * hashedLocators(node.attrs);
+}
+
+/**
+ * measures the receipt hashes the tools will add to a document for what the call's ops already wrote there
+ * @param call the working set
+ * @param path state-root-relative path
+ * @returns the bytes
+ */
+function unfilledHashes(call: Call, path: string): number {
+  return call.applied
+    .filter((applied) => applied.path === path)
+    .reduce((bytes, { op }) => bytes + HASH_BYTES * hashedLocators("append" in op ? op.append.attrs : "insert" in op ? op.insert.attrs : "set" in op ? op.to : undefined), 0);
 }
 
 /**
@@ -2482,7 +2589,12 @@ function sizeRefusal(call: Call, draft: Draft, bytes: number): string | undefine
   if (bytes <= limit || bytes <= before) return undefined;
 
   const where = displayOf(call, draft.path);
-  const next = isExempt(draft.path) ? "move content to a child document" : "move content to a child document under state/";
+  // a journal or evidence segment is opened by the tools, so only less content fits
+  const next = Object.hasOwn(UNCREATED_KINDS, draft.kind)
+    ? "shorten what this call writes to it"
+    : isExempt(draft.path)
+      ? "move content to a child document"
+      : "move content to a child document under state/";
 
   return before > limit
     ? `${where} would grow from ${grouped(before)} to ${grouped(bytes)} bytes, over the ${grouped(limit)} limit; ${next}`
@@ -2568,7 +2680,7 @@ function citersOf(call: Call, deps: UpdateDeps): Citations {
  * @param call the working set
  * @param deps the lease and the writer
  * @param success the reply when every document lands
- * @param covered refs the call's reads render, which an unverified reply leaves to them
+ * @param covered `<path>#<ref>` of each node the call's reads render, which an unverified reply leaves to them
  * @returns the reply
  */
 function commit(call: Call, deps: UpdateDeps, success: string, covered: ReadonlySet<string>): StateUpdateResult {
@@ -2615,7 +2727,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
  * the ops touched that the call's reads do not already render
  * @param call the working set
  * @param success the reply when every document landed
- * @param covered refs the call's reads render
+ * @param covered `<path>#<ref>` of each node the call's reads render
  * @returns the reply, never thrown away by a failing re-read or render once the files are written
  */
 function verified(call: Call, success: string, covered: ReadonlySet<string>): StateUpdateResult {
@@ -2630,11 +2742,13 @@ function verified(call: Call, success: string, covered: ReadonlySet<string>): St
     return unverified([`unverified · could not re-read what this call wrote: ${(exception as Error).message}; read it before writing again`]);
   }
 
-  if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}` };
+  // state-write marks the owner's checkpoint pending for every canonical file whose bytes it changed, per `essential:directions/checkpoint.md`
+  if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")} · checkpoint marked pending` };
 
+  const homeOf = (applied: Applied): string => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path;
   const touched = Map.groupBy(
-    call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-") && !covered.has(applied.ref)),
-    (applied) => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path,
+    call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-") && !covered.has(`${homeOf(applied)}#${applied.ref}`)),
+    homeOf,
   );
   const items = differ.flatMap((draft) => {
     const applied = touched.get(draft.path);
@@ -2658,12 +2772,23 @@ function verified(call: Call, success: string, covered: ReadonlySet<string>): St
 }
 
 /**
- * lists the refs a call's reads name
+ * lists the nodes a call's reads name, each in the document the read addresses
+ * @param call the working set
  * @param input the call
- * @returns the refs
+ * @returns `<path>#<ref>` of each
  */
-function readRefs(input: StateUpdateInput): ReadonlySet<string> {
-  return new Set((input.read ?? []).flatMap((item) => [(item as { readonly ref?: string | readonly string[] }).ref ?? []].flat()));
+function readKeys(call: Call, input: StateUpdateInput): ReadonlySet<string> {
+  return new Set(
+    (input.read ?? []).flatMap((item) => {
+      const { doc, slug, stream, ref } = item as { readonly doc?: string; readonly slug?: string; readonly stream?: string; readonly ref?: string | readonly string[] };
+
+      if (ref === undefined || (stream !== undefined && stream !== input.stream)) return [];
+
+      const choice = chooseDocument(call.session, { doc: doc ?? "stream", scope: call.scope, ...(slug === undefined ? {} : { slug }) });
+
+      return choice.status === "found" ? [ref].flat().map((one) => `${choice.path}#${one}`) : [];
+    }),
+  );
 }
 
 /**
@@ -2856,9 +2981,12 @@ function sizeOf(draft: Draft): string {
 function reply(header: string, call: Call, citing: Citations): string {
   const [first] = call.applied;
   const main = (first as Applied).path;
-  const changes = call.applied.map((applied) =>
-    applied.path === main ? applied.change : `${basename(applied.path, ".mdcx")} ${applied.change}`,
-  );
+  const changes = call.applied.map((applied) => {
+    // new evidence an op named another document for says where it went
+    if (applied.added && call.rerouted.has(applied.index)) return `${applied.change} → ${displayOf(call, applied.path)}`;
+
+    return applied.path === main ? applied.change : `${basename(applied.path, ".mdcx")} ${applied.change}`;
+  });
   // a journal event is history: it records what held when it was written, so a hash it holds going stale is expected
   const listed = citing.nodes.filter((node) => kindForPath(node.path) !== "journal");
 
