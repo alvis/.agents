@@ -33,7 +33,7 @@ Give the holistic reviewer these inputs, with file paths rather than source cont
 
 - resolved work ID/root, all assigned temporary area paths, and previous area reports when present;
 - parent review ownership and existing companion evidence from `coding:directions/review-evidence.md`, plus exact relevant spec/design/review paths from the mission capsule;
-- immutable base revision, reviewed content/dependency inventory and hashes, applicable standard identities, and canonical `plan_source: state.mdcx`, applicable full `task_id` values and task definitions read directly from `state.mdcx`, and exact reviewed revision/content identities;
+- immutable base revision, reviewed content/dependency inventory and hashes, applicable standard identities, and canonical `plan_source: state.mdcx`, applicable full `task_id` values and task definitions read from the `stream` document with `state_read`, and exact reviewed revision/content identities;
 - full resolved coverage, retained reports, and the bounded recheck mission: changed inputs, affected findings/areas, and discovered source/test/doc dependency paths;
 - advisory mechanical-scan results and applicable deterministic-check evidence, bound to the checked revision and inputs;
 - specialist scopes and evidence, or the caller's pending handback that must arrive before finalization;
