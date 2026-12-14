@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { callerDirectory, callerKey, takeCallerRecord, writeCallerRecord } from "./caller-record.ts";
+import { CALLER_BASE, callerDirectory, callerKey, takeCallerRecord, writeCallerRecord } from "./caller-record.ts";
 
 import type { CallerIdentity } from "./caller-record.ts";
 
@@ -55,6 +55,26 @@ function drain(base: string): readonly string[] {
 
   return roles;
 }
+
+describe("fn:callerDirectory", () => {
+  it("should name the same directory whatever TMPDIR the guard's or the server's environment holds", () => {
+    const saved = process.env.TMPDIR;
+    const seen: string[] = [];
+
+    try {
+      for (const tmp of ["/var/folders/aa/T/", "/private/tmp/other/", undefined]) {
+        if (tmp === undefined) delete process.env.TMPDIR;
+        else process.env.TMPDIR = tmp;
+
+        seen.push(callerDirectory());
+      }
+    } finally {
+      process.env.TMPDIR = saved;
+    }
+
+    expect(new Set(seen)).toEqual(new Set([callerDirectory(CALLER_BASE)]));
+  });
+});
 
 describe("fn:callerKey", () => {
   it("should give the same key whatever order the argument keys come in", () => {
@@ -112,7 +132,7 @@ describe("fn:writeCallerRecord", () => {
   });
 
   it.each([
-    ["a subagent without an agent", { role: "subagent", session: "s-1" }, "is not a slug"],
+    ["an empty tool use id", { role: "main", session: "s-1", toolUseId: "" }, "tool use id is empty"],
     ["an agent that is not a slug", { role: "subagent", agent: "../x", session: "s-1" }, "is not a slug"],
     ["a role other than main or subagent", { role: "admin", session: "s-1" }, "must be main or subagent"],
     ["an empty session", { role: "main", session: "" }, "session is empty"],
@@ -213,6 +233,35 @@ describe("fn:takeCallerRecord", () => {
     expect(readdirSync(directory)).toEqual([]);
   });
 
+  it("should keep a subagent without an agent slug as a subagent", () => {
+    const base = scratch();
+
+    writeCallerRecord("state_update", args, { role: "subagent", session: "s-1" }, { base, now: clock() });
+
+    expect(takeCallerRecord("state_update", args, { base, now: clock(10) })).toEqual({ role: "subagent", session: "s-1", at: at.toISOString() });
+  });
+
+  it("should take only the record carrying the call's tool-use id", () => {
+    const base = scratch();
+
+    writeCallerRecord("state_update", args, { ...subagent, toolUseId: "toolu_sub" }, { base, now: clock() });
+    writeCallerRecord("state_update", args, { ...main, toolUseId: "toolu_main" }, { base, now: clock(1) });
+
+    expect([
+      takeCallerRecord("state_update", args, { base, now: clock(10), toolUseId: "toolu_main" })?.role,
+      takeCallerRecord("state_update", args, { base, now: clock(10), toolUseId: "toolu_other" }),
+      takeCallerRecord("state_update", args, { base, now: clock(10), toolUseId: "toolu_sub" })?.role,
+    ]).toEqual(["main", undefined, "subagent"]);
+  });
+
+  it("should not take a record bound to an id for a call with other arguments", () => {
+    const base = scratch();
+
+    writeCallerRecord("state_update", args, { ...main, toolUseId: "toolu_main" }, { base, now: clock() });
+
+    expect(takeCallerRecord("state_update", { ...args, dryRun: true }, { base, now: clock(10), toolUseId: "toolu_main" })).toBeUndefined();
+  });
+
   it("should take pending records of one key oldest first", () => {
     const base = scratch();
 
@@ -264,7 +313,6 @@ describe("fn:takeCallerRecord", () => {
 
   it.each([
     ["an unknown role", { role: "admin", session: "s-1", at: at.toISOString() }],
-    ["a subagent without an agent", { role: "subagent", session: "s-1", at: at.toISOString() }],
     ["no write time", { role: "main", session: "s-1" }],
   ])("should ignore a record with %s", (_, record) => {
     const { base, directory } = prepared();

@@ -2,6 +2,15 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "mcp__plugin_essential_state__.*|mcp__state__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/state-guard\" || { echo \"state guard hook unavailable\" >&2; exit 2; }"
+          }
+        ]
+      },
+      {
         "matcher": "AskUserQuestion|request_user_input|request_user_input_async|ask_user_question",
         "hooks": [
           {

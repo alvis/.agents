@@ -103,6 +103,14 @@
         "opencode_aliases": ["plan_exit"],
         "supporting_resource": "hooks/scripts/context.sh"
       },
+      "state-guard": {
+        "audiences": ["root", "child"],
+        "enforcement_mode": "unavailable",
+        "event": "PreToolUse",
+        "matcher": "mcp__plugin_essential_state__.*|mcp__state__.*",
+        "native_failure_mode": "block",
+        "supporting_resource": "hooks/scripts/state-guard.ts"
+      },
       "validate-plan-stop": {
         "audiences": ["root", "child"],
         "enforcement_mode": "unavailable",

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# PreToolUse state guard (ADR-4): records who calls a state tool and refuses raw
+# state access. Exit 2 blocks the call, so a guard that cannot run refuses
+# rather than letting a call through unchecked.
+
+plugin_root="${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}"
+[ -n "$plugin_root" ] || { echo "plugin root unset" >&2; exit 2; }
+guard="$plugin_root/hooks/scripts/state-guard.ts"
+[ -f "$guard" ] || { echo "state guard unavailable" >&2; exit 2; }
+bun "$guard" || { echo "state guard failed; the call is refused" >&2; exit 2; }
