@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { stateMdcxSchema } from "./state-model.ts";
+import { STATE_DOCUMENTS, stateMdcxSchema } from "./state-model.ts";
 import { parse } from "contextual-markdown@1.1.0";
 
 import type { DocumentKind } from "./state-model.ts";
@@ -53,6 +53,22 @@ const violation = (issue: {
     ]),
   });
 
+describe("evidence-log", () => {
+  it("should hold evidence nodes only", () => {
+    const task = ":: state:task {status: planned, summary: Nope, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-NOPE\n";
+
+    expect(() => validate("evidence-log", `${read("evidence-log")}\n${task}`)).toThrow();
+  });
+
+  it("should share the evidence rule with the stream, so one ref family means one shape", () => {
+    expect(STATE_DOCUMENTS["evidence-log"].nodes["state:evidence"]).toBe(STATE_DOCUMENTS.stream.nodes["state:evidence"]);
+  });
+
+  it("should take the journal's two locations, an index and numbered segments", () => {
+    expect(STATE_DOCUMENTS["evidence-log"].paths).toEqual(["works/*/state/evidence.mdcx", "works/*/state/*-evidence.mdcx"]);
+  });
+});
+
 describe("fn:stateMdcxSchema", () => {
   describe("accepted documents", () => {
     it.each([
@@ -81,6 +97,7 @@ describe("fn:stateMdcxSchema", () => {
       ["plan detail keyed by task ref", "plan-detail"],
       ["a discovery observation with evidence", "discovery"],
       ["journal events linking evidence", "journal"],
+      ["an evidence log holding evidence nodes beside its segments", "evidence-log"],
       ["a plan revision linking its approval", "revisions"],
       ["open questions owned by actors", "unresolved"],
       ["legacy, requested, and approved approvals", "approvals"],

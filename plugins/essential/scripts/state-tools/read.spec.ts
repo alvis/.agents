@@ -77,12 +77,12 @@ describe("fn:stateRead", () => {
       backlog: "backlog-12-html-comments",
     };
 
-    it("should reach all 27 kinds", () => {
-      expect(streamKinds.length + rootKinds.length).toEqual(27);
+    it("should reach all 28 kinds", () => {
+      expect(streamKinds.length + rootKinds.length).toEqual(28);
     });
 
     /** kinds the example tree has no file for, written where their first path pattern puts them */
-    const absent = ["environment", "traps", "memory", "plan", "plan-detail", "discovery", "design"] as const;
+    const absent = ["environment", "traps", "memory", "plan", "plan-detail", "discovery", "design", "evidence-log"] as const;
 
     it.each(Object.keys(STATE_DOCUMENTS))("should read the %s example as prose", (kind) => {
       const tree = createStateTree();

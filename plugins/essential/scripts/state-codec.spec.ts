@@ -51,6 +51,8 @@ const LOCATIONS: readonly (readonly [DocumentKind, string])[] = [
   ["plan-detail", `${work}/state/plan.mdcx`],
   ["discovery", `${work}/state/discovery.mdcx`],
   ["journal", `${work}/state/journal.mdcx`],
+  ["evidence-log", `${work}/state/evidence.mdcx`],
+  ["evidence-log", `${work}/state/001-evidence.mdcx`],
   ["revisions", `${work}/state/revisions.mdcx`],
   ["unresolved", `${work}/state/unresolved.mdcx`],
   ["proposal", `${work}/proposals/zod-only.mdcx`],

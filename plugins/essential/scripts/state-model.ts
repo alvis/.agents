@@ -34,6 +34,7 @@ import { review, reviewArea } from "./state-model/review.ts";
 import {
   charter,
   discovery,
+  evidenceLog,
   journal,
   plan,
   planDetail,
@@ -81,6 +82,7 @@ const LIVE_DOCUMENTS = {
   "plan-detail": planDetail,
   discovery,
   journal,
+  "evidence-log": evidenceLog,
   revisions,
   unresolved,
   approvals,

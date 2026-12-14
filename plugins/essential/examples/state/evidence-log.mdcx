@@ -1,0 +1,11 @@
+---
+kind: state
+type: evidence-log
+schema: essential.state/v1
+workId: atlas-billing
+segments: [001-evidence.mdcx]
+---
+# Evidence
+
+:: state:evidence {summary: Lint passes, locator: {uri: ci/runs/4822, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]} #ev-lint-clean
+  The lint run recorded after the contract task closed.
