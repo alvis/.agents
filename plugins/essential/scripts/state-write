@@ -317,17 +317,21 @@ temp=""
 cleanup
 trap - EXIT
 
+# The receipt says whether the checkpoint was marked: `pending` only when a
+# registered session owns the stream, `untracked` when none does.
+recorded='{"status":"unchanged"}'
 if [[ "$changed" == true ]]; then
   if [[ -n "$state_target" ]]; then
-    "$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
-      --token "$token" --target "$state_target" --ttl "$ttl" >/dev/null
+    recorded="$("$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
+      --token "$token" --target "$state_target" --ttl "$ttl")"
   elif [[ "$target" != state/checkpoints/* && "$target" != artifacts/* && "$target" != lease.json ]]; then
-    "$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
-      --token "$token" --target "$target" --previous-hash "$previous_hash" --ttl "$ttl" >/dev/null
+    recorded="$("$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
+      --token "$token" --target "$target" --previous-hash "$previous_hash" --ttl "$ttl")"
   fi
 fi
 
 jq -n --arg status written --arg target "$target_path" \
+  --arg checkpoint "$(jq -r '.status // "unchanged"' <<<"$recorded" 2>/dev/null || echo unchanged)" \
   --argjson bytes "$(wc -c <"$target_path" | tr -d ' ')" \
   --argjson lease "$(jq -e . "$lease_path")" \
-  '{status: $status, target: $target, bytes: $bytes, lease: $lease}'
+  '{status: $status, target: $target, bytes: $bytes, lease: $lease, checkpoint: $checkpoint}'

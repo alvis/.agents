@@ -145,6 +145,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "committed",
       written: [decision, unresolved, root],
+      marked: false,
     });
     expect(calls).toEqual([decision, unresolved, root]);
     expect(tree.read(unresolved)).toBe(STAGED.get(unresolved));
@@ -509,6 +510,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "committed",
       written: [decision, retrospective, decisions, "journals.mdcx", root],
+      marked: false,
     });
     expect(calls).toEqual([decision, retrospective, decisions, "journals.mdcx", root]);
   });
@@ -709,7 +711,8 @@ describe("cmd:state-transaction", () => {
 
     expect(result).toEqual({
       exitCode: 0,
-      outcome: { status: "committed", written: [decision, unresolved, root] },
+      // no session registered for the stream, so state-write marks no checkpoint
+      outcome: { status: "committed", written: [decision, unresolved, root], marked: false },
     });
     expect(tree.read(root)).toBe(STAGED.get(root));
   });
@@ -745,7 +748,7 @@ describe("cmd:state-transaction", () => {
 
     expect(result).toEqual({
       exitCode: 0,
-      outcome: { status: "committed", written: [child, root] },
+      outcome: { status: "committed", written: [child, root], marked: false },
     });
   });
 
@@ -876,6 +879,7 @@ describe("fn:stateWriter", () => {
 
     expect(writer({ path: child, content: DEPENDENT_CHILD, restore: true })).toEqual({
       status: "written",
+      marked: false,
     });
     expect(tree.read(child)).toBe(DEPENDENT_CHILD);
   });
