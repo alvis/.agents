@@ -35,6 +35,7 @@ function decide(payload: HookPayload, harness: GuardContext["harness"] = "claude
   const records: Array<{ tool: string; input: unknown; caller: CallerIdentity }> = [];
   const decision = decideStateTool(payload, {
     harness,
+    home: "/Users/dev",
     slugOf: (type) => (type.replace(/:base$/, "").split(":").at(-1) === "code-quality-critic" ? "code-quality-critic" : undefined),
     record: (tool, input, caller) => {
       if (fail) throw new Error("directory is open to other users");

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * the state guard, a PreToolUse hook (ADR-4): before a call to one of the four state tools it writes the caller record the state server takes, from the identity the harness puts in the hook payload, never from the tool's arguments; it refuses a subagent's writing call before the round trip, with the server's own wording, the server staying the authority. Payload shapes: `state-guard-test-support.ts`.
+ * the state guard, a PreToolUse hook (ADR-4): it refuses raw state access (`state-guard-access.ts`), and before a call to one of the four state tools it writes the caller record the state server takes, from the identity the harness puts in the hook payload, never from the tool's arguments; it refuses a subagent's writing call before the round trip, with the server's own wording, the server staying the authority. Payload shapes: `state-guard-test-support.ts`.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,6 +8,7 @@ import { basename, extname, join } from "node:path";
 
 import { writeCallerRecord } from "../../scripts/state-tools/caller-record.ts";
 import { READ_ONLY, subagentStreamRefusal, subagentWriteRefusal } from "../../scripts/state-tools/caller-rules.ts";
+import { decideRawAccess } from "./state-guard-access.ts";
 
 import type { CallerIdentity } from "../../scripts/state-tools/caller-record.ts";
 
@@ -32,6 +33,8 @@ export interface HookPayload {
 /** what the guard is handed rather than reading itself; a test seam */
 export interface GuardContext {
   readonly harness: Harness;
+  /** the user's home, under which every state root lives */
+  readonly home: string;
   /** the slug of the Essential-installed agent definition an agent type names, if any */
   readonly slugOf: (agentType: string) => string | undefined;
   /** writes one caller record, throwing when it cannot */
@@ -172,6 +175,7 @@ function liveContext(harness: Harness, env: NodeJS.ProcessEnv): GuardContext {
 
   return {
     harness,
+    home: env.HOME || homedir(),
     slugOf: (agentType) => installedSlug(agentType, agents),
     record: (toolName, toolInput, caller) => void writeCallerRecord(toolName, toolInput, caller, base === undefined || base === "" ? {} : { base }),
   };
@@ -204,4 +208,16 @@ export function runGuard(decide: (payload: HookPayload, context: GuardContext) =
   if (decision.decision !== "ignore") process.stdout.write(envelope(decision));
 }
 
-if (import.meta.main) runGuard(decideStateTool);
+/**
+ * the whole guard: a state tool's call is recorded or refused, any other call is checked for raw state access
+ * @param payload the hook payload
+ * @param context the harness, home, agent lookup, and record writer
+ * @returns the decision
+ */
+export function decideCall(payload: HookPayload, context: GuardContext): GuardDecision {
+  const decision = decideStateTool(payload, context);
+
+  return decision.decision === "ignore" ? decideRawAccess(payload, context) : decision;
+}
+
+if (import.meta.main) runGuard(decideCall);
