@@ -389,7 +389,7 @@ describe("fn:stateUpdate intents", () => {
       expect(source).toContain('nextAction: "Record the submission, then move the stream to reviewing (stream-completion.md)."');
       // the main agent records the submission
       expect(source).toContain("nextOwner: main-agent");
-      expect(result.text).toContain("next · every required task is done; submission is next: record it, then move the stream to reviewing (stream-completion.md)");
+      expect(result.text).toContain("next · Record the submission, then move the stream to reviewing (stream-completion.md).");
       expect(result.text).not.toContain("## next runnable");
     });
 
@@ -463,6 +463,33 @@ describe("fn:stateUpdate intents", () => {
       expect(result.status).toBe("ok");
       expect(source).toContain('nextAction: "No task can start; waiting on task-REL02 (blocked), task-REL (planned)"');
       expect(source).toContain("nextOwner: main-agent");
+      expect(result.text).toContain("next · No task can start; waiting on task-REL02 (blocked), task-REL (planned)");
+    });
+
+    it.each([
+      ["a set of the call", [FINISH_NOTES, { set: "@nextAction", to: "Ask the user which tag to cut." }]],
+      ["the finish", [{ ...FINISH_NOTES, next: { action: "Cut the tag by hand." } }]],
+    ] as const)("should leave the next owner as it stood when %s names only the next action", (_, ops) => {
+      const tree = releaseTree();
+
+      const result = run(tree, ops as readonly UpdateOp[]);
+      const changes = result.text.split("\n")[1]?.split(" · ") ?? [];
+
+      expect(result.status).toBe("ok");
+      // the derived owner would be devops, task-REL02's agent
+      expect(tree.read(state)).toContain("nextOwner: tech-lead");
+      expect(changes.filter((change) => change.startsWith("nextOwner "))).toEqual([]);
+    });
+
+    it("should label the events of a task started and finished in one call", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES, { start: "task-REL02" }, { finish: "task-REL02", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Tagged" }]);
+      const changes = result.text.split("\n")[1]?.split(" · ") ?? [];
+
+      expect(result.status).toBe("ok");
+      expect(changes).toEqual(expect.arrayContaining(["journal +event-8-2 (start task-REL02)", "journal +event-8-3 (finish task-REL02)"]));
+      expect(changes.filter((change) => change.startsWith("task-REL02.status "))).toEqual(["task-REL02.status → done"]);
     });
 
     it("should name the next runnable task's role as the next owner when it names no agent", () => {
