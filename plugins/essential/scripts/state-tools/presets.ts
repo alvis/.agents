@@ -11,12 +11,13 @@ import { approvalOf } from "../state-codec/approval.ts";
 import { entitiesOf } from "../state-codec/document.ts";
 import { loadStateGraph } from "../state-codec/graph.ts";
 import { resolveLink } from "../state-codec/links.ts";
-import { cap, fieldText, isEntity, renderEntities } from "./prose.ts";
+import { cap, fieldText, headingText, isEntity, renderEntities } from "./prose.ts";
 
 import type { NodeQuery } from "contextual-markdown@1.1.0";
 
 import type { LoadedDocument, StateSession } from "./documents.ts";
-import type { NodeView, RenderContext } from "./prose.ts";
+import type { StateReadInput } from "./read.ts";
+import type { FieldSpec, NodeView, RenderContext } from "./prose.ts";
 
 /** what a preset may narrow: the node filter and page size every preset accepts */
 export interface PresetParams {
@@ -139,6 +140,45 @@ function planLine(session: StateSession, scope: string): readonly string[] | und
 /** a subtask ref: its parent's ref plus two digits, the only child level state-format allows */
 const SUBTASK = /^(task-[A-Z]{3})\d{2}$/;
 
+/** the tasks of a stream and the facts about them that readiness rests on */
+interface TaskGraph {
+  readonly all: readonly (NodeView & { readonly ref: string })[];
+  readonly byRef: ReadonlyMap<string, NodeView & { readonly ref: string }>;
+  /** refs of tasks that are done */
+  readonly done: ReadonlySet<string>;
+  /** refs of tasks that have subtasks, which are never started themselves */
+  readonly parents: ReadonlySet<string>;
+}
+
+/**
+ * reads the tasks of a stream with their done set and parents
+ * @param loaded the stream's `state.mdcx`
+ * @returns the task graph
+ */
+function taskGraph(loaded: LoadedDocument): TaskGraph {
+  const all = tasksOf(loaded, undefined);
+
+  return {
+    all,
+    byRef: new Map(all.map((task) => [task.ref, task])),
+    done: new Set(all.filter((task) => fieldText(task, "status") === "done").map((task) => task.ref)),
+    parents: new Set(all.flatMap((task) => SUBTASK.exec(task.ref)?.[1] ?? [])),
+  };
+}
+
+/**
+ * lists the predecessors of a task: its own dependencies, then its parent's, as state-format defines them
+ * @param graph the stream's tasks
+ * @param task the task
+ * @returns the refs, each once
+ */
+function predecessors(graph: TaskGraph, task: NodeView & { readonly ref: string }): readonly string[] {
+  const waitsOn = (node: NodeView | undefined): readonly string[] =>
+    node === undefined ? [] : fieldText(node, "dependsOn").split(", ").filter(Boolean);
+
+  return [...new Set([...waitsOn(task), ...waitsOn(graph.byRef.get(SUBTASK.exec(task.ref)?.[1] ?? ""))])];
+}
+
 /**
  * renders the tasks that can start now, as state-format defines them: executable leaves, planned or working, whose own dependencies and whose parent's are all done
  * @param loaded the stream's `state.mdcx`
@@ -146,18 +186,11 @@ const SUBTASK = /^(task-[A-Z]{3})\d{2}$/;
  * @returns prose
  */
 export function runnableView(loaded: LoadedDocument, params: PresetParams = {}): string {
-  const all = tasksOf(loaded, undefined);
-  const byRef = new Map(all.map((task) => [task.ref, task]));
-  const done = new Set(all.filter((task) => fieldText(task, "status") === "done").map((task) => task.ref));
-  const parents = new Set(all.flatMap((task) => SUBTASK.exec(task.ref)?.[1] ?? []));
-  const waitsOn = (task: NodeView | undefined): readonly string[] =>
-    task === undefined ? [] : fieldText(task, "dependsOn").split(", ").filter(Boolean);
+  const graph = taskGraph(loaded);
   const wanted = new Set(tasksOf(loaded, params.where).map((task) => task.ref));
-  const runnable = all
-    .filter((task) => wanted.has(task.ref) && STARTABLE.has(fieldText(task, "status")) && !parents.has(task.ref))
-    .filter((task) =>
-      [...waitsOn(task), ...waitsOn(byRef.get(SUBTASK.exec(task.ref)?.[1] ?? ""))].every((ref) => done.has(ref)),
-    )
+  const runnable = graph.all
+    .filter((task) => wanted.has(task.ref) && STARTABLE.has(fieldText(task, "status")) && !graph.parents.has(task.ref))
+    .filter((task) => predecessors(graph, task).every((ref) => graph.done.has(ref)))
     .slice(0, params.limit);
 
   return [
@@ -166,4 +199,224 @@ export function runnableView(loaded: LoadedDocument, params: PresetParams = {}):
       ? [renderEntities(runnable, { fields: ["status", "summary", "acceptance"], context: params.context })]
       : []),
   ].join("\n");
+}
+
+/** most characters of one part of a task view: a task's own part, a plan section, and its cites each fit in it in the replay stream, so only a long plan section is cut */
+const TASK_PART_CAP = 1_500;
+
+/** events a task view lists: a task's last cycle of start, evidence, review, and fix */
+const TASK_EVENTS = 5;
+
+/** the fields a task view shows of the task itself unless the caller names others: ADR-4 makes reads default to narrow fields */
+const TASK_FIELDS: readonly string[] = ["status", "summary", "acceptance"];
+
+/** what the tasks of one reply have already printed, so a later task names it instead of repeating it */
+export interface TaskSeen {
+  /** plan sections, by heading or ref */
+  readonly plans: Set<string>;
+  /** parent tasks whose summary was printed */
+  readonly parents: Set<string>;
+  /** dependencies whose line was printed */
+  readonly dependencies: Set<string>;
+}
+
+/** how a task view renders */
+export interface TaskViewOptions {
+  /** the optional parts to add: `plan`, `cites`, `events` */
+  readonly parts: ReadonlySet<string>;
+  /** the fields of the task itself, the narrow default when absent */
+  readonly fields?: FieldSpec;
+  /** true when the task is one section of a list, whose header already names it */
+  readonly list: boolean;
+  /** what earlier tasks of the reply printed */
+  readonly seen: TaskSeen;
+}
+
+/**
+ * starts the record of what a reply has printed
+ * @returns an empty record
+ */
+export function newTaskSeen(): TaskSeen {
+  return { plans: new Set(), parents: new Set(), dependencies: new Set() };
+}
+
+/** reads a node of a document the way `state_read` would, so a part of a task view renders as the same read does */
+export type PartReader = (document: LoadedDocument, input: StateReadInput) => { readonly status: string; readonly text: string };
+
+/** the parts of a task view that come only when asked for, in the order they print */
+const TASK_PARTS: readonly string[] = ["plan", "cites", "events"];
+
+/**
+ * reads which optional parts a task view was asked for
+ * @param include part names, or `all` for every part
+ * @returns the parts to print, or the refusal in words for a name that is no part
+ */
+export function taskParts(include: string | readonly string[] | undefined): ReadonlySet<string> | string {
+  const names = [include ?? []].flat();
+  const unknown = names.find((name) => name !== "all" && !TASK_PARTS.includes(name));
+
+  return unknown === undefined
+    ? new Set(names.includes("all") ? TASK_PARTS : names)
+    : `unknown include '${unknown}'. Parts: ${[...TASK_PARTS, "all"].join(", ")}`;
+}
+
+/** a heading range such as `RUN01–RUN06` */
+const CODE_RANGE = /([A-Z]{3})(\d{2})\s*[\u2013-]\s*\1(\d{2})/g;
+
+/**
+ * tells whether a plan heading names a task, by its code, its parent's code, or a range of codes
+ * @param heading the heading's text
+ * @param codes the task's code and its parent's
+ * @returns true when the heading covers the task
+ */
+function covers(heading: string, codes: readonly string[]): boolean {
+  const tokens: readonly string[] = heading.match(/[A-Z]{3}\d{0,2}/g) ?? [];
+  const ranges = [...heading.matchAll(CODE_RANGE)];
+
+  // codes of one prefix and width compare in order, so a code between the bounds shares their prefix
+  return (
+    tokens.some((token) => codes.includes(token)) ||
+    ranges.some(([, prefix, low, high]) => codes.some((code) => code >= `${prefix}${low}` && code <= `${prefix}${high}`))
+  );
+}
+
+/**
+ * cuts a part of a task view at its cap
+ * @param text the part
+ * @returns the part, with a count of what was left out when it was cut
+ */
+function clip(text: string): string {
+  return text.length <= TASK_PART_CAP ? text : `${text.slice(0, TASK_PART_CAP)}… (${text.length - TASK_PART_CAP} more characters)`;
+}
+
+/**
+ * renders one task's working context: the task, its dependencies with a runnable verdict, its plan section, what it cites, and its recent events
+ * @param session the state root
+ * @param loaded the stream's `state.mdcx`
+ * @param ref the task's ref
+ * @param read renders nodes of a document as a read does
+ * @param options the parts and fields asked for, and what earlier tasks of the reply printed: they often share a parent, a plan section, and predecessors
+ * @returns the reply; the read's own reply for an unknown ref, a refusal for a node that is not a task
+ */
+export function taskView(
+  session: StateSession,
+  loaded: LoadedDocument,
+  ref: string,
+  read: PartReader,
+  options: TaskViewOptions,
+): { readonly status: string; readonly text: string } {
+  const graph = taskGraph(loaded);
+  const task = graph.byRef.get(ref);
+
+  if (task === undefined) {
+    const found = read(loaded, { ref });
+
+    return found.status === "ok" ? { status: "refused", text: `'${ref}' is not a task` } : found;
+  }
+
+  const { parts, seen } = options;
+  const shown = read(loaded, { ref, fields: options.fields ?? TASK_FIELDS }).text;
+  const head = options.list && shown.startsWith(`${ref} · `) ? shown.slice(ref.length + 3) : shown;
+  // the cites keep the columns their own types have; the task above them is left to the read with the task's fields
+  const around = parts.has("cites") ? read(loaded, { ref, around: { cites: true } }).text : "";
+  const marker = `\ncites of ${ref}:\n`;
+  const split = around.indexOf(marker);
+  const cites = split < 0 ? "" : around.slice(split + marker.length);
+  const parent = graph.byRef.get(SUBTASK.exec(ref)?.[1] ?? "");
+  const refs = predecessors(graph, task);
+  const status = fieldText(task, "status");
+  const blockers = refs.filter((one) => !graph.done.has(one));
+  const settled = SETTLED.has(status);
+  const verdict = settled
+    ? `already ${status}`
+    : graph.parents.has(ref)
+      ? "not a leaf"
+      : !STARTABLE.has(status)
+        ? `already ${status}`
+        : blockers.length > 0
+          ? `blocked by ${blockers.join(", ")}`
+          : "runnable";
+  // a task that needs no more work has nothing left to wait on
+  const dependencies = settled
+    ? []
+    : refs.map((one) => {
+        const node = graph.byRef.get(one);
+        const done = node !== undefined && graph.done.has(one);
+        const line = node === undefined ? `${one} (not in this stream)` : `${one} (${fieldText(node, "status")})`;
+        const summary = node === undefined || done || seen.dependencies.has(one) ? "" : ` ${cap(fieldText(node, "summary"))}`;
+
+        seen.dependencies.add(one);
+
+        return `${line}${summary}`;
+      });
+  const parentLine =
+    parent === undefined
+      ? []
+      : [`parent ${parent.ref} (${fieldText(parent, "status")})${seen.parents.has(parent.ref) ? "" : `: ${cap(fieldText(parent, "summary"))}`}`];
+
+  if (parent !== undefined) seen.parents.add(parent.ref);
+
+  const scope = posix.dirname(loaded.path);
+  const plan = (parts.has("plan") ? planParts(session, scope, ref, read) : []).map((part) => {
+    const named = seen.plans.has(part.key);
+
+    seen.plans.add(part.key);
+
+    return named ? `${part.key} (shown above)` : part.text;
+  });
+  const journal = session.load(`${scope}/state/journal.mdcx`);
+  const events =
+    parts.has("events") && journal !== undefined && "document" in journal
+      ? select(journal.document, { node: "state:event", where: { subject: ref } }).slice(-TASK_EVENTS).reverse()
+      : [];
+
+  return {
+    status: "ok",
+    text: [
+      clip(head),
+      ...parentLine,
+      ...(dependencies.length > 0 ? ["Dependencies:", ...dependencies] : []),
+      verdict,
+      ...(plan.length === 0 ? [] : [`Plan:\n${clip(plan.join("\n"))}`]),
+      ...(cites === "" ? [] : [`Cites:\n${clip(cites)}`]),
+      ...(events.length === 0
+        ? []
+        : [
+            "Recent events:",
+            ...events.map((match) => {
+              const event = match.node as NodeView;
+
+              return `${fieldText(event, "at")} ${fieldText(event, "eventType")} ${cap(fieldText(event, "summary"))}`;
+            }),
+          ]),
+    ].join("\n"),
+  };
+}
+
+/**
+ * reads the plan detail that names a task: each heading that covers it, and a `task-detail` node of its ref
+ * @param session the state root
+ * @param scope `works/<id>` or `archive/<id>`
+ * @param ref the task's ref
+ * @param read renders nodes of a document as a read does
+ * @returns the sections, each with the heading or ref that names it; none when the plan names the task nowhere
+ */
+function planParts(session: StateSession, scope: string, ref: string, read: PartReader): readonly { readonly key: string; readonly text: string }[] {
+  const plan = session.load(`${scope}/state/plan.mdcx`);
+
+  if (plan === undefined || !("document" in plan)) return [];
+
+  const codes = [ref.replace(/^task-/, ""), SUBTASK.exec(ref)?.[1]?.replace(/^task-/, "")].filter((code): code is string => code !== undefined);
+  const keys = [
+    ...select(plan.document, { node: "common:heading" })
+      .map((match) => headingText(match.node as NodeView))
+      .filter((heading) => covers(heading, codes))
+      .map((section) => ({ key: section, input: { section } })),
+    ...(select(plan.document, { ref }).length > 0 ? [{ key: ref, input: { ref } }] : []),
+  ];
+
+  return keys
+    .map(({ key, input }) => ({ key, read: read(plan, input) }))
+    .filter(({ read: part }) => part.status === "ok")
+    .map(({ key, read: part }) => ({ key, text: part.text }));
 }

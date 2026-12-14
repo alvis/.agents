@@ -1,0 +1,343 @@
+import { describe, expect, it } from "vitest";
+
+import { WORK, createStateTree } from "../state-codec/test-support.ts";
+import { stateRead } from "./read.ts";
+
+import type { StateReadInput } from "./read.ts";
+
+const HEAD = `---
+kind: state
+type: stream
+schema: essential.state/v1
+workId: ${WORK}
+role: root
+phase: working
+stateRevision: 3
+planRevision: 1
+writtenUnder: afc05d67e3a1b2c4d5e6f708192a3b4c5d6e7f80
+syncState: Synced.
+reviewState: Open.
+currentTask: task-PRB
+nextOwner: tech-lead
+nextAction: Build the engine.
+updated: 2026-12-05T23:50:47Z
+---
+# Stream
+
+## Evidence
+
+:: state:evidence {summary: Probe numbers, locator: {uri: "state.mdcx#note-a"}, inputs: [{uri: ci/runs/1}]} #ev-x
+
+## Tasks
+
+:: state:task {status: done, summary: Confirm the goal, targets: [goal.md], dependsOn: [], required: true, acceptance: [], owner: {role: Tech lead}} #task-GOL
+
+:: state:task {status: planned, summary: Probe the models, targets: [probe.md], dependsOn: [task-GOL], required: true, acceptance: [goal.mdcx#sc-1], owner: {role: ML engineer, agent: ml-engineer}, evidence: ["#ev-x"]} #task-PRB
+  Probe them.
+
+:: state:task {status: planned, summary: Wait for the probe, targets: [], dependsOn: [task-PRB, task-GOL], required: true, acceptance: [], owner: {role: Engineer}} #task-BLK
+
+:: state:task {status: planned, summary: Run the work, targets: [], dependsOn: [task-PRB], required: true, acceptance: [], owner: {role: Engineer}} #task-RUN
+
+:: state:task {status: planned, summary: Run the first part, targets: [run.ts], dependsOn: [task-GOL], required: true, acceptance: [], owner: {role: Engineer}} #task-RUN01
+
+:: state:task {status: planned, summary: Run the second part, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-RUN02
+
+:: state:task {status: planned, summary: Run the third part, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-RUN03
+
+:: state:task {status: planned, summary: Run a stray part, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-ZZZ01
+
+:: state:task {status: done, summary: Ship it, targets: [], dependsOn: [task-PRB], required: true, acceptance: [], owner: {role: Engineer}} #task-FIN
+
+:: state:task {status: cancelled, summary: Dropped, targets: [], dependsOn: [task-PRB], required: true, acceptance: [], owner: {role: Engineer}} #task-CNL
+
+:: state:task {status: blocked, summary: Waits on a person, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}, unblock: Someone answers} #task-BLD
+
+:: state:task {status: planned, summary: Stand alone, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-IND
+
+:: state:task {status: planned, summary: Wait on nothing real, targets: [], dependsOn: [task-NOPE], required: true, acceptance: [], owner: {role: Engineer}} #task-MIS
+
+:: state:note {topic: decision, at: 2026-12-05T18:00:00Z, by: user} #note-a
+  A note.
+`;
+
+const PLAN = `---
+kind: state
+type: plan-detail
+schema: essential.state/v1
+workId: ${WORK}
+---
+# Implementation detail
+
+## PRB
+
+Probe with three models and record the numbers.
+
+## RUN01–RUN02
+
+Run both parts in one pass.
+
+## RUN
+
+Parent notes.
+`;
+
+/** seven events about task-PRB, so the cap on recent events bites, and one about another task */
+const JOURNAL = `---
+kind: state
+type: journal
+schema: essential.state/v1
+workId: ${WORK}
+---
+# Journal
+
+${[1, 2, 3, 4, 5, 6, 7]
+  .map((n) => `:: state:event {at: 2026-12-05T1${n}:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-PRB, summary: Step ${n}} #event-${n}`)
+  .join("\n\n")}
+
+:: state:event {at: 2026-12-05T20:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-GOL, summary: Other task} #event-8
+`;
+
+/** reads a task view over the fixture stream */
+function task(input: StateReadInput, files: Record<string, string> = {}) {
+  const tree = createStateTree();
+
+  tree.write(`works/${WORK}/state.mdcx`, HEAD);
+  tree.write(`works/${WORK}/state/plan.mdcx`, PLAN);
+  tree.write(`works/${WORK}/state/journal.mdcx`, JOURNAL);
+
+  for (const [path, content] of Object.entries(files)) tree.write(path, content);
+
+  return stateRead(tree.root, { stream: WORK, view: "task", include: "all", ...input });
+}
+
+describe("state_read view task", () => {
+  it("answers one task whole: the task, dependencies and verdict, plan section, cites, and recent events in order", () => {
+    const result = task({ ref: "task-PRB", fields: ["status", "summary", "owner", "acceptance", "targets"] });
+    const text = result.text;
+    const at = (needle: string): number => text.indexOf(needle);
+
+    expect(result.status).toBe("ok");
+    expect(text).toContain("Probe the models");
+    expect(text).toContain("ML engineer");
+    expect(text).toContain("probe.md");
+    expect(text).toContain("Dependencies:\ntask-GOL (done)\nrunnable");
+    expect(text).toContain("Plan:\n");
+    expect(text).toContain("Probe with three models");
+    expect(text).toContain("Cites:");
+    expect(text).toContain("Probe numbers");
+    expect(text).toContain("Recent events:");
+    expect([at("Probe the models"), at("Dependencies:"), at("Plan:"), at("Cites:"), at("Recent events:")]).toEqual(
+      [at("Probe the models"), at("Dependencies:"), at("Plan:"), at("Cites:"), at("Recent events:")].toSorted((a, b) => a - b),
+    );
+    expect(at("Probe the models")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("answers by default with the task, parent, dependencies and verdict only", () => {
+    const text = task({ ref: "task-PRB", include: undefined }).text;
+
+    expect(text).toContain("Dependencies:\ntask-GOL (done)\nrunnable");
+    expect(text).not.toContain("Plan:");
+    expect(text).not.toContain("Cites:");
+    expect(text).not.toContain("Recent events:");
+    expect(task({ ref: "task-RUN01", include: undefined }).text).toContain("parent task-RUN (planned)");
+  });
+
+  it("shows status, summary, and acceptance of the task by default, and other fields only when asked", () => {
+    const text = task({ ref: "task-PRB", include: undefined }).text;
+
+    expect(text).toMatch(/^task-PRB · Status: planned/);
+    expect(text).toContain("Probe the models");
+    expect(text).toContain("Acceptance:");
+    expect(text).not.toContain("ML engineer");
+    expect(text).not.toContain("probe.md");
+    expect(task({ ref: "task-PRB", include: undefined, fields: ["owner"] }).text).toContain("ML engineer");
+  });
+
+  it("does not repeat the ref under a header, and keeps it for a single task", () => {
+    const list = task({ ref: ["task-PRB", "task-GOL"], include: undefined }).text;
+
+    expect(list).toMatch(/^## task-PRB\nStatus: planned/);
+    expect(list).toContain("## task-GOL\nStatus: done");
+    expect(list).not.toContain("task-PRB · ");
+    expect(task({ ref: "task-GOL", include: undefined }).text).toMatch(/^task-GOL · Status: done/);
+  });
+
+  it("prints a parent's summary once and a dependency's summary only while it is not done or not yet printed", () => {
+    const text = task({ ref: ["task-RUN01", "task-RUN02"], include: undefined }).text;
+
+    expect(text.match(/parent task-RUN \(planned\): Run the work/g)).toHaveLength(1);
+    expect(text.match(/\nparent task-RUN \(planned\)\n/g)).toHaveLength(1);
+    expect(text.match(/Probe the models/g)).toHaveLength(1);
+    expect(text).toContain("task-PRB (planned)\nblocked by task-PRB");
+  });
+
+  it("prints only the verdict for a task that is already done or cancelled", () => {
+    for (const [ref, verdict] of [["task-FIN", "already done"], ["task-CNL", "already cancelled"]] as const) {
+      const text = task({ ref, include: undefined }).text;
+
+      expect(text).toContain(`\n${verdict}`);
+      expect(text).not.toContain("Dependencies:");
+      expect(text).not.toContain("task-PRB");
+    }
+  });
+
+  it("calls a blocked task already blocked, since it cannot start whatever it waits on", () => {
+    expect(task({ ref: "task-BLD", include: undefined }).text).toContain("\nalready blocked");
+  });
+
+  it("adds exactly the parts include names, in the usual order, and every part for all", () => {
+    const only = task({ ref: "task-PRB", include: ["events", "plan"] }).text;
+
+    expect(only).toContain("Plan:");
+    expect(only).toContain("Recent events:");
+    expect(only).not.toContain("Cites:");
+    expect(only.indexOf("Plan:")).toBeLessThan(only.indexOf("Recent events:"));
+    expect(task({ ref: "task-PRB", include: "cites" }).text).toContain("Cites:");
+    expect(task({ ref: "task-PRB", include: ["all"] }).text).toEqual(task({ ref: "task-PRB", include: "all" }).text);
+    expect(task({ ref: "task-PRB", include: "all" }).text).toContain("Recent events:");
+  });
+
+  it("refuses an include name it does not know, and an include outside the task view", () => {
+    expect(task({ ref: "task-PRB", include: ["plan", "bogus"] })).toEqual({
+      status: "refused",
+      text: "unknown include 'bogus'. Parts: plan, cites, events, all",
+    });
+    expect(task({ view: undefined, ref: "task-PRB", include: "plan" })).toEqual({
+      status: "refused",
+      text: "include applies to view 'task'",
+    });
+  });
+
+  it("lists the five newest events, newest first, and none of another task's", () => {
+    const text = task({ ref: "task-PRB" }).text;
+    const events = text.split("Recent events:\n")[1]?.split("\n") ?? [];
+
+    expect(events).toHaveLength(5);
+    expect(events[0]).toContain("Step 7");
+    expect(events[4]).toContain("Step 3");
+    expect(text).not.toContain("Other task");
+  });
+
+  it("names the predecessors that block a task", () => {
+    expect(task({ ref: "task-BLK" }).text).toContain("task-PRB (planned) Probe the models\ntask-GOL (done)\nblocked by task-PRB");
+  });
+
+  it("adds the parent's predecessors and summary to a subtask", () => {
+    const text = task({ ref: "task-RUN01" }).text;
+
+    expect(text).toContain("parent task-RUN (planned): Run the work");
+    expect(text).toContain("task-GOL (done)\ntask-PRB (planned) Probe the models\nblocked by task-PRB");
+  });
+
+  it("says a parent is not a leaf and a settled task is already its status", () => {
+    expect(task({ ref: "task-RUN" }).text).toContain("not a leaf");
+    expect(task({ ref: "task-GOL" }).text).toContain("already done");
+  });
+
+  it("reports a dependency that names no task and a task without dependencies", () => {
+    expect(task({ ref: "task-MIS" }).text).toContain("task-NOPE (not in this stream)\nblocked by task-NOPE");
+    expect(task({ ref: "task-IND" }).text).not.toContain("Dependencies:");
+    expect(task({ ref: "task-IND" }).text).toContain("\nrunnable");
+  });
+
+  it("finds the plan section that names the task in a range heading, or its parent", () => {
+    expect(task({ ref: "task-RUN02" }).text).toContain("Run both parts in one pass.");
+    expect(task({ ref: "task-RUN01" }).text).toContain("Parent notes.");
+  });
+
+  it("leaves out the parts that are empty", () => {
+    const text = task({ ref: "task-GOL" }).text;
+
+    expect(text).not.toContain("Plan:");
+    expect(text).not.toContain("Cites:");
+    expect(task({ ref: "task-BLK" }).text).not.toContain("Recent events:");
+  });
+
+  it("works without a plan or a journal", () => {
+    const tree = createStateTree();
+
+    tree.write(`works/${WORK}/state.mdcx`, HEAD);
+
+    const result = stateRead(tree.root, { stream: WORK, view: "task", ref: "task-PRB" });
+
+    expect(result.status).toBe("ok");
+    expect(result.text).not.toContain("Plan:");
+    expect(result.text).not.toContain("Recent events:");
+  });
+
+  it("reads on when the journal does not parse", () => {
+    const text = task({ ref: "task-PRB" }, { [`works/${WORK}/state/journal.mdcx`]: "---\nkind: state\ntype: journal\n---\n:: state:event {unclosed\n" }).text;
+
+    expect(text).not.toContain("Recent events:");
+    expect(text).toContain("runnable");
+  });
+
+  it("reads on when the plan does not parse", () => {
+    const text = task({ ref: "task-PRB" }, { [`works/${WORK}/state/plan.mdcx`]: "---\nkind: state\ntype: plan-detail\n---\n:: state:task-detail {unclosed\n" }).text;
+
+    expect(text).not.toContain("Plan:");
+    expect(text).toContain("Recent events:");
+  });
+
+  it("names no plan section for a task whose code no heading covers", () => {
+    expect(task({ ref: "task-RUN03" }).text).not.toContain("Run both parts");
+    expect(task({ ref: "task-ZZZ01" }).text).not.toContain("Plan:");
+  });
+
+  it("uses a task-detail node as the plan section when the plan has one", () => {
+    const detail = `---\nkind: state\ntype: plan-detail\nschema: essential.state/v1\nworkId: ${WORK}\n---\n# Detail\n\n:: state:task-detail #task-PRB\n  Split the probe by model.\n`;
+    const text = task({ ref: "task-PRB" }, { [`works/${WORK}/state/plan.mdcx`]: detail }).text;
+
+    expect(text).toContain("Plan:\n");
+    expect(text).toContain("Split the probe by model.");
+  });
+
+  it("cuts a part that passes its cap and says how much was left", () => {
+    const long = PLAN.replace("Probe with three models and record the numbers.", "word ".repeat(600));
+    const text = task({ ref: "task-PRB" }, { [`works/${WORK}/state/plan.mdcx`]: long }).text;
+
+    expect(text).toMatch(/… \(\d+ more characters\)/);
+    expect(text.length).toBeLessThan(6000);
+  });
+
+  it("answers a list of refs as one section per task and fails only the unknown one", () => {
+    const result = task({ ref: ["task-GOL", "task-NOPE", "task-RUN"] });
+
+    expect(result.results).toEqual([
+      { label: "task-GOL", status: "ok" },
+      { label: "task-NOPE", status: "not_found" },
+      { label: "task-RUN", status: "ok" },
+    ]);
+    expect(result.text).toMatch(/^## task-GOL\n/);
+    expect(result.text).toContain("## task-NOPE · not_found\n");
+  });
+
+  it("names a plan section an earlier task of the call already printed instead of printing it again", () => {
+    const text = task({ ref: ["task-RUN01", "task-RUN02"] }).text;
+
+    expect(text.match(/Run both parts in one pass\./g)).toHaveLength(1);
+    expect(text).toContain("RUN01–RUN02 (shown above)");
+  });
+
+  it("gives an unknown ref the helpful not-found reply, with a near ref", () => {
+    const result = task({ ref: "task-PRC" });
+
+    expect(result.status).toBe("not_found");
+    expect(result.text).toContain("did you mean task-PRB?");
+  });
+
+  it("refuses without a ref, with a range, with a node that is not a task, and with an empty list", () => {
+    expect(task({})).toMatchObject({ status: "refused", text: expect.stringContaining("needs a ref") });
+    expect(task({ ref: { from: "task-GOL", to: "task-PRB" } }).status).toBe("refused");
+    expect(task({ ref: "note-a" })).toMatchObject({ status: "refused", text: expect.stringContaining("'note-a' is not a task") });
+    expect(task({ ref: [] }).status).toBe("refused");
+  });
+
+  it("serves a task view inside a batch", () => {
+    const result = task({ view: undefined, include: undefined, items: [{ view: "task", include: "events", ref: "task-GOL" }, { ref: "task-PRB" }] });
+
+    expect(result.results?.map(({ status }) => status)).toEqual(["ok", "ok"]);
+    expect(result.text).toContain("already done");
+  });
+});
