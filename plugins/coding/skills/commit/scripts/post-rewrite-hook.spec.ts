@@ -31,6 +31,36 @@ const rewritingCamel = JSON.stringify({
 });
 
 describe("commit post-rewrite hook", () => {
+  it("should read the exit code from a Grok Build 2.0 tool result", () => {
+    const root = createFixture();
+    const completed = runHook(
+      root,
+      JSON.stringify({
+        toolName: "run_terminal_command",
+        toolInput: { command: "git rebase main" },
+        toolResult: { type: "Bash", output: [], output_for_prompt: JSON.stringify({ output: "", exitCode: 0 }), exit_code: 0 },
+      }),
+      "GROK_PLUGIN_ROOT",
+    );
+
+    expect(completed.status, completed.stderr).toBe(0);
+    expectVerified(root);
+  });
+
+  it("should prefer the Grok Build 2.0 prompt output's exit code", () => {
+    const root = createFixture();
+    const completed = runHook(
+      root,
+      JSON.stringify({
+        toolInput: { command: "git rebase main" },
+        tool_response: { output_for_prompt: JSON.stringify({ output: "", exitCode: 1 }), exit_code: 0 },
+      }),
+      "GROK_PLUGIN_ROOT",
+    );
+
+    expect(completed).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  });
+
   it.each(HARNESS_ROOT_VARIABLES)(
     "should report the checkpoint outcome for a rewrite under %s",
     (variable) => {

@@ -136,6 +136,18 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       expect(JSON.parse(stop(variable, { turn_id: `native-${variable}` }, join(temporary, "unusable alias")).stdout), variable).toMatchObject({ decision: "block" });
   });
 
+  it("should not block Grok Build's shutdown Stop", async (context) => {
+    const harness = await createHarness(context, plugin);
+    for (const name of HARNESS_ROOT_VARIABLES) delete harness.environment[name];
+    harness.environment.GROK_PLUGIN_ROOT = plugin;
+    harness.environment.CLAUDE_PLUGIN_ROOT = plugin;
+    harness.track();
+    harness.dirty();
+
+    expect(harness.hook("Stop", { turn_id: "exit", reason: "shutdown" })).toMatchObject({ status: 0, stdout: "" });
+    expect(JSON.parse(harness.hook("Stop", { turn_id: "exit" }).stdout)).toMatchObject({ decision: "block" });
+  });
+
   it("should request the repair when ~/.agents is a symlink", async (context) => {
     const harness = await createHarness(context, plugin, true);
     harness.track();

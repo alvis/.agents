@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -162,27 +162,10 @@ describe("approved plan hook delivery", () => {
     expect(runHook({ hook_event_name: "PostToolUse", tool_name: "ExitPlanMode", tool_response: { plan: "# Goal\nDeliver.", isAgent: true, awaitingLeaderApproval: true, requestId: "pending" } }, "claude").stdout).toBe("");
   });
 
-  it("should never treat Grok PlanReady as user approval", () => {
-    expect(runHook({ hookEventName: "PostToolUse", toolName: "exit_plan_mode", toolResult: { plan: "# Goal\nDeliver." } }, "grok").stdout).toBe("");
-  });
-
-  it("should deliver a pending Grok approval exactly once to its session", () => withRoot((root) => {
-    expect(runHook({ hookEventName: "UserPromptSubmit", sessionId: "approved", prompt: "Implement the plan." }, "grok", root).stdout).toBe("");
-    expect(runHook({ hookEventName: "PreToolUse", sessionId: "other", toolName: "read_file" }, "grok", root).stdout).toBe("");
-    expect(parse(runHook({ hookEventName: "PreToolUse", sessionId: "approved", toolName: "read_file" }, "grok", root))).toMatchObject({ decision: "deny", reason: expect.any(String) });
-    expect(runHook({ hookEventName: "PreToolUse", sessionId: "approved", toolName: "read_file" }, "grok", root).stdout).toBe("");
-  }));
-
-  it("should clear Grok pending approval when a new ordinary prompt arrives", () => withRoot((root) => {
-    runHook({ hookEventName: "UserPromptSubmit", sessionId: "approved", prompt: "Implement the plan." }, "grok", root);
-    runHook({ hookEventName: "UserPromptSubmit", sessionId: "approved", prompt: "Explain the alternatives first." }, "grok", root);
-    expect(runHook({ hookEventName: "PreToolUse", sessionId: "approved", toolName: "read_file" }, "grok", root).stdout).toBe("");
-  }));
-
-  it("should provide the Grok Stop fallback before any tool call", () => withRoot((root) => {
-    runHook({ hookEventName: "UserPromptSubmit", sessionId: "approved", prompt: "Implement the plan." }, "grok", root);
-    expect(parse(runHook({ hookEventName: "Stop", sessionId: "approved" }, "grok", root))).toMatchObject({ decision: "block", reason: expect.any(String) });
-    expect(runHook({ hookEventName: "Stop", sessionId: "approved" }, "grok", root).stdout).toBe("");
+  it("should route no plan approval under Grok", () => withRoot((root) => {
+    expect(runHook({ hookEventName: "UserPromptSubmit", sessionId: "approved", prompt: "Implement the plan." }, "grok", root)).toMatchObject({ status: 0, stdout: "" });
+    expect(runHook({ hookEventName: "PostToolUse", sessionId: "approved", toolName: "CreatePlan", toolResult: { plan: "# Goal\nDeliver." } }, "grok", root)).toMatchObject({ status: 0, stdout: "" });
+    expect(existsSync(join(root, `essential-plan-approval-${process.getuid?.() ?? 0}`))).toBe(false);
   }));
 
   describe("approval records", () => {

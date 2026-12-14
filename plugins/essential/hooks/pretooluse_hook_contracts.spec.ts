@@ -16,7 +16,7 @@ const hooks = JSON.parse(
   };
 };
 const questions = "AskUserQuestion|request_user_input|request_user_input_async|ask_user_question";
-const plans = "ExitPlanMode|update_plan|enter_plan_mode|exit_plan_mode";
+const plans = "ExitPlanMode|update_plan";
 const dispatch = "Agent|spawn_agent|Task|spawn_subagent";
 const matchers = [questions, plans, dispatch] as const;
 const validTags = [
@@ -253,7 +253,7 @@ function question(
 
 describe("PreToolUse hook wiring", () => {
   // Grok Build is the harness that sends camelCase toolInput; each matcher's validator reads it
-  it.each(matchers)(
+  it.each(matchers.filter((matcher) => matcher !== plans))(
     "should validate %s through camelCase toolInput in Grok's envelope",
     (matcher) => {
       const denied = runCamelHook(matcher, violations[matcher]!, "GROK_PLUGIN_ROOT");
@@ -524,44 +524,14 @@ describe("plan validator", () => {
     expect(denialReason(runHook(plans, { plan: compliantPlan.replace("## 📍 Working environment", "") }, "PLUGIN_ROOT"))).toContain("missing headings: Working environment.");
   });
 
-  it("should validate Grok's session-local plan before exit", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "grok-plan-"));
-    try {
-      const transcriptPath = resolve(root, "updates.jsonl");
-      writeFileSync(transcriptPath, "");
-      writeFileSync(resolve(root, "plan.md"), compliantPlan.replace("## 📍 Working environment", ""));
-      const result = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("GROK_PLUGIN_ROOT"),
-        input: JSON.stringify({
-          toolName: "exit_plan_mode",
-          toolInput: {},
-          transcriptPath,
-        }),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(grokDenialReason(JSON.parse(result.stdout))).toContain("missing headings: Working environment.");
-      writeFileSync(resolve(root, "plan.md"), compliantPlan + "Detailed rationale.\n".repeat(2_000));
-      const corrected = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("GROK_PLUGIN_ROOT"),
-        input: JSON.stringify({ toolName: "exit_plan_mode", toolInput: {}, transcriptPath }),
-      });
-      expect(corrected.status, corrected.stderr).toBe(0);
-      expectGrokAllow(JSON.parse(corrected.stdout));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  it("should deny Grok plan exit without a recoverable session plan", () => {
+  it("should leave a plan unvalidated under Grok", () => {
     const result = spawnSync("bash", ["-c", commandFor(plans)], {
       encoding: "utf8",
       env: harnessEnvironment("GROK_PLUGIN_ROOT"),
-      input: JSON.stringify({ toolName: "exit_plan_mode", toolInput: {} }),
+      input: JSON.stringify({ toolName: "update_plan", toolInput: violations[plans] }),
     });
-    expect(result.status, result.stderr).toBe(0);
-    expect(grokDenialReason(JSON.parse(result.stdout))).toMatch(/plan/i);
+
+    expect(result).toMatchObject({ status: 0, stdout: "" });
   });
 
   it("should validate Claude's explicit disk plan before exit", () => {

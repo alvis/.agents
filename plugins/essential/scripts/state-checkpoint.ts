@@ -340,6 +340,9 @@ function runHookAction(
     return;
   }
   if ((event.stop_hook_active ?? event.stopHookActive) === true) return;
+  // Grok Build fires Stop again as a headless run exits, when a block can no longer be acted on
+  const grok = !process.env.PLUGIN_ROOT && Boolean(process.env.GROK_PLUGIN_ROOT);
+  if (grok && event.reason === "shutdown") return;
   const cwd = event.cwd ?? process.cwd();
   if (typeof cwd !== "string") return;
   const result = spawnSync(

@@ -15,5 +15,5 @@ The main agent follows this direction when the approval hook identifies an appro
 
 7. Start execution in the same turn under [plan.md](plan.md#act-on-approval); persistence is not a stopping point.
 
-Native event and approval-source evidence, adapter limits, and live verification status are recorded in the marketplace's `COMPATIBILITY.md`. Grok's normal plan UI and headless plan exit expose the same result in the investigated source, so that result never counts as approval. Its approval-submission route defers this direction until a PreToolUse denial or Stop feedback can reach the agent; a new prompt cancels any pending delivery. This bridge remains subject to the documented live-test gap.
+Native event and approval-source evidence, adapter limits, and live verification status are recorded in the marketplace's `COMPATIBILITY.md`. Grok Build 2.0 is unsupported by decision: its plan tool is `CreatePlan`, and its UI approval has no hook-visible signal, so no plan result counts as approval there.
 </purpose>
