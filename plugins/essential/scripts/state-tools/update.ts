@@ -437,8 +437,9 @@ function nextAfter(call: Call, input: StateUpdateInput, deps: UpdateDeps): strin
   if ((input.read ?? []).some((item) => "view" in item && item.view === "runnable")) return undefined;
 
   const session = overlaySession(call.session, call.drafts);
-  const line = call.applied.map((applied) => applied.change).join(" ");
-  const named = (ref: string): boolean => call.applied.some((applied) => applied.ref === ref) || new RegExp(`(?<![\\w-])${ref}(?![\\w-])`).test(line);
+  // the change line states a task's status or summary only when an op of the call set it
+  const named = (ref: string): boolean =>
+    call.applied.some((applied) => applied.ref === ref && (applied.change.startsWith(`${ref}.status → `) || applied.change.startsWith(`${ref}.summary → `)));
   const groups = [
     { tasks: runnable.filter((task) => named(task.ref)), fields: NAMED_TASK_FIELDS },
     { tasks: runnable.filter((task) => !named(task.ref)), fields: TASK_FIELDS },
@@ -490,7 +491,7 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
 
     if (input.dryRun === true) return { result: { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) }, call };
 
-    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing)), call };
+    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing), readRefs(input)), call };
   } catch (exception) {
     if (exception instanceof Halt) return { result: exception.result, ...(call === undefined ? {} : { call }) };
 
@@ -1076,11 +1077,24 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 
   if (engine !== undefined) throw refuse(`${engine} is written by the tools, never set by an op`);
 
-  const attributes = { ...refuseHash(op.attrs, op, index), ...toolWritten(call, kind) };
+  const attributes = { ...refuseHash(op.attrs, op, index), ...toolWritten(call, kind, refuse) };
   const nodes = op.nodes ?? [];
   const twice = nodes.find((node, position) => nodes.findIndex((other) => other.ref === node.ref) !== position);
 
   if (twice !== undefined) throw refuse(`${twice.ref} is given twice`);
+
+  for (const node of nodes) refuseNodeKeys(kind, node, op, index);
+
+  if (kind === "stream") {
+    // a child refines registry tasks and introduces none, per essential:references/state-format.md
+    const registered = new Set(tasksOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")).map((task) => task.ref));
+    const parent = op.attrs.parentTask;
+    const introduced = nodes.find((node) => node.type.replace(/^state:/, "") === "task" && !registered.has(node.ref));
+
+    if (typeof parent === "string" && !registered.has(parent)) throw refuse(`parentTask ${parent} is not a task in state.mdcx; a child stream document refines a registry task`);
+
+    if (introduced !== undefined) throw refuse(`${introduced.ref} is not a task in state.mdcx; a child stream document cannot introduce a task absent from the root registry`);
+  }
 
   // a body is checked as an inserted node's is, so it adds no MDCX structure
   for (const text of [op.body, ...nodes.map((node) => node.body)]) bodyNodes(text ?? "", op, index);
@@ -1112,14 +1126,21 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
  * the revision this call writes, and the time
  * @param call the working set
  * @param kind the created document's kind
+ * @param refuse words a refusal of the create
  * @returns the keys and their values
  */
-function toolWritten(call: Call, kind: DocumentKind): Readonly<Record<string, StateValue>> {
+function toolWritten(call: Call, kind: DocumentKind, refuse: (reason: string) => Halt): Readonly<Record<string, StateValue>> {
   const declared = attributeNames(kind, STATE_DOCUMENTS[kind].root);
   const values: Readonly<Record<string, () => StateValue>> = {
     workId: () => posix.basename(call.scope),
     // stampRoots raises the registry's revision by one for the call, which a document the call creates is written under
-    stateRevision: () => (rootOf(parsedOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")), "stream").node as NodeView).attributes?.stateRevision as number + 1,
+    stateRevision: () => {
+      const revision = (rootOf(parsedOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")), "stream").node as NodeView).attributes?.stateRevision;
+
+      if (!Number.isInteger(revision)) throw refuse("state.mdcx has no stateRevision for the new document to be written under");
+
+      return (revision as number) + 1;
+    },
     updated: () => timestamp(call.now),
   };
 
@@ -1304,8 +1325,7 @@ function setStep(
     applied: {
       ...(ref === undefined ? {} : { ref }),
       change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}`,
-      // a citer relies on a node's summary; another attribute changing leaves what it cites in place
-      cites: ref !== undefined && key === "summary",
+      cites: ref !== undefined,
       added: false,
     },
   };
@@ -1425,17 +1445,7 @@ function nodeShape(
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${input.ref} already exists`]));
   }
 
-  const clash = Object.keys(input.attrs ?? {}).find((key) => NODE_KEYS.has(key));
-
-  if (clash !== undefined) {
-    const type = `state:${input.type.replace(/^state:/, "")}`;
-    const names = attributeNames(draft.kind, type);
-    const accepted = `send {type: "${input.type}", ref: "${input.ref}", attrs: {…}, body: "…"}`;
-
-    throw new Halt(
-      refusedLines([`op ${index + 1} ${labelOf(op)}: ${clash} names the node, not an attribute; ${accepted}${names.length === 0 ? "" : ` with ${type} attributes: ${names.join(", ")}`}`]),
-    );
-  }
+  refuseNodeKeys(draft.kind, input, op, index);
 
   const attributes = input.attrs === undefined ? undefined : refuseHash(input.attrs, op, index);
 
@@ -1454,6 +1464,27 @@ function nodeShape(
     } as unknown as NodeShape,
     fills: keys.length === 0 ? [] : [{ path: draft.path, ref: input.ref, keys: keys.map(([key]) => key) }],
   };
+}
+
+/**
+ * refuses a node input whose attributes take a name the node itself carries, naming the shape it accepts
+ * @param kind the kind of the document the node goes in
+ * @param input the node
+ * @param op the op
+ * @param index its position
+ */
+function refuseNodeKeys(kind: DocumentKind, input: NodeInput, op: UpdateOp, index: number): void {
+  const clash = Object.keys(input.attrs ?? {}).find((key) => NODE_KEYS.has(key));
+
+  if (clash === undefined) return;
+
+  const type = `state:${input.type.replace(/^state:/, "")}`;
+  const names = attributeNames(kind, type);
+  const accepted = `send {type: "${input.type}", ref: "${input.ref}", attrs: {…}, body: "…"}`;
+
+  throw new Halt(
+    refusedLines([`op ${index + 1} ${labelOf(op)}: ${clash} names the node, not an attribute; ${accepted}${names.length === 0 ? "" : ` with ${type} attributes: ${names.join(", ")}`}`]),
+  );
 }
 
 /** a node of a parsed body, as `json()` gives it */
@@ -2537,9 +2568,13 @@ function citersOf(call: Call, deps: UpdateDeps): Citations {
  * @param call the working set
  * @param deps the lease and the writer
  * @param success the reply when every document lands
+ * @param covered refs the call's reads render, which an unverified reply leaves to them
  * @returns the reply
  */
-function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResult {
+function commit(call: Call, deps: UpdateDeps, success: string, covered: ReadonlySet<string>): StateUpdateResult {
+  // a call that changes nothing writes nothing, so it needs no lease
+  if (changedDrafts(call).length === 0) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
+
   const workDirectory = join(call.session.root, call.scope);
   const grant = leaseFor(call, deps);
 
@@ -2560,7 +2595,7 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
 
   switch (outcome.status) {
     case "committed":
-      return verified(call, success);
+      return verified(call, success, covered);
     case "lease_lost":
       call.landed.push(...outcome.written);
 
@@ -2575,16 +2610,16 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
 }
 
 /**
- * re-reads every file the call wrote: when each holds the bytes the call staged the reply says so, since its change
- * line already states every value; a file that differs is named, with what disk holds for the nodes the ops touched
+ * re-reads every file the call wrote: when each holds the bytes the call staged, the reply names the files and renders
+ * no node, since those bytes are what the call sent; a file that differs is named, with what disk holds for the nodes
+ * the ops touched that the call's reads do not already render
  * @param call the working set
  * @param success the reply when every document landed
+ * @param covered refs the call's reads render
  * @returns the reply, never thrown away by a failing re-read or render once the files are written
  */
-function verified(call: Call, success: string): StateUpdateResult {
+function verified(call: Call, success: string, covered: ReadonlySet<string>): StateUpdateResult {
   const written = changedDrafts(call);
-
-  if (written.length === 0) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
 
   const unverified = (lines: readonly string[]): StateUpdateResult => ({ status: "unverified", text: [success.replace(/^ok · /, "unverified · "), ...lines].join("\n") });
   let differ: readonly Draft[];
@@ -2598,7 +2633,7 @@ function verified(call: Call, success: string): StateUpdateResult {
   if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}` };
 
   const touched = Map.groupBy(
-    call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-")),
+    call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-") && !covered.has(applied.ref)),
     (applied) => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path,
   );
   const items = differ.flatMap((draft) => {
@@ -2620,6 +2655,15 @@ function verified(call: Call, success: string): StateUpdateResult {
     ...differ.map((draft) => `unverified · ${displayOf(call, draft.path)} on disk does not match what this call wrote; read it before writing again`),
     ...(rendered === undefined ? [] : [rendered]),
   ]);
+}
+
+/**
+ * lists the refs a call's reads name
+ * @param input the call
+ * @returns the refs
+ */
+function readRefs(input: StateUpdateInput): ReadonlySet<string> {
+  return new Set((input.read ?? []).flatMap((item) => [(item as { readonly ref?: string | readonly string[] }).ref ?? []].flat()));
 }
 
 /**
@@ -2815,14 +2859,16 @@ function reply(header: string, call: Call, citing: Citations): string {
   const changes = call.applied.map((applied) =>
     applied.path === main ? applied.change : `${basename(applied.path, ".mdcx")} ${applied.change}`,
   );
+  // a journal event is history: it records what held when it was written, so a hash it holds going stale is expected
+  const listed = citing.nodes.filter((node) => kindForPath(node.path) !== "journal");
 
   return [
     header,
     [...changes, ...call.derived].join(" · "),
     ...call.notes,
-    ...(citing.nodes.length > CITER_LINES
-      ? [`cited by: ${citing.nodes.length} (${citing.nodes.slice(0, CITER_LINES).map((node) => `${displayOf(call, node.path)}${whereIn(node)}`).join(", ")}, …)`]
-      : citing.nodes.map(
+    ...(listed.length > CITER_LINES
+      ? [`cited by: ${listed.length} (${listed.slice(0, CITER_LINES).map((node) => `${displayOf(call, node.path)}${whereIn(node)}`).join(", ")}, …)`]
+      : listed.map(
           (node) =>
             `cited by: ${displayOf(call, node.path)}${whereIn(node)} (cites ${node.cites}${node.depth > 1 ? `, ${node.depth} links away` : ""})`,
         )),

@@ -198,16 +198,16 @@ describe("fn:stateUpdate intents", () => {
       expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
     });
 
-    it("should carry the next runnable task after a finish, leaving out what the change line already says", () => {
+    it("should carry the next runnable task in full after a finish that only mentions it", () => {
       const tree = releaseTree();
 
       const result = run(tree, [FINISH_NOTES]);
       const next = result.text.slice(result.text.indexOf("## next runnable"));
 
-      expect(next).toContain("task-REL02");
+      expect(next).toContain("task-REL02 · Status: planned");
+      expect(next).toContain("Tag the release");
       expect(next).toContain("Acceptance: the tag points at the merged commit");
-      expect(next).not.toContain("Tag the release");
-      expect(next).not.toContain("Status:");
+      expect(next).toContain("devops");
       expect(next).not.toContain("task-CDR");
     });
 
@@ -220,9 +220,7 @@ describe("fn:stateUpdate intents", () => {
       const result = run(tree, [FINISH_NOTES]);
       const next = result.text.slice(result.text.indexOf("## next runnable"));
 
-      expect(next).toContain("task-ANN · Status: planned");
-      expect(next).toContain("Draft the announcement");
-      expect(next).not.toContain("Tag the release");
+      expect(next).toMatch(/^task-ANN \| planned \| Draft the announcement \|/m);
     });
 
     it("should keep a committed finish's outcome when a render after the commit fails", () => {
