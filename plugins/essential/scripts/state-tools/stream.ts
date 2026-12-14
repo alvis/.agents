@@ -1,14 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { main as doctorMain } from "../../skills/doctor/scripts/state-doctor.ts";
+import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
-import { commitStateTransaction } from "../state-transaction.ts";
+import { decodeDocument, describeIssue } from "../state-codec.ts";
+import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { citingNodes } from "./backlinks.ts";
 import { openSession } from "./documents.ts";
+import { buildProjections, PROJECTION_LIMIT } from "./plan-projection.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, SessionLeases } from "./stream-lease.ts";
 import { stateUpdate } from "./update.ts";
@@ -41,14 +44,8 @@ export interface StreamInput {
   readonly generation?: number;
   /** `checkpoint complete`: work-relative tables reconciled beyond the journal and the root */
   readonly files?: readonly string[];
-  /** `approve-plan`: the approved plan, exactly as approved */
+  /** `approve-plan`: the approved plan, exactly as approved; the tool splits it by the plan direction's headings into the three projections */
   readonly plan?: string;
-  /** `approve-plan`: the `goal.mdcx` projection */
-  readonly goal?: string;
-  /** `approve-plan`: the `state.mdcx` projection */
-  readonly state?: string;
-  /** `approve-plan`: the `plan.mdcx` projection */
-  readonly remainder?: string;
   /** `approve-plan`: the identity of the approving submission */
   readonly source?: string;
   /** `handover`: what happened, for the journal event */
@@ -57,6 +54,8 @@ export interface StreamInput {
   readonly next?: string;
   /** `handover`: steps an earlier partial reply says landed: `journal`, `overview`, `checkpoint` */
   readonly skip?: readonly string[];
+  /** `open`, `resume`, and `lease` with op `ensure`: take the lease when its holder's has expired; an unexpired lease is never taken */
+  readonly takeover?: boolean;
 }
 
 /** what an action returns: prose, and how it ended */
@@ -101,9 +100,6 @@ const CAPABILITY = "essential:state-stream";
 
 /** the most characters of an overview row's `nextAction` */
 const NEXT_ACTION_LIMIT = 200;
-
-/** the work-Markdown limit per projection in bytes, `references/output-manifest.md` */
-const PROJECTION_LIMIT = 16_384;
 
 /** days a landed stream rests in `works/` before it may archive; `directions/retirement.md` gives the reason */
 const ARCHIVE_DAYS = 3;
@@ -219,10 +215,11 @@ function open(call: Call): StreamResult {
     writes.push(`works/${workId}/`);
   }
 
-  const held = session.leases.ensure(work, workId);
+  const taken = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if ("text" in taken) return taken;
 
+  const held = taken.held;
   const fresh = !existsSync(join(work, "state.mdcx")) && !existsSync(join(work, "state.md"));
 
   if (fresh) {
@@ -237,7 +234,7 @@ function open(call: Call): StreamResult {
 
   return {
     status: "ok",
-    text: [`ok · ${fresh ? "opened" : "selected"} ${workId} · ${leaseLine(held)}`, ...writes.map((path) => `wrote ${path}`)].join("\n"),
+    text: [`ok · ${fresh ? "opened" : "selected"} ${workId} · ${leaseLine(held)}`, ...taken.notes, ...writes.map((path) => `wrote ${path}`)].join("\n"),
   };
 }
 
@@ -280,13 +277,13 @@ function resume(call: Call): StreamResult {
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}; open it first` };
 
-  const held = session.leases.ensure(work, workId);
+  const taken = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if ("text" in taken) return taken;
 
   session.open = workId;
 
-  return { status: "ok", text: [`resumed ${workId} · ${leaseLine(held)}`, summaryOf(call)].join("\n") };
+  return { status: "ok", text: [`resumed ${workId} · ${leaseLine(taken.held)}`, ...taken.notes, summaryOf(call)].join("\n") };
 }
 
 /**
@@ -313,7 +310,7 @@ function status(call: Call): StreamResult {
 }
 
 /**
- * reads the resume view as one batch, so the engine's budget caps it
+ * reads the resume view as one batch, so the engine's budget caps it; the brief already shows the newest journal events, so no separate tail repeats them
  * @param call the call
  * @returns the batch's prose
  */
@@ -323,7 +320,6 @@ function summaryOf(call: Call): string {
     stream: workId,
     items: [
       { view: "brief" },
-      { doc: "journal", type: "event", tail: 5 },
       { view: "runnable" },
       { find: { kinds: ["review-area"], type: "finding", where: { status: "open" }, in: "stream" } },
     ],
@@ -344,10 +340,12 @@ function leaseAction(call: Call): StreamResult {
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
 
   if (op === "ensure") {
-    const held = session.leases.ensure(work, workId);
+    const taken = acquire(call);
 
-    return held.status === "held" ? { status: "ok", text: `ok · ${leaseLine(held)}` } : leaseRefusal(call, held);
+    return "text" in taken ? taken : { status: "ok", text: [`ok · ${leaseLine(taken.held)}`, ...taken.notes].join("\n") };
   }
+
+  if (input.takeover === true) return refused(`lease op '${op}' never takes a lease; send op ensure with takeover: true to take an expired one`);
 
   if (op === "renew") {
     const held = session.leases.renew(work, workId);
@@ -380,17 +378,51 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
 
   if (outcome.status === "foreign") {
     const next = outcome.expired
-      ? "it has expired, but taking over is an explicit act: ask the user, then run state-lease takeover and journal the lease event; this tool never takes a lease"
-      : "another session is writing it: wait until it expires or ask the user; never write under it";
+      ? "it has expired: resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event; never write under it before"
+      : "another session is writing it: wait until it expires or ask the user; never write under it, and takeover is refused while it is live";
 
     return { status: "lease_lost", text: `lease_lost · ${why}; ${next}` };
   }
 
   if (outcome.status === "orphaned" || outcome.status === "expired") {
-    return { status: "lease_lost", text: `lease_lost · ${why}; wait for the lease to expire, then send lease with op ensure` };
+    const expired = outcome.status === "expired" || outcome.expired;
+
+    return { status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true"}` };
   }
 
   return { status: "failed", text: `failed · ${why}` };
+}
+
+/**
+ * holds the stream's lease: acquires it, renews one this session holds, or, only when asked and only when its holder's has expired, takes it over and journals the lease event
+ * @param call the call
+ * @returns the held lease with any notes the reply carries, or the refusal
+ */
+function acquire(call: Call): { readonly held: Extract<LeaseOutcome, { status: "held" }>; readonly notes: readonly string[] } | StreamResult {
+  const { session, workId, work, input } = call;
+  let held = session.leases.ensure(work, workId);
+
+  if (held.status !== "held" && input.takeover === true && (held.status === "foreign" || held.status === "orphaned")) {
+    if (!held.expired) {
+      return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, held)}; takeover is allowed only when the holder's lease has expired, and this one is live, so wait or ask the user` };
+    }
+
+    held = session.leases.takeover(work, workId);
+  }
+
+  if (held.status !== "held") return leaseRefusal(call, held);
+
+  if (held.previous === undefined) return { held, notes: [] };
+
+  const took = `took over the expired lease of session ${held.previous.owner_session} (expired ${held.previous.expires_at})`;
+
+  try {
+    const logged = appendEvent(call, { eventType: "lease", summary: `${took}; ${CAPABILITY} holds ${workId} from ${held.record.acquired_at}` });
+
+    return { held, notes: [`${took}; journal ${logged}`] };
+  } catch (exception) {
+    return { status: "partial", text: `partial · ${took}, and the lease is held, but the journal event failed: ${(exception as Error).message}; append a lease event to state/journal.mdcx` };
+  }
 }
 
 /**
@@ -432,21 +464,15 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string): StateUpdate
 }
 
 /**
- * saves an approved plan and its three projections through the approval helper
+ * builds the three projections from the approved plan, journals the approval, and saves both through the approval helper
  * @param call the call
- * @returns the reply naming what was written
+ * @returns the reply naming what was built and written
  */
 function approvePlan(call: Call): StreamResult {
-  const { session, workId, work, input } = call;
-  const texts = { "approved.txt": input.plan, "goal.mdcx": input.goal, "state.mdcx": input.state, "plan.mdcx": input.remainder } as const;
+  const { session, workId, work, input, deps } = call;
+  const plan = input.plan;
 
-  for (const [name, text] of Object.entries(texts)) {
-    if (text === undefined || text.trim() === "") return refused(`approve-plan needs ${name === "approved.txt" ? "plan" : name === "plan.mdcx" ? "remainder" : name.replace(".mdcx", "")}: nonempty text`);
-
-    if (name !== "approved.txt" && Buffer.byteLength(text) > PROJECTION_LIMIT) {
-      return refused(`${name} is ${Buffer.byteLength(text)} bytes, over the ${PROJECTION_LIMIT}-byte work-Markdown limit; obtain a revised approved projection`);
-    }
-  }
+  if (plan === undefined || plan.trim() === "") return refused("approve-plan needs plan: the approved plan, exactly as approved");
 
   if (input.source === undefined || input.source === "" || input.source.startsWith("fingerprint:")) {
     return refused("approve-plan needs source: the identity of the approving submission, never a payload fingerprint");
@@ -462,26 +488,67 @@ function approvePlan(call: Call): StreamResult {
 
   if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
 
+  const read = (name: string): string | undefined => {
+    try {
+      return readFileSync(join(work, name), "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+  const stamp = (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
+  const build = () => (read("state.mdcx") === undefined ? undefined : buildProjections({ workId, plan, goal: read("goal.mdcx"), state: read("state.mdcx") as string, remainder: read("plan.mdcx"), now: stamp }));
+  const first = build();
+
+  if (first === undefined) return refused(`${workId} has no state.mdcx; open the stream first`);
+
+  if (first.status === "refused") return refused(`${first.reason}; nothing was written`);
+
+  const named = { "goal.mdcx": first.goal, "state.mdcx": first.state, "plan.mdcx": first.remainder };
+
+  for (const [name, text] of Object.entries(named)) {
+    if (Buffer.byteLength(text) > PROJECTION_LIMIT) return refused(`the built ${name} is ${Buffer.byteLength(text)} bytes, over the ${PROJECTION_LIMIT}-byte work-Markdown limit; shorten the plan and approve the revised plan`);
+  }
+
+  const invalid = checkStateTransaction({ workDirectory: work, documents: new Map(Object.entries(named).map(([name, text]) => [`works/${workId}/${name}`, text])) });
+
+  if (invalid !== undefined) return refused(`the projections built from the plan are not a valid state set: ${invalid.issues.slice(0, 5).map(describeIssue).join("; ")}; nothing was written`);
+
+  const marker = `approval ${createHash("sha256").update(input.source).digest("hex").slice(0, 16)}`;
+  const journal = openSession(session.root).content(`works/${workId}/state/journal.mdcx`);
+
+  if (journal === undefined) return refused(`${workId} has no state/journal.mdcx to record the approval in; open the stream first`);
+
+  const logged = journal.includes(marker)
+    ? "journal · already records this approval"
+    : `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: `Approved plan ${createHash("sha256").update(plan).digest("hex").slice(0, 12)} (${marker})` })}`;
+  // the journal append moved the stream's revision, so the projections are built again from what is on disk now
+  const built = build();
+
+  if (built === undefined || built.status === "refused") return { status: "failed", text: `failed · the plan could not be projected after the journal event: ${built === undefined ? "state.mdcx vanished" : built.reason}` };
+
   // a private directory holds the staged files, so no other user reads them while the helper runs
   const staging = mkdtempSync(join(tmpdir(), "state-stream-plan-"));
 
   try {
-    for (const [name, text] of Object.entries(texts)) writeFileSync(join(staging, name), text as string, { mode: 0o600 });
+    const files = { "approved.txt": plan, "goal.mdcx": built.goal, "state.mdcx": built.state, "plan.mdcx": built.remainder } as const;
 
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(staging, name), text, { mode: 0o600 });
+
+    // the token rides the environment, which only this user can read, never the argv every local `ps` shows
     const completed = spawnSync(
       resolve(import.meta.dirname, "../save-approved-plan"),
       [
-        "--work-id", workId, "--token", token,
+        "--work-id", workId,
         "--plan-file", join(staging, "approved.txt"),
         "--goal-file", join(staging, "goal.mdcx"),
         "--state-file", join(staging, "state.mdcx"),
         "--remainder-file", join(staging, "plan.mdcx"),
         "--source", input.source,
       ],
-      { encoding: "utf8", cwd: call.deps.helper?.cwd, env: { ...process.env, ...call.deps.helper?.env } },
+      { encoding: "utf8", cwd: deps.helper?.cwd, env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token } },
     );
 
-    return planReply(call, completed.stdout, completed.status);
+    return planReply(call, completed.stdout, completed.status, [...built.notes, logged]);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
@@ -492,9 +559,10 @@ function approvePlan(call: Call): StreamResult {
  * @param call the call
  * @param stdout what it printed
  * @param code how it exited
+ * @param notes what the build and the journal did, which an ok reply lists
  * @returns the reply
  */
-function planReply(call: Call, stdout: string, code: number | null): StreamResult {
+function planReply(call: Call, stdout: string, code: number | null, notes: readonly string[]): StreamResult {
   const result = parseJson(stdout);
 
   if (result === undefined || (code !== 0 && result.status !== "error")) {
@@ -511,13 +579,14 @@ function planReply(call: Call, stdout: string, code: number | null): StreamResul
       status: "ok",
       text: [
         `ok · plan ${result.status} · approval sha256 ${String(result.sha256)}`,
+        ...notes,
         ...projections.map(([name, value]) => `${name} sha256 ${String(value.sha256)}`),
         ...generated.map((path) => `wrote ${path.replace(`${call.session.root}/`, "")}`),
       ].join("\n"),
     };
   }
 
-  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; nothing past the gate was written` };
+  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; the journal event, if any, is already appended` };
 }
 
 /**
@@ -644,12 +713,27 @@ function handover(call: Call): StreamResult {
  * @returns the step's report
  */
 function journalStep(call: Call): string {
-  const { session, workId, input } = call;
+  return appendEvent(call, { eventType: "status", summary: (call.input.summary as string).slice(0, 200), capability: "essential:handover" });
+}
+
+/**
+ * appends one event to the stream's journal under the held lease, numbered after the events of the revision it will carry
+ * @param call the call
+ * @param event what happened
+ * @returns the step's report naming the event
+ * @throws when the journal is missing or the engine refuses the append
+ */
+function appendEvent(call: Call, event: { readonly eventType: "status" | "decision" | "revision" | "sync" | "sweep" | "lease"; readonly summary: string; readonly capability?: string }): string {
+  const { session, workId } = call;
   const clock = call.deps.now ?? (() => new Date());
   const stamp = clock().toISOString().replace(/\.\d{3}Z$/, "Z");
-  const journal = openSession(session.root).load(`works/${workId}/state/journal.mdcx`);
-  const revision = Number(/stateRevision:\s*(\d+)/.exec(openSession(session.root).content(`works/${workId}/state.mdcx`) ?? "")?.[1] ?? "0") + 1;
-  const used = journal === undefined ? "" : (openSession(session.root).content(`works/${workId}/state/journal.mdcx`) ?? "");
+  const opened = openSession(session.root);
+  const journal = opened.load(`works/${workId}/state/journal.mdcx`);
+
+  if (journal === undefined) throw new Error(`works/${workId}/state/journal.mdcx is missing; open the stream first`);
+
+  const revision = Number(/stateRevision:\s*(\d+)/.exec(opened.content(`works/${workId}/state.mdcx`) ?? "")?.[1] ?? "0") + 1;
+  const used = opened.content(`works/${workId}/state/journal.mdcx`) ?? "";
   let ordinal = 1;
 
   while (used.includes(`#event-${revision}-${ordinal}`)) ordinal += 1;
@@ -660,7 +744,7 @@ function journalStep(call: Call): string {
       append: {
         type: "event",
         ref: `event-${revision}-${ordinal}`,
-        attrs: { at: stamp, actor: "main-agent", capability: "essential:handover", eventType: "status", subject: workId, summary: (input.summary as string).slice(0, 200) },
+        attrs: { at: stamp, actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
       },
     },
   ]);
@@ -741,69 +825,67 @@ function check(call: Call): StreamResult {
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
 
-  const captured = capture(() => doctorMain(["--work-dir", work, "--json"]));
-  const parsed = parseJson(captured.output.trim().split("\n").join(" "));
-  const findings = Array.isArray(parsed?.findings) ? (parsed.findings as { severity?: string; check?: string; message?: string }[]) : undefined;
+  const report = runStateDoctor("work", work, (call.deps.now ?? (() => new Date()))().getTime());
 
-  if (captured.code !== 0 && findings === undefined) return { status: "failed", text: `failed · the check could not run: ${captured.error.trim() || captured.output.trim()}` };
+  if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
 
-  if (findings === undefined || findings.length === 0) return { status: "ok", text: `ok · ${workId} has no structural findings` };
+  if (report.findings.length === 0) return { status: "ok", text: `ok · ${workId} has no structural findings` };
 
-  return { status: "ok", text: [`${workId} has ${findings.length} structural finding(s)`, ...findings.map((finding) => `${finding.severity}: ${finding.check}: ${finding.message}`)].join("\n") };
+  return { status: "ok", text: [`${workId} has ${report.findings.length} structural finding(s)`, ...report.findings.map((finding) => `${finding.severity}: ${finding.check}: ${finding.message}`)].join("\n") };
 }
 
-/**
- * captures what a synchronous command line prints
- * @param run the command
- * @returns its exit code, standard output, and standard error
- */
-function capture(run: () => number): { readonly code: number; readonly output: string; readonly error: string } {
-  const out = process.stdout.write.bind(process.stdout);
-  const err = process.stderr.write.bind(process.stderr);
-  let output = "";
-  let error = "";
-
-  process.stdout.write = ((chunk: string | Uint8Array) => ((output += String(chunk)), true)) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array) => ((error += String(chunk)), true)) as typeof process.stderr.write;
-
-  try {
-    return { code: run(), output, error };
-  } finally {
-    process.stdout.write = out;
-    process.stderr.write = err;
-  }
-}
+/** a decoded block as the archive gates read it */
+type Node = { readonly type: string; readonly ref: string; readonly attributes: Readonly<Record<string, unknown>> };
 
 /**
- * moves a landed stream out of `works/`, then drops its overview row
+ * moves a landed stream out of `works/` once every gate of `directions/retirement.md` that can be checked mechanically holds
  * @param call the call
- * @returns the reply listing both writes
+ * @returns the reply listing both writes, or the first gate that fails
  */
 function archive(call: Call): StreamResult {
   const { session, workId, work } = call;
-  const source = openSession(session.root).load(`works/${workId}/state.mdcx`);
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId} in works/` };
 
-  if (source === undefined || "error" in source) return refused(`${workId}'s state.mdcx is missing or does not parse; run check first`);
+  const path = `works/${workId}/state.mdcx`;
+  const text = openSession(session.root).content(path);
+  const decoded = text === undefined ? undefined : decodeDocument(text, "stream", path);
 
-  const text = openSession(session.root).content(`works/${workId}/state.mdcx`) ?? "";
-  const phase = /phase:\s*([a-z-]+)/.exec(text)?.[1];
+  if (decoded === undefined || decoded.status !== "decoded") return refused(`${workId}'s state.mdcx is missing or does not parse; run check first`);
 
-  if (phase !== "completed") return refused(`${workId} is ${phase ?? "of unknown phase"}; only a completed stream archives, and completion needs landing evidence`);
+  const attributes = decoded.document.attributes as unknown as { readonly phase?: string; readonly blockedOn?: string };
+  const nodes = decoded.document.blocks.filter((block): block is typeof block & Node => "type" in block) as readonly Node[];
 
-  const landed = /completedAt:\s*"?([0-9TZ:.-]+)"?/.exec(text)?.[1];
+  if (attributes.phase !== "completed") return refused(`${workId} is ${attributes.phase ?? "of unknown phase"}; only a completed stream archives, and completion needs landing evidence`);
 
-  if (landed === undefined) return refused(`${workId} records no completion time; the completion receipt comes first`);
+  const completion = nodes.find((node) => node.type === "completion")?.attributes;
+
+  if (completion === undefined) return refused(`${workId} records no completion receipt; the receipt comes first`);
+
+  // gate 3: landing evidence, which elapsed idle time never substitutes for
+  if (completion.state === "legacy" || typeof completion.completedAt !== "string") {
+    return refused(`landing evidence: ${workId}'s completion only quotes a legacy file and records no landing evidence or completion time; it stays in works/ until a completion receipt names its evidence`);
+  }
+
+  const submission = nodes.find((node) => node.type === "submission")?.attributes;
+  const unmerged = submission?.delivery === "coding" ? ((submission.pullRequests ?? []) as readonly { readonly number?: number; readonly status?: string }[]).find((pull) => pull.status !== "merged") : undefined;
+
+  if (unmerged !== undefined) return refused(`landing evidence: pull request #${unmerged.number ?? "?"} is ${unmerged.status ?? "of unknown status"}, not merged; coding work lands only on a merged pull request`);
 
   const clock = call.deps.now ?? (() => new Date());
-  const days = (clock().getTime() - new Date(landed).getTime()) / 86_400_000;
+  const days = (clock().getTime() - new Date(completion.completedAt).getTime()) / 86_400_000;
 
   if (days < ARCHIVE_DAYS) return refused(`${workId} landed ${days.toFixed(1)} days ago; it rests ${ARCHIVE_DAYS} days in works/ first`);
 
-  const blocked = /blockedOn:\s*"?([^",}\n]+)"?/.exec(text)?.[1]?.trim();
+  // gate 4: a named blocker is an open question the archive would bury
+  const blocked = attributes.blockedOn?.trim();
 
   if (blocked !== undefined && blocked !== "unknown") return refused(`${workId} is blocked on '${blocked}'; archiving would bury that question, so answer or hand it to a durable carrier first`);
+
+  // gate 5: completed-work history is published before the stream retires
+  const unpublished = retrospectiveGap(session.root, workId);
+
+  if (unpublished !== undefined) return refused(`retrospective publication: ${unpublished}; publish it through state-journals.ts publish under the lease, then archive`);
 
   const held = session.leases.renew(work, workId);
 
@@ -823,6 +905,40 @@ function archive(call: Call): StreamResult {
   if (session.open === workId) session.open = undefined;
 
   return { status: "ok", text: [`ok · archived ${workId}`, `moved works/${workId}/ to archive/${workId}/`, "released the lease", "the overview row is dropped by the next handover of the state root; no write was made to it here"].join("\n") };
+}
+
+/**
+ * finds what is missing of a stream's published retrospective: its detailed record, and the entry that indexes it
+ * @param root the state root
+ * @param workId the stream
+ * @returns the first thing missing, or undefined when both exist
+ */
+function retrospectiveGap(root: string, workId: string): string | undefined {
+  const base = join(root, "journals");
+  const pattern = new RegExp(`^\\d{4}-\\d{2}-\\d{2}-${workId}\\.mdcx$`);
+  let found: string | undefined;
+
+  try {
+    for (const domain of readdirSync(base, { withFileTypes: true })) {
+      if (!domain.isDirectory()) continue;
+
+      const file = readdirSync(join(base, domain.name)).find((name) => pattern.test(name));
+
+      if (file !== undefined) found = `journals/${domain.name}/${file}`;
+    }
+  } catch {
+    found = undefined;
+  }
+
+  if (found === undefined) return `${workId} has no detailed retrospective at journals/<domain>/<date>-${workId}.mdcx`;
+
+  const retrospective = decodeDocument(readFileSync(join(root, found), "utf8"), "retrospective", found);
+
+  if (retrospective.status !== "decoded") return `${found} does not parse`;
+
+  const index = openSession(root).content("journals.mdcx") ?? "";
+
+  return index.includes(found) ? undefined : `journals.mdcx has no entry for ${found}`;
 }
 
 /**

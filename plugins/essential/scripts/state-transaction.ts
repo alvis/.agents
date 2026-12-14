@@ -451,8 +451,6 @@ export function stateWriter(
       [
         "--work-dir",
         workDirectory,
-        "--token",
-        token,
         ...target,
         ...action,
         ...expected,
@@ -460,6 +458,8 @@ export function stateWriter(
       {
         input: "remove" in operation ? "" : operation.content,
         encoding: "utf8",
+        // the token rides the environment, which only this user can read, never the command line every local `ps` shows
+        env: { ...process.env, ESSENTIAL_LEASE_TOKEN: token },
       },
     );
     const detail = `${completed.stdout}${completed.stderr}`.trim();
@@ -552,7 +552,7 @@ function main(): number {
   }
 
   const workDirectory = values["work-dir"];
-  const token = values.token;
+  const token = values.token ?? process.env.ESSENTIAL_LEASE_TOKEN;
   const staged = values.staged;
 
   if (!workDirectory || !staged || !(token || values.check)) {

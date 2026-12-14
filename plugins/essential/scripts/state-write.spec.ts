@@ -859,3 +859,35 @@ function contentFor(target: string): string {
 
   return kind ? example(kind) : "global content\n";
 }
+
+describe("lease token delivery", () => {
+  /** runs state-write without `--token`, the token in the environment only */
+  function writeThroughEnvironment(harness: StateWriteHarness, token: string | undefined) {
+    return spawnSync("/bin/bash", [stateWrite, "--work-dir", harness.workDirectory, "--target", "notes.txt"], {
+      encoding: "utf8",
+      input: "through the environment\n",
+      env: { ...process.env, ...(token === undefined ? {} : { ESSENTIAL_LEASE_TOKEN: token }) },
+    });
+  }
+
+  it("should write when the token arrives in ESSENTIAL_LEASE_TOKEN and never on the command line", () => {
+    const harness = new StateWriteHarness();
+    const token = harness.acquire();
+    const completed = writeThroughEnvironment(harness, token);
+
+    expect(completed.status, completed.stderr).toBe(0);
+    expect(readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8")).toBe("through the environment\n");
+  });
+
+  it("should refuse a wrong environment token and a missing one", () => {
+    const harness = new StateWriteHarness();
+
+    harness.acquire();
+
+    expect(writeThroughEnvironment(harness, "not-the-token").status).toBe(5);
+    expect(writeThroughEnvironment(harness, undefined).status).toBe(2);
+    const missing = writeThroughEnvironment(harness, undefined);
+
+    expect(`${missing.stdout}${missing.stderr}`).toContain("ESSENTIAL_LEASE_TOKEN");
+  });
+});

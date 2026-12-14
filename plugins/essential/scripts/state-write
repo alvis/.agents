@@ -17,7 +17,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/replace-file.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: state-write --work-dir <dir> --token <token> \
+usage: state-write --work-dir <dir> [--token <token>] \
          <--target <work-relative path>|--state-target <state-relative path>> \
          [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>] \
          [--expect-sha256 <hex>|none]
@@ -103,7 +103,10 @@ done
 [[ -n "$work_dir" ]] || invalid "--work-dir is required"
 [[ -d "$work_dir" ]] || invalid "work directory does not exist: $work_dir"
 [[ ! -L "$work_dir" ]] || invalid "work directory must not be a symlink: $work_dir"
-[[ -n "$token" ]] || invalid "--token is required"
+# the token travels in the environment, which only the same user can read; an argv token shows in every local `ps`
+[[ -n "$token" ]] || token="${ESSENTIAL_LEASE_TOKEN:-}"
+[[ -n "$token" ]] || invalid "the lease token is required: set ESSENTIAL_LEASE_TOKEN or pass --token"
+export ESSENTIAL_LEASE_TOKEN="$token"
 [[ -n "$target" || -n "$state_target" ]] || invalid "--target or --state-target is required"
 [[ -z "$target" || -z "$state_target" ]] || invalid "--target and --state-target are mutually exclusive"
 [[ "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 0 ]] || invalid "--ttl must be a positive integer"
@@ -240,7 +243,7 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 # no new material change, since the write it undoes already marked the checkpoint.
 if [[ $remove -eq 1 ]]; then
   "$(dirname "$0")/state-lease" heartbeat \
-    --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+    --work-dir "$work_dir" --ttl "$ttl" >/dev/null
   verify_expected
   rm -f -- "$target_path"
   jq -n --arg status removed --arg target "$target_path" \
@@ -308,7 +311,7 @@ fi
 # the write (atomically where the filesystem allows; see replace-file.sh).
 now="$(date +%s)"
 "$(dirname "$0")/state-lease" heartbeat \
-  --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+  --work-dir "$work_dir" --ttl "$ttl" >/dev/null
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
 verify_expected
@@ -323,10 +326,10 @@ recorded='{"status":"unchanged"}'
 if [[ "$changed" == true ]]; then
   if [[ -n "$state_target" ]]; then
     recorded="$("$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
-      --token "$token" --target "$state_target" --ttl "$ttl")"
+      --target "$state_target" --ttl "$ttl")"
   elif [[ "$target" != state/checkpoints/* && "$target" != artifacts/* && "$target" != lease.json ]]; then
     recorded="$("$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
-      --token "$token" --target "$target" --previous-hash "$previous_hash" --ttl "$ttl")"
+      --target "$target" --previous-hash "$previous_hash" --ttl "$ttl")"
   fi
 fi
 

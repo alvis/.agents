@@ -1,9 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
 import type { LeaseAccess, LeaseGrant } from "./update.ts";
+
+/** seconds after which a takeover guard is a crashed takeover's and may be cleared, as `state-lease` has it */
+const GUARD_SECONDS = 60;
 
 /** the lifetime of a lease in seconds, as `state-lease` defaults it: long enough to span a working turn, short enough that a crashed session frees the stream */
 const TTL_SECONDS = 1800;
@@ -34,7 +37,7 @@ export type LeaseFile =
 
 /** how an ensure, renew, or release ended; a refusal names the holder so the reply can say what to do next */
 export type LeaseOutcome =
-  | { readonly status: "held"; readonly record: LeaseRecord; readonly acquired: boolean }
+  | { readonly status: "held"; readonly record: LeaseRecord; readonly acquired: boolean; /** the expired lease a takeover replaced */ readonly previous?: LeaseRecord }
   | { readonly status: "released"; readonly held: boolean }
   | { readonly status: "foreign"; readonly record: LeaseRecord; readonly expired: boolean }
   | { readonly status: "orphaned"; readonly record: LeaseRecord; readonly expired: boolean }
@@ -114,6 +117,48 @@ export class SessionLeases {
     if (this.owns(workId, found.record)) return { status: "held", record: this.#write(work, found.record, this.#epoch()), acquired: false };
 
     return this.#refusal(workId, found.record, found.expired);
+  }
+
+  /**
+   * replaces an expired lease another session left, which is the only lease it ever replaces; the caller journals the returned `previous`
+   * @param work absolute work directory
+   * @param workId the stream
+   * @returns held with the lease replaced, or the refusal an unexpired lease, a lost race, or an unsafe file earns
+   */
+  takeover(work: string, workId: string): LeaseOutcome {
+    const found = this.inspect(work);
+
+    if (found.kind === "unsafe") return { status: "unsafe", detail: found.detail };
+
+    if (found.kind === "corrupt") return { status: "corrupt" };
+
+    if (found.kind === "free" || this.owns(workId, found.record)) return this.ensure(work, workId);
+
+    if (!found.expired) return this.#refusal(workId, found.record, false);
+
+    const guard = join(work, ".lease.takeover");
+
+    if (!claim(guard)) return this.#refusal(workId, found.record, true);
+
+    try {
+      // a competing takeover that finished first left a lease that is no longer the expired one
+      const again = this.inspect(work);
+
+      if (again.kind !== "present" || again.record.token_sha256 !== found.record.token_sha256) return again.kind === "present" ? this.#refusal(workId, again.record, again.expired) : { status: "corrupt" };
+
+      const token = randomBytes(16).toString("hex");
+      const now = this.#epoch();
+      const record = this.#record(workId, digest(token), now, now);
+      const temp = join(work, `.lease.json.${randomBytes(6).toString("hex")}`);
+
+      writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
+      renameSync(temp, join(work, "lease.json"));
+      this.#tokens.set(workId, token);
+
+      return { status: "held", record, acquired: true, previous: found.record };
+    } finally {
+      rmSync(guard, { force: true });
+    }
   }
 
   /**
@@ -412,4 +457,31 @@ function parseRecord(source: string): LeaseRecord | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * takes the takeover guard exclusively, clearing one a crashed takeover left
+ * @param guard absolute guard path
+ * @returns true when this caller holds the guard
+ */
+function claim(guard: string): boolean {
+  for (const attempt of [0, 1]) {
+    try {
+      writeFileSync(guard, `${process.pid}\n`, { flag: "wx", mode: 0o600 });
+
+      return true;
+    } catch {
+      if (attempt === 1) return false;
+
+      try {
+        if (Date.now() - statSync(guard).mtimeMs < GUARD_SECONDS * 1000) return false;
+
+        rmSync(guard, { force: true });
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  return false;
 }

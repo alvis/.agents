@@ -139,7 +139,7 @@ function main(): void {
   }
   const options: CheckpointParams = {
     work: values["work-dir"],
-    token: values.token,
+    token: values.token ?? process.env.ESSENTIAL_LEASE_TOKEN,
     ttlSeconds: values.ttl,
     session: values.session,
     reason: values.reason,
@@ -500,13 +500,16 @@ function saveRecord(
     [
       "--work-dir",
       work,
-      "--token",
-      token,
       "--target",
       relative(work, resolveRecordPath(work, record.session_id)),
       ...(ttlSeconds === undefined ? [] : ["--ttl", ttlSeconds]),
     ],
-    { input: `${JSON.stringify(record)}\n`, encoding: "utf8" },
+    {
+      input: `${JSON.stringify(record)}\n`,
+      encoding: "utf8",
+      // the token rides the environment, which only this user can read, never the command line every local `ps` shows
+      env: { ...process.env, ESSENTIAL_LEASE_TOKEN: token },
+    },
   );
   if (result.status !== 0)
     throw new Error(
