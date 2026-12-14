@@ -125,9 +125,24 @@ esac
   return bin;
 }
 
-function installFromGrokInventory(root: string, essential: string): SpawnSyncReturns<string> {
+// records installed copies in Grok's install registry in the 2.0 shape, each
+// as [plugin, path, marketplace source, marketplace display name]
+function writeGrokRegistry(grokHome: string, copies: ReadonlyArray<readonly [string, string, string, string]>): void {
+  mkdirSync(resolve(grokHome, "installed-plugins"), { recursive: true });
+  writeFileSync(resolve(grokHome, "installed-plugins/registry.json"), JSON.stringify({
+    version: 1,
+    repos: Object.fromEntries(copies.map(([name, path, source, display]) => [path.split("/").at(-1)!, {
+      kind: { type: "Local", source_path: resolve(source, "plugins", name) },
+      path,
+      plugins: { [name]: { version: "1.0.0" } },
+      marketplace: { source_url_or_path: source, source_display_name: display, plugin_subdir: `plugins/${name}` },
+    }])),
+  }));
+}
+
+function installFromGrokInventory(root: string, essential: string, ...extra: readonly string[]): SpawnSyncReturns<string> {
   const bin = grokDiscoveryStub(root);
-  return spawnSync("bun", [script, "--plugin-root", essential, "--destination", resolve(root, "agents"), "--harness", "grok"], {
+  return spawnSync("bun", [script, "--plugin-root", essential, "--destination", resolve(root, "agents"), "--harness", "grok", ...extra], {
     encoding: "utf8",
     env: {
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
@@ -163,8 +178,8 @@ describe("agent discovery and installation", () => {
         harness,
         grokHome: resolve(destination, "../grok"),
         pluginRecords: [
-          { id: "essential@fixture", enabled: true, installPath: essential },
-          { id: "coding@fixture", enabled: true, installPath: resolve(essential, "../coding") },
+          { id: "essential@fixture", enabled: true, trusted: true, installPath: essential },
+          { id: "coding@fixture", enabled: true, trusted: true, installPath: resolve(essential, "../coding") },
         ],
         stdout: (text) => output.push(text),
       }),
@@ -352,35 +367,57 @@ describe("agent discovery and installation", () => {
     ).toThrow("cache root is absent");
   });
 
-  it("should install only effectively enabled trusted Grok plugins from inspect paths", () => {
+  it("should install only enabled, trusted Grok installs from Essential's marketplace", () => {
     const root = temporaryRoot();
-    const essential = resolve(root, "installed/essential");
-    const coding = resolve(root, "resolved/coding");
-    const disabled = resolve(root, "installed/disabled");
-    const untrusted = resolve(root, "installed/untrusted");
-    const staleCoding = resolve(root, "installed/coding");
+    const installed = resolve(root, "grok/installed-plugins");
+    const essential = resolve(installed, "essential-4e4123f1");
+    const coding = resolve(installed, "coding-8b1d4019");
+    const disabled = resolve(installed, "disabled-0a1b2c3d");
+    const distrusted = resolve(installed, "distrusted-1a2b3c4d");
+    const foreign = resolve(installed, "foreign-2b3c4d5e");
+    const compat = resolve(root, "claude/plugins/cache/other/compat/1.0.0");
+    const compatCoding = resolve(root, "checkout/plugins/coding");
     writeTemplate(essential, "first-agent", true);
     writeTemplate(coding, "resolved-agent");
-    writeTemplate(staleCoding, "stale-agent");
     writeTemplate(disabled, "disabled-agent");
-    writeTemplate(untrusted, "untrusted-agent");
+    writeTemplate(distrusted, "distrusted-agent");
+    writeTemplate(foreign, "foreign-agent");
+    writeTemplate(compat, "compat-agent");
+    writeTemplate(compatCoding, "compat-coding-agent");
     mkdirSync(resolve(essential, "directions"));
     mkdirSync(resolve(essential, "references"));
     writeFileSync(resolve(essential, "directions/lead.md"), "Lead fixture.\n");
     writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
     writeFileSync(resolve(essential, "references/state-systems.md"), "State fixture.\n");
+    const provides = { skills: 1, agents: 1, hooks: true, mcpServers: 0 };
     writeFileSync(resolve(root, "inspect.json"), JSON.stringify({ plugins: [
-      { name: "essential", path: essential, enabled: true, scope: "user" },
-      { name: "coding", path: coding, enabled: true, scope: "project" },
-      { name: "disabled", path: disabled, enabled: false, scope: "user" },
-      { name: "untrusted", path: untrusted, enabled: true, scope: "user" },
+      { name: "essential", scope: "user", path: essential, enabled: true, trusted: true, provides },
+      { name: "coding", scope: "project", path: coding, enabled: true, trusted: true, provides },
+      { name: "disabled", scope: "user", path: disabled, enabled: false, trusted: true, provides },
+      { name: "distrusted", scope: "user", path: distrusted, enabled: true, trusted: false, provides },
+      { name: "foreign", scope: "user", path: foreign, enabled: true, trusted: true, provides },
+      { name: "compat", scope: "user", path: compat, enabled: true, trusted: true, provides },
+      { name: "coding", scope: "user", path: compatCoding, enabled: true, trusted: true, provides },
     ] }));
+    const listed = (name: string, path: string, marketplace: string): Record<string, string> => ({
+      status: "installed", name, repo_key: path.split("/").at(-1)!, version: "1.0.0",
+      path, source: resolve(root, "checkout/plugins", name), marketplace,
+    });
     writeFileSync(resolve(root, "list.json"), JSON.stringify([
-      { name: "essential", path: essential, status: "enabled", marketplace: "main" },
-      { name: "coding", path: staleCoding, source: coding, status: "disabled", marketplace: "main" },
-      { name: "disabled", path: disabled, status: "enabled", marketplace: "main" },
-      { name: "untrusted", path: untrusted, status: "enabled", marketplace: "other" },
+      listed("essential", essential, "main"),
+      listed("coding", coding, "main"),
+      listed("disabled", disabled, "main"),
+      listed("distrusted", distrusted, "main"),
+      listed("foreign", foreign, "other"),
     ]));
+    const main = resolve(root, "marketplaces/main");
+    writeGrokRegistry(resolve(root, "home/grok"), [
+      ["essential", essential, main, "main"],
+      ["coding", coding, main, "main"],
+      ["disabled", disabled, main, "main"],
+      ["distrusted", distrusted, main, "main"],
+      ["foreign", foreign, resolve(root, "marketplaces/other"), "other"],
+    ]);
 
     const result = installFromGrokInventory(root, essential);
 
@@ -388,6 +425,90 @@ describe("agent discovery and installation", () => {
     expect(readdirSync(resolve(root, "agents")).sort()).toEqual([
       ".essential", "first-agent.md", "resolved-agent.md",
     ]);
+  });
+
+  it("should tell apart Grok marketplaces whose sources share a display name", () => {
+    const root = temporaryRoot();
+    const installed = resolve(root, "grok/installed-plugins");
+    const essential = resolve(installed, "essential-4e4123f1");
+    const coding = resolve(installed, "coding-8b1d4019");
+    const twin = resolve(installed, "twin-3c4d5e6f");
+    writeTemplate(essential, "first-agent");
+    writeTemplate(coding, "resolved-agent");
+    writeTemplate(twin, "twin-agent");
+    mkdirSync(resolve(essential, "directions"));
+    mkdirSync(resolve(essential, "references"));
+    writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
+    writeFileSync(resolve(essential, "references/state-systems.md"), "State fixture.\n");
+    writeFileSync(resolve(root, "inspect.json"), JSON.stringify({ plugins: [essential, coding, twin].map((path) => (
+      { name: path.split("/").at(-1)!.split("-")[0], scope: "user", path, enabled: true, trusted: true }
+    )) }));
+    writeFileSync(resolve(root, "list.json"), JSON.stringify([essential, coding, twin].map((path) => (
+      { status: "installed", name: path.split("/").at(-1)!.split("-")[0], path, marketplace: "plugins" }
+    ))));
+    const local = resolve(root, "local/plugins");
+    writeGrokRegistry(resolve(root, "home/grok"), [
+      ["essential", essential, local, "plugins"],
+      ["coding", coding, local, "plugins"],
+      ["twin", twin, "https://example.com/team/plugins.git", "plugins"],
+    ]);
+
+    const result = installFromGrokInventory(root, essential);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(resolve(root, "agents")).sort()).toEqual([
+      ".essential", "first-agent.md", "resolved-agent.md",
+    ]);
+  });
+
+  it("should include a Grok marketplace named by --include-marketplace by its display name", () => {
+    const root = temporaryRoot();
+    const installed = resolve(root, "grok/installed-plugins");
+    const essential = resolve(installed, "essential-4e4123f1");
+    const extra = resolve(installed, "extra-5e6f7a8b");
+    writeTemplate(essential, "first-agent");
+    writeTemplate(extra, "extra-agent");
+    mkdirSync(resolve(essential, "directions"));
+    mkdirSync(resolve(essential, "references"));
+    writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
+    writeFileSync(resolve(essential, "references/state-systems.md"), "State fixture.\n");
+    writeFileSync(resolve(root, "inspect.json"), JSON.stringify({ plugins: [
+      { name: "essential", scope: "user", path: essential, enabled: true, trusted: true },
+      { name: "extra", scope: "user", path: extra, enabled: true, trusted: true },
+    ] }));
+    writeFileSync(resolve(root, "list.json"), JSON.stringify([
+      { status: "installed", name: "essential", path: essential, marketplace: "main" },
+      { status: "installed", name: "extra", path: extra, marketplace: "extras" },
+    ]));
+    writeGrokRegistry(resolve(root, "home/grok"), [
+      ["essential", essential, resolve(root, "marketplaces/main"), "main"],
+      ["extra", extra, "git@example.com:team/extras.git", "extras"],
+    ]);
+
+    const result = installFromGrokInventory(root, essential, "--include-marketplace", "extras");
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readdirSync(resolve(root, "agents")).sort()).toEqual([
+      ".essential", "extra-agent.md", "first-agent.md",
+    ]);
+  });
+
+  it("should refuse a Grok install whose Essential inspect entry is untrusted", () => {
+    const root = temporaryRoot();
+    const essential = resolve(root, "grok/installed-plugins/essential-4e4123f1");
+    writeTemplate(essential, "first-agent");
+    writeFileSync(resolve(root, "inspect.json"), JSON.stringify({ plugins: [
+      { name: "essential", scope: "user", path: essential, enabled: true, trusted: false },
+    ] }));
+    writeFileSync(resolve(root, "list.json"), JSON.stringify([
+      { status: "installed", name: "essential", path: essential, marketplace: "main" },
+    ]));
+
+    const result = installFromGrokInventory(root, essential);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("expected one enabled, trusted Essential plugin");
+    expect(existsSync(resolve(root, "agents"))).toBe(false);
   });
 
   it.each([
@@ -418,13 +539,17 @@ describe("agent discovery and installation", () => {
       GROK_LIST_LAUNCHER: "",
     };
     writeFileSync(inspect, JSON.stringify({ plugins: [
-      { name: "essential", path: essential, enabled: true, scope: "user" },
-      { name: "coding", path: coding, enabled: true, scope: "user" },
+      { name: "essential", path: essential, enabled: true, trusted: true, scope: "user" },
+      { name: "coding", path: coding, enabled: true, trusted: true, scope: "user" },
     ] }));
     writeFileSync(list, JSON.stringify([
       { name: "essential", path: essential, status: "enabled", marketplace: "fixture" },
       { name: "coding", path: coding, status: "enabled", marketplace: "fixture" },
     ]));
+    writeGrokRegistry(environment.GROK_HOME, [
+      ["essential", essential, resolve(root, "fixture"), "fixture"],
+      ["coding", coding, resolve(root, "fixture"), "fixture"],
+    ]);
 
     const first = spawnSync("bun", [script, "--plugin-root", essential, "--destination", destination, "--harness", "grok"], {
       encoding: "utf8",
@@ -534,8 +659,8 @@ describe("installer command-line handling", () => {
     const home = temporaryRoot();
     const bin = grokDiscoveryStub(home);
     const plugins = [
-      { name: "essential", path: essential, enabled: true, scope: "user", marketplace: "fixture" },
-      { name: "coding", path: resolve(essential, "../coding"), enabled: true, scope: "user", marketplace: "fixture" },
+      { name: "essential", path: essential, enabled: true, trusted: true, scope: "user", marketplace: "fixture" },
+      { name: "coding", path: resolve(essential, "../coding"), enabled: true, trusted: true, scope: "user", marketplace: "fixture" },
     ];
     writeFileSync(resolve(home, "inspect.json"), JSON.stringify({ plugins }));
     writeFileSync(resolve(home, "list.json"), JSON.stringify(plugins));

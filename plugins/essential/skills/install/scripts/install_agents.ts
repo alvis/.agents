@@ -23,7 +23,12 @@ import {
   resolveMarketplaceRepo,
 } from "./marketplace_repo.ts";
 
-import { GrokPluginError, readGrokPlugins } from "../../../scripts/grok.ts";
+import {
+  GrokPluginError,
+  grokExecutable,
+  readGrokInstalls,
+  readGrokPlugins,
+} from "../../../scripts/grok.ts";
 import {
   MarketplaceError,
   selectMarketplacePlugins,
@@ -191,10 +196,11 @@ function lastUpdated(record: PluginRecord): string {
 
 function readGrokPluginRecords(): PluginRecord[] {
   const plugins = readGrokPlugins();
-  // installation metadata only supplies trust labels; inspection owns paths and enablement
+  const installs = readGrokInstalls() ?? [];
+  // inspection owns paths, enablement and trust; the install list only tells Grok's own installed copies from the plugins it loads from Claude Code, and the install registry names each copy's marketplace
   let listed: Bun.SyncSubprocess<"pipe", "pipe">;
   try {
-    listed = Bun.spawnSync(["grok", "plugin", "list", "--json"], {
+    listed = Bun.spawnSync([grokExecutable() ?? "grok", "plugin", "list", "--json"], {
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -226,35 +232,51 @@ function readGrokPluginRecords(): PluginRecord[] {
     );
   const metadata = parsed.filter(isRecord);
   return plugins.map((plugin) => {
+    // only the installed copy's own path links a list record to an inspect entry; matching `source` would label a Claude Code copy of the same checkout as a Grok install
     const matches = metadata.filter(
       (record) =>
         record.name === plugin.name &&
-        [record.path, record.source].some(
-          (path) =>
-            typeof path === "string" &&
-            isDirectory(path) &&
-            isDirectory(plugin.path) &&
-            realpathSync(path) === realpathSync(plugin.path),
-        ),
+        typeof record.path === "string" &&
+        isDirectory(record.path) &&
+        isDirectory(plugin.path) &&
+        realpathSync(record.path) === realpathSync(plugin.path),
     );
-    const marketplaces = new Set(
-      matches
-        .map((record) => record.marketplace)
-        .filter(
-          (marketplace): marketplace is string =>
-            typeof marketplace === "string" && marketplace !== "",
-        ),
+    // two sources can share a display name, so the registry's marketplace source keys the marketplace and the name only answers --include-marketplace
+    const sources = installs.filter(
+      (install) =>
+        matches.length > 0 &&
+        install.marketplace !== undefined &&
+        install.plugins.includes(plugin.name) &&
+        isDirectory(install.path) &&
+        realpathSync(install.path) === realpathSync(plugin.path),
     );
-    if (marketplaces.size > 1)
+    if (new Set(sources.map((install) => install.marketplace)).size > 1)
       throw new AgentTemplateError(
         `conflicting Grok marketplace metadata: ${plugin.name}`,
       );
     return {
-      id: `${plugin.name}@${[...marketplaces][0] ?? ""}`,
+      id: `${plugin.name}@${sources[0]?.marketplace ?? ""}`,
+      ...(sources[0]?.marketplaceName === undefined
+        ? {}
+        : { marketplaceName: sources[0].marketplaceName }),
       enabled: plugin.enabled,
+      trusted: plugin.trusted,
       installPath: plugin.path,
     };
   });
+}
+
+/**
+ * splits a Grok record ID at its first `@`, since a marketplace source such as
+ * `git@host:owner/repo` can itself hold one
+ * @param id the record's `<plugin>@<marketplace source>` ID
+ * @returns the plugin name and marketplace source, or undefined when malformed
+ */
+function grokRecordId(id: unknown): readonly [string, string] | undefined {
+  if (typeof id !== "string") return undefined;
+  const at = id.indexOf("@");
+  if (at <= 0) return undefined;
+  return [id.slice(0, at), id.slice(at + 1)];
 }
 
 function grokPluginRoots(
@@ -262,44 +284,45 @@ function grokPluginRoots(
   records: readonly PluginRecord[],
   includeMarketplaces: readonly string[],
 ): Array<readonly [string, string]> {
-  const enabled = records.filter((record) => record.enabled === true);
+  const enabled = records.filter(
+    (record) => record.enabled === true && record.trusted === true,
+  );
   const essentials = enabled.filter(
     (record) =>
-      typeof record.id === "string" &&
-      record.id.split("@")[0] === "essential" &&
+      grokRecordId(record.id)?.[0] === "essential" &&
       typeof record.installPath === "string" &&
       realpathSync(record.installPath) === essentialRoot,
   );
   if (essentials.length !== 1)
     throw new AgentTemplateError(
-      `expected one enabled Essential plugin in grok inspect: ${essentialRoot}`,
+      `expected one enabled, trusted Essential plugin in grok inspect: ${essentialRoot}`,
     );
-  const marketplace = String(essentials[0]!.id).split("@")[1] ?? "";
-  const trusted = new Set([marketplace, ...includeMarketplaces]);
-  for (const included of includeMarketplaces)
-    if (!cacheComponent.test(included) || included === "." || included === "..")
+  const marketplace = grokRecordId(essentials[0]!.id)![1];
+  const included = new Set(includeMarketplaces);
+  for (const name of includeMarketplaces)
+    if (!cacheComponent.test(name) || name === "." || name === "..")
       throw new AgentTemplateError(
-        `invalid included marketplace name: ${display(included)}`,
+        `invalid included marketplace name: ${display(name)}`,
       );
   return enabled
-    .filter((record) => {
-      if (
-        typeof record.id !== "string" ||
-        record.id.split("@").length !== 2 ||
-        typeof record.installPath !== "string"
-      )
+    .flatMap((record) => {
+      const id = grokRecordId(record.id);
+      if (id === undefined || typeof record.installPath !== "string")
         throw new AgentTemplateError("invalid enabled Grok plugin record");
-      const ownerMarketplace = record.id.split("@")[1]!;
-      if (ownerMarketplace !== "") return trusted.has(ownerMarketplace);
-      return (
-        marketplace === "" &&
-        dirname(realpathSync(record.installPath)) === dirname(essentialRoot)
-      );
+      const [owner, ownerMarketplace] = id;
+      const selected =
+        ownerMarketplace !== ""
+          ? ownerMarketplace === marketplace ||
+            included.has(
+              typeof record.marketplaceName === "string"
+                ? record.marketplaceName
+                : ownerMarketplace,
+            )
+          : marketplace === "" &&
+            dirname(realpathSync(record.installPath)) ===
+              dirname(essentialRoot);
+      return selected ? [[owner, record.installPath] as const] : [];
     })
-    .map(
-      (record) =>
-        [String(record.id).split("@")[0]!, String(record.installPath)] as const,
-    )
     .sort(([left], [right]) => left.localeCompare(right));
 }
 

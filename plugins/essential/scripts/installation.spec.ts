@@ -464,7 +464,7 @@ function runInstaller(sandbox: Sandbox, action: "install" | "uninstall", harness
   const args = [script, "--harness", harness];
   if (!options.useDefaultDestination) args.push("--destination", sandbox.destination);
   if (action === "install") args.push("--plugin-root", sandbox.essential);
-  writeFileSync(join(sandbox.root, "inspect.json"), JSON.stringify({ plugins: [{ name: "essential", path: sandbox.essential, enabled: true, scope: "user" }] }));
+  writeFileSync(join(sandbox.root, "inspect.json"), JSON.stringify({ plugins: [{ name: "essential", path: sandbox.essential, enabled: true, trusted: true, scope: "user" }] }));
   writeFileSync(join(sandbox.root, "list.json"), JSON.stringify([{ name: "essential", path: sandbox.essential, marketplace: "fixture" }]));
   const result = spawnSync("bash", args, {
     cwd: sandbox.root,
