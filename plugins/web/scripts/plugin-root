@@ -1,9 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# -eq 1 && "$1" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || exit 1
+# usage: plugin-root <plugin> [--exec <resource> [argument...]]
+# without --exec, prints the resolved plugin root; with it, runs that plugin's
+# <resource> under bun with the remaining arguments, so a hook command stays a
+# single script call
+[[ $# -ge 1 && "$1" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || exit 1
 
 plugin_name=$1
+shift
+exec_resource=
+if [[ $# -gt 0 ]]; then
+  [[ $# -ge 2 && "$1" == --exec ]] || exit 1
+  exec_resource=$2
+  shift 2
+  # a relative path of plain segments, so it cannot name anything outside the root lexically
+  if [[ ! "$exec_resource" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ || "/$exec_resource/" == */./* || "/$exec_resource/" == */../* ]]; then
+    echo "plugin-root: invalid resource: $exec_resource" >&2
+    exit 1
+  fi
+  trap 'status=$?; [[ $status -eq 0 ]] || echo "plugin-root: $plugin_name plugin unavailable" >&2' EXIT
+fi
 
 if [[ -n "${PLUGIN_ROOT:-}" ]]; then
   harness=codex
@@ -46,18 +63,103 @@ is_plugin_root() {
   return 1
 }
 
+# prints the resolved root, or runs the requested resource from it
+deliver() {
+  local root=$1
+  shift
+  if [[ -z "$exec_resource" ]]; then
+    printf '%s\n' "$root"
+    exit 0
+  fi
+  trap - EXIT
+  local directory target
+  # a symlinked directory or file could lead outside the resolved root
+  directory=$(cd "$root/$(dirname "$exec_resource")" 2>/dev/null && pwd -P) || directory=
+  target="$directory/$(basename "$exec_resource")"
+  if [[ -z "$directory" || "$target" != "$root"/* || -L "$target" || ! -f "$target" ]]; then
+    echo "plugin-root: $plugin_name has no $exec_resource" >&2
+    exit 1
+  fi
+  exec bun "$target" "$@"
+}
+
 emit_plugin_root() {
   local candidate=$1
+  shift
   is_plugin_root "$candidate" || return 1
-  (cd "$candidate" && pwd -P)
+  deliver "$(cd "$candidate" && pwd -P)" "$@"
 }
+
+# a copy Grok Build installed itself is found only through its install record:
+# the invoking copy's entry names its marketplace source, and the dependency is
+# the one copy recorded from that same source; a root without an entry is a
+# plugin Grok Build loaded from Claude Code, which the rules below serve
+if [[ "$harness" == grok ]]; then
+  grok_home=${GROK_HOME:-${HOME:+$HOME/.grok}}
+  grok_registry="$grok_home/installed-plugins/registry.json"
+  if [[ -n "$grok_home" && -f "$grok_registry" ]]; then
+    # one line per entry: path, source, then provided plugin names; a field that
+    # could split a line or a record that is not the known shape fails the lookup
+    records=$(jq -er '
+      .repos | if type == "object" then . else error("unrecognised") end | to_entries[] | .value |
+      [.path, .marketplace.source_url_or_path, (.plugins | keys[])] |
+      if all(.[]; type == "string" and length > 0 and (test("[\t\n]") | not)) and length >= 3 then @tsv else error("unrecognised") end
+    ' "$grok_registry" 2>/dev/null) || exit 1
+    invoking_source=
+    invoking_found=
+    while IFS=$'\t' read -r recorded_path recorded_source _; do
+      canonical=$(cd "$recorded_path" 2>/dev/null && pwd -P) || continue
+      [[ "$canonical" == "$current_root" ]] || continue
+      [[ -z "$invoking_found" || "$invoking_source" == "$recorded_source" ]] || exit 1
+      invoking_found=1
+      invoking_source=$recorded_source
+    done <<< "$records"
+    if [[ -n "$invoking_found" ]]; then
+      if [[ -n "$declared_marketplace" ]]; then
+        # a local source is its own catalog; a remote source's catalog is the
+        # clone Grok Build keeps under marketplace-cache, the one whose origin
+        # is that source, and every such clone must name the same marketplace
+        if [[ "$invoking_source" == /* ]]; then
+          catalogs=("$invoking_source")
+        else
+          catalogs=()
+          for clone in "$grok_home"/marketplace-cache/*/; do
+            [[ -f "$clone.git/config" ]] || continue
+            origin=$(git config --file "$clone.git/config" --get remote.origin.url 2>/dev/null) || continue
+            [[ "$origin" == "$invoking_source" ]] && catalogs+=("${clone%/}")
+          done
+        fi
+        [[ ${#catalogs[@]} -gt 0 ]] || exit 1
+        for catalog in "${catalogs[@]}"; do
+          source_name=$(jq -er '.name | select(type == "string")' "$catalog/.claude-plugin/marketplace.json" 2>/dev/null) || exit 1
+          [[ "$declared_marketplace" == "$source_name" ]] || exit 1
+        done
+      fi
+      resolved=
+      while IFS= read -r record; do
+        IFS=$'\t' read -r -a fields <<< "$record"
+        [[ "${fields[1]}" == "$invoking_source" ]] || continue
+        provides=
+        for provided in "${fields[@]:2}"; do
+          [[ "$provided" != "$plugin_name" ]] || provides=1
+        done
+        [[ -n "$provides" ]] || continue
+        canonical=$(cd "${fields[0]}" 2>/dev/null && pwd -P) || exit 1
+        [[ -z "$resolved" || "$resolved" == "$canonical" ]] || exit 1
+        resolved=$canonical
+      done <<< "$records"
+      [[ -n "$resolved" ]] && is_plugin_root "$resolved" || exit 1
+      deliver "$resolved" "$@"
+    fi
+  fi
+fi
 
 # a source-shaped neighbor belongs to the marketplace whose catalog encloses it
 plugins_parent=$(dirname "$current_root")
 if [[ $(basename "$plugins_parent") == plugins ]]; then
   source_marketplace=$(jq -r '.name // empty' "$(dirname "$plugins_parent")/.claude-plugin/marketplace.json" 2>/dev/null) || source_marketplace=
-  if [[ -z "$declared_marketplace" || "$declared_marketplace" == "$source_marketplace" ]] && emit_plugin_root "$plugins_parent/$plugin_name"; then
-    exit 0
+  if [[ -z "$declared_marketplace" || "$declared_marketplace" == "$source_marketplace" ]]; then
+    emit_plugin_root "$plugins_parent/$plugin_name" "$@" || true
   fi
 fi
 
@@ -86,8 +188,7 @@ if [[ "$harness" == claude ]]; then
     fi
   done <<< "$candidates"
   [[ -n "$resolved" ]] || exit 1
-  printf '%s\n' "$resolved"
-  exit 0
+  deliver "$resolved" "$@"
 fi
 
 version=$(basename "$current_root")
@@ -99,9 +200,7 @@ if [[ -n "$declared_marketplace" && "$declared_marketplace" != "$(basename "$mar
   target_root="$cache_root/$declared_marketplace/$plugin_name"
 else
   target_root="$marketplace_root/$plugin_name"
-  if emit_plugin_root "$target_root/$version"; then
-    exit 0
-  fi
+  emit_plugin_root "$target_root/$version" "$@" || true
 fi
 
 resolved=
@@ -114,4 +213,4 @@ for candidate in "$target_root"/*; do
   fi
 done
 [[ -n "$resolved" ]] || exit 1
-printf '%s\n' "$resolved"
+deliver "$resolved" "$@"
