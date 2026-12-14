@@ -1,12 +1,8 @@
 import { decodeDocument, encodeDocument } from "../state-codec.ts";
+import { HEADINGS, isFence, REQUIRED, sectionHeading } from "./plan-headings.ts";
 
 import type { DocumentInput } from "../state-codec.ts";
-
-/** the headings `directions/plan.md` fixes, in its order; the heading text after any emoji prefix names the section */
-const HEADINGS = ["goal", "context", "requirements", "boundary", "out of scope", "working environment", "tasks", "direction"] as const;
-
-/** the headings every approved plan carries; Working environment is presentation metadata the saved projections omit */
-const REQUIRED = HEADINGS.filter((heading) => heading !== "working environment");
+import type { PlanHeading } from "./plan-headings.ts";
 
 /** the checkpoints `directions/plan.md` groups task rows under */
 const CHECKPOINTS = ["EXPLORE", "IMPLEMENTATION", "REVIEW", "FOLLOWUP"];
@@ -48,7 +44,7 @@ type Block = { readonly prose: string } | { readonly type: string; readonly ref:
 
 /** a section of the plan: its canonical heading, or undefined for text before the first heading and under headings the plan direction does not name */
 interface Section {
-  readonly name: (typeof HEADINGS)[number] | undefined;
+  readonly name: PlanHeading | undefined;
   readonly heading: string | undefined;
   readonly lines: string[];
 }
@@ -118,25 +114,16 @@ function split(plan: string): Section[] {
   let fenced = false;
 
   for (const line of plan.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fenced = !fenced;
+    if (isFence(line)) fenced = !fenced;
 
-    const heading = fenced ? undefined : /^(#{1,3})\s+(.+?)\s*$/.exec(line);
+    const heading = fenced ? undefined : sectionHeading(line);
 
-    if (heading === null || heading === undefined) {
+    if (heading === undefined) {
       sections.at(-1)?.lines.push(line);
       continue;
     }
 
-    // a level-one title opens the plan itself; only levels two and three carry the canonical headings
-    if (heading[1] === "#") {
-      sections.at(-1)?.lines.push(line);
-      continue;
-    }
-
-    const name = (heading[2] as string).replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
-    const canonical = HEADINGS.find((candidate) => candidate === name);
-
-    sections.push({ name: canonical, heading: line.trim(), lines: [] });
+    sections.push({ name: heading.name, heading: line.trim(), lines: [] });
   }
 
   return sections;

@@ -548,7 +548,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const { sandbox, session, deps } = approval();
     const before = readFileSync(join(sandbox.work, "state.mdcx"), "utf8");
 
-    expect(stateStream(session, input({ source: "fingerprint:abc" }), deps).text).toContain("never a payload fingerprint");
+    expect(stateStream(session, input({ source: "codex:unrecorded" }), deps).text).toContain("no approval record names source");
     expect(stateStream(session, input({ source: undefined }), deps).status).toBe("refused");
     expect(stateStream(session, input({ plan: "  " }), deps).text).toBe("refused · approve-plan needs plan: the approved plan, exactly as approved");
     expect(stateStream(session, input(), deps).text).toContain("has no state/journal.mdcx");

@@ -41,44 +41,34 @@ fi
 approved=false
 record_plan_hash=""
 plan_selector='empty'
-source_kind=""
 if [[ "$event" == UserPromptSubmit ]]; then
   # Every new user turn supersedes a deferred directive from an older prompt.
   [[ -z "$pending" ]] || rm -f "$pending"
-  decision="$(jq -c '
-    (.prompt // "") | if type != "string" then {approved: false, plan: null} else
-    gsub("^\\s+|\\s+$"; "") as $prompt |
-    ["Implement the following plan:\n\n", "PLEASE IMPLEMENT THIS PLAN:\n",
-     "A previous agent produced the plan below to accomplish the user\u0027s task. Implement the plan in a fresh context. Treat the plan as the source of user intent, re-read files as needed, and carry the work through implementation and verification.\n\n"] as $prefixes |
-    ($prefixes | map(select(. as $prefix | $prompt | startswith($prefix))) | first) as $hit |
-    (($hit != null and ($prompt[($hit | length):] | test("\\S")))) as $carried |
-    {approved: ($carried or $prompt == "Implement the plan." or
-                $prompt == "The user approved the plan. Implement the plan in plan.md."),
-     plan: (if $carried then $prompt[($hit | length):] else null end)} end
-  ' <<<"$payload")"
+  # The classifier owns which wording approves; a failure must never read as approval.
+  decision="$(bun "$SCRIPT_DIR/approval-intent.ts" <<<"$payload")" || { echo 'approval classifier failed' >&2; exit 1; }
   approved="$(jq -r '.approved' <<<"$decision")"
   record_plan_hash=""
   if [[ "$approved" == true && "$(jq -r '.plan != null' <<<"$decision")" == true ]]; then
     record_plan_hash="$(jq -j '.plan' <<<"$decision" | hash_text)"
   fi
-  source_kind=explicit-submission
 elif [[ "$event" == PostToolUse && "$harness" != grok ]]; then
   tool="$(field '.tool_name // .toolName')"
   if [[ "$tool" == ExitPlanMode || "$tool" == plan_exit ]]; then
     approved="$(jq -r '.tool_response |
       type == "object" and .isAgent == false and .awaitingLeaderApproval != true
-      and .is_error != true and .error == null and (.plan | type == "string" and test("\\S"))' <<<"$payload")"
+      and .is_error != true and .error == null and (.plan | type == "string" and test("\\S"))
+      and (del(.plan) | tojson | test("client captured"; "i") | not)' <<<"$payload")"
     plan_selector='.tool_response.plan'
-    source_kind=successful-plan-exit
   fi
 fi
 [[ "$approved" == true ]] || exit 0
+# A record without a session would bind to none and pass from any session.
+[[ -n "$session" ]] || { echo 'approval requires a session id to bind its source' >&2; exit 1; }
 approval_origin="$harness"
 # The generated adapter uses native root resolution but retains its own provenance.
 if [[ "$(field '.approval_origin')" == opencode-v1 ]]; then
   approval_origin=opencode-v1
 fi
-source_id="fingerprint:$approval_origin:$event:$source_kind:$(printf '%s' "$payload" | hash_text)"
 approval_reference="$(field '.approval_reference // .tool_use_id')"
 if [[ "$approval_origin" == codex && "$event" == UserPromptSubmit && -n "$session" ]]; then
   turn_id="$(field '.turn_id')"
@@ -86,19 +76,12 @@ if [[ "$approval_origin" == codex && "$event" == UserPromptSubmit && -n "$sessio
     approval_reference="session:$session:turn:$turn_id"
   fi
 fi
-if [[ -n "$approval_reference" ]]; then
-  source_id="$approval_origin:$event:$(jq -Rn --arg reference "$approval_reference" '$reference')"
+if [[ -z "$approval_reference" ]]; then
+  # Claude Code's and Grok's prompts carry no message identity: 128 random bits,
+  # beyond any guess, name this one submission, so no other source can claim it.
+  approval_reference="session:$session:submission:$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 fi
-source_recovery=""
-if [[ "$source_id" == fingerprint:* ]]; then
-  source_recovery=" Host session: $(jq -Rn --arg session "$session" '$session')."
-  source_transcript="$(field '.transcript_path // .transcriptPath')"
-  if [[ "$source_transcript" == /* ]]; then
-    source_recovery="$source_recovery Recover this submission's record from the host-supplied transcript $(jq -Rn --arg path "$source_transcript" '$path'); do not select a different transcript."
-  else
-    source_recovery="$source_recovery No absolute transcript path was supplied; use the current conversation message identity or resolve missing provenance before saving."
-  fi
-fi
+source_id="$approval_origin:$event:$(jq -Rn --arg reference "$approval_reference" '$reference')"
 plan_identity=""
 if [[ "$plan_selector" != empty ]]; then
   record_plan_hash="$(jq -j "$plan_selector" <<<"$payload" | hash_text)"
@@ -128,7 +111,7 @@ record_staged="$(mktemp "$records/records/.pending.XXXXXX")"
 jq -cn --arg source "$source_id" --arg plan "$record_plan_hash" --arg session "$session" --arg event "$event" \
   '{source: $source, plan_sha256: (if $plan == "" then null else $plan end), session: $session, event: $event}' >"$record_staged"
 mv "$record_staged" "$records/records/$(printf '%s' "$source_id" | hash_text).json"
-reason="Plan approval submission detected. Main agent: follow $plugin_root/directions/approve-plan.md and use $plugin_root/scripts/save-approved-plan before implementation or goal creation. Approval source: $source_id.$source_recovery$plan_identity A fingerprint is content evidence, not a unique approval event: recover the actual submission identity before passing --source. Recover the current approved content from this submission or its immediately preceding plan; never select an older plan. Missing content must be resolved before persistence."
+reason="Plan approval submission detected. Main agent: follow $plugin_root/directions/approve-plan.md and save the plan through state_stream approve-plan before implementation or goal creation. Approval source: $source_id. Pass this source verbatim; it is recorded for this session and approves one stream.$plan_identity Recover the current approved content from this submission or its immediately preceding plan; never select an older plan. Missing content must be resolved before persistence."
 if [[ "$harness" == grok ]]; then
   [[ -n "$pending" ]] || { echo 'Grok approval delivery requires sessionId' >&2; exit 1; }
   staged="$(mktemp "$pending_dir/pending.XXXXXX")"
