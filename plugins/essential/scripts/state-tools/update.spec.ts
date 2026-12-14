@@ -1798,16 +1798,15 @@ describe("fn:stateUpdate", () => {
   });
 
   describe("create", () => {
-    const decision = {
+    const record = {
       headline: "Pin Zod 4",
       owner: "Tech lead",
       created: "2026-12-13T10:00:00Z",
       provenance: ["Coordinator directive 2026-12-13"],
-      status: "accepted",
-      affects: ["plugins/essential/scripts/state-model.ts"],
+      status: "applied",
     };
-    const created = `${work}/decisions/zod-v4.mdcx`;
-    const row: UpdateOp = { doc: "decisions.mdcx", append: { type: "record-row", ref: "zod-v4", attrs: { path: "decisions/zod-v4.mdcx" } } };
+    const created = `${work}/changes/zod-v4.mdcx`;
+    const row: UpdateOp = { create: "record-index", slug: "changes", attrs: { records: "changes", lastReconciled: "2026-12-13T10:00:00Z" }, body: "# Changes", nodes: [{ type: "record-row", ref: "zod-v4", attrs: { path: "changes/zod-v4.mdcx" } }] };
 
     it("should create a document of a kind that has many files, index it, and bump the revision once", () => {
       const tree = createStateTree();
@@ -1815,14 +1814,14 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: decision, body: "# Pin Zod 4\n\nThe contract pins Zod 4." }, row] },
+        { stream: WORK, ops: [{ create: "change", slug: "zod-v4", attrs: record, body: "# Pin Zod 4\n\nThe contract pins Zod 4." }, row] },
         deps,
       );
       const written = tree.read(created);
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[1]).toBe("+decisions/zod-v4.mdcx · decisions +zod-v4");
-      expect(written).toMatch(/^---\n\{ kind: state, type: decision, /);
+      expect(result.text.split("\n")[1]).toBe("+changes/zod-v4.mdcx · +changes.mdcx");
+      expect(written).toMatch(/^---\n\{ kind: state, type: change, /);
       expect(written).toContain("schema: essential.state/v1");
       expect(written).toContain("headline: Pin Zod 4");
       expect(written).toContain("# Pin Zod 4\n");
@@ -1839,9 +1838,9 @@ describe("fn:stateUpdate", () => {
         {
           stream: WORK,
           ops: [
-            { create: "decision", slug: "zod-v4", attrs: decision, body: "# Pin Zod 4" },
-            { doc: "decision", slug: "zod-v4", set: "@headline", to: "Pin Zod 4.1" },
-            { doc: "decisions/zod-v4.mdcx", set: "@status", to: "proposed" },
+            { create: "change", slug: "zod-v4", attrs: record, body: "# Pin Zod 4" },
+            { doc: "change", slug: "zod-v4", set: "@headline", to: "Pin Zod 4.1" },
+            { doc: "changes/zod-v4.mdcx", set: "@status", to: "pending" },
             row,
           ],
         },
@@ -1851,7 +1850,7 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(written).toContain("headline: Pin Zod 4.1");
-      expect(written).toContain("status: proposed");
+      expect(written).toContain("status: pending");
     });
 
     it("should create a document with state nodes, filling the hash of a locator they write", () => {
@@ -1907,17 +1906,21 @@ describe("fn:stateUpdate", () => {
     it("should write nothing under a dry run", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "decision", slug: "zod-v4", attrs: decision }, row] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "change", slug: "zod-v4", attrs: record }, row] }, depsFor(tree));
 
       expect(result.status).toBe("dry_run");
       expect(() => tree.read(created)).toThrow();
     });
 
     it.each([
-      ["op 1 create decision zod-only: decisions/zod-only.mdcx already exists; accept a proposed decision with {decide: zod-only, status: accepted}, or edit it with doc: decision, slug: zod-only", { create: "decision", slug: "zod-only", attrs: decision }],
-      ["op 1 create decision Zod V4: slug 'Zod V4' is not lowercase words joined by hyphens", { create: "decision", slug: "Zod V4", attrs: decision }],
-      ["op 1 create decision ../goal: slug '../goal' is not lowercase words joined by hyphens", { create: "decision", slug: "../goal", attrs: decision }],
-      ["op 1 create decision: name the new file with slug", { create: "decision", attrs: decision }],
+      ["op 1 create change vendored-zod: changes/vendored-zod.mdcx already exists; edit it with doc: change, slug: vendored-zod", { create: "change", slug: "vendored-zod", attrs: record }],
+      [
+        "op 1 create decision zod-v4: decisions are written by decide, which records their event and runs the sweep an acceptance calls for; use {decide: <slug>, headline, decision, rationale, provenance}",
+        { create: "decision", slug: "zod-v4", attrs: { ...record, status: "accepted" } },
+      ],
+      ["op 1 create change Zod V4: slug 'Zod V4' is not lowercase words joined by hyphens", { create: "change", slug: "Zod V4", attrs: record }],
+      ["op 1 create change ../goal: slug '../goal' is not lowercase words joined by hyphens", { create: "change", slug: "../goal", attrs: record }],
+      ["op 1 create change: name the new file with slug", { create: "change", attrs: record }],
       ["op 1 create unresolved more: unresolved has one file; edit it rather than create one", { create: "unresolved", slug: "more", attrs: {} }],
       ["op 1 create journal 009-journal: journal segments are opened by the tools when a journal fills", { create: "journal", slug: "009-journal", attrs: {} }],
       ["op 1 create nonsense x: unknown kind 'nonsense'", { create: "nonsense", slug: "x", attrs: {} }],
@@ -1925,7 +1928,7 @@ describe("fn:stateUpdate", () => {
       ["op 1 create memory someone-else: memory files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "memory", slug: "someone-else", attrs: {} }],
       ["op 1 create retrospective other-stream/retro: retrospective files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "retrospective", slug: "other-stream/retro", attrs: {} }],
       ["op 1 create backlog backlog-x: backlog files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "backlog", slug: "backlog-x", attrs: {} }],
-      ["op 1 create decision ../other-stream/decisions/x: slug '../other-stream/decisions/x' is not lowercase words joined by hyphens", { create: "decision", slug: "../other-stream/decisions/x", attrs: decision }],
+      ["op 1 create change ../other-stream/decisions/x: slug '../other-stream/decisions/x' is not lowercase words joined by hyphens", { create: "change", slug: "../other-stream/decisions/x", attrs: record }],
     ] as const)("should refuse with %s", (line, op) => {
       const tree = createStateTree();
 
@@ -1940,9 +1943,9 @@ describe("fn:stateUpdate", () => {
       (key) => {
         const tree = createStateTree();
 
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: { ...decision, [key]: "other" } }] }, depsFor(tree));
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "change", slug: "zod-v4", attrs: { ...record, [key]: "other" } }] }, depsFor(tree));
 
-        expect(result.text.split("\n")[1]).toBe(`op 1 create decision zod-v4: ${key} is written by the tools, never set by an op`);
+        expect(result.text.split("\n")[1]).toBe(`op 1 create change zod-v4: ${key} is written by the tools, never set by an op`);
       },
     );
 
@@ -1999,12 +2002,12 @@ describe("fn:stateUpdate", () => {
 
     it("should refuse front matter its kind does not accept, naming the op", () => {
       const tree = createStateTree();
-      const { headline: _headline, ...headless } = decision;
+      const { headline: _headline, ...headless } = record;
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: headless }, row] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "change", slug: "zod-v4", attrs: headless }, row] }, depsFor(tree));
 
       expect(result.status).toBe("refused");
-      expect(result.text.split("\n")[1]).toMatch(/^op 1 create decision zod-v4: .*headline/);
+      expect(result.text.split("\n")[1]).toMatch(/^op 1 create change zod-v4: .*headline/);
     });
   });
 
@@ -2041,7 +2044,7 @@ describe("fn:stateUpdate", () => {
 
     it("should read a document the call creates", () => {
       const tree = createStateTree();
-      const attrs = { headline: "Pin Zod 4", owner: "Tech lead", created: "2026-12-13T10:00:00Z", provenance: ["Directive"], status: "accepted", affects: [] };
+      const attrs = { headline: "Pin Zod 4", owner: "Tech lead", created: "2026-12-13T10:00:00Z", provenance: ["Directive"], status: "applied" };
 
       const result = stateUpdate(
         tree.root,
@@ -2049,10 +2052,9 @@ describe("fn:stateUpdate", () => {
           stream: WORK,
           dryRun: true,
           ops: [
-            { create: "decision", slug: "zod-v4", attrs, body: "# Pin Zod 4\n\nZod 4 it is." },
-            { doc: "decisions.mdcx", append: { type: "record-row", ref: "zod-v4", attrs: { path: "decisions/zod-v4.mdcx" } } },
-          ],
-          read: [{ doc: "decision", slug: "zod-v4" }],
+            { create: "change", slug: "zod-v4", attrs, body: "# Pin Zod 4\n\nZod 4 it is." },
+                      ],
+          read: [{ doc: "change", slug: "zod-v4" }],
         },
         depsFor(tree),
       );

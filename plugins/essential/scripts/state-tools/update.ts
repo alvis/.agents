@@ -269,7 +269,11 @@ const COUNTS = ["open", "fixed", "acknowledged", "deferred", "skipped", "closed"
 const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   journal: "journal segments are opened by the tools when a journal fills",
   "evidence-log": "evidence segments and their index are opened by the tools when evidence is recorded",
+  decision: "decisions are written by decide, which records their event and runs the sweep an acceptance calls for; use {decide: <slug>, headline, decision, rationale, provenance}",
 };
+
+/** kinds whose next file the tools open when one fills, so an op can only write less to it */
+const SEGMENTED_KINDS: ReadonlySet<DocumentKind> = new Set(["journal", "evidence-log"]);
 
 /** single-file kinds an op may create while absent: the overviews opened with the first child of their folder */
 const LAZY_KINDS: ReadonlySet<DocumentKind> = new Set(["record-index", "review"]);
@@ -1220,7 +1224,8 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 
   const uncreated = UNCREATED_KINDS[kind];
 
-  if (uncreated !== undefined) throw refuse(uncreated);
+  // an intent's own create, such as decide's, is the route the refusal names
+  if (uncreated !== undefined && !call.intents.has(index)) throw refuse(uncreated);
 
   // the lease guards this stream's folder only, so a file elsewhere is never this call's to make
   const inside = patterns.filter((pattern) => pattern.startsWith(`${call.scope}/`));
@@ -1232,9 +1237,7 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   if (path === undefined) throw refuse(`${kind} is one of ${lazy?.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
-    const accept = kind === "decision" ? `accept a proposed decision with {decide: ${op.slug}, status: accepted}, or ` : "";
-
-    throw refuse(`${displayOf(call, path)} already exists; ${accept}edit it with doc: ${kind}, slug: ${op.slug}`);
+    throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
   }
 
   const engine = Object.keys(op.attrs).find((key) => ENGINE_KEYS.has(key));
@@ -1497,12 +1500,14 @@ function setStep(
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${key} is written by the tools, never set by an op`]));
   }
 
-  // acceptance runs the sweep essential:directions/decisions.md mandates, so only decide accepts or supersedes a decision
-  if (front && draft.kind === "decision" && key === "status" && ["accepted", "superseded"].includes(String(op.to)) && !call.intents.has(index)) {
+  // every status move carries the event, and acceptance the sweep, essential:directions/decisions.md mandates, so only decide moves one
+  if (front && draft.kind === "decision" && key === "status" && !call.intents.has(index)) {
     const slug = posix.basename(draft.path, ".mdcx");
 
     throw new Halt(
-      refusedLines([`op ${index + 1} ${labelOf(op)}: accept a proposed decision with {decide: ${slug}, status: accepted}, which runs its sweep; a successor's decide with supersedes: ${slug} supersedes it`]),
+      refusedLines([
+        `op ${index + 1} ${labelOf(op)}: a decision's status moves only through decide: {decide: ${slug}, status: accepted} or {decide: ${slug}, status: rejected} for a proposed one, or a successor's decide with supersedes: ${slug} to reverse an accepted one`,
+      ]),
     );
   }
 
@@ -2712,7 +2717,7 @@ function sizeRefusal(call: Call, draft: Draft, bytes: number): string | undefine
 
   const where = displayOf(call, draft.path);
   // a journal or evidence segment is opened by the tools, so only less content fits
-  const next = Object.hasOwn(UNCREATED_KINDS, draft.kind)
+  const next = SEGMENTED_KINDS.has(draft.kind)
     ? "shorten what this call writes to it"
     : isExempt(draft.path)
       ? "move content to a child document"
