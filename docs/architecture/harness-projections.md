@@ -73,7 +73,7 @@ OpenCode reconstructs the full active domain set in its per-request session `con
 
 Claude Code supplies plan prose to Essential's plan-transition `PreToolUse` validator. T3-hosted Codex Plan Mode instead emits a plan response without that tool call. Essential's Codex-only Stop adapter reads the newest assistant response for the current `turn_id` from `transcript_path`, requires one complete `<proposed_plan>` block, and delegates its body to the same heading validator. The first failure blocks for one corrective continuation; a second failure stops visibly. Because Stop follows response emission, it cannot retract a malformed plan already rendered by T3.
 
-Grok Build's plan tool supplies no plan body and ignores blocking Stop output, so its receipt remains adapted. OpenCode V2 has no plan-exit tool: its plan mode is the builtin Plan agent, which no tool call leaves, so its plan-transition receipts are unavailable, and its idle Stop does not run the Codex-only plan validator.
+Grok Build 2.0's plan tool is `CreatePlan`, and its UI approval has no hook-visible signal, so plan validation and approved-plan persistence are unsupported there by decision. OpenCode V2 has no plan-exit tool: its plan mode is the builtin Plan agent, which no tool call leaves, so its plan-transition receipts are unavailable, and its idle Stop does not run the Codex-only plan validator.
 
 ## Agent configuration
 
