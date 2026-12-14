@@ -6,10 +6,12 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { copyFileSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+
+import { replaceFile } from "./replace-file.ts";
 
 import type { LeaseAccess, LeaseGrant } from "./update.ts";
 
@@ -655,48 +657,12 @@ function parseRecord(source: string): LeaseRecord | undefined {
 }
 
 /**
- * moves a finished temporary file over `lease.json`: rename first, which is atomic; a network volume that refuses to rename over an existing file gets the content written over the target instead, restored from a backup when that fails. The target is never moved aside, because a missing `lease.json` reads as a free lease.
+ * replaces `lease.json` through `replaceFile`, which never moves the target aside, because a missing `lease.json` reads as a free lease
  * @param work absolute work directory
  * @param record the lease to write
  */
 function writeAtomically(work: string, record: LeaseRecord): void {
-  const target = join(work, "lease.json");
-  const temp = join(work, `.lease.json.${randomBytes(6).toString("hex")}`);
-
-  writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-
-  try {
-    renameSync(temp, target);
-
-    return;
-  } catch {
-    // fall through to the copy a WebDAV volume needs
-  }
-
-  const backup = join(work, `.lease.json.backup.${randomBytes(6).toString("hex")}`);
-  const text = readFileSync(temp, "utf8");
-
-  try {
-    copyFileSync(target, backup);
-  } catch {
-    // no target to back up
-  }
-
-  try {
-    writeFileSync(target, text, { mode: 0o600 });
-  } catch (exception) {
-    try {
-      copyFileSync(backup, target);
-    } finally {
-      rmSync(temp, { force: true });
-      rmSync(backup, { force: true });
-    }
-
-    throw exception;
-  }
-
-  rmSync(temp, { force: true });
-  rmSync(backup, { force: true });
+  replaceFile(join(work, "lease.json"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
 /** a held takeover guard */
