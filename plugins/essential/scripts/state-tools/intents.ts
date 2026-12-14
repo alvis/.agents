@@ -25,7 +25,7 @@ export type IntentOp =
       readonly evidence: readonly EvidenceInput[];
       /** the outcome, which the event and any new evidence node carry */
       readonly summary: string;
-      /** the next action and owner; an explicit value wins over the derived one, the call's later finish or `set` winning, and each one no op names is derived once every op has run */
+      /** the next action and owner; an explicit value wins over the derived one, the call's later finish or `set` winning, and each one no op names is derived once every op has run, except an owner whose action is explicit, which stays as it stood */
       readonly next?: { readonly action?: string; readonly owner?: string };
     }
   | {

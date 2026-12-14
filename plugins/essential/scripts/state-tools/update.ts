@@ -357,6 +357,8 @@ interface Call {
   readonly landed: string[];
   /** positions of ops whose new evidence the tools sent to a segment instead of the document the op names */
   readonly rerouted: Set<number>;
+  /** position of an intent op → its label, which names an event it appended when the reply collapses what the event changed */
+  readonly intents: Map<number, string>;
   readonly now: Date;
 }
 
@@ -422,19 +424,19 @@ function guarded(label: string, render: () => string | undefined): string | unde
 }
 
 /**
- * words what follows a finish: the tasks that can start now, unless a read of the call already lists them, or that
- * submission is next once no required task remains
+ * words what follows a finish: the tasks that can start now, unless a read of the call already lists them, else the next
+ * action the call wrote
  * @param call the working set the write left
  * @param input the call
  * @param deps the collaborators a read needs
  * @returns the section, or undefined when a read of the call covers it
  */
 function nextAfter(call: Call, input: StateUpdateInput, deps: UpdateDeps): string | undefined {
-  const { runnable, remaining } = outlook(tasksOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")));
+  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+  const { runnable } = outlook(tasksOf(stream));
 
-  if (runnable.length === 0) {
-    return remaining ? "next · no task can start; every remaining required task waits on another" : `next · every required task is done; submission is next: record it, then move the stream to reviewing (stream-completion.md)`;
-  }
+  // with no task to start, the next step is what the call wrote as the next action, in its words
+  if (runnable.length === 0) return `next · ${String((rootOf(parsedOf(stream), "stream").node as NodeView).attributes?.nextAction)}`;
 
   if ((input.read ?? []).some((item) => "view" in item && item.view === "runnable")) return undefined;
 
@@ -580,6 +582,7 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     notes: [],
     landed: [],
     rerouted: new Set(),
+    intents: new Map(),
     now: deps.now?.() ?? new Date(),
   };
 }
@@ -790,6 +793,9 @@ function deriveNext(call: Call, input: StateUpdateInput): void {
     else if (named >= 0) next[field] = (input.ops[named] as Extract<IntentOp, { readonly finish: string }>).next?.[field];
   }
 
+  // an owner is derived only with the action it owns, so an explicit action alone leaves the owner as it stood
+  if ((setKeys.has("@nextAction") || next.action !== undefined) && next.owner === undefined) setKeys.add("@nextOwner");
+
   let run: Run | undefined;
 
   for (const op of nextOps(root, tasksOf(stream), next)) {
@@ -808,6 +814,8 @@ function deriveNext(call: Call, input: StateUpdateInput): void {
 function intend(call: Call, op: IntentOp, index: number): void {
   const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
   const plan = planIntent(intentState(call, stream, op, index), op);
+
+  call.intents.set(index, labelOf(op));
 
   if ("refusal" in plan) {
     throw new Halt({ status: plan.status, text: refusedLines([`op ${index + 1} ${labelOf(op)}: ${plan.refusal}`]).text });
@@ -3003,16 +3011,23 @@ function sizeOf(draft: Draft): string {
 function reply(header: string, call: Call, citing: Citations): string {
   const [first] = call.applied;
   const main = (first as Applied).path;
-  // a key set twice holds only the later value, so only that one is reported
-  const shown = call.applied.filter(
-    (applied, position) =>
-      !("set" in applied.op) || !call.applied.slice(position + 1).some((later) => later.path === applied.path && "set" in later.op && later.op.set === (applied.op as { readonly set: string }).set),
-  );
+  // a key set twice holds only the later value, so only that one is reported, and the events of the ops that set it say which op each is
+  const collapsed = new Set<number>();
+  const shown = call.applied.filter((applied, position) => {
+    const later = "set" in applied.op ? call.applied.slice(position + 1).find((other) => other.path === applied.path && "set" in other.op && other.op.set === (applied.op as { readonly set: string }).set) : undefined;
+
+    if (later !== undefined) collapsed.add(applied.index).add(later.index);
+
+    return later === undefined;
+  });
   const changes = shown.map((applied) => {
     // new evidence an op named another document for says where it went
     if (applied.added && call.rerouted.has(applied.index)) return `${applied.change} → ${displayOf(call, applied.path)}`;
 
-    return applied.path === main ? applied.change : `${basename(applied.path, ".mdcx")} ${applied.change}`;
+    const intent = collapsed.has(applied.index) && "append" in applied.op && applied.op.append.type.replace(/^state:/, "") === "event" ? call.intents.get(applied.index) : undefined;
+    const change = intent === undefined ? applied.change : `${applied.change} (${intent})`;
+
+    return applied.path === main ? change : `${basename(applied.path, ".mdcx")} ${change}`;
   });
   // a journal event is history: it records what held when it was written, so a hash it holds going stale is expected
   const listed = citing.nodes.filter((node) => kindForPath(node.path) !== "journal");
