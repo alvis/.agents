@@ -97,6 +97,14 @@ describe("fn:approvalWording", () => {
     "Approve. Not the migration though.",
     "Implement the plan, provided the API is stable",
     "go ahead with the plan as long as nothing breaks",
+    "Go ahead, other than task 3",
+    "Approve, apart from the migration",
+    "Implement the plan, aside from task 3",
+    "Approve, minus the migration",
+    "Go ahead without task 3",
+    "Go ahead, though hold the migration",
+    "Go ahead, and delete the release branch",
+    "Approve, then delete the release branch",
   ])("should not read %j as approval", (prompt) => {
     expect(approvalWording(prompt)).toBeUndefined();
   });

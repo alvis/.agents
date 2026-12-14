@@ -56,10 +56,10 @@ const APPROVAL = new RegExp(
 const HOLD = /^(?:not|wait|hold (?:on|off)|no|nope|nah|stop|later|cancel|never ?mind|scratch that|actually|on second thought|hmm+|first|(?:don'?t|do not|never) (?:yet|start|begin|implement|proceed|execute|go|build|do|make|change|edit|write|code|commit|run|act))\b/;
 
 /** a condition or exception wherever it appears, which makes approval conditional or partial and so cancels any approval in the same message */
-const CONDITION = /\b(?:if|unless|until|once|when|whenever|after|before|provided|providing|assuming|pending|as long as|so long as|subject to|except|excluding|in case|depending on)\b/;
+const CONDITION = /\b(?:if|unless|until|once|when|whenever|after|before|provided|providing|assuming|pending|as long as|so long as|subject to|except|excluding|other than|apart from|aside from|minus|without|in case|depending on)\b/;
 
 /** a retraction or deferral wherever it appears in a clause, which cancels any approval in the same message */
-const RETRACTION = /\b(?:changed? my mind|change of plans?|on hold|not ready|reconsider|never ?mind|scratch that|on second thought)\b/;
+const RETRACTION = /\b(?:changed? my mind|change of plans?|hold|not ready|reconsider|never ?mind|scratch that|on second thought)\b/;
 
 /** a word that negates the clause it appears in */
 const NEGATION = /\b(?:not|never|no)\b|n't\b/;
@@ -75,7 +75,7 @@ interface Clause {
   readonly text: string;
   /** a question mark ends its sentence */
   readonly question: boolean;
-  /** it shares its sentence piece with a clause joined by "and", "but", "then", or "also" */
+  /** a joining word ("and", "but", "then", or "also") ties it to another clause of its sentence */
   readonly joined: boolean;
 }
 
@@ -107,10 +107,13 @@ function clausesOf(words: string): Clause[] {
   const filler = new RegExp(String.raw`^(?:${FILLER}\b[\s!]*)+|(?:[\s]+${FILLER})+$`, "g");
 
   for (const [, sentence = "", ends = ""] of words.matchAll(/([^.!?;\n]*)([.!?;\n]*)/g)) {
-    for (const piece of sentence.split(",")) {
-      const parts = piece.split(/\b(?:and|but|then|also)\b/).map((part) => part.replace(/\s+/g, " ").trim().replace(filler, "").trim()).filter((part) => part !== "");
+    // a joining word that opens the sentence starts a remark rather than joining a clause
+    for (const piece of sentence.replace(/^\s*(?:and|but|then|also)\b/, "").split(",")) {
+      // a comma before the joining word still joins, so "go ahead, and delete the branch" asks for more than approval
+      const pieces = piece.split(/\b(?:and|but|then|also)\b/);
+      const parts = pieces.map((part) => part.replace(/\s+/g, " ").trim().replace(filler, "").trim()).filter((part) => part !== "");
 
-      for (const text of parts) clauses.push({ text, question: ends.includes("?"), joined: parts.length > 1 });
+      for (const text of parts) clauses.push({ text, question: ends.includes("?"), joined: pieces.length > 1 });
     }
   }
 
