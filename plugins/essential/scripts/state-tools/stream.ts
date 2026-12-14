@@ -11,6 +11,7 @@ import { decodeDocument } from "../state-codec.ts";
 import { commitStateTransaction } from "../state-transaction.ts";
 import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
+import { READ_ONLY as SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
 import { openSession } from "./documents.ts";
 import { buildProjections } from "./plan-projection.ts";
 import { stateRead } from "./read.ts";
@@ -90,7 +91,7 @@ export interface StreamDeps {
 }
 
 /** the actions a subagent session may run: neither writes state */
-export const READ_ONLY: ReadonlySet<StreamAction> = new Set(["status", "check"]);
+export const READ_ONLY: ReadonlySet<StreamAction> = SUBAGENT_ACTIONS as ReadonlySet<StreamAction>;
 
 /** the shape of a Work ID, as `resolve-state-workspace` enforces it */
 const WORK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -139,7 +140,7 @@ export function stateStream(session: StreamSession, input: StreamInput, deps: St
  */
 function run(session: StreamSession, input: StreamInput, deps: StreamDeps): StreamResult {
   if (session.caller.role === "subagent" && !READ_ONLY.has(input.action)) {
-    return refused(`'${input.action}' writes state, which only the main agent's session may do; return the result to the main agent`);
+    return refused(subagentStreamRefusal(input.action));
   }
 
   const workId = input.stream ?? session.open;

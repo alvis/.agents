@@ -23,6 +23,7 @@ import { chooseDocument, describeParseFailure, isParseFailure, openSession, over
 import { isIntent, nextOps, outlook, planIntent, rebased } from "./intents.ts";
 import { bodyOf, isEntity } from "./prose.ts";
 import { isTypo, readBatch } from "./read.ts";
+import { subagentWriteRefusal } from "./caller-rules.ts";
 import { replaceFile } from "./replace-file.ts";
 
 import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
@@ -175,7 +176,8 @@ export interface LeaseAccess {
 }
 
 /** who sends a write, as the server learns it from the harness */
-export type Caller = { readonly role: "main" } | { readonly role: "subagent"; readonly agent: string };
+/** a subagent without `agent` runs a type with no installed agent definition, so it owns no memory */
+export type Caller = { readonly role: "main" } | { readonly role: "subagent"; readonly agent?: string };
 
 /** what the write engine is handed rather than owning */
 export interface UpdateDeps {
@@ -815,10 +817,12 @@ function callerRefusal(caller: Caller, input: StateUpdateInput): string | undefi
   if (caller.role === "main") return undefined;
 
   // a subagent writes its own memory alone, which takes no lease
-  const own = input.stream === undefined && input.agent === caller.agent;
-  const denied = input.ops.find((op) => !own || !targetsMemory(op, input, caller.agent));
+  const agent = caller.agent;
+  // a subagent whose type has no installed agent definition owns no memory
+  const own = input.stream === undefined && agent !== undefined && input.agent === agent;
+  const denied = input.ops.find((op) => !own || !targetsMemory(op, input, agent ?? ""));
 
-  return denied === undefined ? undefined : `only the main agent writes ${kindNamed(denied, input)}; return the result to the main agent`;
+  return denied === undefined ? undefined : subagentWriteRefusal(kindNamed(denied, input));
 }
 
 /**

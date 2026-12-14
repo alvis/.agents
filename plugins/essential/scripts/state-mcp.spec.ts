@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createStateTree, example, WORK } from "./state-codec/test-support.ts";
 import { UNIDENTIFIED, writeCallerRecord } from "./state-tools/caller-record.ts";
-import { createStateServer, guardEnforced } from "./state-mcp.ts";
+import { createStateServer, guardEnforced, TOOL_USE_META } from "./state-mcp.ts";
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
@@ -95,10 +95,10 @@ async function client(send: (message: unknown) => void, listen: (handler: (messa
 
     return answered;
   };
-  const call = async (name: string, args: Record<string, unknown>, caller?: CallerIdentity): Promise<ToolResult> => {
+  const call = async (name: string, args: Record<string, unknown>, caller?: CallerIdentity, toolUseId?: string): Promise<ToolResult> => {
     if (caller !== undefined) writeCallerRecord(name, args, caller, records === undefined ? {} : { base: records });
 
-    return (await request("tools/call", { name, arguments: args })).result as ToolResult;
+    return (await request("tools/call", { name, arguments: args, ...(toolUseId === undefined ? {} : { _meta: { [TOOL_USE_META]: toolUseId } }) })).result as ToolResult;
   };
 
   await request("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "1" } });
@@ -140,7 +140,7 @@ async function overStdio(where: Fixture): Promise<Served> {
   // the test runner is Bun, so its own executable starts the server on every platform; the shared install cache spares the fixture's empty home a cold download
   const child = spawn(process.execPath, ["--install=force", server], {
     cwd: where.repository,
-    env: { PATH: process.env.PATH, HOME: where.home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"), TMPDIR: where.records, ESSENTIAL_STATE_GUARD: "enforced", CLAUDE_CODE_SESSION_ID: "stale-session" },
+    env: { PATH: process.env.PATH, HOME: where.home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"), TMPDIR: join(where.home, "server-tmp"), ESSENTIAL_STATE_CALLER_BASE: where.records, ESSENTIAL_STATE_GUARD: "enforced", CLAUDE_CODE_SESSION_ID: "stale-session" },
   });
 
   children.push(child);
@@ -159,6 +159,41 @@ async function overStdio(where: Fixture): Promise<Served> {
 function leaseElsewhere(where: Fixture): void {
   spawnSync(resolve(import.meta.dirname, "state-lease"), ["acquire", "--work-dir", work(where), "--capability", "pm", "--session", "other-session"], { encoding: "utf8" });
 }
+
+describe("manifest:state server", () => {
+  const plugin = resolve(import.meta.dirname, "..");
+
+  it("should launch Codex's state server from the plugin folder it starts in when no plugin root reaches it", () => {
+    const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
+    const server = (JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: { state: { args: string[]; cwd: string } } }).mcpServers.state;
+    const launcher = server.args[1] ?? "";
+    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
+
+    sandboxes.push(impostor);
+
+    // a PATH without bun stops the launch at `exec`, after every check of the root has passed
+    const own = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: resolve(plugin, server.cwd), encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    const other = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: impostor, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+
+    expect([own.status, own.stderr]).toEqual([127, expect.stringContaining("bun")]);
+    expect([other.status, other.stderr.trim()]).toEqual([1, `essential state server: no scripts/state-mcp.ts under plugin root '${realpathSync(impostor)}'`]);
+  });
+
+  it("should refuse to launch from a plugin root that is not the essential plugin", () => {
+    const launcher = (JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8")) as { mcpServers: { state: { args: string[] } } }).mcpServers.state.args[1] ?? "";
+    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
+
+    sandboxes.push(impostor);
+    mkdirSync(join(impostor, "scripts"));
+    mkdirSync(join(impostor, ".claude-plugin"));
+    writeFileSync(join(impostor, "scripts/state-mcp.ts"), "");
+    writeFileSync(join(impostor, ".claude-plugin/plugin.json"), JSON.stringify({ name: "impostor" }));
+
+    const result = spawnSync("sh", ["-c", launcher, "state-mcp", impostor], { encoding: "utf8", env: { PATH: process.env.PATH } });
+
+    expect([result.status, result.stderr.trim()]).toEqual([1, `essential state server: plugin root '${impostor}' is not the essential plugin`]);
+  });
+});
 
 describe("fn:guardEnforced", () => {
   it("should enforce the guard unless the harness opts into advisory mode", () => {
@@ -198,6 +233,16 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     await call("state_stream", { action: "lease", op: "ensure", stream: WORK }, main);
 
     expect(readFileSync(join(work(where), "lease.json"), "utf8")).toContain('"session-a"');
+  });
+
+  it("should locate the state root from the call's recorded directory when the server runs in its plugin folder", async () => {
+    const where = fixture();
+    const { call } = await inProcess(where, { cwd: resolve(import.meta.dirname, "..") });
+
+    const [unrecorded, recorded] = [await call("state_read", { stream: WORK, doc: "stream" }), await call("state_read", { stream: WORK, doc: "stream" }, { ...main, cwd: where.repository })];
+
+    expect(unrecorded).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}, and this server runs in its plugin folder, so only a recorded call names the project` }], isError: true });
+    expect([recorded.isError, recorded.content[0]?.text]).toEqual([undefined, expect.stringMatching(/^stream ·/)]);
   });
 
   it("should default stream to the session's open stream for a read and an update, but not for a memory call", async () => {
@@ -326,6 +371,21 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
 
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toMatch(/^dry run · would write · atlas-billing/);
+  });
+
+  it("should take only the record bound to the tool-use id the call arrives with", async () => {
+    const { call } = await overStdio(fixture());
+
+    const bound = await call("state_update", update, { ...main, toolUseId: "toolu_a" }, "toolu_a");
+    const crossed = await call("state_update", update, { ...main, toolUseId: "toolu_b" }, "toolu_c");
+
+    expect([bound.isError, crossed]).toEqual([undefined, { content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true }]);
+  });
+
+  it("should still take a record by its arguments when the call carries no tool-use id", async () => {
+    const { call } = await overStdio(fixture());
+
+    expect((await call("state_update", update, { ...main, toolUseId: "toolu_a" })).isError).toBeUndefined();
   });
 
   it("should refuse the same update when the guard recorded no caller", async () => {

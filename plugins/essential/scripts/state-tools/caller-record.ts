@@ -3,14 +3,19 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /** who sends a call, as the guard learned it from the harness */
-export type CallerIdentity =
+export type CallerIdentity = (
   | { readonly role: "main"; readonly session: string }
-  /** a subagent always names its slug: a record without one identifies no one, so the call is unidentified */
-  | { readonly role: "subagent"; readonly agent: string; readonly session: string };
+  /** `agent` is the slug of the subagent's installed agent definition; a subagent whose type has none carries no slug and owns no memory */
+  | { readonly role: "subagent"; readonly agent?: string; readonly session: string }
+) & {
+  /** the harness's id of the tool call, which the server matches against the id the call arrives with */
+  readonly toolUseId?: string;
+  /** the absolute directory the harness ran the call from, which locates the state root when the server's own directory does not (Codex starts it in the plugin folder) */
+  readonly cwd?: string;
+};
 
 /** a record as stored, stamped with when the guard wrote it */
 export type CallerRecord = CallerIdentity & {
@@ -20,14 +25,19 @@ export type CallerRecord = CallerIdentity & {
 
 /** where the records live, whose they are, and what time it is; a test seam */
 export interface CallerRecordOptions {
-  /** the base the per-user directory goes under; default `os.tmpdir()` */
+  /** the base the per-user directory goes under; default {@link CALLER_BASE} */
   readonly base?: string;
   /** the OS user that must own the directory; default the process's */
   readonly uid?: number;
   readonly now?: () => Date;
 }
 
-/** milliseconds a record stays valid: the hook runs immediately before the call, so an older record belongs to a call that never arrived */
+/**
+ * the base both sides use: the guard runs in the harness's environment and the server in the MCP child's, whose `TMPDIR` can differ (macOS gives each launch context its own `/var/folders/...`), so a fixed path both see identically replaces `os.tmpdir()`. The per-user directory under it is checked for owner and mode, so a planted directory only refuses records; it never redirects them.
+ */
+export const CALLER_BASE = "/tmp";
+
+/** milliseconds a record stays valid: the hook runs immediately before the call, so an older record belongs to a call that never arrived. The guard answers a recorded call with the harness's allow decision where the harness takes one (Claude Code), so no permission prompt waits between the record and the call; under Codex, which refuses a bare allow, a prompt answered after this TTL leaves the call unidentified and a write is refused, never misattributed */
 export const RECORD_TTL_MS = 60_000;
 
 /** milliseconds a record may be dated ahead of the reader's clock: the guard and the server share one host clock, so more than this is a forged or corrupt record, which would otherwise never expire */
@@ -45,7 +55,7 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
  * @param uid the OS user
  * @returns `<base>/essential-state-callers-<uid>`
  */
-export function callerDirectory(base: string = tmpdir(), uid: number | undefined = process.getuid?.()): string {
+export function callerDirectory(base: string = CALLER_BASE, uid: number | undefined = process.getuid?.()): string {
   return join(base, `essential-state-callers-${uid ?? 0}`);
 }
 
@@ -87,13 +97,13 @@ export function writeCallerRecord(toolName: string, toolInput: unknown, caller: 
 }
 
 /**
- * takes, and so consumes, one record of a call. Nothing tells identical pending calls apart, so while any pending record of the key is a subagent's, every take returns a subagent identity, consuming the main agent's records first, until the key's queue is empty; otherwise the oldest record. Every expired record and abandoned staging file in the directory is removed on the way.
+ * takes, and so consumes, one record of a call. When the call arrives with the harness's tool-use id, only the record carrying that id is taken. Otherwise nothing tells identical pending calls apart, so while any pending record of the key is a subagent's, every take returns a subagent identity, consuming the main agent's records first, until the key's queue is empty; otherwise the oldest record. Every expired record and abandoned staging file in the directory is removed on the way.
  * @param toolName the tool's name
  * @param args the call's arguments, exactly as received
- * @param options the base directory, the owner, and the clock
+ * @param options the base directory, the owner, the clock, and the call's tool-use id when the harness sent one
  * @returns the identity, or undefined when none is pending or the directory is unsafe
  */
-export function takeCallerRecord(toolName: string, args: unknown, options: CallerRecordOptions = {}): CallerRecord | undefined {
+export function takeCallerRecord(toolName: string, args: unknown, options: CallerRecordOptions & { readonly toolUseId?: string } = {}): CallerRecord | undefined {
   let directory: string;
 
   try {
@@ -105,6 +115,14 @@ export function takeCallerRecord(toolName: string, args: unknown, options: Calle
   const key = callerKey(toolName, args);
   const now = (options.now ?? (() => new Date()))().getTime();
   const pending = sweep(directory, now).filter(({ name }) => name.startsWith(`${key}.`));
+
+  // the call names its tool use: only the record the guard wrote for that very call identifies it
+  if (options.toolUseId !== undefined) {
+    const own = pending.find(({ record }) => record.toolUseId === options.toolUseId);
+
+    return own !== undefined && remove(join(directory, own.name)) ? own.record : undefined;
+  }
+
   const restricted = pending.find(({ record }) => record.role === "subagent")?.record;
   const queue = [...pending.filter(({ record }) => record.role === "main"), ...pending.filter(({ record }) => record.role === "subagent")];
   // a concurrent taker may consume a record first; only the one whose unlink succeeds owns it
@@ -114,7 +132,7 @@ export function takeCallerRecord(toolName: string, args: unknown, options: Calle
 }
 
 /**
- * removes every expired, future-dated, or invalid record and every staging file older than a record may live
+ * removes every expired, future-dated, or invalid record and every staging file older than a record may live or dated ahead of the clock
  * @param directory the record directory
  * @param now the reader's clock, in milliseconds
  * @returns the live records, oldest first
@@ -126,7 +144,10 @@ function sweep(directory: string, now: number): readonly { readonly name: string
       const path = join(directory, name);
 
       if (name.startsWith(".") && name.endsWith(".tmp")) {
-        if (now - stampOf(name.slice(1)) > RECORD_TTL_MS) remove(path);
+        const age = now - stampOf(name.slice(1));
+
+        // a staging file dated ahead of the clock by more than the skew is forged or corrupt and would otherwise never age out
+        if (age > RECORD_TTL_MS || age < -RECORD_SKEW_MS) remove(path);
 
         return [];
       }
@@ -167,13 +188,21 @@ function stampOf(name: string): number {
 function validIdentity(caller: Partial<CallerRecord>): CallerIdentity | string {
   if (typeof caller.session !== "string" || caller.session === "") return "caller session is empty";
 
-  if (caller.role === "main") return { role: "main", session: caller.session };
+  if (caller.toolUseId !== undefined && (typeof caller.toolUseId !== "string" || caller.toolUseId === "")) return "caller tool use id is empty";
+
+  if (caller.cwd !== undefined && (typeof caller.cwd !== "string" || !isAbsolute(caller.cwd))) return "caller cwd is not an absolute path";
+
+  const id = { ...(caller.toolUseId === undefined ? {} : { toolUseId: caller.toolUseId }), ...(caller.cwd === undefined ? {} : { cwd: caller.cwd }) };
+
+  if (caller.role === "main") return { role: "main", session: caller.session, ...id };
 
   if (caller.role !== "subagent") return `caller role must be main or subagent, not ${String(caller.role)}`;
 
+  if (caller.agent === undefined) return { role: "subagent", session: caller.session, ...id };
+
   if (typeof caller.agent !== "string" || !SLUG.test(caller.agent)) return `subagent caller agent '${String(caller.agent)}' is not a slug`;
 
-  return { role: "subagent", agent: caller.agent, session: caller.session };
+  return { role: "subagent", agent: caller.agent, session: caller.session, ...id };
 }
 
 /**
@@ -244,11 +273,17 @@ function readRecord(path: string): CallerRecord | "invalid" | "unreadable" {
   let fd: number | undefined;
 
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK keeps a planted FIFO from hanging the open; fstat then rejects it
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 
     if (!fstatSync(fd).isFile()) return "invalid";
 
-    const record = JSON.parse(readFileSync(fd, "utf8")) as Partial<CallerRecord>;
+    const parsed = JSON.parse(readFileSync(fd, "utf8")) as unknown;
+
+    // JSON null, an array, or a scalar is a provably invalid record, so the sweep deletes it
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "invalid";
+
+    const record = parsed as Partial<CallerRecord>;
     const identity = validIdentity(record);
 
     if (typeof identity === "string" || typeof record.at !== "string" || Number.isNaN(Date.parse(record.at))) return "invalid";

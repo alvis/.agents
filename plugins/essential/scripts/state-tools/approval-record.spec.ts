@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { LOCK_STALE_MS, consumeApproval } from "./approval-record.ts";
+import { LOCK_STALE_MS, consumeApproval, stillStale } from "./approval-record.ts";
 
 const directories: string[] = [];
 const source = "codex:turn-approved";
@@ -69,5 +69,15 @@ describe("fn:consumeApproval", () => {
 
     expect(consumeApproval(directory, source, "stream-a")).toMatch(/ENOENT/);
     expect(readdirSync(directory)).toEqual([]);
+  });
+});
+
+describe("fn:stillStale", () => {
+  it.each([
+    ["the stale lock it inspected", { ino: 7, mtimeMs: 0 }, true],
+    ["another file", { ino: 8, mtimeMs: 0 }, false],
+    ["a fresh lock that reused the inode", { ino: 7, mtimeMs: 100_000 }, false],
+  ])("should judge %s", (_, moved, stale) => {
+    expect(stillStale({ ino: 7 }, moved, 100_000 + LOCK_STALE_MS / 2)).toBe(stale);
   });
 });

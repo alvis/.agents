@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -162,6 +162,22 @@ describe("opencode adapter manifest validation", () => {
       ),
     ).rejects.toThrow(/carries no tag/);
     expect({ ...process.env }).toEqual(environmentBefore);
+  });
+
+  it("should project the state server with the bundle path in place of the plugin root, in advisory mode since OpenCode runs no state guard", async () => {
+    const { AlvisMarketplace } = await loadAdapter();
+    const hooks = await AlvisMarketplace({ client: {}, directory: sandbox.project });
+    const config: { mcp?: Record<string, { command: string[]; environment: Record<string, string> }> } = {};
+
+    await hooks.config(config);
+
+    const state = config.mcp?.state;
+    const root = state?.environment.PLUGIN_ROOT ?? "";
+    // a PATH without bun stops the launch at `exec`, after every check of the root has passed
+    const launched = spawnSync(state?.command[0] ?? "", state?.command.slice(1) ?? [], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+
+    expect([existsSync(join(root, "scripts/state-mcp.ts")), state?.command.at(-1), state?.environment.ESSENTIAL_STATE_GUARD]).toEqual([true, root, "advisory"]);
+    expect([launched.status, launched.stderr]).toEqual([127, expect.stringContaining("bun")]);
   });
 
   it("should reject malformed OpenCode question input before execution", async () => {
