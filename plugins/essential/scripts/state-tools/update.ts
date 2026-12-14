@@ -20,7 +20,8 @@ import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { chooseDocument, describeParseFailure, isParseFailure, openSession, overlaySession, resolveScope, slugOf } from "./documents.ts";
-import { bodyOf } from "./prose.ts";
+import { isIntent, outlook, planIntent, SUBMISSION_NEXT } from "./intents.ts";
+import { bodyOf, isEntity } from "./prose.ts";
 import { isTypo, readBatch } from "./read.ts";
 
 import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
@@ -30,6 +31,7 @@ import type { ReceiptHashResult } from "../state-codec/receipt.ts";
 import type { DocumentKind } from "../state-model.ts";
 import type { StateWriter, TransactionOutcome } from "../state-transaction.ts";
 import type { StateSession } from "./documents.ts";
+import type { IntentOp, IntentState } from "./intents.ts";
 import type { NodeView } from "./prose.ts";
 import type { ReadItem, StateReadOptions } from "./read.ts";
 
@@ -63,7 +65,9 @@ interface OpTarget {
 }
 
 /** one op of a `state_update` call */
-export type UpdateOp = OpTarget &
+export type UpdateOp =
+  | IntentOp
+  | (OpTarget &
   (
     | {
         /** `<ref>.<attribute>`, or `@<attribute>` for front matter */
@@ -96,7 +100,9 @@ export type UpdateOp = OpTarget &
         /** state nodes after the body */
         readonly nodes?: readonly NodeInput[];
       }
-  );
+  ));
+
+export type { EvidenceInput, IntentOp } from "./intents.ts";
 
 /** the `state_update` input */
 export interface StateUpdateInput {
@@ -284,8 +290,10 @@ interface Draft {
 
 /** what one op did, for the reply and the citing trace */
 interface Applied {
-  /** the op's position, 0-based */
+  /** the position of the op of the call, 0-based */
   readonly index: number;
+  /** the op that landed: the call's own, or one an intent stands for */
+  readonly op: UpdateOp;
   readonly path: string;
   /** the ref it touched, when it addressed a node */
   readonly ref?: string;
@@ -340,15 +348,51 @@ interface Fill {
  */
 export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateDeps): StateUpdateResult {
   const { result, call } = write(root, input, deps);
-
-  if (input.read === undefined || input.read.length === 0) return result;
-
   // a landed or previewed write is read through its drafts; anything else reads the state as it stands on disk
   const landed = call !== undefined && (result.status === "ok" || result.status === "unverified" || result.status === "dry_run");
+  const next = landed && input.ops.some((op) => "finish" in op) ? nextAfter(call, input, deps) : undefined;
+
+  if (input.read === undefined || input.read.length === 0) return next === undefined ? result : { ...result, text: `${result.text}\n${next}` };
+
   const session = landed ? overlaySession(call.session, call.drafts) : openSession(root);
   const suffix = result.status === "dry_run" ? " (dry run)" : landed ? "" : " (unwritten state)";
 
-  return { ...result, text: `${result.text}\n${reads(session, input, suffix, deps)}` };
+  return { ...result, text: [result.text, ...(next === undefined ? [] : [next]), reads(session, input, suffix, deps)].join("\n") };
+}
+
+/**
+ * words what follows a finish: the tasks that can start now, unless a read of the call already lists them, or that
+ * submission is next once no required task remains
+ * @param call the working set the write left
+ * @param input the call
+ * @param deps the collaborators a read needs
+ * @returns the section, or undefined when a read of the call covers it
+ */
+function nextAfter(call: Call, input: StateUpdateInput, deps: UpdateDeps): string | undefined {
+  const { runnable, remaining } = outlook(tasksOf(loadDraft(call, `${call.scope}/state.mdcx`, "stream")));
+
+  if (runnable.length === 0) {
+    return remaining ? "next · no task can start; every remaining required task waits on another" : `next · every required task is done; submission is next: record it, then move the stream to reviewing (stream-completion.md)`;
+  }
+
+  if ((input.read ?? []).some((item) => "view" in item && item.view === "runnable")) return undefined;
+
+  const session = overlaySession(call.session, call.drafts);
+  const item = { ref: runnable.map((task) => task.ref), fields: ["status", "summary", "acceptance", "targets", "owner"] };
+  const rendered = readBatch(session, { stream: posix.basename(call.scope), items: [item] }, deps.read ?? {});
+
+  return `## next runnable\n${rendered.text}`;
+}
+
+/**
+ * lists a stream document's tasks as its draft stands
+ * @param draft the stream document
+ * @returns the task nodes in document order
+ */
+function tasksOf(draft: Draft): readonly (NodeView & { readonly ref: string })[] {
+  return select(parsedOf(draft), { node: "state:task" })
+    .map((match) => match.node as NodeView)
+    .filter(isEntity);
 }
 
 /**
@@ -367,6 +411,9 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
     applyOps(call, input);
 
     const engine = rebuildDerived(call);
+
+    // state-write marks the session's checkpoint pending when it writes canonical state, per `essential:directions/checkpoint.md`
+    if (input.ops.some(isIntent)) call.derived.push("checkpoint marked pending");
 
     fillHashes(call);
     checkLimits(call, engine);
@@ -506,6 +553,13 @@ function applyOps(call: Call, input: StateUpdateInput): void {
 
   try {
     input.ops.forEach((op, index) => {
+      if (isIntent(op)) {
+        run = flush(call, run);
+        intend(call, op, index);
+
+        return;
+      }
+
       if ("create" in op) {
         run = flush(call, run);
         create(call, op, index);
@@ -513,9 +567,7 @@ function applyOps(call: Call, input: StateUpdateInput): void {
         return;
       }
 
-      const draft = draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent);
-
-      run = place(call, run?.draft === draft && !reshapes(run, op) ? run : (flush(call, run, draft) as Run), op, index);
+      run = joinRun(call, run, draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent), op, index);
     });
     flush(call, run);
   } catch (exception) {
@@ -528,6 +580,85 @@ function applyOps(call: Call, input: StateUpdateInput): void {
   }
 
   settle(call, input);
+}
+
+/**
+ * plans an op into the run on its document, starting a new run when the op edits another document or needs the run's result
+ * @param call the working set
+ * @param run the current run
+ * @param draft the op's document
+ * @param op the op
+ * @param index its position
+ * @returns the run now holding the op
+ */
+function joinRun(call: Call, run: Run | undefined, draft: Draft, op: UpdateOp, index: number): Run {
+  return place(call, run?.draft === draft && !reshapes(run, op) ? run : (flush(call, run, draft) as Run), op, index);
+}
+
+/**
+ * stages an intent as the generic ops it stands for, planned against the stream as the ops before it left it
+ * @param call the working set
+ * @param op the intent
+ * @param index its position
+ */
+function intend(call: Call, op: IntentOp, index: number): void {
+  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+  const plan = planIntent(intentState(call, stream), op);
+
+  if ("refusal" in plan) {
+    throw new Halt({ status: plan.status, text: refusedLines([`op ${index + 1} ${labelOf(op)}: ${plan.refusal}`]).text });
+  }
+
+  let run: Run | undefined;
+
+  for (const generic of plan.ops) {
+    const target = generic as OpTarget;
+
+    run = joinRun(call, run, draftOf(call, target.doc ?? "stream", target.slug), generic, index);
+  }
+
+  flush(call, run);
+}
+
+/**
+ * reads the stream an intent is planned against
+ * @param call the working set
+ * @param stream the stream's draft
+ * @returns the state
+ */
+function intentState(call: Call, stream: Draft): IntentState {
+  const document = parsedOf(stream);
+  const evidence = select(document, { node: "state:evidence" }).flatMap((match) => (match.node.ref === undefined ? [] : [match.node.ref]));
+  const root = (rootOf(document, "stream").node as NodeView).attributes ?? {};
+  const last = evidence.at(-1);
+
+  return {
+    streamPath: stream.path,
+    tasks: tasksOf(stream),
+    evidence: new Set(evidence),
+    ...(last === undefined ? {} : { lastEvidence: last }),
+    root,
+    event: () => eventRef(call, root.stateRevision),
+    now: timestamp(call.now),
+  };
+}
+
+/**
+ * assigns the next event ref, `event-<stateRevision>-<sequence>`, at the revision this call writes
+ * @param call the working set
+ * @param revision the stream's revision before the call
+ * @returns the ref
+ */
+function eventRef(call: Call, revision: unknown): string {
+  const at = (typeof revision === "number" ? revision : 0) + 1;
+  const pattern = new RegExp(`#event-${at}-(\\d+)\\b`, "g");
+  const journals = new Set([
+    ...call.session.documents(call.scope).filter((path) => kindForPath(path) === "journal"),
+    ...[...call.drafts.values()].filter((draft) => draft.kind === "journal").map((draft) => draft.path),
+  ]);
+  const taken = [...journals].flatMap((path) => [...(call.drafts.get(path)?.source ?? call.session.content(path) ?? "").matchAll(pattern)].map((match) => Number(match[1])));
+
+  return `event-${at}-${Math.max(0, ...taken) + 1}`;
 }
 
 /**
@@ -724,7 +855,7 @@ function applyOne(call: Call, draft: Draft, op: UpdateOp, index: number): void {
  * @param planned the op and its step
  */
 function record(call: Call, draft: Draft, planned: Planned): void {
-  call.applied.push({ index: planned.index, path: draft.path, ...planned.step.applied });
+  call.applied.push({ index: planned.index, path: draft.path, op: planned.op, ...planned.step.applied });
   call.fills.push(...(planned.step.fills ?? []));
 }
 
@@ -740,7 +871,7 @@ function settle(call: Call, input: StateUpdateInput): void {
 
     if (decodeAnyDocument(draft.source, draft.kind, draft.path).status !== "invalid" && limitRefusal(call, draft) === undefined) return [];
 
-    return [firstFailure(call, draft, call.applied.filter((applied) => applied.path === path).map(({ index }) => index), input)];
+    return [firstFailure(call, draft, call.applied.filter((applied) => applied.path === path), input)];
   });
   const [first] = failures.sort((left, right) => left.index - right.index);
 
@@ -751,21 +882,20 @@ function settle(call: Call, input: StateUpdateInput): void {
  * applies a document's ops one at a time from its bytes on disk, checking each, to find the first that fails
  * @param call the working set
  * @param draft the document
- * @param indexes the positions of its ops
+ * @param applied its ops, in the order they landed
  * @param input the call
  * @returns the failing op's position and its refusal
  */
 function firstFailure(
   call: Call,
   draft: Draft,
-  indexes: readonly number[],
+  applied: readonly Applied[],
   input: StateUpdateInput,
 ): { readonly index: number; readonly result: StateUpdateResult } {
   const scratch: Draft = { path: draft.path, kind: draft.kind, original: draft.original, read: draft.read, source: draft.created ?? draft.original };
 
-  for (const index of indexes) {
-    const op = input.ops[index] as UpdateOp;
-    const label = `op ${index + 1} ${labelOf(op)}`;
+  for (const { index, op } of applied) {
+    const label = `op ${index + 1} ${labelOf(input.ops[index] as UpdateOp)}`;
 
     try {
       // a create op's bytes are already the scratch's
@@ -786,7 +916,7 @@ function firstFailure(
   }
 
   // the ops pass one at a time yet not together, which only their combined effect on the document explains
-  const index = indexes.at(-1) as number;
+  const index = (applied.at(-1) as Applied).index;
   const issues = decodeAnyDocument(draft.source, draft.kind, draft.path);
   const detail = issues.status === "invalid" ? issues.issues.map((issue) => issue.message).join("; ") : (limitRefusal(call, draft) as string);
 
@@ -950,7 +1080,7 @@ function parsedOf(draft: Draft): Mdcx<ParsedNamespace> {
 /** the edits one op makes and what it did */
 interface Step {
   readonly edits: readonly PatchEdit[];
-  readonly applied: Omit<Applied, "index" | "path">;
+  readonly applied: Omit<Applied, "index" | "path" | "op">;
   /** attributes whose locators need receipt hashes once every op has run */
   readonly fills?: readonly Fill[];
   /** `end` for a node that goes at the end of a section or document, after whatever earlier ops put there */
@@ -991,7 +1121,7 @@ function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: U
   }
 
   throw new Halt(
-    refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove, create. See essential:references/state-tools.md`]),
+    refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove, create, finish, start, record. See essential:references/state-tools.md`]),
   );
 }
 
@@ -2438,6 +2568,12 @@ function labelOf(op: UpdateOp): string {
   if ("append" in op) return `append ${op.append.ref}`;
 
   if ("create" in op) return `create ${op.create}${op.slug === undefined ? "" : ` ${op.slug}`}`;
+
+  if ("finish" in op) return `finish ${op.finish}`;
+
+  if ("start" in op) return `start ${op.start}`;
+
+  if ("record" in op) return `record ${op.record}`;
 
   return `remove ${op.remove}`;
 }

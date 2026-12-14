@@ -583,7 +583,7 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ frobnicate: "x" } as never] }, depsFor(tree));
 
-      expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove, create. See essential:references/state-tools.md");
+      expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove, create, finish, start, record. See essential:references/state-tools.md");
     });
 
     it("should name a document that does not exist", () => {

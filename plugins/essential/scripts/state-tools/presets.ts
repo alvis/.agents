@@ -29,8 +29,8 @@ export interface PresetParams {
   readonly context?: RenderContext;
 }
 
-/** statuses after which a task needs no more work */
-const SETTLED: ReadonlySet<string> = new Set(["done", "superseded", "cancelled"]);
+/** statuses after which a task needs no more work: state-format's terminal statuses */
+export const SETTLED: ReadonlySet<string> = new Set(["done", "superseded", "cancelled"]);
 
 /** statuses of a task someone can start or carry on */
 const STARTABLE: ReadonlySet<string> = new Set(["planned", "working"]);
@@ -140,10 +140,13 @@ function planLine(session: StateSession, scope: string): readonly string[] | und
 /** a subtask ref: its parent's ref plus two digits, the only child level state-format allows */
 const SUBTASK = /^(task-[A-Z]{3})\d{2}$/;
 
+/** a task node, which always carries its ref */
+export type TaskNode = NodeView & { readonly ref: string };
+
 /** the tasks of a stream and the facts about them that readiness rests on */
-interface TaskGraph {
-  readonly all: readonly (NodeView & { readonly ref: string })[];
-  readonly byRef: ReadonlyMap<string, NodeView & { readonly ref: string }>;
+export interface TaskGraph {
+  readonly all: readonly TaskNode[];
+  readonly byRef: ReadonlyMap<string, TaskNode>;
   /** refs of tasks that are done */
   readonly done: ReadonlySet<string>;
   /** refs of tasks that have subtasks, which are never started themselves */
@@ -156,14 +159,30 @@ interface TaskGraph {
  * @returns the task graph
  */
 function taskGraph(loaded: LoadedDocument): TaskGraph {
-  const all = tasksOf(loaded, undefined);
+  return graphOf(tasksOf(loaded, undefined));
+}
 
+/**
+ * builds the task graph of a list of tasks, such as a stream's tasks as a planned change would leave them
+ * @param all every task of the stream
+ * @returns the task graph
+ */
+export function graphOf(all: readonly TaskNode[]): TaskGraph {
   return {
     all,
     byRef: new Map(all.map((task) => [task.ref, task])),
     done: new Set(all.filter((task) => fieldText(task, "status") === "done").map((task) => task.ref)),
-    parents: new Set(all.flatMap((task) => SUBTASK.exec(task.ref)?.[1] ?? [])),
+    parents: new Set(all.flatMap((task) => parentOf(task.ref) ?? [])),
   };
+}
+
+/**
+ * names the parent of a subtask
+ * @param ref a task ref
+ * @returns the parent's ref, or undefined for a top-level task
+ */
+export function parentOf(ref: string): string | undefined {
+  return SUBTASK.exec(ref)?.[1];
 }
 
 /**
@@ -172,11 +191,30 @@ function taskGraph(loaded: LoadedDocument): TaskGraph {
  * @param task the task
  * @returns the refs, each once
  */
-function predecessors(graph: TaskGraph, task: NodeView & { readonly ref: string }): readonly string[] {
+export function predecessors(graph: TaskGraph, task: TaskNode): readonly string[] {
   const waitsOn = (node: NodeView | undefined): readonly string[] =>
     node === undefined ? [] : fieldText(node, "dependsOn").split(", ").filter(Boolean);
 
-  return [...new Set([...waitsOn(task), ...waitsOn(graph.byRef.get(SUBTASK.exec(task.ref)?.[1] ?? ""))])];
+  return [...new Set([...waitsOn(task), ...waitsOn(graph.byRef.get(parentOf(task.ref) ?? ""))])];
+}
+
+/**
+ * lists the predecessors a task still waits on: those not done
+ * @param graph the stream's tasks
+ * @param task the task
+ * @returns the refs
+ */
+export function waitingOn(graph: TaskGraph, task: TaskNode): readonly string[] {
+  return predecessors(graph, task).filter((ref) => !graph.done.has(ref));
+}
+
+/**
+ * selects the tasks that can start now, as state-format defines them: executable leaves, planned or working, whose own dependencies and whose parent's are all done
+ * @param graph the stream's tasks
+ * @returns the runnable tasks in document order
+ */
+export function runnableTasks(graph: TaskGraph): readonly TaskNode[] {
+  return graph.all.filter((task) => STARTABLE.has(fieldText(task, "status")) && !graph.parents.has(task.ref) && waitingOn(graph, task).length === 0);
 }
 
 /**
@@ -186,11 +224,9 @@ function predecessors(graph: TaskGraph, task: NodeView & { readonly ref: string 
  * @returns prose
  */
 export function runnableView(loaded: LoadedDocument, params: PresetParams = {}): string {
-  const graph = taskGraph(loaded);
   const wanted = new Set(tasksOf(loaded, params.where).map((task) => task.ref));
-  const runnable = graph.all
-    .filter((task) => wanted.has(task.ref) && STARTABLE.has(fieldText(task, "status")) && !graph.parents.has(task.ref))
-    .filter((task) => predecessors(graph, task).every((ref) => graph.done.has(ref)))
+  const runnable = runnableTasks(taskGraph(loaded))
+    .filter((task) => wanted.has(task.ref))
     .slice(0, params.limit);
 
   return [
@@ -344,10 +380,10 @@ export function taskView(
   const marker = `\ncites of ${ref}:\n`;
   const split = around.indexOf(marker);
   const cites = split < 0 ? "" : around.slice(split + marker.length);
-  const parent = graph.byRef.get(SUBTASK.exec(ref)?.[1] ?? "");
+  const parent = graph.byRef.get(parentOf(ref) ?? "");
   const refs = predecessors(graph, task);
   const status = fieldText(task, "status");
-  const blockers = refs.filter((one) => !graph.done.has(one));
+  const blockers = waitingOn(graph, task);
   const settled = SETTLED.has(status);
   // a blocked task waits on its open predecessors, so its verdict names them; `already` is for a task that needs no more work
   const verdict = settled
@@ -434,7 +470,7 @@ function planParts(session: StateSession, scope: string, ref: string, read: Part
 
   if (plan === undefined || !("document" in plan)) return [];
 
-  const codes = [ref.replace(/^task-/, ""), SUBTASK.exec(ref)?.[1]?.replace(/^task-/, "")].filter((code): code is string => code !== undefined);
+  const codes = [ref.replace(/^task-/, ""), parentOf(ref)?.replace(/^task-/, "")].filter((code): code is string => code !== undefined);
   const keys = [
     ...select(plan.document, { node: "common:heading" })
       .map((match) => headingText(match.node as NodeView))
