@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, rmSync, symlinkSync } from "node:fs";
+import { readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { parse, select } from "contextual-markdown@1.1.0";
@@ -390,6 +390,19 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toContain("op 1 append note-json: no section 'Notes'. Headings: Typed state contract, Evidence, Tasks");
     });
 
+    it("should name the node shape when an attribute takes a name the node itself carries", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { kind: "note", summary: "Probe" }, body: "Probe" } }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("refused");
+      expect(result.text.split("\n")[1]).toMatch(/^op 1 append event-8-1: kind names the node, not an attribute; send \{type: "event", ref: "event-8-1", attrs: \{…\}, body: "…"\} with state:event attributes: [a-zA-Z, ]*\beventType\b/);
+    });
+
     it("should remove a node and ask for the nodes citing it", () => {
       const tree = createStateTree();
       const citer: CitingNode = { path: state, ref: "task-JSN", type: "state:task", cites: "task-LFE", depth: 1, key: `${state}#task-JSN` };
@@ -402,6 +415,26 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toContain("cited by: state.mdcx#task-JSN (cites task-LFE)");
       expect(deps.asked).toEqual([[{ path: state, ref: "note-zod-only" }]]);
       expect(tree.read(state)).not.toContain("#note-zod-only");
+    });
+
+    it("should not trace the citers of an attribute change that leaves what they cite in place", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree, { citers: [{ path: state, ref: "task-JSN", type: "state:task", cites: "note-zod-only", depth: 1, key: `${state}#task-JSN` }] });
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps);
+
+      expect(result.status).toBe("ok");
+      expect(deps.asked).toEqual([]);
+      expect(result.text).not.toContain("cited by");
+    });
+
+    it("should count the citers past three, naming the first three", () => {
+      const tree = createStateTree();
+      const citers = ["task-A", "task-B", "task-C", "task-D"].map((ref): CitingNode => ({ path: state, ref, type: "state:task", cites: "note-zod-only", depth: 1, key: `${state}#${ref}` }));
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ remove: "note-zod-only" }] }, depsFor(tree, { citers }));
+
+      expect(result.text.split("\n").filter((line) => line.startsWith("cited by"))).toEqual(["cited by: 4 (state.mdcx#task-A, state.mdcx#task-B, state.mdcx#task-C, …)"]);
     });
 
     it("should list the nodes citing a changed node in the dry-run reply too", () => {
@@ -1095,6 +1128,18 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toBe("write failed: EIO; not restored: state/journal.mdcx");
     });
 
+    it("should label reads after a rollback that left a file written as partly written state", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree, {
+        fail: (operation) => (operation.path === state || "restore" in operation ? { status: "failed", detail: "EIO" } : undefined),
+      });
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments, read: [{ ref: "task-LFE" }] }, deps);
+
+      expect(result.status).toBe("write_failed");
+      expect(result.text).toContain("\n## read 1 (partly written state)\n");
+    });
+
     it("should write nothing and reply lease_lost when the lease is gone", () => {
       const tree = createStateTree();
       const lost = (): LeaseGrant => ({ status: "lost", detail: "expired at 16:57" });
@@ -1320,6 +1365,18 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("lease_lost");
       expect(result.text).toBe("lease_lost · incomplete write: wrote state/journal.mdcx before the lease was taken: token mismatch. Run state_stream check, then resend");
+    });
+
+    it("should label reads after a lease lost mid-write as partly written state", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree, {
+        fail: (operation) => (operation.path === state ? { status: "lease_lost", detail: "token mismatch" } : undefined),
+      });
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments, read: [{ ref: "task-LFE" }] }, deps);
+
+      expect(result.status).toBe("lease_lost");
+      expect(result.text).toContain("\n## read 1 (partly written state)\n");
     });
 
     it("should reply lease_lost with nothing written when the first write loses the lease", () => {
@@ -1843,7 +1900,11 @@ describe("fn:stateUpdate", () => {
       ["op 1 create unresolved more: unresolved has one file; edit it rather than create one", { create: "unresolved", slug: "more", attrs: {} }],
       ["op 1 create journal 009-journal: journal segments are opened by the tools when a journal fills", { create: "journal", slug: "009-journal", attrs: {} }],
       ["op 1 create nonsense x: unknown kind 'nonsense'", { create: "nonsense", slug: "x", attrs: {} }],
-      ["op 1 create decision zod-v4: schema is written by the tools, never set by an op", { create: "decision", slug: "zod-v4", attrs: { ...decision, schema: "other" } }],
+      ["op 1 create evidence-log 001-evidence: evidence segments and their index are opened by the tools when evidence is recorded", { create: "evidence-log", slug: "001-evidence", attrs: {} }],
+      ["op 1 create memory someone-else: memory files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "memory", slug: "someone-else", attrs: {} }],
+      ["op 1 create retrospective other-stream/retro: retrospective files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "retrospective", slug: "other-stream/retro", attrs: {} }],
+      ["op 1 create backlog backlog-x: backlog files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "backlog", slug: "backlog-x", attrs: {} }],
+      ["op 1 create decision ../other-stream/decisions/x: slug '../other-stream/decisions/x' is not lowercase words joined by hyphens", { create: "decision", slug: "../other-stream/decisions/x", attrs: decision }],
     ] as const)("should refuse with %s", (line, op) => {
       const tree = createStateTree();
 
@@ -1851,6 +1912,29 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("refused");
       expect(result.text.split("\n")[1]?.startsWith(line)).toBe(true);
+    });
+
+    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments"])(
+      "should refuse a create that sets the tool-written key %s",
+      (key) => {
+        const tree = createStateTree();
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: { ...decision, [key]: "other" } }] }, depsFor(tree));
+
+        expect(result.text.split("\n")[1]).toBe(`op 1 create decision zod-v4: ${key} is written by the tools, never set by an op`);
+      },
+    );
+
+    it("should create a child stream document, writing its identity, revision and time itself", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "stream", slug: "ui", attrs: { role: "child", parentTask: "task-LFE" } }] }, depsFor(tree));
+      const written = tree.read(`${work}/state/ui.mdcx`);
+
+      expect(result.status).toBe("ok");
+      expect(written).toContain("workId: atlas-billing");
+      expect(written).toContain("stateRevision: 8");
+      expect(written).toContain("updated: 2026-12-13T10:00:00Z");
     });
 
     it.each(["plan", "charter", "history"])("should refuse to create a %s, which has its own route", (kind) => {
@@ -1969,6 +2053,28 @@ describe("fn:stateUpdate", () => {
       expect(after(result.text, "## read 1 (unwritten state)")).toContain("task-LFE · Status: done\nRaced");
     });
 
+    it("should read from disk after an unverified write, saying so", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }], read: [{ ref: "task-LFE" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.content.replace("Define the typed contract", "Tampered"));
+
+            return { status: "written" };
+          },
+        },
+      );
+
+      expect(result.status).toBe("unverified");
+      expect(after(result.text, "## read 1 (on disk, unverified)")).toContain("task-LFE · Status: done\nTampered");
+      expect(after(result.text, "## read 1 (on disk, unverified)")).not.toContain("Define the typed contract");
+    });
+
     it("should keep the write when a read fails, and number each read", () => {
       const tree = createStateTree();
 
@@ -1986,7 +2092,7 @@ describe("fn:stateUpdate", () => {
   });
 
   describe("verification", () => {
-    it("should re-read what it wrote and render the changed nodes from disk", () => {
+    it("should re-read what it wrote and say so, rendering no node the change line already states", () => {
       const tree = createStateTree();
 
       const result = stateUpdate(
@@ -2005,8 +2111,64 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx");
-      expect(lines.slice(verified).join("\n")).toContain("task-LFE · Status: done\nDefine the typed contract");
-      expect(lines.slice(verified).join("\n")).toContain("event-10-1");
+      expect(lines.slice(verified + 1)).toEqual([]);
+    });
+
+    it("should render what disk holds for the nodes it touched in a file that differs", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.content.replace("Define the typed contract", "Tampered"));
+
+            return { status: "written" };
+          },
+        },
+      );
+
+      expect(result.status).toBe("unverified");
+      expect(result.text).toContain("\n## state.mdcx (on disk)\ntask-LFE · Status: done\nTampered");
+    });
+
+    it("should compare the bytes on disk, not their decoding", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+      const replacement = Buffer.from("\uFFFD");
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the \uFFFD contract" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if ("remove" in operation) return { status: "written" };
+
+            const bytes = Buffer.from(operation.content);
+            const at = bytes.indexOf(replacement);
+
+            writeFileSync(join(tree.root, operation.path), at < 0 ? bytes : Buffer.concat([bytes.subarray(0, at), Buffer.from([0xff]), bytes.subarray(at + replacement.length)]));
+
+            return { status: "written" };
+          },
+        },
+      );
+
+      expect(result.status).toBe("unverified");
+    });
+
+    it("should say nothing was written when every op leaves its value as it stood", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.status", to: "done" }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.text).not.toMatch(/^verified/m);
+      expect(result.text).toMatch(/^unchanged · nothing written$/m);
     });
 
     it("should name each file whose bytes on disk differ from what it wrote", () => {

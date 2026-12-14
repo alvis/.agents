@@ -1,11 +1,27 @@
 import { parse, select } from "contextual-markdown@1.1.0";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createStateTree, edit, WORK } from "../state-codec/test-support.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { StateUpdateResult, UpdateDeps, UpdateOp } from "./update.ts";
+
+/** whether `readBatch` throws, so a spec can break every render after the commit */
+const reads = vi.hoisted(() => ({ fail: false }));
+
+vi.mock("./read.ts", async (original) => {
+  const actual = await original<typeof import("./read.ts")>();
+
+  return {
+    ...actual,
+    readBatch: (...parameters: Parameters<typeof actual.readBatch>) => {
+      if (reads.fail) throw new Error("render broke");
+
+      return actual.readBatch(...parameters);
+    },
+  };
+});
 
 const work = `works/${WORK}`;
 const state = `${work}/state.mdcx`;
@@ -182,17 +198,76 @@ describe("fn:stateUpdate intents", () => {
       expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
     });
 
-    it("should carry the next runnable task after a finish", () => {
+    it("should carry the next runnable task after a finish, leaving out what the change line already says", () => {
       const tree = releaseTree();
 
       const result = run(tree, [FINISH_NOTES]);
       const next = result.text.slice(result.text.indexOf("## next runnable"));
 
       expect(next).toContain("task-REL02");
-      expect(next).toContain("Tag the release");
-      expect(next).toContain("the tag points at the merged commit");
-      expect(next).toContain("devops");
+      expect(next).toContain("Acceptance: the tag points at the merged commit");
+      expect(next).not.toContain("Tag the release");
+      expect(next).not.toContain("Status:");
       expect(next).not.toContain("task-CDR");
+    });
+
+    it("should render in full a runnable task the call neither started nor named", () => {
+      const tree = releaseTree();
+      const announce = ":: state:task {status: planned, summary: Draft the announcement, targets: [docs/announce.md], dependsOn: [], required: true, acceptance: [], owner: {role: Writer, agent: tech-writer}} #task-ANN\n  Acceptance: the announcement names the release.\n\n";
+
+      tree.write(state, tree.read(state).replace(":: state:note {topic: decision", `${announce}:: state:note {topic: decision`));
+
+      const result = run(tree, [FINISH_NOTES]);
+      const next = result.text.slice(result.text.indexOf("## next runnable"));
+
+      expect(next).toContain("task-ANN · Status: planned");
+      expect(next).toContain("Draft the announcement");
+      expect(next).not.toContain("Tag the release");
+    });
+
+    it("should keep a committed finish's outcome when a render after the commit fails", () => {
+      const tree = releaseTree();
+
+      reads.fail = true;
+
+      try {
+        const result = run(tree, [FINISH_NOTES]);
+
+        expect(result.status).toBe("ok");
+        expect(result.text).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
+        expect(result.text).toMatch(/^next runnable not rendered: render broke$/m);
+        expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ status: "done" });
+      } finally {
+        reads.fail = false;
+      }
+    });
+
+    it("should keep an unverified outcome when rendering what disk holds fails", () => {
+      const tree = releaseTree();
+      const deps = depsFor(tree);
+
+      reads.fail = true;
+
+      try {
+        const result = stateUpdate(
+          tree.root,
+          { stream: WORK, ops: [FINISH_NOTES] },
+          {
+            ...deps,
+            writer: () => (operation) => {
+              if (!("remove" in operation)) tree.write(operation.path, operation.path === state ? `${operation.content}\nStray.\n` : operation.content);
+
+              return { status: "written" };
+            },
+          },
+        );
+
+        expect(result.status).toBe("unverified");
+        expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+        expect(result.text).toMatch(/^state\.mdcx \(on disk\) not rendered: render broke$/m);
+      } finally {
+        reads.fail = false;
+      }
     });
 
     it("should leave the next runnable task to a read the call already asks for", () => {
@@ -343,6 +418,8 @@ describe("fn:stateUpdate intents", () => {
       expect(source).toContain("stateRevision: 8");
       expect(attributesOf(tree.read(journal), "event-8-2")).toMatchObject({ eventType: "status", subject: "task-REL02", summary: "Started: Tag the release" });
       expect(result.text.split("\n")[1]).toContain("task-REL02.status → working · journal +event-8-2");
+      expect(result.text).not.toContain("cited by");
+      expect(result.text.split("\n").filter((line) => line.startsWith("task-REL02"))).toEqual([expect.not.stringContaining("Status:")]);
     });
 
     it("should roll the parent up when its first subtask starts", () => {
