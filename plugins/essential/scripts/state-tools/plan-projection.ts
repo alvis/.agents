@@ -361,7 +361,7 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
           const citers = citersOf(entry.ref);
 
           if (citers.length > 0) {
-            refusal ??= `${entry.ref} is cited by ${citers.join(", ")} and its text changed; add (${entry.ref}) at the end of the item if it is the same ${prefix === "sc-" ? "requirement" : "entry"}, or retire ${entry.ref} in an approval of its own before adding the new one`;
+            refusal ??= `${entry.ref} is cited by ${citers.join(", ")} and its text changed; add (${entry.ref}) at the end of the item if it is the same ${prefix === "sc-" ? "requirement" : "entry"}, or drop ${entry.ref} from what cites it with state_update before approving the new one`;
 
             return;
           }
