@@ -20,7 +20,7 @@ import { legacyPredecessor } from "../state-codec/scope.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { chooseDocument, describeParseFailure, isParseFailure, openSession, resolveScope } from "./documents.ts";
 import { bodyOf } from "./prose.ts";
-import { isTypo, STREAM_ARGUMENT } from "./read.ts";
+import { isTypo } from "./read.ts";
 
 import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
 
@@ -356,12 +356,10 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     throw new Halt({ status: "refused", text: "refused · pass stream: writes hold that stream's lease" });
   }
 
-  if (!STREAM_ARGUMENT.test(input.stream)) {
-    throw new Halt({ status: "refused", text: `refused · stream '${input.stream}' is not a Work ID (lowercase words joined by hyphens)` });
-  }
-
   const session = openSession(root);
   const resolved = resolveScope(session, input.stream);
+
+  if ("invalid" in resolved) throw new Halt({ status: "refused", text: `refused · ${resolved.invalid}` });
 
   if ("known" in resolved) {
     throw new Halt({ status: "not_found", text: `no stream '${input.stream}'. Streams: ${resolved.known.join(", ") || "none"}` });

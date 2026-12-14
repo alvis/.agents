@@ -159,6 +159,16 @@ describe("stateFind scope", () => {
     expect(stateFind(root, { text: "x" })).toMatchObject({ status: "refused", text: expect.stringContaining("name the stream") });
   });
 
+  it.each(["..", "../..", "works/../..", "Atlas"])("refuses the stream argument %s rather than leaving the state root", (stream) => {
+    const { root } = world();
+
+    expect(stateFind(root, { in: stream, text: "lease" })).toEqual({
+      status: "refused",
+      text: `stream '${stream}' is not a Work ID (lowercase words joined by hyphens)`,
+    });
+    expect(stateFind(root, { stream, in: "stream", text: "lease" }).status).toBe("refused");
+  });
+
   it("names a legacy stream and its path without reading it, and notes one among several", () => {
     const { root } = world();
     const alone = stateFind(root, { stream: "legacy", text: "legacy" });

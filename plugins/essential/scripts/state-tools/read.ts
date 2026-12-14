@@ -192,9 +192,6 @@ function windowIssue(input: StateReadInput): string | undefined {
   return undefined;
 }
 
-/** a stream argument: a Work ID, alone or under its `works/` or `archive/` folder */
-export const STREAM_ARGUMENT = /^(?:(?:works|archive)\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
 /**
  * resolves the stream argument
  * @param session the state root
@@ -204,9 +201,9 @@ export const STREAM_ARGUMENT = /^(?:(?:works|archive)\/)?[a-z0-9]+(?:-[a-z0-9]+)
 function scopeOf(session: StateSession, stream: string | undefined): string | undefined | StateReadResult {
   if (stream === undefined) return undefined;
 
-  if (!STREAM_ARGUMENT.test(stream)) return refused(`stream '${stream}' is not a Work ID (lowercase words joined by hyphens)`);
-
   const resolved = resolveScope(session, stream);
+
+  if ("invalid" in resolved) return refused(resolved.invalid);
 
   return "scope" in resolved
     ? resolved.scope

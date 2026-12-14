@@ -156,16 +156,21 @@ function parseDocument(
   }
 }
 
+/** a stream argument: a Work ID, alone or under its `works/` or `archive/` folder; anything else could leave the state root */
+const STREAM_ARGUMENT = /^(?:(?:works|archive)\/)?[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /**
  * resolves a stream argument to its directory
  * @param session the state root
  * @param stream a Work ID, or `works/<id>` or `archive/<id>`
- * @returns the scope, or the streams that do exist when none matches
+ * @returns the scope, the refusal for an argument that is not a Work ID, or the streams that do exist when none matches
  */
 export function resolveScope(
   session: StateSession,
   stream: string,
-): { readonly scope: string } | { readonly known: readonly string[] } {
+): { readonly scope: string } | { readonly known: readonly string[] } | { readonly invalid: string } {
+  if (!STREAM_ARGUMENT.test(stream)) return { invalid: `stream '${stream}' is not a Work ID (lowercase words joined by hyphens)` };
+
   const id = stream.replace(/^(?:works|archive)\//, "");
   const scope = ["works", "archive"]
     .map((folder) => `${folder}/${id}`)
