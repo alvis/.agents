@@ -13,12 +13,13 @@ import { isDeepStrictEqual } from "node:util";
 
 import { ParseError, parse, PatchError, patch, select } from "contextual-markdown@1.1.0";
 
-import { decodeAnyDocument, encodeDocument, kindForPath, legacyStreamIssue } from "../state-codec/document.ts";
+import { decodeAnyDocument, encodeDocument, kindForPath, legacyStreamIssue, StateValidationFailure } from "../state-codec/document.ts";
 import { resolveLink } from "../state-codec/links.ts";
 import { receiptHasher } from "../state-codec/receipt.ts";
 import { legacyPredecessor } from "../state-codec/scope.ts";
+import { STATE_DOCUMENTS } from "../state-model.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
-import { chooseDocument, describeParseFailure, isParseFailure, openSession, resolveScope } from "./documents.ts";
+import { chooseDocument, describeParseFailure, isParseFailure, openSession, resolveScope, slugOf } from "./documents.ts";
 import { bodyOf } from "./prose.ts";
 import { isTypo } from "./read.ts";
 
@@ -84,6 +85,16 @@ export type UpdateOp = OpTarget &
         readonly section?: string;
       }
     | { readonly remove: string }
+    | {
+        /** a kind that has many files, such as `decision`; the op's `slug` names the new file */
+        readonly create: string;
+        /** its front matter; the tools write `kind`, `type` and `schema` */
+        readonly attrs: Readonly<Record<string, StateValue>>;
+        /** Markdown under the front matter, such as the title heading */
+        readonly body?: string;
+        /** state nodes after the body */
+        readonly nodes?: readonly NodeInput[];
+      }
   );
 
 /** the `state_update` input */
@@ -229,6 +240,17 @@ const ENGINE_KEYS: ReadonlySet<string> = new Set([
 /** the derived counts of one review area summary */
 const COUNTS = ["open", "fixed", "acknowledged", "deferred", "skipped", "closed", "outstanding"] as const;
 
+/** kinds with many files that an op still never creates, with the reason */
+const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
+  journal: "journal segments are opened by the tools when a journal fills",
+};
+
+/** front-matter keys a created document gets from the tools */
+const CREATED_KEYS: ReadonlySet<string> = new Set(["kind", "type", "schema"]);
+
+/** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 /** a numbered journal segment's file name */
 const SEGMENT = /^(\d{3})-journal\.mdcx$/;
 
@@ -249,6 +271,8 @@ interface Draft {
   source: string;
   /** the parse of `source` a patch last returned, so the next step need not parse again */
   parsed?: { readonly source: string; readonly document: Mdcx<ParsedNamespace> };
+  /** for a document a create op made: its bytes as created, which later ops build on */
+  readonly created?: string;
 }
 
 /** what one op did, for the reply and the citing trace */
@@ -426,6 +450,13 @@ function applyOps(call: Call, input: StateUpdateInput): void {
 
   try {
     input.ops.forEach((op, index) => {
+      if ("create" in op) {
+        run = flush(call, run);
+        create(call, op, index);
+
+        return;
+      }
+
       const draft = draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent);
 
       run = place(call, run?.draft === draft && !reshapes(run, op) ? run : (flush(call, run, draft) as Run), op, index);
@@ -674,14 +705,15 @@ function firstFailure(
   indexes: readonly number[],
   input: StateUpdateInput,
 ): { readonly index: number; readonly result: StateUpdateResult } {
-  const scratch: Draft = { path: draft.path, kind: draft.kind, original: draft.original, read: draft.read, source: draft.original };
+  const scratch: Draft = { path: draft.path, kind: draft.kind, original: draft.original, read: draft.read, source: draft.created ?? draft.original };
 
   for (const index of indexes) {
     const op = input.ops[index] as UpdateOp;
     const label = `op ${index + 1} ${labelOf(op)}`;
 
     try {
-      applyStep(call, scratch, op, index);
+      // a create op's bytes are already the scratch's
+      if (!("create" in op)) applyStep(call, scratch, op, index);
     } catch (exception) {
       if (exception instanceof Halt) return { index, result: exception.result };
 
@@ -727,6 +759,121 @@ function applyStep(call: Call, draft: Draft, op: UpdateOp, index: number): Step 
   }
 
   return step;
+}
+
+/**
+ * stages a new document of a kind that has many files, as a create op names it
+ * @param call the working set
+ * @param op the op
+ * @param index its position
+ */
+function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, index: number): void {
+  const refuse = (reason: string): Halt => new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${reason}`]));
+  const routed = REFUSED_KINDS[op.create as DocumentKind];
+
+  if (routed !== undefined) throw new Halt({ status: "refused", text: `refused · ${routed}` });
+
+  if (!Object.hasOwn(STATE_DOCUMENTS, op.create)) throw refuse(`unknown kind '${op.create}'. Kinds: ${Object.keys(STATE_DOCUMENTS).join(", ")}`);
+
+  const kind = op.create as DocumentKind;
+  const patterns = STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`)).filter((pattern) => pattern.includes("*"));
+
+  if (patterns.length === 0) throw refuse(`${kind} has one file; edit it rather than create one`);
+
+  const uncreated = UNCREATED_KINDS[kind];
+
+  if (uncreated !== undefined) throw refuse(uncreated);
+
+  if (op.slug === undefined) throw refuse("name the new file with slug");
+
+  if (!op.slug.split("/").every((segment) => SLUG.test(segment))) throw refuse(`slug '${op.slug}' is not lowercase words joined by hyphens`);
+
+  const path = patterns.map((pattern) => pathOf(pattern, op.slug as string)).find((candidate) => candidate !== undefined && kindForPath(candidate) === kind);
+
+  if (path === undefined) throw refuse(`slug '${op.slug}' names no ${kind} file; ${kind} files live at ${patterns.join(", ")}`);
+
+  if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
+    throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
+  }
+
+  const engine = Object.keys(op.attrs).find((key) => CREATED_KEYS.has(key));
+
+  if (engine !== undefined) throw refuse(`${engine} is written by the tools, never set by an op`);
+
+  const attributes = refuseHash(op.attrs, op, index);
+  const nodes = op.nodes ?? [];
+  const twice = nodes.find((node, position) => nodes.findIndex((other) => other.ref === node.ref) !== position);
+
+  if (twice !== undefined) throw refuse(`${twice.ref} is given twice`);
+
+  // a body is checked as an inserted node's is, so it adds no MDCX structure
+  for (const text of [op.body, ...nodes.map((node) => node.body)]) bodyNodes(text ?? "", op, index);
+
+  const blocks = [
+    ...(op.body === undefined ? [] : [{ prose: op.body }]),
+    ...nodes.map((node) => ({
+      type: node.type.replace(/^state:/, ""),
+      ref: node.ref,
+      attributes: node.attrs === undefined ? {} : refuseHash(node.attrs, op, index),
+      ...(node.body === undefined ? {} : { body: node.body }),
+    })),
+  ];
+  const source = encoded(kind, attributes, blocks, refuse);
+  const draft: Draft = { path, kind, original: "", read: undefined, source, created: source };
+  const located = (ref: string | undefined, values: Readonly<Record<string, StateValue>>): readonly Fill[] => {
+    const keys = Object.keys(values).filter((key) => holdsUri(values[key]));
+
+    return keys.length === 0 ? [] : [{ path, ...(ref === undefined ? {} : { ref }), keys }];
+  };
+  const fills = [...located(undefined, attributes), ...nodes.flatMap((node) => located(node.ref, node.attrs ?? {}))];
+
+  call.drafts.set(path, draft);
+  record(call, draft, { op, index, step: { edits: [], applied: { change: `+${displayOf(call, path)}`, cites: false, added: false }, fills } });
+}
+
+/**
+ * fills a kind's path pattern with a slug, whose last segment names the file and whose earlier ones the folders above it
+ * @param pattern the pattern, its stream folder already the call's
+ * @param slug the slug
+ * @returns the path, or undefined when the slug has more or fewer segments than the pattern has wildcards
+ */
+function pathOf(pattern: string, slug: string): string | undefined {
+  const parts = slug.split("/");
+  const segments = pattern.split("/");
+  const wild = segments.filter((segment) => segment.includes("*")).length;
+  const named = segments.at(-1)?.includes("*") === true;
+
+  if (parts.length !== wild || segments.some((segment) => segment.includes("**"))) return undefined;
+
+  let next = 0;
+
+  return segments
+    .map((segment, position) => {
+      if (!segment.includes("*")) return segment;
+
+      const part = parts[next++] as string;
+
+      return named && position === segments.length - 1 ? `${part}.mdcx` : part;
+    })
+    .join("/");
+}
+
+/**
+ * writes a new document, refusing what its kind does not accept
+ * @param kind the kind
+ * @param attributes the front matter after `kind`, `type` and `schema`
+ * @param blocks the body: Markdown, then state nodes
+ * @param refuse builds the op's refusal
+ * @returns the source
+ */
+function encoded(kind: DocumentKind, attributes: Readonly<Record<string, StateValue>>, blocks: readonly object[], refuse: (reason: string) => Halt): string {
+  try {
+    return encodeDocument(kind, { attributes: { schema: "essential.state/v1", ...attributes }, blocks } as never);
+  } catch (exception) {
+    if (exception instanceof StateValidationFailure) throw refuse(exception.issues.map((issue) => issue.message).join("; "));
+
+    throw exception;
+  }
 }
 
 /**
@@ -788,7 +935,7 @@ function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: U
   }
 
   throw new Halt(
-    refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove. See essential:references/state-tools.md`]),
+    refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove, create. See essential:references/state-tools.md`]),
   );
 }
 
@@ -1075,6 +1222,14 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
   const refusal = Object.hasOwn(REFUSED_KINDS, doc) ? REFUSED_KINDS[doc as DocumentKind] : undefined;
 
   if (refusal !== undefined) throw new Halt({ status: "refused", text: `refused · ${refusal}` });
+
+  const created = [...call.drafts.values()].find(
+    (draft) =>
+      draft.created !== undefined &&
+      (doc === draft.kind ? slug === slugOf(draft.kind, draft.path) : [doc, `${doc}.mdcx`].some((file) => [file, posix.join(call.scope, file)].includes(draft.path))),
+  );
+
+  if (created !== undefined) return created;
 
   const choice = chooseDocument(call.session, { doc, scope: call.scope, slug });
 
@@ -2187,6 +2342,8 @@ function labelOf(op: UpdateOp): string {
 
   if ("append" in op) return `append ${op.append.ref}`;
 
+  if ("create" in op) return `create ${op.create}${op.slug === undefined ? "" : ` ${op.slug}`}`;
+
   return `remove ${op.remove}`;
 }
 
@@ -2198,7 +2355,7 @@ function labelOf(op: UpdateOp): string {
 function labelAt(applied: Applied): string {
   const change = applied.change;
 
-  if (change.startsWith("+")) return `add ${applied.ref}`;
+  if (change.startsWith("+")) return applied.ref === undefined ? `create ${change.slice(1)}` : `add ${applied.ref}`;
 
   if (change.startsWith("-")) return `remove ${applied.ref}`;
 
