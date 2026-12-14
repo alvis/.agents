@@ -51,19 +51,19 @@ describe("fn:decideStateTool", () => {
     const { decision, records } = decide(claudePayload(UPDATE, streamWrite));
 
     expect(decision).toEqual({ decision: "allow", reason: "state guard: caller recorded" });
-    expect(records).toEqual([{ tool: UPDATE, input: streamWrite, caller: { role: "main", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5" } }]);
+    expect(records).toEqual([{ tool: UPDATE, input: streamWrite, caller: { role: "main", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5", cwd: "/work/app" } }]);
   });
 
   it("should record a subagent with its installed slug from agent_type, ignoring identity in the arguments", () => {
     const { decision, records } = decide(claudePayload(UPDATE, { ...memoryWrite, role: "main" }, { agent_id: "a1", agent_type: "coding:code-quality-critic:base" }));
 
-    expect([decision.decision, records[0]?.caller]).toEqual(["allow", { role: "subagent", agent: "code-quality-critic", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5" }]);
+    expect([decision.decision, records[0]?.caller]).toEqual(["allow", { role: "subagent", agent: "code-quality-critic", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5", cwd: "/work/app" }]);
   });
 
   it("should record a subagent whose type has no installed definition without a slug, for a read", () => {
     const { decision, records } = decide(claudePayload(READ, { stream: "demo" }, claudeSubagent));
 
-    expect([decision.decision, records[0]?.caller]).toEqual(["allow", { role: "subagent", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5" }]);
+    expect([decision.decision, records[0]?.caller]).toEqual(["allow", { role: "subagent", session: "97641844-a8d9-42f9-981a-238a3b34572d", toolUseId: "toolu_01Qde1i6DpKJYmuiMaa1LHG5", cwd: "/work/app" }]);
   });
 
   it.each([
@@ -96,7 +96,7 @@ describe("fn:decideStateTool", () => {
   it("should record under Codex but leave the decision to Codex, which rejects a bare allow", () => {
     const { decision, records } = decide(codexPayload("mcp__state__state_update", streamWrite), "codex");
 
-    expect([decision, records[0]?.caller]).toEqual([{ decision: "ignore" }, { role: "main", session: "019a7c3e-0000-7000-8000-000000000001", toolUseId: "call_7mT2" }]);
+    expect([decision, records[0]?.caller]).toEqual([{ decision: "ignore" }, { role: "main", session: "019a7c3e-0000-7000-8000-000000000001", toolUseId: "call_7mT2", cwd: "/work/app" }]);
   });
 
   it("should refuse a Codex subagent's stream write from its agent_id", () => {

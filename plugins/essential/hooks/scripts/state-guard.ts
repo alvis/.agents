@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 
 import { writeCallerRecord } from "../../scripts/state-tools/caller-record.ts";
 import { READ_ONLY, subagentStreamRefusal, subagentWriteRefusal } from "../../scripts/state-tools/caller-rules.ts";
@@ -74,7 +74,10 @@ export function decideStateTool(payload: HookPayload, context: GuardContext): Gu
 
   if (early !== undefined) return deny(`refused · ${early}. ${GUIDE}`);
 
-  const id = typeof payload.tool_use_id === "string" && payload.tool_use_id !== "" ? { toolUseId: payload.tool_use_id } : {};
+  const id = {
+    ...(typeof payload.tool_use_id === "string" && payload.tool_use_id !== "" ? { toolUseId: payload.tool_use_id } : {}),
+    ...(typeof payload.cwd === "string" && isAbsolute(payload.cwd) ? { cwd: payload.cwd } : {}),
+  };
   const caller: CallerIdentity = subagent ? { role: "subagent", session, ...(agent === undefined ? {} : { agent }), ...id } : { role: "main", session, ...id };
 
   try {

@@ -26,6 +26,19 @@ function createOpenCodePartId() {
   return `prt_${time}${entropy}`
 }
 
+// per-server environment the OpenCode projection sets over a plugin's own, such as the state server's mode where OpenCode runs no guard
+function validMcpEnvironment(environments) {
+  if (environments === undefined) return true
+  if (typeof environments !== "object" || environments === null || Array.isArray(environments)) return false
+  return Object.values(environments).every(
+    (environment) =>
+      typeof environment === "object" &&
+      environment !== null &&
+      !Array.isArray(environment) &&
+      Object.values(environment).every((value) => typeof value === "string"),
+  )
+}
+
 function validateContract(contract) {
   const stringKeys = [
     "manager",
@@ -42,7 +55,8 @@ function validateContract(contract) {
     contract?.skill_separator !== "-" ||
     typeof contract?.opencode_hooks !== "object" ||
     contract?.opencode_hooks === null ||
-    Array.isArray(contract?.opencode_hooks)
+    Array.isArray(contract?.opencode_hooks) ||
+    !validMcpEnvironment(contract?.opencode_mcp_environment)
   ) {
     throw new Error("invalid Alvis OpenCode projection contract")
   }
@@ -322,7 +336,14 @@ async function runHookReceipt(
   })
 }
 
-function translateModelContextProtocolServer(server) {
+function expandPluginRoot(value, pluginRoot) {
+  return typeof value === "string"
+    ? value.replaceAll("${CLAUDE_PLUGIN_ROOT}", pluginRoot).replaceAll("${PLUGIN_ROOT}", pluginRoot)
+    : value
+}
+
+// OpenCode expands no plugin root in a local MCP server's command, so the projection substitutes the projected bundle path, as Claude Code does for ${CLAUDE_PLUGIN_ROOT}
+function translateModelContextProtocolServer(server, pluginRoot, environment = {}) {
   if (server?.type === "http" && typeof server.url === "string") {
     return {
       type: "remote",
@@ -334,9 +355,17 @@ function translateModelContextProtocolServer(server) {
   if (typeof server?.command === "string") {
     return {
       type: "local",
-      command: [server.command, ...(Array.isArray(server.args) ? server.args : [])],
+      command: [server.command, ...(Array.isArray(server.args) ? server.args : [])].map((part) =>
+        expandPluginRoot(part, pluginRoot),
+      ),
       enabled: true,
-      environment: server.env,
+      environment: {
+        ...Object.fromEntries(
+          Object.entries(server.env ?? {}).map(([key, value]) => [key, expandPluginRoot(value, pluginRoot)]),
+        ),
+        PLUGIN_ROOT: pluginRoot,
+        ...environment,
+      },
     }
   }
   throw new Error("unsupported Claude MCP server definition")
@@ -347,6 +376,7 @@ async function configureModelContextProtocol(
   projectionRoot,
   manifest,
   client,
+  environments = {},
 ) {
   config.mcp ??= {}
   for (const plugin of manifest.plugins) {
@@ -365,7 +395,11 @@ async function configureModelContextProtocol(
         })
         continue
       }
-      config.mcp[name] = translateModelContextProtocolServer(server)
+      config.mcp[name] = translateModelContextProtocolServer(
+        server,
+        join(projectionRoot, plugin.bundle_path),
+        environments[name],
+      )
     }
   }
 }
@@ -689,7 +723,7 @@ export const AlvisMarketplace = async ({ client, directory, worktree }) => {
       }
     },
     config: async (config) =>
-      configureModelContextProtocol(config, configRoot, manifest, client),
+      configureModelContextProtocol(config, configRoot, manifest, client, contract.opencode_mcp_environment),
     "chat.message": async (input, output) => {
       if (typeof output.message?.id !== "string") {
         throw new Error("OpenCode chat.message output has no message ID")

@@ -3,7 +3,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 /** who sends a call, as the guard learned it from the harness */
 export type CallerIdentity = (
@@ -13,6 +13,8 @@ export type CallerIdentity = (
 ) & {
   /** the harness's id of the tool call, which the server matches against the id the call arrives with */
   readonly toolUseId?: string;
+  /** the absolute directory the harness ran the call from, which locates the state root when the server's own directory does not (Codex starts it in the plugin folder) */
+  readonly cwd?: string;
 };
 
 /** a record as stored, stamped with when the guard wrote it */
@@ -188,7 +190,9 @@ function validIdentity(caller: Partial<CallerRecord>): CallerIdentity | string {
 
   if (caller.toolUseId !== undefined && (typeof caller.toolUseId !== "string" || caller.toolUseId === "")) return "caller tool use id is empty";
 
-  const id = caller.toolUseId === undefined ? {} : { toolUseId: caller.toolUseId };
+  if (caller.cwd !== undefined && (typeof caller.cwd !== "string" || !isAbsolute(caller.cwd))) return "caller cwd is not an absolute path";
+
+  const id = { ...(caller.toolUseId === undefined ? {} : { toolUseId: caller.toolUseId }), ...(caller.cwd === undefined ? {} : { cwd: caller.cwd }) };
 
   if (caller.role === "main") return { role: "main", session: caller.session, ...id };
 

@@ -39,6 +39,9 @@ export interface StateServerOptions {
   readonly records?: string;
 }
 
+/** the plugin folder this script ships in, two levels above it */
+const PLUGIN_FOLDER = resolve(import.meta.dirname, "..");
+
 /** the tool descriptions point at the one reference that owns the contract */
 const REFERENCE = "Contract: essential:references/state-tools.md.";
 
@@ -55,16 +58,27 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
   const records = base === undefined || base === "" ? {} : { base };
   const enforced = guardEnforced(env);
   const sessions = new Map<string, StreamSession>();
-  let root: string | undefined;
+  const roots = new Map<string, string>();
+  // a harness that starts the server in its plugin folder (Codex) gives it no project, so only a call's recorded directory locates the root
+  const ownFolder = cwd === PLUGIN_FOLDER;
 
   /**
-   * the state root, resolved through `resolve-state-workspace` until it resolves once
+   * the state root of the call's directory, from its caller record or else the server's own, resolved through `resolve-state-workspace` once per directory
+   * @param record the call's caller record, if any
    * @returns the absolute root, or the refusal when it does not resolve
    */
-  const stateRoot = (): { readonly root: string } | { readonly refusal: ToolReply } => {
-    root ??= resolveStateRoot(cwd, env);
+  const stateRoot = (record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: ToolReply } => {
+    const from = record?.cwd ?? (ownFolder ? undefined : cwd);
 
-    return root === undefined ? { refusal: refused(`refused · the state root did not resolve from ${cwd}; run resolve-state-workspace --path ${cwd} to see why`) } : { root };
+    if (from === undefined) return { refusal: refused(`refused · ${UNIDENTIFIED}, and this server runs in its plugin folder, so only a recorded call names the project`) };
+
+    const known = roots.get(from) ?? resolveStateRoot(from, env);
+
+    if (known === undefined) return { refusal: refused(`refused · the state root did not resolve from ${from}; run resolve-state-workspace --path ${from} to see why`) };
+
+    roots.set(from, known);
+
+    return { root: known };
   };
 
   /**
@@ -92,8 +106,8 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     "state_find",
     { description: `Search state documents across streams. ${REFERENCE}`, inputSchema: z.looseObject({ text: z.unknown().optional(), stream: z.string().optional(), searches: z.array(z.unknown()).optional() }) },
     (args, ctx) => {
-      takeCallerRecord("state_find", args, { ...records, ...toolUse(ctx) });
-      const located = stateRoot();
+      const record = takeCallerRecord("state_find", args, { ...records, ...toolUse(ctx) });
+      const located = stateRoot(record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -108,7 +122,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     { description: `Read state documents or nodes. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), doc: z.string().optional(), agent: z.string().optional() }) },
     (args, ctx) => {
       const record = takeCallerRecord("state_read", args, { ...records, ...toolUse(ctx) });
-      const located = stateRoot();
+      const located = stateRoot(record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -126,7 +140,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       if (record === undefined && enforced) return refused(`refused · ${UNIDENTIFIED}`);
 
-      const located = stateRoot();
+      const located = stateRoot(record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -155,7 +169,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       if (record === undefined && enforced && !READ_ONLY.has(args.action as StreamAction)) return refused(`refused · ${UNIDENTIFIED}`);
 
-      const located = stateRoot();
+      const located = stateRoot(record);
 
       if ("refusal" in located) return located.refusal;
 
