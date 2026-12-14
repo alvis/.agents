@@ -11,6 +11,7 @@ import { locatorTarget, resolveLink, streamOf } from "../state-codec/links.ts";
 import { verifyReceipt } from "../state-codec/receipt.ts";
 
 import type { CitedContent, ReceiptStatus, ReceiptVerdict } from "../state-codec/receipt.ts";
+import { batchRefusal, isRecord, labelsOf, runBatch, unknownField } from "./batch.ts";
 import {
   chooseDocument,
   describeParseFailure,
@@ -20,7 +21,9 @@ import {
   resolveScope,
   slugOf,
 } from "./documents.ts";
+import { FIND_FIELDS, findWith } from "./find.ts";
 import { briefView, runnableView } from "./presets.ts";
+import { isTypo, whereOf } from "./query.ts";
 import {
   bodyOf,
   cap,
@@ -39,9 +42,12 @@ import type { StateIssue } from "../state-codec/document.ts";
 import type { DocumentKind } from "../state-model.ts";
 import type { DocumentChoice, LoadedDocument, ParseFailure, StateSession } from "./documents.ts";
 import type { FieldSpec, NodeView, RenderContext, RenderParams } from "./prose.ts";
+import type { BatchEntry } from "./batch.ts";
+import type { StateFindInput, StateFindOptions } from "./find.ts";
+import type { StateWhere } from "./query.ts";
 
-/** an attribute filter: a value for equality, a list for any of, or `{ not: value }` */
-export type StateWhere = Readonly<Record<string, unknown>>;
+export { isTypo, whereOf };
+export type { StateWhere };
 
 /** which neighbours of the node at `ref` to add to the read */
 export interface StateAround {
@@ -97,10 +103,29 @@ export interface StateReadInput {
   readonly cursor?: string;
   /** every field of each node, and no summary cap */
   readonly full?: boolean;
+  /** the reads and searches of one call: each item overrides these fields, and `stream` defaults every item that names none */
+  readonly items?: readonly ReadItem[];
 }
 
+/** one read of a batch: the fields of a read, which override the call's, and a label for its section */
+export type ReadItem =
+  | (Omit<StateReadInput, "items"> & { readonly label?: string })
+  | { readonly find: StateFindInput; readonly label?: string };
+
+/** collaborators a caller can replace; a search item in a batch needs the same ones a find does */
+export type StateReadOptions = StateFindOptions;
+
 /** how a read ended */
-export type StateReadStatus = "ok" | "empty" | "not_found" | "parse_error" | "legacy_stream" | "refused";
+export type StateReadStatus =
+  | "ok"
+  | "empty"
+  | "not_found"
+  | "parse_error"
+  | "legacy_stream"
+  | "refused"
+  // only a batch gives these: a search item that qmd cannot serve, and an item left for a later call
+  | "unsupported"
+  | "truncated";
 
 /** what a read returns: prose for the agent, and the reason in machine form */
 export interface StateReadResult {
@@ -110,6 +135,8 @@ export interface StateReadResult {
   readonly text: string;
   /** the refusal behind a `legacy_stream` status */
   readonly issues?: readonly StateIssue[];
+  /** a batch's outcome per item, in input order */
+  readonly results?: readonly BatchEntry<StateReadStatus>[];
 }
 
 /** views the engine serves */
@@ -118,27 +145,95 @@ const VIEWS: readonly string[] = ["brief", "runnable", "outline"];
 /** longest list of refs or headings a no-match reply names */
 const SUGGESTION_LIMIT = 20;
 
-/** most differing characters at which a same-length ref still counts as a typo for another */
-const TYPO_DISTANCE = 2;
-
 /** fields that name no attribute but a reader may still ask for */
 const PSEUDO_FIELDS: readonly string[] = ["ref", "body", "text", "owner", "acceptance"];
 
 /** attributes that carry the time of a node, in the order tried */
 const TIME_ATTRIBUTES: readonly string[] = ["at", "decidedAt", "recordedAt", "requestedAt", "created"];
 
+/** every field of a read, so a batch can tell a stray one; the type keeps the list whole */
+const READ_FIELDS: ReadonlySet<string> = new Set(
+  Object.keys({
+    stream: 0, doc: 0, slug: 0, agent: 0, view: 0, ref: 0, span: 0, type: 0, where: 0, fields: 0, section: 0, row: 0,
+    around: 0, since: 0, until: 0, tail: 0, limit: 0, cursor: 0, full: 0,
+  } satisfies Record<keyof Omit<StateReadInput, "items">, 0>),
+);
+
 /**
  * reads state as prose
  * @param root absolute state root
+ * @param input what to read and how to select it, or the defaults of the `items` to read
+ * @param options replacements for collaborators
+ * @returns the reply and how the read ended
+ */
+export function stateRead(root: string, input: StateReadInput, options: StateReadOptions = {}): StateReadResult {
+  return readBatch(openSession(root), input, options);
+}
+
+/**
+ * reads state through a session the caller supplies, so every item shares what it parsed
+ * @param session the state root, possibly overlaid with bytes the caller drafted
+ * @param input what to read, or the defaults of the `items` to read
+ * @param options replacements for collaborators
+ * @returns the reply, with a status per item when the call listed items
+ */
+export function readBatch(session: StateSession, input: StateReadInput, options: StateReadOptions = {}): StateReadResult {
+  if (input.items === undefined) return readOne(session, input);
+
+  const refusal = batchRefusal(session, input, "items", READ_FIELDS);
+
+  if (refusal !== undefined) return refusal;
+
+  const items = input.items as readonly unknown[];
+  const stray = items.findIndex((item) => !isItem(item));
+
+  if (stray >= 0) return refused(`item ${stray + 1} is neither a read nor a search`);
+
+  return runBatch(labelsOf(items as readonly ReadItem[]), (index) => readItem(session, input, items[index] as ReadItem, options));
+}
+
+/**
+ * tells whether an item is a read or a search
+ * @param item what the caller listed
+ * @returns true for an object of read fields, or a `find` object with at most a label beside it
+ */
+function isItem(item: unknown): boolean {
+  if (!isRecord(item)) return false;
+
+  return "find" in item ? isRecord(item.find) && Object.keys(item).every((key) => key === "find" || key === "label") : true;
+}
+
+/**
+ * runs one item of a batch
+ * @param session the state root
+ * @param defaults the call's own fields
+ * @param item the read or search to run
+ * @param options replacements for collaborators
+ * @returns the item's reply, a refusal when it carries a field the tool does not take
+ */
+function readItem(session: StateSession, defaults: StateReadInput, item: ReadItem, options: StateReadOptions): StateReadResult {
+  if ("find" in item) {
+    const stray = unknownField(item.find, FIND_FIELDS);
+
+    return stray === undefined ? findWith(session, { stream: defaults.stream, ...item.find }, options) : refused(stray);
+  }
+
+  const stray = unknownField(item, READ_FIELDS);
+
+  return stray === undefined ? readOne(session, { ...defaults, ...item }) : refused(stray);
+}
+
+/**
+ * reads one document
+ * @param session the state root
  * @param input what to read and how to select it
  * @returns the reply and how the read ended
  */
-export function stateRead(root: string, input: StateReadInput): StateReadResult {
+function readOne(session: StateSession, input: StateReadInput): StateReadResult {
   const issue = windowIssue(input);
 
   if (issue !== undefined) return refused(issue);
 
-  const session = openSession(root);
   const scope = scopeOf(session, input.stream);
 
   if (typeof scope === "object") return scope;
@@ -454,19 +549,6 @@ function isRange(ref: StateReadInput["ref"]): ref is { readonly from: string; re
   return typeof ref === "object" && !Array.isArray(ref);
 }
 
-/**
- * turns a filter into `select`'s form: a list means any of
- * @param where the filter an agent wrote
- * @returns the filter `select` takes, undefined for none
- */
-export function whereOf(where: StateWhere | undefined): NodeQuery["where"] {
-  if (where === undefined) return undefined;
-
-  return Object.fromEntries(
-    Object.entries(where).map(([key, value]) => [key, Array.isArray(value) ? { in: value } : value]),
-  ) as NodeQuery["where"];
-}
-
 /** what a selection found, and the refs it was asked for and did not find */
 interface Collected {
   readonly nodes: readonly NodeView[];
@@ -661,16 +743,6 @@ function suggest(ref: string, loaded: LoadedDocument): string {
     .find((candidate): candidate is string => candidate !== undefined && candidate !== ref && isTypo(ref, candidate));
 
   return near === undefined ? ref : `${ref} (did you mean ${near}?)`;
-}
-
-/**
- * tells whether two refs of equal length differ in at most {@link TYPO_DISTANCE} characters, the slip a reader makes copying a ref
- * @param left one ref
- * @param right the other
- * @returns true when the refs are a likely typo of each other
- */
-export function isTypo(left: string, right: string): boolean {
-  return left.length === right.length && [...left].filter((char, index) => char !== right[index]).length <= TYPO_DISTANCE;
 }
 
 /**
