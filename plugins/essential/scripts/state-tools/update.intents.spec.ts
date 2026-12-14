@@ -857,14 +857,31 @@ describe("fn:stateUpdate intents", () => {
       expect(attributesOf(events, "event-9-2")).toMatchObject({ eventType: "sweep", invalidates: ["task-LFE"] });
     });
 
-    it("should refuse a generic set of a decision's status to accepted, naming decide", () => {
+    it("should reject a proposed decision in one call with its own event and no sweep", () => {
+      const tree = releaseTree();
+
+      run(tree, [{ ...VENDOR, affects: ["task-LFE"] } as UpdateOp]);
+
+      const result = run(tree, [{ decide: "vendor-zod", status: "rejected" } as UpdateOp]);
+      const events = select(parse(tree.read(journal)), { node: "state:event" }).map((match) => match.node.ref);
+
+      expect(result.status).toBe("ok");
+      expect(frontOf(tree.read(decision("vendor-zod")), "decision")).toMatchObject({ status: "rejected" });
+      expect(events.filter((ref) => ref?.startsWith("event-9-"))).toEqual(["event-9-1"]);
+      expect(attributesOf(tree.read(journal), "event-9-1")).toMatchObject({ eventType: "decision", summary: "rejected decisions/vendor-zod.mdcx: Vendor Zod", decision: "../decisions/vendor-zod.mdcx" });
+      expect(attributesOf(tree.read(state), "task-LFE")).not.toHaveProperty("validity");
+    });
+
+    it.each(["proposed", "accepted", "rejected", "superseded"])("should refuse a generic set of a decision's status to %s, naming decide", (status) => {
       const tree = releaseTree();
       const before = tree.read(decision("zod-only"));
 
-      const result = run(tree, [{ doc: "decision", slug: "zod-only", set: "@status", to: "accepted" } as UpdateOp]);
+      const result = run(tree, [{ doc: "decision", slug: "zod-only", set: "@status", to: status } as UpdateOp]);
 
       expect(result.status).toBe("refused");
-      expect(result.text).toContain("accept a proposed decision with {decide: zod-only, status: accepted}, which runs its sweep");
+      expect(result.text).toContain(
+        "a decision's status moves only through decide: {decide: zod-only, status: accepted} or {decide: zod-only, status: rejected} for a proposed one, or a successor's decide with supersedes: zod-only to reverse an accepted one",
+      );
       expect(tree.read(decision("zod-only"))).toBe(before);
     });
 
@@ -931,7 +948,7 @@ describe("fn:stateUpdate intents", () => {
     it.each([
       ["no headline", { headline: " " }, "refused", "name the decision's headline"],
       ["no provenance", { provenance: [] }, "refused", "name the decision's provenance: the approval, question, or source it came from"],
-      ["a status it does not write", { status: "rejected" }, "refused", "status 'rejected' is not one a decide writes: proposed, accepted"],
+      ["a status it does not write", { status: "rejected" }, "refused", "status 'rejected' is not one a new decision takes: proposed, accepted; only a proposed decision is rejected"],
       ["a missing predecessor", { supersedes: "missing" }, "not_found", "no decision decisions/missing.mdcx to supersede"],
       ["a superseded predecessor", { supersedes: "json-schema" }, "refused", "decisions/json-schema.mdcx is already superseded by zod-only.mdcx; supersede that decision instead"],
     ] as const)("should refuse a decision with %s, writing nothing", (_, change, status, reason) => {
@@ -945,7 +962,9 @@ describe("fn:stateUpdate intents", () => {
     });
 
     it.each([
-      ["a superseded decision", [], { decide: "json-schema", status: "accepted" }, "json-schema: decisions/json-schema.mdcx already exists as superseded; decide on an existing decision only accepts a proposed one, with {decide: json-schema, status: accepted}"],
+      ["a superseded decision", [], { decide: "json-schema", status: "accepted" }, "json-schema: decisions/json-schema.mdcx already exists as superseded; decide on an existing decision only settles a proposed one, with {decide: json-schema, status: accepted} or {decide: json-schema, status: rejected}"],
+      ["an accepted decision, to reject it", [{ ...VENDOR, status: "accepted" }], { decide: "vendor-zod", status: "rejected" }, "vendor-zod: decisions/vendor-zod.mdcx is accepted; reverse it by superseding it: decide a successor with supersedes: vendor-zod"],
+      ["a proposed decision, rejected with fields", [VENDOR], { decide: "vendor-zod", status: "rejected", affects: ["task-LFE"] }, "vendor-zod: rejecting decisions/vendor-zod.mdcx keeps its text; drop affects, giving only the status"],
       ["a proposed decision with its text again", [VENDOR], { ...VENDOR, status: "accepted" }, "vendor-zod: accepting decisions/vendor-zod.mdcx keeps its text; drop headline, decision, rationale, provenance, giving only affects, invalidates or preserves"],
     ] as const)("should refuse a decide on %s whose file exists", (_, setup, op, reason) => {
       const tree = releaseTree();

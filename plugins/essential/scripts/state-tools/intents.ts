@@ -58,8 +58,8 @@ export interface DecideOp {
   readonly rationale: string;
   /** the approval, question, or source the decision came from */
   readonly provenance: readonly string[];
-  /** default proposed; accepted runs the blast-radius sweep */
-  readonly status?: "proposed" | "accepted";
+  /** default proposed; accepted runs the blast-radius sweep; accepted or rejected on an existing proposed decision decides it */
+  readonly status?: "proposed" | "accepted" | "rejected";
   /** default the main agent */
   readonly owner?: string;
   readonly alternatives?: string;
@@ -536,7 +536,10 @@ function refused(refusal: string): Extract<IntentPlan, { readonly refusal: strin
   return { refusal, status: "refused" };
 }
 
-/** decision statuses a `decide` writes; rejected and superseded come from later decisions */
+/**
+ * statuses a new decision takes; a later decide accepts or rejects a proposed one, and a successor's decide with
+ * `supersedes` supersedes it
+ */
 const DECIDED: readonly string[] = ["proposed", "accepted"];
 
 /**
@@ -552,7 +555,7 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
   const record = `decisions/${op.decide}.mdcx`;
   const existing = state.read(`${folder}/${record}`);
 
-  if (existing !== undefined) return planAccept(state, op, `${folder}/${record}`, existing);
+  if (existing !== undefined) return planSettle(state, op, `${folder}/${record}`, existing);
 
   const blank = (["headline", "decision", "rationale"] as const).find((key) => typeof op[key] !== "string" || op[key].trim() === "");
 
@@ -560,7 +563,7 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
 
   if (!Array.isArray(op.provenance) || op.provenance.length === 0) return refused("name the decision's provenance: the approval, question, or source it came from");
 
-  if (!DECIDED.includes(status)) return refused(`status '${status}' is not one a decide writes: ${DECIDED.join(", ")}`);
+  if (!DECIDED.includes(status)) return refused(`status '${status}' is not one a new decision takes: ${DECIDED.join(", ")}; only a proposed decision is rejected`);
 
   const predecessor = op.supersedes?.replace(/^decisions\//, "").replace(/\.mdcx$/, "");
   const replacing = predecessor === undefined ? [] : supersedeOps(state, folder, predecessor, op.decide);
@@ -610,39 +613,53 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
   };
 }
 
-/** the fields of a new decision's text and provenance, which accepting a proposed decision keeps as written */
+/** the fields of a new decision's text and provenance, which settling a proposed decision keeps as written */
 const TEXT_KEYS = ["headline", "decision", "rationale", "provenance", "owner", "alternatives", "tradeoffs", "impact", "evidence", "supersedes", "effectiveFrom"] as const;
 
+/** the causal fields an acceptance may add to a proposed decision */
+const CAUSAL_KEYS = ["affects", "invalidates", "preserves"] as const;
+
 /**
- * plans the acceptance of a proposed decision: its status, any causal fields the op adds, its event, and the sweep its
- * `affects` and `invalidates` call for; any other decide on an existing decision is refused
+ * plans the settling of a proposed decision: acceptance sets its status, any causal fields the op adds, its event, and
+ * the sweep its `affects` and `invalidates` call for; rejection sets its status and its event; any other decide on an
+ * existing decision is refused, an accepted one being reversed only by a successor that supersedes it
  * @param state the stream
  * @param op the decide
  * @param path state-root-relative path of the decision
  * @param source the decision as it stands
  * @returns the plan
  */
-function planAccept(state: IntentState, op: DecideOp, path: string, source: string): IntentPlan {
+function planSettle(state: IntentState, op: DecideOp, path: string, source: string): IntentPlan {
   const folder = posix.dirname(state.streamPath);
   const record = posix.relative(folder, path);
   const attributes = rootAttributes(source, "state:decision");
+  const settle = `{decide: ${op.decide}, status: accepted} or {decide: ${op.decide}, status: rejected}`;
 
-  if (attributes.status !== "proposed" || op.status !== "accepted") {
-    return refused(`${record} already exists as ${String(attributes.status)}; decide on an existing decision only accepts a proposed one, with {decide: ${op.decide}, status: accepted}`);
+  if (attributes.status === "accepted") {
+    return refused(`${record} is accepted; reverse it by superseding it: decide a successor with supersedes: ${op.decide}`);
   }
 
-  const given = TEXT_KEYS.filter((key) => op[key] !== undefined);
+  if (attributes.status !== "proposed" || (op.status !== "accepted" && op.status !== "rejected")) {
+    return refused(`${record} already exists as ${String(attributes.status)}; decide on an existing decision only settles a proposed one, with ${settle}`);
+  }
 
-  if (given.length > 0) return refused(`accepting ${record} keeps its text; drop ${given.join(", ")}, giving only affects, invalidates or preserves`);
+  const given = [...TEXT_KEYS, ...(op.status === "rejected" ? CAUSAL_KEYS : [])].filter((key) => op[key] !== undefined);
+  const allowed = op.status === "rejected" ? "giving only the status" : "giving only affects, invalidates or preserves";
 
-  const causal = (["affects", "invalidates", "preserves"] as const).filter((key) => (op[key]?.length ?? 0) > 0);
+  if (given.length > 0) return refused(`${op.status === "accepted" ? "accepting" : "rejecting"} ${record} keeps its text; drop ${given.join(", ")}, ${allowed}`);
+
+  const event = eventOp(state, "decision", posix.basename(folder), `${op.status} ${record}: ${String(attributes.headline)}`, [], [], path);
+
+  if (op.status === "rejected") return { ops: [{ doc: path, set: "@status", to: "rejected" }, event] };
+
+  const causal = CAUSAL_KEYS.filter((key) => (op[key]?.length ?? 0) > 0);
   const entries = (key: "affects" | "invalidates"): readonly string[] => op[key] ?? (attributes[key] as readonly string[] | undefined) ?? [];
 
   return {
     ops: [
       { doc: path, set: "@status", to: "accepted" },
       ...causal.map((key): UpdateOp => ({ doc: path, set: `@${key}`, to: op[key] as readonly string[] })),
-      eventOp(state, "decision", posix.basename(folder), `accepted ${record}: ${String(attributes.headline)}`, [], [], path),
+      event,
       ...sweepOps(state, path, [...entries("affects"), ...entries("invalidates")]),
     ],
   };
