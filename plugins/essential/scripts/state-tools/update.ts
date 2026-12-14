@@ -311,7 +311,7 @@ export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateD
   try {
     const call = openCall(root, input, deps);
 
-    input.ops.forEach((op, index) => applyOp(call, input, op, index));
+    applyOps(call, input);
 
     const engine = rebuildDerived(call);
 
@@ -389,17 +389,332 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
   };
 }
 
+/** consecutive ops on one document, planned against one parse and applied in one patch */
+interface Run {
+  readonly draft: Draft;
+  /** the parse every op of the run is planned against */
+  readonly document: Mdcx<ParsedNamespace>;
+  readonly planned: Planned[];
+  /** refs an op of the run inserted, removed, or edited the text of, which a later op cannot plan against the run's parse */
+  readonly reshaped: Set<string>;
+  /** `<ref>.<attribute>` or `@<attribute>` an op of the run set, which a second set or an `expect` must see written */
+  readonly keys: Set<string>;
+  /** where the run's ops edit the source */
+  readonly footprints: Footprint[];
+}
+
+/** one op planned against its run's parse */
+interface Planned {
+  readonly op: UpdateOp;
+  readonly index: number;
+  readonly step: Step;
+}
+
+/** the source an edit touches: a node it rewrites or an attribute it sets, or the place it inserts at */
+type Footprint =
+  | { readonly kind: "rewrite" | "set"; readonly start: number; readonly end: number }
+  | { readonly kind: "insert"; readonly offset: number; readonly place: string };
+
 /**
- * stages one op on its document
+ * stages every op, each document's consecutive ops planned against one parse and applied in one patch, then checks each
+ * document once; a failure names the first op that fails when the ops are applied one at a time
  * @param call the working set
- * @param input the call, naming the default document
+ * @param input the call
+ */
+function applyOps(call: Call, input: StateUpdateInput): void {
+  let run: Run | undefined;
+
+  try {
+    input.ops.forEach((op, index) => {
+      const draft = draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent);
+
+      run = place(call, run?.draft === draft && !reshapes(run, op) ? run : (flush(call, run, draft) as Run), op, index);
+    });
+    flush(call, run);
+  } catch (exception) {
+    if (!(exception instanceof Halt)) throw exception;
+
+    // an earlier op's failure wins, as it did when every op was checked on its own
+    settle(call, input);
+
+    throw exception;
+  }
+
+  settle(call, input);
+}
+
+/**
+ * plans an op into a run, cutting the run first when the op's edits meet an earlier op's
+ * @param call the working set
+ * @param run the run the op joins
+ * @param op the op
+ * @param index its position
+ * @returns the run now holding the op
+ */
+function place(call: Call, run: Run, op: UpdateOp, index: number): Run {
+  const planned = plan(call, run, op, index);
+  const footprints = footprintsOf(planned.step);
+
+  if (footprints.some((footprint) => run.footprints.some((earlier) => meets(footprint, earlier)))) {
+    return place(call, flush(call, run, run.draft) as Run, op, index);
+  }
+
+  run.planned.push(planned);
+  run.footprints.push(...footprints);
+  refsOf(op).written.forEach((ref) => run.reshaped.add(ref));
+
+  if ("set" in op) run.keys.add(op.set);
+
+  return run;
+}
+
+/**
+ * plans one op against its run's parse; a refusal first applies the run's earlier ops, so their own failures come first
+ * @param call the working set
+ * @param run the run
+ * @param op the op
+ * @param index its position
+ * @returns the planned op
+ */
+function plan(call: Call, run: Run, op: UpdateOp, index: number): Planned {
+  try {
+    return { op, index, step: stepOf(call, run.draft, run.document, op, index) };
+  } catch (exception) {
+    if (exception instanceof Halt) flush(call, run);
+
+    throw exception;
+  }
+}
+
+/**
+ * tells whether an op names a node an earlier op of the run inserted, removed, or edited the text of, or sets an
+ * attribute the run already set, so it must be planned against the run's result
+ * @param run the run
+ * @param op the op
+ * @returns true when the op needs a run of its own
+ */
+function reshapes(run: Run, op: UpdateOp): boolean {
+  return refsOf(op).named.some((ref) => run.reshaped.has(ref)) || ("set" in op && run.keys.has(op.set));
+}
+
+/**
+ * lists the refs an op names and those whose node it adds, removes, or edits the text of
+ * @param op the op
+ * @returns the refs
+ */
+function refsOf(op: UpdateOp): { readonly named: readonly string[]; readonly written: readonly string[] } {
+  if ("set" in op) return { named: op.set.startsWith("@") ? [] : [op.set.slice(0, Math.max(op.set.indexOf("."), 0))], written: [] };
+
+  if ("replace" in op) {
+    const ref = op.replace.replace(/\.(?:body|text)$/, "");
+
+    return { named: [ref], written: [ref] };
+  }
+
+  if ("insert" in op) return { named: [op.insert.ref, ...[op.before, op.after].filter((ref) => ref !== undefined)], written: [op.insert.ref] };
+
+  if ("append" in op) return { named: [op.append.ref], written: [op.append.ref] };
+
+  return "remove" in op ? { named: [op.remove], written: [op.remove] } : { named: [], written: [] };
+}
+
+/**
+ * finds where a step's edits touch the source; a front-matter set touches only the front matter, which no node edit reaches
+ * @param step the planned step
+ * @returns the footprints
+ */
+function footprintsOf(step: Step): readonly Footprint[] {
+  return step.edits.flatMap((edit): readonly Footprint[] => {
+    const range = "range" in edit.target ? (edit.target as NodeMatch).range : undefined;
+    const [start, end] = [range?.start.offset, range?.end.offset];
+
+    // a target without offsets leaves the check to the patch, whose refusal replays the run op by op
+    if (start === undefined || end === undefined || ((edit.target as NodeMatch).path.length === 0 && edit.action === "setAttribute")) return [];
+
+    if (edit.action === "insert") {
+      return [{ kind: "insert", offset: edit.position === "before" ? start : end, place: `${start}:${end}:${edit.position}:${step.mode ?? "anchor"}` }];
+    }
+
+    return [{ kind: edit.action === "setAttribute" ? "set" : "rewrite", start, end }];
+  });
+}
+
+/**
+ * tells whether two edits of one run would meet: a rewritten node that another edit touches, or two inserts at one offset
+ * that separate ops would not write side by side
+ * @param footprint the later edit's
+ * @param earlier an earlier edit's
+ * @returns true when the later op needs a run of its own
+ */
+function meets(footprint: Footprint, earlier: Footprint): boolean {
+  if (footprint.kind === "insert" && earlier.kind === "insert") return footprint.offset === earlier.offset && footprint.place !== earlier.place;
+
+  if (footprint.kind === "insert" || earlier.kind === "insert") {
+    const [point, span] = footprint.kind === "insert" ? [footprint, earlier] : [earlier as Extract<Footprint, { kind: "insert" }>, footprint];
+
+    return span.kind === "rewrite" && span.start <= point.offset && point.offset <= span.end;
+  }
+
+  return (footprint.kind === "rewrite" || earlier.kind === "rewrite") && footprint.start < earlier.end && earlier.start < footprint.end;
+}
+
+/**
+ * applies a run in one patch, replaying it op by op when the patch is refused so the refusal names its op
+ * @param call the working set
+ * @param run the run, absent before the first op
+ * @param next the document the next run edits
+ * @returns a new, empty run on that document
+ */
+function flush(call: Call, run: Run | undefined, next?: Draft): Run | undefined {
+  if (run !== undefined && run.planned.length > 0) {
+    try {
+      const patched = patch(run.draft.source, combined(run));
+
+      run.draft.source = patched.source;
+      run.draft.parsed = { source: patched.source, document: patched.document };
+      run.planned.forEach((planned) => record(call, run.draft, planned));
+    } catch (exception) {
+      if (exception instanceof Halt) throw exception;
+
+      run.planned.forEach(({ op, index }) => applyOne(call, run.draft, op, index));
+    } finally {
+      run.planned.length = 0;
+    }
+  }
+
+  return next === undefined
+    ? undefined
+    : { draft: next, document: parsedOf(next), planned: [], reshaped: new Set(), keys: new Set(), footprints: [] };
+}
+
+/**
+ * joins a run's edits into one batch, writing the nodes ops insert at one place as one insert in the order the ops would leave them
+ * @param run the run
+ * @returns the edits
+ */
+function combined(run: Run): readonly PatchEdit[] {
+  const edits: PatchEdit[] = [];
+  const places = new Map<string, number>();
+
+  for (const { step } of run.planned) {
+    for (const edit of step.edits) {
+      const [footprint] = footprintsOf({ ...step, edits: [edit] });
+      const at = footprint?.kind === "insert" ? places.get(footprint.place) : undefined;
+
+      if (footprint?.kind === "insert" && at === undefined) places.set(footprint.place, edits.length);
+
+      if (at === undefined || edit.action !== "insert") {
+        edits.push(edit);
+        continue;
+      }
+
+      const earlier = edits[at] as Extract<PatchEdit, { readonly action: "insert" }>;
+      const content = [earlier.content].flat() as NodeShape[];
+
+      // each insert after an anchor lands next to it, ahead of what earlier ops put there
+      edits[at] = { ...earlier, content: earlier.position === "after" && step.mode !== "end" ? [edit.content as NodeShape, ...content] : [...content, edit.content as NodeShape] };
+    }
+  }
+
+  return edits;
+}
+
+/**
+ * applies one op on its own, as a replay of a refused run does
+ * @param call the working set
+ * @param draft the document
  * @param op the op
  * @param index its position
  */
-function applyOp(call: Call, input: StateUpdateInput, op: UpdateOp, index: number): void {
-  const draft = draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent);
+function applyOne(call: Call, draft: Draft, op: UpdateOp, index: number): void {
+  record(call, draft, { op, index, step: applyStep(call, draft, op, index) });
+}
+
+/**
+ * accounts for an op that landed in its draft
+ * @param call the working set
+ * @param draft the document
+ * @param planned the op and its step
+ */
+function record(call: Call, draft: Draft, planned: Planned): void {
+  call.applied.push({ index: planned.index, path: draft.path, ...planned.step.applied });
+  call.fills.push(...(planned.step.fills ?? []));
+}
+
+/**
+ * checks each document the ops landed in once: it must decode and stay within its limit; a failure replays that
+ * document's ops one at a time from disk to name the first op that fails, and the earliest such op across documents wins
+ * @param call the working set
+ * @param input the call
+ */
+function settle(call: Call, input: StateUpdateInput): void {
+  const failures = [...new Set(call.applied.map((applied) => applied.path))].flatMap((path) => {
+    const draft = call.drafts.get(path) as Draft;
+
+    if (decodeAnyDocument(draft.source, draft.kind, draft.path).status !== "invalid" && limitRefusal(call, draft) === undefined) return [];
+
+    return [firstFailure(call, draft, call.applied.filter((applied) => applied.path === path).map(({ index }) => index), input)];
+  });
+  const [first] = failures.sort((left, right) => left.index - right.index);
+
+  if (first !== undefined) throw new Halt(first.result);
+}
+
+/**
+ * applies a document's ops one at a time from its bytes on disk, checking each, to find the first that fails
+ * @param call the working set
+ * @param draft the document
+ * @param indexes the positions of its ops
+ * @param input the call
+ * @returns the failing op's position and its refusal
+ */
+function firstFailure(
+  call: Call,
+  draft: Draft,
+  indexes: readonly number[],
+  input: StateUpdateInput,
+): { readonly index: number; readonly result: StateUpdateResult } {
+  const scratch: Draft = { path: draft.path, kind: draft.kind, original: draft.original, read: draft.read, source: draft.original };
+
+  for (const index of indexes) {
+    const op = input.ops[index] as UpdateOp;
+    const label = `op ${index + 1} ${labelOf(op)}`;
+
+    try {
+      applyStep(call, scratch, op, index);
+    } catch (exception) {
+      if (exception instanceof Halt) return { index, result: exception.result };
+
+      throw exception;
+    }
+
+    const decoded = decodeAnyDocument(scratch.source, scratch.kind, scratch.path);
+
+    if (decoded.status === "invalid") return { index, result: refusedLines([`${label}: ${decoded.issues.map((issue) => issue.message).join("; ")}`]) };
+
+    const refusal = limitRefusal(call, scratch);
+
+    if (refusal !== undefined) return { index, result: refusedLines([`${label}: ${refusal}`]) };
+  }
+
+  // the ops pass one at a time yet not together, which only their combined effect on the document explains
+  const index = indexes.at(-1) as number;
+  const issues = decodeAnyDocument(draft.source, draft.kind, draft.path);
+  const detail = issues.status === "invalid" ? issues.issues.map((issue) => issue.message).join("; ") : (limitRefusal(call, draft) as string);
+
+  return { index, result: refusedLines([`op ${index + 1} ${labelOf(input.ops[index] as UpdateOp)}: ${detail}`]) };
+}
+
+/**
+ * plans one op against a draft's current bytes and patches it in, without accounting for it
+ * @param call the working set
+ * @param draft the document
+ * @param op the op
+ * @param index its position
+ * @returns the step it applied
+ */
+function applyStep(call: Call, draft: Draft, op: UpdateOp, index: number): Step {
   const document = parsedOf(draft);
-  const label = `op ${index + 1} ${labelOf(op)}`;
   const step = stepOf(call, draft, document, op, index);
 
   try {
@@ -411,18 +726,7 @@ function applyOp(call: Call, input: StateUpdateInput, op: UpdateOp, index: numbe
     throw new Halt(patchFailure(call, draft, document, op, index, exception));
   }
 
-  const decoded = decodeAnyDocument(draft.source, draft.kind, draft.path);
-
-  if (decoded.status === "invalid") {
-    throw new Halt(refusedLines([`${label}: ${decoded.issues.map((issue) => issue.message).join("; ")}`]));
-  }
-
-  call.applied.push({ index, path: draft.path, ...step.applied });
-
-  // checked after every op, so a call that outgrows a document stops there rather than parsing the rest
-  const refusal = limitRefusal(call, draft);
-
-  if (refusal !== undefined) throw new Halt(refusedLines([`${label}: ${refusal}`]));
+  return step;
 }
 
 /**
@@ -444,6 +748,10 @@ function parsedOf(draft: Draft): Mdcx<ParsedNamespace> {
 interface Step {
   readonly edits: readonly PatchEdit[];
   readonly applied: Omit<Applied, "index" | "path">;
+  /** attributes whose locators need receipt hashes once every op has run */
+  readonly fills?: readonly Fill[];
+  /** `end` for a node that goes at the end of a section or document, after whatever earlier ops put there */
+  readonly mode?: "end";
 }
 
 /**
@@ -468,9 +776,9 @@ function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: U
     };
   }
 
-  if ("insert" in op) return insertStep(call, draft, document, op, index);
+  if ("insert" in op) return insertStep(draft, document, op, index);
 
-  if ("append" in op) return appendStep(call, draft, document, op, index);
+  if ("append" in op) return appendStep(draft, document, op, index);
 
   if ("remove" in op) {
     return {
@@ -523,10 +831,9 @@ function setStep(
 
   const value = refuseHash(op.to, op, index);
 
-  if (holdsUri(value)) call.fills.push({ path: draft.path, ...(ref === undefined ? {} : { ref }), keys: [key] });
-
   return {
     edits: [{ action: "setAttribute", target, key, value: value as never }],
+    ...(holdsUri(value) ? { fills: [{ path: draft.path, ...(ref === undefined ? {} : { ref }), keys: [key] }] } : {}),
     applied: {
       ...(ref === undefined ? {} : { ref }),
       change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}`,
@@ -548,7 +855,6 @@ function expected(current: unknown, expect: StateValue | undefined): boolean {
 
 /**
  * plans an `insert` beside a ref
- * @param call the working set
  * @param draft the document
  * @param document its parse
  * @param op the op
@@ -556,7 +862,6 @@ function expected(current: unknown, expect: StateValue | undefined): boolean {
  * @returns the edit and the op's account
  */
 function insertStep(
-  call: Call,
   draft: Draft,
   document: Mdcx<ParsedNamespace>,
   op: Extract<UpdateOp, { readonly insert: NodeInput }>,
@@ -566,22 +871,18 @@ function insertStep(
 
   if (anchor === undefined) throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: name before or after`]));
 
+  const target = nodeOf(document, anchor, index);
+  const { content, fills } = nodeShape(draft, document, op.insert, op, index);
+
   return {
-    edits: [
-      {
-        action: "insert",
-        target: nodeOf(document, anchor, index),
-        position: op.before === undefined ? "after" : "before",
-        content: nodeShape(call, draft, document, op.insert, op, index),
-      },
-    ],
+    edits: [{ action: "insert", target, position: op.before === undefined ? "after" : "before", content }],
     applied: addedNode(op.insert.ref),
+    fills,
   };
 }
 
 /**
  * plans an `append` at the end of a section or of the document
- * @param call the working set
  * @param draft the document
  * @param document its parse
  * @param op the op
@@ -589,18 +890,19 @@ function insertStep(
  * @returns the edit and the op's account
  */
 function appendStep(
-  call: Call,
   draft: Draft,
   document: Mdcx<ParsedNamespace>,
   op: Extract<UpdateOp, { readonly append: NodeInput }>,
   index: number,
 ): Step {
-  const content = nodeShape(call, draft, document, op.append, op, index);
+  const { content, fills } = nodeShape(draft, document, op.append, op, index);
 
   if (op.section === undefined) {
     return {
       edits: [{ action: "insert", target: rootOf(document, draft.kind), position: "last", content }],
       applied: addedNode(op.append.ref),
+      fills,
+      mode: "end",
     };
   }
 
@@ -621,6 +923,8 @@ function appendStep(
   return {
     edits: [{ action: "insert", target: siblings.at(-1) as NodeMatch, position: "after", content }],
     applied: addedNode(op.append.ref),
+    fills,
+    mode: "end",
   };
 }
 
@@ -635,15 +939,20 @@ function addedNode(ref: string): Step["applied"] {
 
 /**
  * builds the node an insert writes, refusing a ref already taken and an agent-written hash
- * @param call the working set
  * @param draft the document
  * @param document its parse
  * @param input the node
  * @param op the op
  * @param index its position
- * @returns the node
+ * @returns the node, and its attributes whose locators need receipt hashes
  */
-function nodeShape(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, input: NodeInput, op: UpdateOp, index: number): NodeShape {
+function nodeShape(
+  draft: Draft,
+  document: Mdcx<ParsedNamespace>,
+  input: NodeInput,
+  op: UpdateOp,
+  index: number,
+): { readonly content: NodeShape; readonly fills: readonly Fill[] } {
   if (select(document, { ref: input.ref }).length > 0) {
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${input.ref} already exists`]));
   }
@@ -654,16 +963,17 @@ function nodeShape(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, in
 
   const keys = Object.entries(attributes ?? {}).filter(([, value]) => holdsUri(value));
 
-  if (keys.length > 0) call.fills.push({ path: draft.path, ref: input.ref, keys: keys.map(([key]) => key) });
-
   return {
-    kind: "state",
-    type: input.type.replace(/^state:/, ""),
-    form: "block",
-    ref: input.ref,
-    ...(attributes === undefined ? {} : { attributes }),
-    children,
-  } as unknown as NodeShape;
+    content: {
+      kind: "state",
+      type: input.type.replace(/^state:/, ""),
+      form: "block",
+      ref: input.ref,
+      ...(attributes === undefined ? {} : { attributes }),
+      children,
+    } as unknown as NodeShape,
+    fills: keys.length === 0 ? [] : [{ path: draft.path, ref: input.ref, keys: keys.map(([key]) => key) }],
+  };
 }
 
 /** a node of a parsed body, as `json()` gives it */
@@ -1307,8 +1617,7 @@ function rebuildDerived(call: Call): ReadonlyMap<string, number> {
 
   rollJournals(call);
   rebuildReview(call);
-  bumpRevision(call);
-  stampUpdated(call);
+  stampRoots(call);
 
   return new Map(
     [...call.drafts.values()].map((draft) => [draft.path, byteLength(draft.source) - (before.get(draft.path) ?? byteLength(draft.original))]),
@@ -1316,30 +1625,34 @@ function rebuildDerived(call: Call): ReadonlyMap<string, number> {
 }
 
 /**
- * sets the update time of every changed document whose root carries one
+ * bumps the stream's revision once for a call that changes anything, per `essential:references/state-format.md`, and sets
+ * the update time of every changed document whose root carries one, in one patch per document
  * @param call the working set
  */
-function stampUpdated(call: Call): void {
-  for (const draft of changedDrafts(call)) {
-    const attributes = (rootOf(parsedOf(draft), draft.kind).node as NodeView).attributes ?? {};
+function stampRoots(call: Call): void {
+  const changed = changedDrafts(call);
 
-    if ("updated" in attributes) setRoot(draft, "updated", timestamp(call.now));
+  if (changed.length === 0) return;
+
+  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+
+  for (const draft of new Set([stream, ...changed])) {
+    const target = rootOf(parsedOf(draft), draft.kind);
+    const attributes = (target.node as NodeView).attributes ?? {};
+    const revision = draft === stream ? attributes.stateRevision : undefined;
+    const edits: PatchEdit[] = typeof revision === "number" ? [{ action: "setAttribute", target, key: "stateRevision", value: revision + 1 }] : [];
+
+    if ("updated" in attributes && (edits.length > 0 || changed.includes(draft))) {
+      edits.push({ action: "setAttribute", target, key: "updated", value: timestamp(call.now) });
+    }
+
+    if (edits.length === 0) continue;
+
+    const patched = patch(draft.source, edits);
+
+    draft.source = patched.source;
+    draft.parsed = { source: patched.source, document: patched.document };
   }
-}
-
-/**
- * bumps the stream's revision and update time once for a call that changes anything, per `essential:references/state-format.md`
- * @param call the working set
- */
-function bumpRevision(call: Call): void {
-  if (changedDrafts(call).length === 0) return;
-
-  const draft = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
-
-  const attributes = (rootOf(parsedOf(draft), draft.kind).node as NodeView).attributes ?? {};
-  const revision = attributes.stateRevision;
-
-  if (typeof revision === "number") setRoot(draft, "stateRevision", revision + 1);
 }
 
 /**
@@ -1791,8 +2104,9 @@ function changedDrafts(call: Call): readonly Draft[] {
  */
 function headerOf(call: Call, input: StateUpdateInput): string {
   const rootPath = `${call.scope}/state.mdcx`;
-  const rootSource = call.drafts.get(rootPath)?.source ?? (call.session.content(rootPath) as string);
-  const revision = (rootOf(parse(rootSource), "stream").node as NodeView).attributes?.stateRevision;
+  const staged = call.drafts.get(rootPath);
+  const rootDocument = staged === undefined ? parse(call.session.content(rootPath) as string) : parsedOf(staged);
+  const revision = (rootOf(rootDocument, "stream").node as NodeView).attributes?.stateRevision;
   const [first] = call.applied;
   const path = (first as Applied).path;
   // after a roll the new events live in the segment, which is what the size describes
