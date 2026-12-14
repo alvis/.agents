@@ -690,7 +690,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, doc: "discovery", ops: [{ remove: "x" }] }, depsFor(tree));
 
       expect(result.status).toBe("not_found");
-      expect(result.text).toBe('no discovery document; start it with {create: "discovery", attrs: {…}}');
+      expect(result.text).toBe('no discovery document; start it with {create: "discovery", attrs: {…}, nodes: […]}');
     });
 
     it("should refuse a kind with several documents when no slug picks one", () => {
@@ -2418,18 +2418,18 @@ describe("fn:stateUpdate", () => {
 
       // each row lists the files the fixture links the document from, which go with it so its absence breaks no link
       it.each([
-        ["discovery", "state/discovery.mdcx", {}, [observation], []],
-        ["plan-detail", "state/plan.mdcx", {}, [{ type: "task-detail", ref: "task-LFE" }], []],
-        ["working", "state/working.mdcx", { focus: "Discovery", handback: "Resume the ledger" }, [], []],
-        ["revisions", "state/revisions.mdcx", {}, [], []],
-        ["unresolved", "state/unresolved.mdcx", {}, [], []],
-        ["approvals", "approvals.mdcx", {}, [], ["state/revisions.mdcx", "proposals/zod-only.mdcx", "changes/vendored-zod.mdcx"]],
-      ] as const)("should start an absent %s at its declared path, readable back", (kind, file, attrs, nodes, linking) => {
+        ["discovery", "state/discovery.mdcx", {}, { nodes: [observation] }, []],
+        ["plan-detail", "state/plan.mdcx", {}, { nodes: [{ type: "task-detail", ref: "task-LFE" }] }, []],
+        ["working", "state/working.mdcx", { focus: "Discovery", handback: "Resume the ledger" }, {}, []],
+        ["revisions", "state/revisions.mdcx", {}, { body: "# Revisions" }, []],
+        ["unresolved", "state/unresolved.mdcx", {}, { body: "# Unresolved" }, []],
+        ["approvals", "approvals.mdcx", {}, { body: "# Approvals" }, ["state/revisions.mdcx", "proposals/zod-only.mdcx", "changes/vendored-zod.mdcx"]],
+      ] as const)("should start an absent %s at its declared path, readable back", (kind, file, attrs, content, linking) => {
         const tree = createStateTree();
 
         for (const absent of [file, ...linking]) rmSync(join(tree.root, work, absent), { force: true });
 
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: kind, attrs, nodes: nodes as readonly NodeInput[] }] }, depsFor(tree));
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: kind, attrs, ...(content as { readonly body?: string; readonly nodes?: readonly NodeInput[] }) }] }, depsFor(tree));
         const written = tree.read(`${work}/${file}`);
 
         expect(result.status).toBe("ok");
@@ -2509,16 +2509,28 @@ describe("fn:stateUpdate", () => {
         expect(leased).toBe(false);
       });
 
-      it.each([
-        ["its kind", "discovery"],
-        ["its path", "state/discovery"],
-      ])("should name the create that starts it when an op addresses it absent by %s", (_, doc) => {
+      it("should refuse to start a document that takes nodes with neither nodes nor a body, which no later append could grow", () => {
         const tree = createStateTree();
 
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc, append: observation }] }, depsFor(tree));
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "discovery", attrs: {} }] }, depsFor(tree));
+
+        expect(result.status).toBe("refused");
+        expect(result.text.split("\n")[1]).toBe("op 1 create discovery: discovery starts with its first nodes or a title body; a document holding neither takes no appended node");
+        expect(existsSync(join(tree.root, discovery))).toBe(false);
+      });
+
+      it.each([
+        ["its kind", { doc: "discovery" }, '{create: "discovery", attrs: {…}, nodes: […]}'],
+        ["its path in the stream", { doc: "state/discovery" }, '{create: "discovery", attrs: {…}, nodes: […]}'],
+        ["its path in the state root", { doc: `${work}/state/discovery` }, '{create: "discovery", attrs: {…}, nodes: […]}'],
+        ["its kind and slug", { doc: "record-index", slug: "changes" }, '{create: "record-index", slug: "changes", attrs: {…}, nodes: […]}'],
+      ])("should name the create that starts it when an op addresses it absent by %s", (_, target, hint) => {
+        const tree = createStateTree();
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ ...target, append: observation }] }, depsFor(tree));
 
         expect(result.status).toBe("not_found");
-        expect(result.text.endsWith('; start it with {create: "discovery", attrs: {…}}')).toBe(true);
+        expect(result.text.endsWith(`; start it with ${hint}`)).toBe(true);
       });
 
       it("should name no create for an absent document the tools open themselves", () => {
@@ -2532,21 +2544,25 @@ describe("fn:stateUpdate", () => {
         expect(result.text).not.toContain("start it with");
       });
 
-      it("should refuse to start an approvals ledger with an approval of the plan", () => {
+      it.each([
+        ["an approval of the plan", { state: "approved", subject: { uri: "plan.mdcx" } }, "plan and charter approvals change only through state_stream approve-plan"],
+        ["an approval of the charter", { state: "approved", subject: { uri: "goal.mdcx" } }, "plan and charter approvals change only through state_stream approve-plan"],
+        [
+          "a legacy approval",
+          { state: "legacy", subject: { uri: "state/discovery.mdcx" } },
+          "a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node",
+        ],
+      ])("should refuse to start an approvals ledger with %s", (_, attrs, reason) => {
         const tree = createStateTree();
         const ledger = join(tree.root, work, "approvals.mdcx");
-        const approval: NodeInput = {
-          type: "approval",
-          ref: "approval-plan",
-          attrs: { state: "approved", subject: { uri: "plan.mdcx" }, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T10:00:00Z" },
-        };
+        const approval: NodeInput = { type: "approval", ref: "approval-first", attrs: { ...attrs, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T10:00:00Z" } };
 
         rmSync(ledger);
 
         const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "approvals", attrs: {}, nodes: [approval] }] }, depsFor(tree));
 
         expect(result.status).toBe("refused");
-        expect(result.text.split("\n")[1]).toBe("op 1 create approvals: plan and charter approvals change only through state_stream approve-plan");
+        expect(result.text.split("\n")[1]).toBe(`op 1 create approvals: ${reason}`);
         expect(existsSync(ledger)).toBe(false);
       });
     });

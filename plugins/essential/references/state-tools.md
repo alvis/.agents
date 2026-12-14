@@ -62,7 +62,7 @@ Generic ops, each of which may name its own `doc` and `slug`:
 | `{ insert: node, before? \| after? }` | Inserts a node next to a ref |
 | `{ append: node, section? }` | Appends a node at the end of a section, default the document |
 | `{ remove: '<ref>' }` | Removes a node |
-| `{ create: '<kind>', slug?, attrs, body?, nodes? }` | Creates a file of a many-file kind, such as a change, named by `slug`; or, without `slug`, starts the absent file of a single-file kind in the stream's folder, such as `discovery`, at its declared path, where a record index takes the `slug` of its file. A file that exists is refused, to be edited instead. Give the first nodes or a title `body`: a document holding neither takes no appended node. The tools write `kind`, `type`, `schema`, and the identity keys the kind declares, such as `workId` |
+| `{ create: '<kind>', slug?, attrs, body?, nodes? }` | Creates a file of a many-file kind, such as a change, named by `slug`; or, without `slug`, starts the absent file of a single-file kind in the stream's folder, such as `discovery`, at its declared path, where a record index takes the `slug` of its file. A file that exists is refused, to be edited instead. A document holding neither nodes nor a `body` takes no appended node, so starting a single-file kind that holds nodes without either is refused. The tools write `kind`, `type`, `schema`, and the identity keys the kind declares, such as `workId` |
 
 A node is `{ type, ref, attrs?, body? }`. Evidence is a URI alone, with an optional `revision`, the commit it was observed at; the tools fill in any receipt hash, and a relative URI resolves against the document the op names.
 
@@ -89,7 +89,7 @@ Statuses and what to do:
 | `lease_lost` | The lease was lost. `nothing written`: run `state_stream` `lease` `ensure`, then resend. `incomplete write`: run `state_stream` `check`, then resend |
 | `write_failed` | Nothing written, or a memory write landed outside the agent's `MEMORY.mdcx`, naming where; report it to the user |
 | `unverified` | The files landed but differ on disk from what the call wrote; read them again |
-| `not_found` | As in `state_read`; for an absent document `create` can start, the reply names that `create` op. Send it, then resend |
+| `not_found` | As in `state_read`; for an absent document `create` can start, the reply names that `create` op: send it with the node you meant to add in its `nodes` |
 | `parse_error`, `legacy_stream` | As in `state_read` |
 
 ## `state_stream`

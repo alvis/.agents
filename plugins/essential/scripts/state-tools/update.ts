@@ -1465,6 +1465,11 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
     throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}${op.slug === undefined ? "" : `, slug: ${op.slug}`}`);
   }
 
+  // the patcher cannot insert into a document with no children, so a started document that grows by appends must hold something first
+  if (single !== undefined && op.body === undefined && (op.nodes ?? []).length === 0 && holdsNodes(kind)) {
+    throw refuse(`${kind} starts with its first nodes or a title body; a document holding neither takes no appended node`);
+  }
+
   const engine = Object.keys(op.attrs).find((key) => ENGINE_KEYS.has(key));
 
   if (engine !== undefined) throw refuse(`${engine} is written by the tools, never set by an op`);
@@ -1539,6 +1544,17 @@ function singleFiles(call: Call, kind: DocumentKind): readonly string[] | undefi
 }
 
 /**
+ * tells whether a kind's document takes state nodes under its root, rather than only prose
+ * @param kind the kind
+ * @returns whether it does
+ */
+function holdsNodes(kind: DocumentKind): boolean {
+  const rules = STATE_DOCUMENTS[kind].nodes as Readonly<Record<string, { readonly children?: readonly { readonly node: readonly string[] }[] } | undefined>>;
+
+  return (rules[STATE_DOCUMENTS[kind].root]?.children ?? []).some((child) => child.node.some((selector) => selector !== "common:*"));
+}
+
+/**
  * picks the file a create of a single-file kind starts
  * @param call the working set
  * @param kind the kind
@@ -1548,9 +1564,9 @@ function singleFiles(call: Call, kind: DocumentKind): readonly string[] | undefi
  * @returns the path
  */
 function singleFile(call: Call, kind: DocumentKind, files: readonly string[], slug: string | undefined, refuse: (reason: string) => Halt): string {
-  const [only] = files;
+  if (files.length === 1) {
+    const only = files[0] as string;
 
-  if (files.length === 1 && only !== undefined) {
     if (slug !== undefined) throw refuse(`${kind} has one file, ${displayOf(call, only)}; create it without slug`);
 
     return only;
@@ -2220,17 +2236,19 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
  */
 function startHint(call: Call, doc: string, slug: string | undefined): string {
   const named = Object.hasOwn(STATE_DOCUMENTS, doc) ? (doc as DocumentKind) : undefined;
-  const path = named === undefined ? posix.normalize(posix.join(call.scope, doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`)) : undefined;
-  const kind = named ?? (path === undefined ? undefined : kindForPath(path));
+  const file = doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`;
+  // a path names the document from the stream's folder or from the state root, as chooseDocument reads it
+  const paths = named === undefined ? [posix.normalize(posix.join(call.scope, file)), posix.normalize(file)] : [];
+  const kind = named ?? paths.map(kindForPath).find((candidate) => candidate !== undefined);
 
   if (kind === undefined || REFUSED_KINDS[kind] !== undefined || UNCREATED_KINDS[kind] !== undefined) return "";
 
   const files = singleFiles(call, kind) ?? [];
-  const file = path ?? (files.length === 1 ? files[0] : files.find((candidate) => posix.basename(candidate, ".mdcx") === slug));
+  const target = named === undefined ? paths.find((path) => files.includes(path)) : files.length === 1 ? files[0] : files.find((candidate) => posix.basename(candidate, ".mdcx") === slug);
 
-  if (file === undefined || !files.includes(file)) return "";
+  if (target === undefined) return "";
 
-  return `; start it with {create: "${kind}"${files.length === 1 ? "" : `, slug: "${posix.basename(file, ".mdcx")}"`}, attrs: {…}}`;
+  return `; start it with {create: "${kind}"${files.length === 1 ? "" : `, slug: "${posix.basename(target, ".mdcx")}"`}, attrs: {…}${holdsNodes(kind) ? ", nodes: […]" : ""}}`;
 }
 
 /**
