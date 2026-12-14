@@ -159,15 +159,24 @@ describe("cmd:state-guard", () => {
     expect(run("{", { CLAUDE_PLUGIN_ROOT: plugin }).output?.hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
+  it("should refuse a Codex shell read of a state document through the hook", () => {
+    const { output } = run(codexPayload("Bash", { command: `cat ${process.env.HOME}/.agents/states/github.com/acme/app/overview.mdcx` }), { PLUGIN_ROOT: plugin, CLAUDE_PLUGIN_ROOT: plugin });
+
+    expect(output?.hookSpecificOutput?.permissionDecision).toBe("deny");
+  });
+
   it("should stay silent under Grok, which is read-only through the tools", () => {
     expect(run(claudePayload(UPDATE, streamWrite), { GROK_PLUGIN_ROOT: plugin, CLAUDE_PLUGIN_ROOT: plugin })).toEqual({ status: 0, output: undefined });
   });
 
-  it("should be registered for the state tools of both harnesses", () => {
+  it("should be registered for the state tools, file tools, searches, shells, and qmd of both harnesses", () => {
     const hooks = JSON.parse(readFileSync(join(plugin, "hooks/hooks.json"), "utf8")) as { hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> } };
     const entry = hooks.hooks.PreToolUse.find(({ hooks: [hook] }) => hook?.command.includes("hooks/scripts/state-guard\""));
     const matcher = new RegExp(`^(?:${entry?.matcher ?? "(?!)"})$`);
 
-    expect([UPDATE, "mcp__state__state_stream"].map((tool) => matcher.test(tool))).toEqual([true, true]);
+    // Codex names shell calls Bash and patches apply_patch (codex-rs/core/src/tools/hook_names.rs) and MCP tools mcp__<server>__<tool> (handlers/mcp.rs)
+    const governed = [UPDATE, "mcp__state__state_stream", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Bash", "exec_command", "shell_command", "apply_patch", "mcp__qmd__query"];
+
+    expect(governed.filter((tool) => !matcher.test(tool))).toEqual([]);
   });
 });
