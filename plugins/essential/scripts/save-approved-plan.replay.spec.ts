@@ -79,7 +79,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
 
       const { decision } = approvalOf(loadStateGraph(resolve(sandbox.work, "../.."), "works/approved-hook/plan.mdcx"), "works/approved-hook/plan.mdcx");
 
-      expect(decision?.attributes.state === "approved" && decision.attributes.receipt?.hash).toBe(digest(readFileSync(receipt, "utf8")));
+      expect(decision?.attributes.state === "approved" && decision.attributes.receipt?.hash).toBe(`file:sha256:${digest(readFileSync(receipt, "utf8"))}`);
     });
 
     it("should refuse to rebuild a lost receipt whose bytes would not match the hash its nodes bind", () => {

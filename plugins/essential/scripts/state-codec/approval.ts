@@ -1,5 +1,6 @@
 import { entitiesOf } from "./document.ts";
-import { resolveLink, streamOf } from "./links.ts";
+import { locatorTarget, streamOf } from "./links.ts";
+import { fileDigestOf } from "./receipt.ts";
 
 import type { EntityBlock } from "./document.ts";
 import type { StateGraph } from "./graph.ts";
@@ -53,17 +54,19 @@ export function approvalOf(graph: StateGraph, documentPath: string): ApprovalSta
   const nodes =
     ledgerPath !== undefined && ledger?.kind === "approvals" ? entitiesOf(ledger, "approval") : [];
   const origin = migratedSource(document.attributes);
-  const source = origin && { path: locate(documentPath, origin.uri), hash: origin.hash };
+  const source = origin && { path: locate(documentPath, origin.uri), digest: fileDigestOf(origin.hash) };
   const subjectOf = (node: ApprovalNode): string | undefined =>
     ledgerPath === undefined ? undefined : locate(ledgerPath, node.attributes.subject.uri);
   const names = (node: ApprovalNode): boolean => subjectOf(node) === documentPath;
+  const digestOf = (node: ApprovalNode): string | undefined => fileDigestOf(node.attributes.subject.hash);
   const namesSource = (node: ApprovalNode): boolean =>
     node.attributes.state === "legacy" &&
     source?.path !== undefined &&
     subjectOf(node) === source.path &&
-    node.attributes.subject.hash === source.hash;
+    source.digest !== undefined &&
+    digestOf(node) === source.digest;
   const current = (node: ApprovalNode): boolean =>
-    namesSource(node) || (names(node) && node.attributes.subject.hash === checksum);
+    namesSource(node) || (names(node) && digestOf(node) === checksum);
   const index = nodes.findLastIndex(current);
   const decision = nodes[index];
 
@@ -93,13 +96,13 @@ function migratedSource(attributes: unknown): Bound | undefined {
 }
 
 /**
- * resolves a state locator's uri against the directory of the document holding it, the rule links follow
+ * resolves a state locator's uri by {@link locatorTarget}
  * @param from state-root-relative path of the holding document
  * @param uri the locator's uri as written
  * @returns the state-root-relative path, or undefined for a URL or a path escaping the state root
  */
 function locate(from: string, uri: string): string | undefined {
-  return /^[a-z][a-z0-9+.-]*:/i.test(uri) ? undefined : resolveLink(from, uri)?.target;
+  return locatorTarget(from, uri)?.target;
 }
 
 /**

@@ -17,9 +17,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/replace-file.sh"
 
 usage() {
   cat >&2 <<'USAGE'
-usage: state-write --work-dir <dir> --token <token> \
+usage: state-write --work-dir <dir> [--token <token>] \
          <--target <work-relative path>|--state-target <state-relative path>> \
-         [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>]
+         [--content-file <path> | --remove] [--registry-file <path>] [--ttl <s>] \
+         [--expect-sha256 <hex>|none]
 Global targets: overview.mdcx, journals.mdcx, backlogs.mdcx, actors.mdcx,
 journals/<domain>/<YYYY-MM-DD>-<owned-work-id>.mdcx, or
 backlogs/backlog-<n>-<slug>.mdcx under the state root.
@@ -31,9 +32,14 @@ document is checked against in place of the one on disk. --remove deletes a
 approvals.mdcx is also checked through the graph its links reach: an approver
 that does not resolve to an actor, or an origin-gated node that reaches no source,
 refuses it.
+--expect-sha256 names the SHA-256 of the bytes the writer read from the target,
+or none when it read no file; the write is refused when the target holds
+anything else just before the replace, so a write another stream made since is
+never overwritten.
 An actors.mdcx write holds <state-root>/.actors.mdcx.lock from its check to its
 replace and is refused when another write holds it for 3s.
-Exit codes: 0 written or removed, 2 invalid usage or content, 4 lease
+Exit codes: 0 written or removed, 2 invalid usage or content, 3 stale (the
+target no longer holds the expected bytes), 4 lease
 free/expired, 5 foreign lease or wrong token, 6 legacy_stream (the target is,
 or stands beside, a legacy .md state document the tools leave to hand editing).
 USAGE
@@ -52,6 +58,15 @@ sha256_hex() {
   fi
 }
 
+# file_sha256 <path>: the SHA-256 hex of a file's bytes
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 work_dir=""
 token=""
 target=""
@@ -59,6 +74,7 @@ state_target=""
 content_file=""
 registry_file=""
 remove=0
+expected=""
 ttl=1800
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -75,6 +91,8 @@ while [[ $# -gt 0 ]]; do
     --registry-file) [[ $# -ge 2 ]] || invalid "--registry-file requires a value"; registry_file="$2"; shift 2 ;;
     --registry-file=*) registry_file="${1#--registry-file=}"; shift ;;
     --remove) remove=1; shift ;;
+    --expect-sha256) [[ $# -ge 2 ]] || invalid "--expect-sha256 requires a value"; expected="$2"; shift 2 ;;
+    --expect-sha256=*) expected="${1#--expect-sha256=}"; shift ;;
     --ttl) [[ $# -ge 2 ]] || invalid "--ttl requires a value"; ttl="$2"; shift 2 ;;
     --ttl=*) ttl="${1#--ttl=}"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -85,11 +103,17 @@ done
 [[ -n "$work_dir" ]] || invalid "--work-dir is required"
 [[ -d "$work_dir" ]] || invalid "work directory does not exist: $work_dir"
 [[ ! -L "$work_dir" ]] || invalid "work directory must not be a symlink: $work_dir"
-[[ -n "$token" ]] || invalid "--token is required"
+# the token travels in the environment, which only the same user can read; an argv token shows in every local `ps`
+[[ -n "$token" ]] || token="${ESSENTIAL_LEASE_TOKEN:-}"
+[[ -n "$token" ]] || invalid "the lease token is required: set ESSENTIAL_LEASE_TOKEN or pass --token"
+# the token reaches only the heartbeat that needs it, never every child this script starts
+unset ESSENTIAL_LEASE_TOKEN
 [[ -n "$target" || -n "$state_target" ]] || invalid "--target or --state-target is required"
 [[ -z "$target" || -z "$state_target" ]] || invalid "--target and --state-target are mutually exclusive"
 [[ "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 0 ]] || invalid "--ttl must be a positive integer"
 [[ $remove -eq 0 || -z "$content_file" ]] || invalid "--remove takes no content"
+[[ -z "$expected" || "$expected" == none || "$expected" =~ ^[0-9a-f]{64}$ ]] ||
+  invalid "--expect-sha256 must be a lowercase SHA-256 hex digest or none"
 [[ -z "$registry_file" || ( -f "$registry_file" && ! -L "$registry_file" ) ]] ||
   invalid "registry file is not a regular file: $registry_file"
 
@@ -198,6 +222,18 @@ refuse() {
   exit "$2"
 }
 
+# verify_expected: refuses, writing nothing, when the target no longer holds the
+# bytes the writer read; runs last before the replace to keep the window short.
+verify_expected() {
+  [[ -n "$expected" ]] || return 0
+  local actual=none
+  [[ ! -f "$target_path" ]] || actual="$(file_sha256 "$target_path")"
+  [[ "$actual" != "$expected" ]] || return 0
+  jq -n --arg target "$selected_target" --arg expected "$expected" --arg actual "$actual" \
+    '{status: "stale", target: $target, expected: $expected, actual: $actual}'
+  exit 3
+}
+
 [[ -f "$lease_path" ]] || refuse lease_free 4
 lease="$(jq -e . "$lease_path" 2>/dev/null)" || refuse lease_corrupt 4
 expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
@@ -207,8 +243,9 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 # Removal undoes a write this holder made (a transaction's rollback); it records
 # no new material change, since the write it undoes already marked the checkpoint.
 if [[ $remove -eq 1 ]]; then
-  "$(dirname "$0")/state-lease" heartbeat \
-    --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+  ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
+    --work-dir "$work_dir" --ttl "$ttl" >/dev/null || refuse lease_not_renewed 4
+  verify_expected
   rm -f -- "$target_path"
   jq -n --arg status removed --arg target "$target_path" \
     --argjson lease "$(jq -e . "$lease_path")" \
@@ -266,11 +303,7 @@ changed=true
 if [[ -f "$target_path" ]]; then
   # Only journal advancement consumes a prior-content hash.
   if [[ "$target" == state/journal.mdcx || "$target" =~ ^state/[^/]+-journal\.mdcx$ ]]; then
-    if command -v sha256sum >/dev/null 2>&1; then
-      previous_hash="$(sha256sum "$target_path" | awk '{print $1}')"
-    else
-      previous_hash="$(shasum -a 256 "$target_path" | awk '{print $1}')"
-    fi
+    previous_hash="$(file_sha256 "$target_path")"
   fi
   cmp -s "$temp" "$target_path" && changed=false
 fi
@@ -278,26 +311,31 @@ fi
 # Heartbeat (refresh expiry, preserve acquisition and ownership), then apply
 # the write (atomically where the filesystem allows; see replace-file.sh).
 now="$(date +%s)"
-"$(dirname "$0")/state-lease" heartbeat \
-  --work-dir "$work_dir" --token "$token" --ttl "$ttl" >/dev/null
+ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
+  --work-dir "$work_dir" --ttl "$ttl" >/dev/null || refuse lease_not_renewed 4
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
+verify_expected
 replace_file "$temp" "$target_path"
 temp=""
 cleanup
 trap - EXIT
 
+# The receipt says whether the checkpoint was marked: `pending` only when a
+# registered session owns the stream, `untracked` when none does.
+recorded='{"status":"unchanged"}'
 if [[ "$changed" == true ]]; then
   if [[ -n "$state_target" ]]; then
-    "$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
-      --token "$token" --target "$state_target" --ttl "$ttl" >/dev/null
+    recorded="$(ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
+      --target "$state_target" --ttl "$ttl")"
   elif [[ "$target" != state/checkpoints/* && "$target" != artifacts/* && "$target" != lease.json ]]; then
-    "$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
-      --token "$token" --target "$target" --previous-hash "$previous_hash" --ttl "$ttl" >/dev/null
+    recorded="$(ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
+      --target "$target" --previous-hash "$previous_hash" --ttl "$ttl")"
   fi
 fi
 
 jq -n --arg status written --arg target "$target_path" \
+  --arg checkpoint "$(jq -r '.status // "unchanged"' <<<"$recorded" 2>/dev/null || echo unchanged)" \
   --argjson bytes "$(wc -c <"$target_path" | tr -d ' ')" \
   --argjson lease "$(jq -e . "$lease_path")" \
-  '{status: $status, target: $target, bytes: $bytes, lease: $lease}'
+  '{status: $status, target: $target, bytes: $bytes, lease: $lease, checkpoint: $checkpoint}'

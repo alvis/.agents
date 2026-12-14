@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -145,6 +146,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "committed",
       written: [decision, unresolved, root],
+      marked: false,
     });
     expect(calls).toEqual([decision, unresolved, root]);
     expect(tree.read(unresolved)).toBe(STAGED.get(unresolved));
@@ -176,12 +178,6 @@ describe("fn:commitStateTransaction", () => {
       "graph_violation",
     ],
     [
-      "the state root's actors, which only bootstrap and state-write may write",
-      "actors.mdcx",
-      example("actors"),
-      "graph_violation",
-    ],
-    [
       "a document in an archived work",
       "archive/other-work/state/unresolved.mdcx",
       example("unresolved"),
@@ -203,6 +199,42 @@ describe("fn:commitStateTransaction", () => {
       issues: [expect.objectContaining({ code, path: expect.any(String) })],
     });
     expect(calls).toEqual([]);
+  });
+
+  it("should refuse to create the state root's actors, which only bootstrap creates", () => {
+    const tree = createStateTree();
+    const { calls, writer } = recordingWriter(tree);
+
+    rmSync(join(tree.root, "actors.mdcx"));
+
+    const outcome = commitStateTransaction({
+      workDirectory: join(tree.root, work),
+      token: "unused",
+      documents: new Map([...STAGED, ["actors.mdcx", example("actors")]]),
+      writer,
+    });
+
+    expect(outcome).toEqual({
+      status: "invalid",
+      issues: [expect.objectContaining({ code: "graph_violation", path: "actors.mdcx" })],
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("should amend the state root's actors when they exist", () => {
+    const tree = createStateTree();
+    const { writer } = recordingWriter(tree);
+    const amended = example("actors").replace("updated: 2026-12-04T08:00:00Z", "updated: 2026-12-13T10:00:00Z");
+
+    const outcome = commitStateTransaction({
+      workDirectory: join(tree.root, work),
+      token: "unused",
+      documents: new Map([...STAGED, ["actors.mdcx", amended]]),
+      writer,
+    });
+
+    expect(outcome.status).toBe("committed");
+    expect(tree.read("actors.mdcx")).toBe(amended);
   });
 
   it("should refuse approvals that drop a node an unstaged revision links", () => {
@@ -356,6 +388,103 @@ describe("fn:commitStateTransaction", () => {
     expect(existsSync(join(tree.root, decision))).toBe(false);
   });
 
+  it("should restore a path its writer left partly written before failing", () => {
+    const tree = createStateTree();
+    const before = { root: tree.read(root), unresolved: tree.read(unresolved) };
+    const { writer } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root || "remove" in operation || "restore" in operation) return undefined;
+
+      // a copy fallback that dies midway leaves neither the prior nor the staged bytes
+      tree.write(root, operation.content.slice(0, 200));
+
+      return { status: "failed", detail: "EIO: copy failed midway" };
+    });
+
+    const outcome = commitStateTransaction({ workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO: copy failed midway", unrestored: [] });
+    expect({ root: tree.read(root), unresolved: tree.read(unresolved) }).toEqual(before);
+  });
+
+  it("should leave a target another writer changed in place, rolling back only the earlier writes", () => {
+    const tree = createStateTree();
+    const before = tree.read(unresolved);
+    const concurrent = `${tree.read(root)}\n`;
+    const { writer, calls } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root || "remove" in operation || "restore" in operation) return undefined;
+
+      tree.write(root, concurrent);
+
+      return { status: "stale", detail: "state.mdcx changed" };
+    });
+
+    const outcome = commitStateTransaction({ workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "state.mdcx changed", unrestored: [], stale: true });
+    expect(calls).toEqual([decision, unresolved, root, unresolved, decision]);
+    expect(tree.read(root)).toBe(concurrent);
+    expect(tree.read(unresolved)).toBe(before);
+  });
+
+  it("should leave a written file another writer changed since, listing it as unrestored", () => {
+    const tree = createStateTree();
+    const before = tree.read("actors.mdcx");
+    const amended = before.replace("updated: 2026-12-04T08:00:00Z", "updated: 2026-12-13T10:00:00Z");
+    const other = before.replace("updated: 2026-12-04T08:00:00Z", "updated: 2026-12-13T11:00:00Z");
+    const { writer } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root || "remove" in operation) return undefined;
+
+      // another stream amends the shared actors between this transaction's write of them and its failure
+      tree.write("actors.mdcx", other);
+
+      return { status: "failed", detail: "EIO" };
+    });
+
+    const outcome = commitStateTransaction({
+      workDirectory: join(tree.root, work),
+      token: "unused",
+      documents: new Map([...STAGED, ["actors.mdcx", amended]]),
+      writer,
+    });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO", unrestored: ["actors.mdcx"] });
+    expect(tree.read("actors.mdcx")).toBe(other);
+  });
+
+  it("should restore a written file only while it holds this call's bytes, keeping a change that lands as the restore starts", () => {
+    const tree = createStateTree();
+    const before = tree.read("actors.mdcx");
+    const amended = before.replace("updated: 2026-12-04T08:00:00Z", "updated: 2026-12-13T10:00:00Z");
+    const other = before.replace("updated: 2026-12-04T08:00:00Z", "updated: 2026-12-13T11:00:00Z");
+    const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
+    const restores: (string | undefined)[] = [];
+    const { writer } = recordingWriter(tree, (operation) => {
+      if ("remove" in operation) return undefined;
+
+      if (operation.path === root && operation.restore !== true) return { status: "failed", detail: "EIO" };
+
+      if (operation.path !== "actors.mdcx" || operation.restore !== true) return undefined;
+
+      restores.push(operation.expected);
+      // another stream amends the shared actors after the guard read them and before state-write starts
+      tree.write("actors.mdcx", other);
+
+      // as state-write's --expect-sha256 does, a target holding other bytes is left alone
+      return operation.expected === sha256(other) ? undefined : { status: "stale", detail: "actors.mdcx changed" };
+    });
+
+    const outcome = commitStateTransaction({
+      workDirectory: join(tree.root, work),
+      token: "unused",
+      documents: new Map([...STAGED, ["actors.mdcx", amended]]),
+      writer,
+    });
+
+    expect(restores).toEqual([sha256(amended)]);
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO", unrestored: ["actors.mdcx"] });
+    expect(tree.read("actors.mdcx")).toBe(other);
+  });
+
   it("should not list a path as unrestored when its restoring writer puts the prior bytes back and then reports failure", () => {
     const tree = createStateTree();
     const before = { root: tree.read(root), unresolved: tree.read(unresolved) };
@@ -471,6 +600,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "committed",
       written: [decision, retrospective, decisions, "journals.mdcx", root],
+      marked: false,
     });
     expect(calls).toEqual([decision, retrospective, decisions, "journals.mdcx", root]);
   });
@@ -671,7 +801,8 @@ describe("cmd:state-transaction", () => {
 
     expect(result).toEqual({
       exitCode: 0,
-      outcome: { status: "committed", written: [decision, unresolved, root] },
+      // no session registered for the stream, so state-write marks no checkpoint
+      outcome: { status: "committed", written: [decision, unresolved, root], marked: false },
     });
     expect(tree.read(root)).toBe(STAGED.get(root));
   });
@@ -707,7 +838,7 @@ describe("cmd:state-transaction", () => {
 
     expect(result).toEqual({
       exitCode: 0,
-      outcome: { status: "committed", written: [child, root] },
+      outcome: { status: "committed", written: [child, root], marked: false },
     });
   });
 
@@ -838,6 +969,7 @@ describe("fn:stateWriter", () => {
 
     expect(writer({ path: child, content: DEPENDENT_CHILD, restore: true })).toEqual({
       status: "written",
+      marked: false,
     });
     expect(tree.read(child)).toBe(DEPENDENT_CHILD);
   });

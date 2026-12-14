@@ -148,7 +148,11 @@ export const TaskAttributes = z.discriminatedUnion("status", [
 export const EvidenceAttributes = z.strictObject({
   ...traced,
   ...Evidence.shape,
+  validity: Validity.optional(),
 });
+
+/** the evidence entity every document that holds evidence declares, one rule so a ref means one shape */
+const evidenceNode = entity(REF.prefixed("ev"), EvidenceAttributes);
 
 const pullRequestBase = {
   number: z.int().positive(),
@@ -254,7 +258,7 @@ export const stream = document(
       ],
     ),
     "state:preamble": preamble,
-    "state:evidence": entity(REF.prefixed("ev"), EvidenceAttributes),
+    "state:evidence": evidenceNode,
     "state:task": entity(REF.task, TaskAttributes),
     "state:note": entity(
       REF.prefixed("note"),
@@ -391,14 +395,35 @@ export const journal = document(
           "revision",
           "sync",
           "sweep",
+          "review",
           "lease",
         ]),
         subject: Text,
         summary: Text,
         evidence: z.array(EvidenceLink).optional(),
         invalidates: z.array(Text).optional(),
+        decision: DocumentLink.optional(),
       }),
     ),
+  },
+);
+
+/**
+ * evidence kept outside the task registry, so the registry grows only by task entries: an index and numbered segments that roll at the size limit the way the journal's do; evidence already in `state.mdcx` stays there. The root is `state:evidence-log` because `state:evidence` names the entity.
+ */
+export const evidenceLog = document(
+  "state:evidence-log",
+  ["works/*/state/evidence.mdcx", "works/*/state/*-evidence.mdcx"],
+  {
+    "state:evidence-log": root(
+      z.strictObject({
+        ...header,
+        workId: Slug,
+        segments: z.array(DocumentLink).optional(),
+      }),
+      ["state:evidence"],
+    ),
+    "state:evidence": evidenceNode,
   },
 );
 

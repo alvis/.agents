@@ -137,7 +137,7 @@ export class CheckpointHarness {
     ]);
   }
 
-  write(target: string, content: string, ...args: string[]): void {
+  write(target: string, content: string, ...args: string[]): { readonly checkpoint?: string } {
     const result = this.run(
       join(this.#installed, "scripts/state-write"),
       [
@@ -152,6 +152,8 @@ export class CheckpointHarness {
       content,
     );
     expect(result.status, result.stderr || result.stdout).toBe(0);
+
+    return JSON.parse(result.stdout) as { readonly checkpoint?: string };
   }
 
   hook(

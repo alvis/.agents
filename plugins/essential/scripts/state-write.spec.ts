@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -75,6 +76,7 @@ class StateWriteHarness {
     target: string,
     content = "content\n",
     env: NodeJS.ProcessEnv = process.env,
+    args: readonly string[] = [],
   ) {
     const completed = spawnSync(
       "/bin/bash",
@@ -86,6 +88,7 @@ class StateWriteHarness {
         token,
         "--target",
         target,
+        ...args,
       ],
       { encoding: "utf8", input: content, env },
     );
@@ -490,6 +493,81 @@ describe("cmd:state-write beside legacy root documents", () => {
   });
 });
 
+describe("cmd:state-write expected previous bytes", () => {
+  const sha256 = (path: string): string =>
+    createHash("sha256").update(readFileSync(path)).digest("hex");
+
+  it("should write a global target that still holds the bytes the writer read", () => {
+    const harness = globalHarness();
+    const path = resolve(harness.state, "journals.mdcx");
+    expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
+    writeFileSync(path, "stale\n");
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", sha256(path));
+
+    expect(result.status, result.stdout || result.stderr).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(contentFor("journals.mdcx"));
+  });
+
+  it("should refuse a global target whose bytes changed since the writer read them, writing nothing", () => {
+    const harness = globalHarness();
+    const path = resolve(harness.state, "journals.mdcx");
+    expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
+    const read = sha256(path);
+    writeFileSync(path, "another stream's write\n");
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", read);
+
+    expect(result.status).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "stale", target: "journals.mdcx", expected: read });
+    expect(readFileSync(path, "utf8")).toBe("another stream's write\n");
+  });
+
+  it("should refuse creating a target the writer read as absent once it exists", () => {
+    const harness = globalHarness();
+    expect(writeGlobal(harness, "backlogs.mdcx").status).toBe(0);
+
+    const result = writeGlobal(harness, "backlogs.mdcx", "--expect-sha256", "none");
+
+    expect(result.status).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: "stale", expected: "none" });
+  });
+
+  it("should create a target the writer read as absent", () => {
+    const harness = globalHarness();
+
+    const result = writeGlobal(harness, "backlogs.mdcx", "--expect-sha256", "none");
+
+    expect(result.status, result.stdout || result.stderr).toBe(0);
+  });
+
+  it("should verify a stream target the same way", () => {
+    const harness = new StateWriteHarness();
+    const token = harness.acquire();
+    const path = resolve(harness.workDirectory, "notes.txt");
+    harness.write(token, "notes.txt", "first\n");
+    const read = sha256(path);
+    writeFileSync(path, "second\n");
+
+    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", read])).toMatchObject({
+      exitCode: 3,
+      payload: { status: "stale" },
+    });
+    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", sha256(path)])).toMatchObject({
+      exitCode: 0,
+      payload: { status: "written" },
+    });
+  });
+
+  it("should refuse an expected digest that is not a SHA-256", () => {
+    const harness = globalHarness();
+
+    const result = writeGlobal(harness, "journals.mdcx", "--expect-sha256", "abc");
+
+    expect(result.status).toBe(2);
+  });
+});
+
 describe("cmd:state-write global targets", () => {
   it.each([
     "overview.mdcx",
@@ -781,3 +859,35 @@ function contentFor(target: string): string {
 
   return kind ? example(kind) : "global content\n";
 }
+
+describe("lease token delivery", () => {
+  /** runs state-write without `--token`, the token in the environment only */
+  function writeThroughEnvironment(harness: StateWriteHarness, token: string | undefined) {
+    return spawnSync("/bin/bash", [stateWrite, "--work-dir", harness.workDirectory, "--target", "notes.txt"], {
+      encoding: "utf8",
+      input: "through the environment\n",
+      env: { ...process.env, ...(token === undefined ? {} : { ESSENTIAL_LEASE_TOKEN: token }) },
+    });
+  }
+
+  it("should write when the token arrives in ESSENTIAL_LEASE_TOKEN and never on the command line", () => {
+    const harness = new StateWriteHarness();
+    const token = harness.acquire();
+    const completed = writeThroughEnvironment(harness, token);
+
+    expect(completed.status, completed.stderr).toBe(0);
+    expect(readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8")).toBe("through the environment\n");
+  });
+
+  it("should refuse a wrong environment token and a missing one", () => {
+    const harness = new StateWriteHarness();
+
+    harness.acquire();
+
+    expect(writeThroughEnvironment(harness, "not-the-token").status).toBe(5);
+    expect(writeThroughEnvironment(harness, undefined).status).toBe(2);
+    const missing = writeThroughEnvironment(harness, undefined);
+
+    expect(`${missing.stdout}${missing.stderr}`).toContain("ESSENTIAL_LEASE_TOKEN");
+  });
+});

@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { runStateDoctor } from "./state-doctor.ts";
 import { APPLE_DOUBLE } from "../../../scripts/state-codec/test-support.ts";
 import {
   checks,
@@ -323,5 +324,34 @@ describe("state-doctor exit codes", () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(/^info: \[atlas-billing\] legacy_stream: /m);
+  });
+});
+
+describe("fn:runStateDoctor", () => {
+  it("should return the findings as data and print nothing", () => {
+    const written: string[] = [];
+    const out = process.stdout.write.bind(process.stdout);
+    const err = process.stderr.write.bind(process.stderr);
+
+    process.stdout.write = ((chunk: string) => (written.push(String(chunk)), true)) as typeof process.stdout.write;
+    process.stderr.write = ((chunk: string) => (written.push(String(chunk)), true)) as typeof process.stderr.write;
+
+    try {
+      const state = new StateRoot();
+      const clean = runStateDoctor("work", stream(state, ID));
+      const missing = runStateDoctor("work", join(state.root, "missing"));
+      const stray = join(state.root, "elsewhere", ID);
+
+      mkdirSync(stray, { recursive: true });
+
+      expect(clean).toEqual({ findings: [] });
+      expect(missing).toEqual({ error: `not a directory: ${join(state.root, "missing")}` });
+      expect(runStateDoctor("work", stray)).toEqual({ error: expect.stringContaining("is not a works/<work-id>") });
+    } finally {
+      process.stdout.write = out;
+      process.stderr.write = err;
+    }
+
+    expect(written).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   lstatSync,
   mkdtempSync,
@@ -40,6 +41,9 @@ import {
 
 import type { StateIssue } from "./state-codec.ts";
 
+/** the state root's actors, which every stream's approvals link */
+const ACTORS = "actors.mdcx";
+
 /** one staged write of a state-root-relative document */
 export interface StagedWrite {
   /** state-root-relative path */
@@ -51,6 +55,11 @@ export interface StagedWrite {
    * still on disk, so they are never checked against the staged root
    */
   readonly restore?: true;
+  /**
+   * SHA-256 hex of the bytes the caller read from the target, or `none` when it
+   * read no file; the writer refuses a target that holds anything else
+   */
+  readonly expected?: string;
 }
 
 /** a rollback's removal of a document the transaction created */
@@ -62,7 +71,10 @@ export interface StagedRemoval {
 
 /** what one lease-verified write or removal did */
 export type WriteResult =
-  | { readonly status: "written" }
+  /** `marked` when state-write also marked the owning session's checkpoint pending */
+  | { readonly status: "written"; readonly marked?: boolean }
+  /** the target no longer held the expected bytes, so nothing was written to it */
+  | { readonly status: "stale"; readonly detail: string }
   | { readonly status: "lease_lost"; readonly detail: string }
   | { readonly status: "failed"; readonly detail: string };
 
@@ -79,12 +91,14 @@ export interface StateTransaction {
   readonly documents: ReadonlyMap<string, string>;
   /** applies each write; defaults to spawning state-write */
   readonly writer?: StateWriter;
+  /** state-root-relative path → the {@link StagedWrite.expected} digest its write verifies */
+  readonly expected?: ReadonlyMap<string, string>;
 }
 
 /** how a transaction ended */
 export type TransactionOutcome =
-  /** every staged document was written, the work root last */
-  | { readonly status: "committed"; readonly written: readonly string[] }
+  /** every staged document was written, the work root last; `marked` when any write marked the owner's checkpoint pending */
+  | { readonly status: "committed"; readonly written: readonly string[]; readonly marked: boolean }
   /** a staged document or the overlaid stream was refused; nothing was written */
   | {
       /** `legacy_stream` when any issue names a legacy Markdown state document */
@@ -105,6 +119,8 @@ export type TransactionOutcome =
       readonly detail: string;
       /** paths whose prior bytes or absence could not be restored */
       readonly unrestored: readonly string[];
+      /** the failed write was refused because another writer changed its target, whose bytes stay */
+      readonly stale?: true;
     };
 
 /** a refusal before any write: a staged document or the overlaid stream failed */
@@ -159,8 +175,12 @@ export function checkStateTransaction(
 
   if (misplaced.length) return { status: "invalid", issues: misplaced };
 
-  // actors.mdcx outlives every stream: bootstrap creates it and state-write amends it, so no stream's rollback may remove it
-  const actors = paths.filter((path) => path === "actors.mdcx");
+  // actors.mdcx outlives every stream: bootstrap creates it, so a stream only amends one already there, and a rollback restores its bytes rather than removing it
+  const actors = paths.filter(
+    (path) =>
+      path === ACTORS &&
+      !lstatSync(join(stateRoot, path), { throwIfNoEntry: false })?.isFile(),
+  );
 
   if (actors.length)
     return {
@@ -168,7 +188,7 @@ export function checkStateTransaction(
       issues: actors.map((path) => ({
         code: "graph_violation" as const,
         path,
-        message: "is written only by bootstrap and state-write, never staged in a stream's transaction",
+        message: "is created only by bootstrap; a stream's transaction amends an existing one",
       })),
     };
 
@@ -228,6 +248,7 @@ export function commitStateTransaction(
       dirname(dirname(workDirectory)),
       rootPath,
       transaction.documents,
+      transaction.expected ?? new Map(),
       transaction.writer ??
         stateWriter(workDirectory, transaction.token, {
           ...(scratch && { registryFile: join(scratch, "state.mdcx") }),
@@ -241,7 +262,8 @@ export function commitStateTransaction(
 /**
  * orders a set so every linked document precedes the index linking it: deeper
  * paths first (`changes/<slug>.mdcx` before `changes.mdcx`, `journals/<domain>/…`
- * before `journals.mdcx`), code-unit order within one depth, and the work root last
+ * before `journals.mdcx`), code-unit order within one depth, and the work root last; the state root's actors come
+ * first of all, since approval nodes at any depth link them
  * @param paths staged paths
  * @param rootPath state-root-relative work root
  * @returns the write order
@@ -249,10 +271,10 @@ export function commitStateTransaction(
 function writeOrder(paths: readonly string[], rootPath: string): string[] {
   const depth = (path: string): number => path.split("/").length;
   const leaves = paths
-    .filter((path) => path !== rootPath)
+    .filter((path) => path !== rootPath && path !== ACTORS)
     .sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
 
-  return [...leaves, ...paths.filter((path) => path === rootPath)];
+  return [...paths.filter((path) => path === ACTORS), ...leaves, ...paths.filter((path) => path === rootPath)];
 }
 
 /**
@@ -260,6 +282,7 @@ function writeOrder(paths: readonly string[], rootPath: string): string[] {
  * @param stateRoot absolute state root
  * @param rootPath state-root-relative work root
  * @param documents staged documents
+ * @param expected path → digest of the bytes each target must still hold
  * @param writer lease-verified writer
  * @returns the outcome
  */
@@ -267,6 +290,7 @@ function applyWrites(
   stateRoot: string,
   rootPath: string,
   documents: ReadonlyMap<string, string>,
+  expected: ReadonlyMap<string, string>,
   writer: StateWriter,
 ): TransactionOutcome {
   const order = writeOrder([...documents.keys()], rootPath);
@@ -274,15 +298,22 @@ function applyWrites(
     order.map((path) => [path, priorBytes(stateRoot, path)]),
   );
   const written: string[] = [];
+  let marked = false;
   // a writer can fail after replacing its target (state-write records the
-  // checkpoint after the replace), so a changed failed path counts as written
+  // checkpoint after the replace) or midway through it (a copy fallback), so a
+  // changed failed path counts as written
   const touched = (path: string): string[] =>
     priorBytes(stateRoot, path) === prior.get(path)
       ? written
       : [...written, path];
 
   for (const path of order) {
-    const result = attempt(writer, { path, content: documents.get(path) ?? "" });
+    const digest = expected.get(path);
+    const result = attempt(writer, {
+      path,
+      content: documents.get(path) ?? "",
+      ...(digest === undefined ? {} : { expected: digest }),
+    });
 
     if (result.status === "lease_lost")
       return {
@@ -292,19 +323,31 @@ function applyWrites(
         detail: result.detail,
       };
 
+    // a stale target holds another writer's bytes, which the rollback leaves in place
+    if (result.status === "stale") {
+      return {
+        status: "rolled_back",
+        failed: path,
+        detail: result.detail,
+        unrestored: rollBack(stateRoot, written, prior, documents, writer),
+        stale: true,
+      };
+    }
+
     if (result.status === "failed") {
       return {
         status: "rolled_back",
         failed: path,
         detail: result.detail,
-        unrestored: rollBack(stateRoot, touched(path), prior, writer),
+        unrestored: rollBack(stateRoot, touched(path), prior, documents, writer, path),
       };
     }
 
     written.push(path);
+    marked ||= result.marked === true;
   }
 
-  return { status: "committed", written };
+  return { status: "committed", written, marked };
 }
 
 /**
@@ -313,25 +356,44 @@ function applyWrites(
  * @param stateRoot absolute state root
  * @param written paths written so far, in write order
  * @param prior prior bytes by path; undefined where the file did not exist
+ * @param documents the bytes this transaction wrote by path
  * @param writer lease-verified writer
+ * @param failed the path whose write failed midway, which holds neither its prior nor its staged bytes
  * @returns the paths whose bytes on disk still differ from their prior bytes
  */
 function rollBack(
   stateRoot: string,
   written: readonly string[],
   prior: ReadonlyMap<string, string | undefined>,
+  documents: ReadonlyMap<string, string>,
   writer: StateWriter,
+  failed?: string,
 ): string[] {
   return [...written].reverse().filter((path) => {
     const content = prior.get(path);
+    const current = priorBytes(stateRoot, path);
+
+    if (current === content) return false;
+
+    const written = documents.get(path);
+
+    // another writer changed the file after this one, as a stream amending the shared actors does, so its bytes stay
+    if (path !== failed && current !== written) return true;
+
+    // the writer checks the bytes again itself, so a change landing after this read still keeps them;
+    // the half-written failed file has no bytes to expect
+    const expected =
+      path === failed || written === undefined
+        ? {}
+        : { expected: createHash("sha256").update(written).digest("hex") };
     const operation =
       content === undefined
         ? { path, remove: true as const }
-        : { path, content, restore: true as const };
+        : { path, content, restore: true as const, ...expected };
 
     // the disk decides, not the status: state-write can put the prior bytes
     // back and then fail its checkpoint record
-    attempt(writer, operation);
+    if (attempt(writer, operation).status === "stale") return true;
 
     return priorBytes(stateRoot, path) !== content;
   });
@@ -387,7 +449,7 @@ function priorBytes(stateRoot: string, path: string): string | undefined {
  * @param token plaintext lease token
  * @param options where the staged root registry was written, when the set holds one
  * @param options.registryFile file holding the staged work root
- * @returns a writer mapping exit 4/5 to lease loss and any other failure to failed
+ * @returns a writer mapping exit 3 to stale, exit 4/5 to lease loss, and any other failure to failed
  */
 export function stateWriter(
   workDirectory: string,
@@ -408,17 +470,31 @@ export function stateWriter(
         : options.registryFile && !operation.restore
           ? ["--registry-file", options.registryFile]
           : [];
+    const expected =
+      "expected" in operation && operation.expected !== undefined
+        ? ["--expect-sha256", operation.expected]
+        : [];
     const completed = spawnSync(
       script,
-      ["--work-dir", workDirectory, "--token", token, ...target, ...action],
+      [
+        "--work-dir",
+        workDirectory,
+        ...target,
+        ...action,
+        ...expected,
+      ],
       {
         input: "remove" in operation ? "" : operation.content,
         encoding: "utf8",
+        // the token rides the environment, which only this user can read, never the command line every local `ps` shows
+        env: { ...process.env, ESSENTIAL_LEASE_TOKEN: token },
       },
     );
     const detail = `${completed.stdout}${completed.stderr}`.trim();
 
-    if (completed.status === 0) return { status: "written" };
+    if (completed.status === 0) return { status: "written", marked: markedBy(completed.stdout) };
+
+    if (completed.status === 3) return { status: "stale", detail };
 
     return completed.status === 4 || completed.status === 5
       ? { status: "lease_lost", detail }
@@ -427,6 +503,19 @@ export function stateWriter(
           detail: detail || String(completed.error ?? "state-write failed"),
         };
   };
+}
+
+/**
+ * reads whether state-write marked the owning session's checkpoint pending, from the receipt it prints
+ * @param stdout what state-write printed
+ * @returns true only when the receipt says so
+ */
+function markedBy(stdout: string): boolean {
+  try {
+    return (JSON.parse(stdout) as { readonly checkpoint?: unknown }).checkpoint === "pending";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -491,7 +580,7 @@ function main(): number {
   }
 
   const workDirectory = values["work-dir"];
-  const token = values.token;
+  const token = values.token ?? process.env.ESSENTIAL_LEASE_TOKEN;
   const staged = values.staged;
 
   if (!workDirectory || !staged || !(token || values.check)) {

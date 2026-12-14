@@ -54,6 +54,19 @@ export { checkInvariants } from "./state-codec/invariants.ts";
 export { approvalOf, approvalsPath } from "./state-codec/approval.ts";
 export type { ApprovalNode, ApprovalStatus } from "./state-codec/approval.ts";
 export {
+  fileDigestOf,
+  fileHash,
+  receiptHash,
+  verifyReceipt,
+} from "./state-codec/receipt.ts";
+export type {
+  CitedContent,
+  ReceiptHashResult,
+  ReceiptLocator,
+  ReceiptStatus,
+  ReceiptVerdict,
+} from "./state-codec/receipt.ts";
+export {
   documentReferences,
   resolveLink,
   streamOf,

@@ -38,7 +38,8 @@ import {
 import type { DecodedDocument, DecodeResult, StateIssue } from "./state-codec.ts";
 import type { DocumentKind } from "./state-model.ts";
 
-type Action =
+/** the checkpoint actions */
+export type Action =
   | "track"
   | "dirty"
   | "complete"
@@ -69,7 +70,8 @@ interface Lease {
   ownerSession: string;
   tokenHash: string;
 }
-interface CheckpointParams {
+/** what an owner action reads: the work directory, the lease token, and the action's own arguments */
+export interface CheckpointParams {
   ttlSeconds?: string;
   files: string[];
   prompt: string;
@@ -87,7 +89,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SCHEMA = "state-checkpoint/v1";
 
 /** a legacy Markdown state document stands where an acknowledged document belongs; carried to the command line, which prints it as a `legacy_stream` result */
-class LegacyStream extends Error {
+export class LegacyStream extends Error {
   readonly issue: StateIssue;
 
   /**
@@ -137,7 +139,7 @@ function main(): void {
   }
   const options: CheckpointParams = {
     work: values["work-dir"],
-    token: values.token,
+    token: values.token ?? process.env.ESSENTIAL_LEASE_TOKEN,
     ttlSeconds: values.ttl,
     session: values.session,
     reason: values.reason,
@@ -165,7 +167,13 @@ internal actions:
 See directions/checkpoint.md for action-specific arguments.`;
 }
 
-function runOwnerAction(action: Action, options: CheckpointParams): object {
+/**
+ * runs one owner action of the checkpoint protocol
+ * @param action `track`, `dirty`, `complete`, or an internal write record
+ * @param options the work directory, lease token, session, and the action's arguments
+ * @returns the record's status and generation
+ */
+export function runOwnerAction(action: Action, options: CheckpointParams): object {
   const suppliedWork = requireString(options.work, "--work-dir");
   requireRegularFile(join(suppliedWork, "lease.json"));
   const work = realpathSync(suppliedWork);
@@ -492,13 +500,16 @@ function saveRecord(
     [
       "--work-dir",
       work,
-      "--token",
-      token,
       "--target",
       relative(work, resolveRecordPath(work, record.session_id)),
       ...(ttlSeconds === undefined ? [] : ["--ttl", ttlSeconds]),
     ],
-    { input: `${JSON.stringify(record)}\n`, encoding: "utf8" },
+    {
+      input: `${JSON.stringify(record)}\n`,
+      encoding: "utf8",
+      // the token rides the environment, which only this user can read, never the command line every local `ps` shows
+      env: { ...process.env, ESSENTIAL_LEASE_TOKEN: token },
+    },
   );
   if (result.status !== 0)
     throw new Error(
@@ -666,16 +677,18 @@ function isAction(value: string | undefined): value is Action {
   );
 }
 
-try {
-  main();
-} catch (error) {
-  if (error instanceof LegacyStream) {
-    // a legacy stream is handled by hand, so no checkpoint is recorded for it
-    console.log(JSON.stringify({ status: "legacy_stream", issues: [error.issue] }));
-    process.exitCode = 6;
-  } else {
-    // invalid evidence is diagnostic, never an invented owned obligation.
-    console.error(`state-checkpoint: ${(error as Error).message}`);
-    process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    if (error instanceof LegacyStream) {
+      // a legacy stream is handled by hand, so no checkpoint is recorded for it
+      console.log(JSON.stringify({ status: "legacy_stream", issues: [error.issue] }));
+      process.exitCode = 6;
+    } else {
+      // invalid evidence is diagnostic, never an invented owned obligation.
+      console.error(`state-checkpoint: ${(error as Error).message}`);
+      process.exitCode = 1;
+    }
   }
 }
