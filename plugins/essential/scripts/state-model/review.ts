@@ -26,6 +26,11 @@ const findingBase = {
   severity: Severity,
   summary: Text,
   evidence: z.array(Evidence).optional(),
+  // a reopened or fixed finding keeps the disposition it had as history; only acknowledged and skipped require it
+  rationale: Statement.optional(),
+  owner: Statement.optional(),
+  recheck: Statement.optional(),
+  riskAcceptance: ApprovalLink.optional(),
 };
 
 const riskDisposition = {

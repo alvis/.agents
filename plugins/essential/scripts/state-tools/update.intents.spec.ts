@@ -796,7 +796,7 @@ describe("fn:stateUpdate intents", () => {
       expect(headingsOf(source)).toEqual(["Vendor Zod", "✅ Decision", "🧭 Rationale", "🔀 Alternatives considered", "🤝 Accepted Trade Offs", "⚖️ Impact"]);
       expect(source).toContain("A larger plugin");
       expect(attributesOf(tree.read(decisionsIndex), "vendor-zod")).toEqual({ path: "decisions/vendor-zod.mdcx" });
-      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "decision", subject: WORK, summary: "proposed decisions/vendor-zod.mdcx: Vendor Zod" });
+      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "decision", subject: WORK, summary: "proposed decisions/vendor-zod.mdcx: Vendor Zod", decision: "../decisions/vendor-zod.mdcx" });
       expect(tree.read(journal)).not.toContain("eventType: sweep");
       expect(tree.read(state)).toContain("stateRevision: 8");
       expect(changes?.split(" · ")).toEqual(["+decisions/vendor-zod.mdcx", "decisions +vendor-zod", "decisions lastReconciled → 2026-12-13T10:00:00Z", "journal +event-8-1"]);
@@ -826,6 +826,7 @@ describe("fn:stateUpdate intents", () => {
 
       expect(result.status).toBe("ok");
       expect(attributesOf(source, "task-LFE")).toMatchObject({ status: "done", validity: { state: "stale", reason: "decisions/vendor-zod.mdcx" } });
+      expect(attributesOf(source, "ev-contract-tests")).toMatchObject({ validity: { state: "stale", reason: "decisions/vendor-zod.mdcx" } });
       expect(attributesOf(source, "task-REL01")).toMatchObject({ status: "blocked", unblock });
       expect(attributesOf(source, "task-REL02")).toMatchObject({ status: "blocked", unblock });
       expect(attributesOf(source, "task-REL")).toMatchObject({ status: "blocked", unblock });
@@ -834,10 +835,80 @@ describe("fn:stateUpdate intents", () => {
       expect(attributesOf(tree.read(journal), "event-8-2")).toMatchObject({
         eventType: "sweep",
         invalidates: ["task-LFE", "ev-contract-tests"],
-        summary: "decisions/vendor-zod.mdcx: stale task-LFE; blocked task-REL01, task-REL02; evidence invalidated ev-contract-tests",
+        summary: "decisions/vendor-zod.mdcx: stale task-LFE, ev-contract-tests; blocked task-REL01, task-REL02",
+        decision: "../decisions/vendor-zod.mdcx",
       });
-      expect(changes).toEqual(expect.arrayContaining(["state task-REL01.status → blocked", "state task-REL.status → blocked", "journal +event-8-2", "ev-contract-tests stale (sweep)"]));
+      expect(changes).toEqual(expect.arrayContaining(["state task-REL01.status → blocked", "state task-REL.status → blocked", "journal +event-8-2"]));
+      expect(changes.some((change) => change.startsWith("state ev-contract-tests.validity → "))).toBe(true);
       expect(source).toContain("stateRevision: 8");
+    });
+
+    it("should accept a proposed decision in one call, running its sweep from the affects it recorded", () => {
+      const tree = releaseTree();
+
+      const proposed = run(tree, [{ ...VENDOR, affects: ["task-LFE"] } as UpdateOp]);
+      const accepted = run(tree, [{ decide: "vendor-zod", status: "accepted" } as UpdateOp]);
+      const events = tree.read(journal);
+
+      expect([proposed.status, accepted.status]).toEqual(["ok", "ok"]);
+      expect(frontOf(tree.read(decision("vendor-zod")), "decision")).toMatchObject({ status: "accepted", headline: "Vendor Zod" });
+      expect(attributesOf(tree.read(state), "task-LFE")).toMatchObject({ validity: { state: "stale", reason: "decisions/vendor-zod.mdcx" } });
+      expect(attributesOf(events, "event-9-1")).toMatchObject({ eventType: "decision", summary: "accepted decisions/vendor-zod.mdcx: Vendor Zod", decision: "../decisions/vendor-zod.mdcx" });
+      expect(attributesOf(events, "event-9-2")).toMatchObject({ eventType: "sweep", invalidates: ["task-LFE"] });
+    });
+
+    it("should refuse a generic set of a decision's status to accepted, naming decide", () => {
+      const tree = releaseTree();
+      const before = tree.read(decision("zod-only"));
+
+      const result = run(tree, [{ doc: "decision", slug: "zod-only", set: "@status", to: "accepted" } as UpdateOp]);
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toContain("accept a proposed decision with {decide: zod-only, status: accepted}, which runs its sweep");
+      expect(tree.read(decision("zod-only"))).toBe(before);
+    });
+
+    /**
+     * a release tree whose notes are finished, so the tag is next
+     * @returns the tree
+     */
+    function notedTree(): StateTree {
+      const tree = releaseTree();
+
+      run(tree, [FINISH_NOTES]);
+
+      return tree;
+    }
+
+    it("should stale only finished work and block only what depends on it, moving the next step off a blocked task", () => {
+      const tree = notedTree();
+
+      const result = run(tree, [{ ...VENDOR, status: "accepted", affects: ["task-REL"] } as UpdateOp]);
+      const source = tree.read(state);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL01")).toMatchObject({ status: "done", validity: { state: "stale" } });
+      expect(attributesOf(source, "task-REL02")).toMatchObject({ status: "blocked" });
+      expect(attributesOf(source, "task-CDR")).toMatchObject({ status: "blocked" });
+      expect(source).not.toContain('nextAction: "task-REL02: Tag the release"');
+      expect(source).toMatch(/nextAction: "?No task can start/);
+      expect(source).toContain("nextOwner: main-agent");
+    });
+
+    it.each([
+      ["a planned task", ["task-REL02"]],
+      ["no task at all", ["spec/"]],
+    ])("should write no sweep for an accepted decision whose affects name %s", (_, affects) => {
+      const tree = notedTree();
+      const before = tree.read(state);
+
+      const result = run(tree, [{ ...VENDOR, status: "accepted", affects } as UpdateOp]);
+      const events = select(parse(tree.read(journal)), { node: "state:event" }).map((match) => match.node.ref);
+
+      expect(result.status).toBe("ok");
+      expect(events.filter((ref) => ref?.startsWith("event-9-"))).toEqual(["event-9-1"]);
+      expect(attributesOf(tree.read(state), "task-REL02")).toEqual(attributesOf(before, "task-REL02"));
+      expect(tree.read(state)).toContain('nextAction: "task-REL02: Tag the release"');
     });
 
     it("should supersede a decision and refuse to supersede it again", () => {
@@ -873,13 +944,17 @@ describe("fn:stateUpdate intents", () => {
       expect(tree.read(state)).toBe(before);
     });
 
-    it("should refuse a decision whose file exists", () => {
+    it.each([
+      ["a superseded decision", [], { decide: "json-schema", status: "accepted" }, "json-schema: decisions/json-schema.mdcx already exists as superseded; decide on an existing decision only accepts a proposed one, with {decide: json-schema, status: accepted}"],
+      ["a proposed decision with its text again", [VENDOR], { ...VENDOR, status: "accepted" }, "vendor-zod: accepting decisions/vendor-zod.mdcx keeps its text; drop headline, decision, rationale, provenance, giving only affects, invalidates or preserves"],
+    ] as const)("should refuse a decide on %s whose file exists", (_, setup, op, reason) => {
       const tree = releaseTree();
 
-      const result = run(tree, [{ ...VENDOR, decide: "zod-only" } as UpdateOp]);
+      run(tree, setup as readonly UpdateOp[]);
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toContain("decisions/zod-only.mdcx already exists");
+      const result = run(tree, [op as UpdateOp]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 decide ${reason}` });
     });
 
     it("should preview an accepted decision and its sweep under a dry run, writing nothing", () => {
@@ -890,7 +965,7 @@ describe("fn:stateUpdate intents", () => {
 
       expect(result.status).toBe("dry_run");
       expect(result.text.split("\n")[1]).toContain("+decisions/vendor-zod.mdcx");
-      expect(result.text.split("\n")[1]).toContain("ev-contract-tests stale (sweep)");
+      expect(result.text.split("\n")[1]).toContain("ev-contract-tests.validity → ");
       expect([tree.read(state), tree.read(journal), tree.read(decisionsIndex)]).toEqual(before);
       expect(() => tree.read(decision("vendor-zod"))).toThrow();
     });
@@ -927,10 +1002,13 @@ describe("fn:stateUpdate intents", () => {
       expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "review", subject: WORK, summary: "testing round 2: 1 open, 1 fixed, 1 skipped" });
       expect(tree.read(state)).toContain("stateRevision: 8");
       expect(result.text.split("\n")[1]).toContain("review.mdcx rebuilt");
+      expect(result.text).toContain("+finding-edge-case-untested (P2 open)");
+      expect(result.text).toContain("+finding-flaky-retry (P3 fixed)");
+      expect(result.text).toContain("testing: 1 open, 1 fixed, 1 skipped");
       expect(result.text).toContain("verified ·");
     });
 
-    it("should update findings by ref, dropping what a disposition no longer carries, and recompute the roll-up", () => {
+    it("should update findings by ref, keeping a reopened finding's disposition as history, and recompute the roll-up and hash", () => {
       const tree = releaseTree();
 
       const result = run(tree, [
@@ -946,12 +1024,14 @@ describe("fn:stateUpdate intents", () => {
       const source = tree.read(area("correctness"));
 
       expect(result.status).toBe("ok");
-      expect(attributesOf(source, "finding-html-comments")).toEqual({ severity: "P2", status: "open", summary: "HTML comments are rejected" });
+      expect(attributesOf(source, "finding-html-comments")).toMatchObject({ status: "open", rationale: "Strict prose until decided", owner: "Tech lead", recheck: "When layer 2 renders prose" });
       expect(attributesOf(source, "finding-cross-entity")).toMatchObject({ status: "fixed", evidence: [{ summary: "Invariant tests pass" }] });
       expect(attributesOf(source, "finding-slow-decode")).toEqual({ severity: "P2", status: "deferred", summary: "Slow decode" });
       expect(source).toContain("reviewedRevision: 7");
       expect(attributesOf(tree.read(reviewRollUp), "correctness")).toMatchObject({ open: 1, fixed: 2, acknowledged: 0, deferred: 1, closed: 2, outstanding: 2 });
-      expect(result.text.split("\n")[1]).toContain("finding-html-comments.rationale → absent");
+      expect(result.text).toContain("correctness: 1 open, 2 fixed, 1 deferred");
+      expect(source).not.toContain("1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0");
+      expect(source).toMatch(/taskDefinitionHash: [0-9a-f]{64}/);
     });
 
     it("should open the roll-up with every area when the stream has none", () => {

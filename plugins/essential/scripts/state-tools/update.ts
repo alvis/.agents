@@ -459,6 +459,17 @@ function nextAfter(call: Call, input: StateUpdateInput, deps: UpdateDeps): strin
 }
 
 /**
+ * tells whether the ops so far left any task in a status other than the one it held on disk
+ * @param draft the stream document
+ * @returns whether a task's status moved
+ */
+function statusesMoved(draft: Draft): boolean {
+  const before = new Map(select(parse(draft.original), { node: "state:task" }).map((match) => [match.node.ref, (match.node as NodeView).attributes?.status]));
+
+  return tasksOf(draft).some((task) => before.get(task.ref) !== task.attributes?.status);
+}
+
+/**
  * lists a stream document's tasks as its draft stands
  * @param draft the stream document
  * @returns the task nodes in document order
@@ -778,11 +789,19 @@ function evidenceRefs(call: Call): ReadonlyMap<string, string> {
  * @param input the call
  */
 function deriveNext(call: Call, input: StateUpdateInput): void {
-  const index = input.ops.findLastIndex((op) => "finish" in op);
+  const path = `${call.scope}/state.mdcx`;
+  // any change of a task's status, by intent, sweep or generic set, can move the next step
+  const moved = call.applied.findLast((applied) => applied.path === path && "set" in applied.op && !applied.op.set.startsWith("@") && applied.op.set.endsWith(".status"));
+  const finished = input.ops.findLastIndex((op) => "finish" in op);
+
+  if (finished < 0 && moved === undefined) return;
+
+  const stream = loadDraft(call, path, "stream");
+  // a status set that left every task as it stood moves nothing, so the call stays a no-op
+  const index = Math.max(finished, moved !== undefined && statusesMoved(stream) ? moved.index : -1);
 
   if (index < 0) return;
 
-  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
   const root = (rootOf(parsedOf(stream), "stream").node as NodeView).attributes ?? {};
   const fields = { nextAction: "action", nextOwner: "owner" } as const;
   const next: { action?: string; owner?: string } = {};
@@ -1213,7 +1232,9 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   if (path === undefined) throw refuse(`${kind} is one of ${lazy?.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
-    throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
+    const accept = kind === "decision" ? `accept a proposed decision with {decide: ${op.slug}, status: accepted}, or ` : "";
+
+    throw refuse(`${displayOf(call, path)} already exists; ${accept}edit it with doc: ${kind}, slug: ${op.slug}`);
   }
 
   const engine = Object.keys(op.attrs).find((key) => ENGINE_KEYS.has(key));
@@ -1474,6 +1495,15 @@ function setStep(
 
   if (front ? ENGINE_KEYS.has(key) : node.type === "area-summary" && (COUNTS as readonly string[]).includes(key)) {
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${key} is written by the tools, never set by an op`]));
+  }
+
+  // acceptance runs the sweep essential:directions/decisions.md mandates, so only decide accepts or supersedes a decision
+  if (front && draft.kind === "decision" && key === "status" && ["accepted", "superseded"].includes(String(op.to)) && !call.intents.has(index)) {
+    const slug = posix.basename(draft.path, ".mdcx");
+
+    throw new Halt(
+      refusedLines([`op ${index + 1} ${labelOf(op)}: accept a proposed decision with {decide: ${slug}, status: accepted}, which runs its sweep; a successor's decide with supersedes: ${slug} supersedes it`]),
+    );
   }
 
   if ("expect" in op && !expected(current, op.expect)) {

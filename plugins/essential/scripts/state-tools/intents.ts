@@ -394,7 +394,7 @@ function linkFrom(from: string, cited: Cited): string {
  * @param cited the evidence it cites
  * @returns the append op
  */
-function eventOp(state: IntentState, type: string, subject: string, summary: string, cited: readonly Cited[], invalidates: readonly string[] = []): UpdateOp {
+function eventOp(state: IntentState, type: string, subject: string, summary: string, cited: readonly Cited[], invalidates: readonly string[] = [], decision?: string): UpdateOp {
   // every journal file sits in the stream's `state/` folder
   const journalFile = `${posix.dirname(state.streamPath)}/state/journal.mdcx`;
   const attrs: Record<string, StateValue> = { at: state.now, actor: ACTOR, capability: CAPABILITY, eventType: type, subject, summary };
@@ -402,6 +402,8 @@ function eventOp(state: IntentState, type: string, subject: string, summary: str
   if (cited.length > 0) attrs.evidence = cited.map((node) => linkFrom(journalFile, node));
 
   if (invalidates.length > 0) attrs.invalidates = invalidates;
+
+  if (decision !== undefined) attrs.decision = posix.relative(posix.dirname(journalFile), decision);
 
   return { doc: "journal", append: { type: "event", ref: state.event(), attrs } };
 }
@@ -547,6 +549,11 @@ const DECIDED: readonly string[] = ["proposed", "accepted"];
 function planDecide(state: IntentState, op: DecideOp): IntentPlan {
   const folder = posix.dirname(state.streamPath);
   const status = op.status ?? "proposed";
+  const record = `decisions/${op.decide}.mdcx`;
+  const existing = state.read(`${folder}/${record}`);
+
+  if (existing !== undefined) return planAccept(state, op, `${folder}/${record}`, existing);
+
   const blank = (["headline", "decision", "rationale"] as const).find((key) => typeof op[key] !== "string" || op[key].trim() === "");
 
   if (blank !== undefined) return refused(`name the decision's ${blank}`);
@@ -555,7 +562,6 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
 
   if (!DECIDED.includes(status)) return refused(`status '${status}' is not one a decide writes: ${DECIDED.join(", ")}`);
 
-  const record = `decisions/${op.decide}.mdcx`;
   const predecessor = op.supersedes?.replace(/^decisions\//, "").replace(/\.mdcx$/, "");
   const replacing = predecessor === undefined ? [] : supersedeOps(state, folder, predecessor, op.decide);
 
@@ -589,8 +595,8 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
     ...(op.effectiveFrom === undefined ? {} : { effectiveFrom: op.effectiveFrom }),
   };
   // the decision's event comes before the sweep's, in refs as in the journal
-  const event = eventOp(state, "decision", posix.basename(folder), `${status} ${record}: ${op.headline}`, proof.cited);
-  const sweep = status === "accepted" ? sweepOps(state, record, [...(op.affects ?? []), ...(op.invalidates ?? [])]) : { ops: [], notes: [] };
+  const event = eventOp(state, "decision", posix.basename(folder), `${status} ${record}: ${op.headline}`, proof.cited, [], own);
+  const sweep = status === "accepted" ? sweepOps(state, own, [...(op.affects ?? []), ...(op.invalidates ?? [])]) : [];
 
   return {
     ops: [
@@ -599,9 +605,46 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
       ...indexOps(state, folder, op.decide),
       ...replacing,
       event,
-      ...sweep.ops,
+      ...sweep,
     ],
-    notes: sweep.notes,
+  };
+}
+
+/** the fields of a new decision's text and provenance, which accepting a proposed decision keeps as written */
+const TEXT_KEYS = ["headline", "decision", "rationale", "provenance", "owner", "alternatives", "tradeoffs", "impact", "evidence", "supersedes", "effectiveFrom"] as const;
+
+/**
+ * plans the acceptance of a proposed decision: its status, any causal fields the op adds, its event, and the sweep its
+ * `affects` and `invalidates` call for; any other decide on an existing decision is refused
+ * @param state the stream
+ * @param op the decide
+ * @param path state-root-relative path of the decision
+ * @param source the decision as it stands
+ * @returns the plan
+ */
+function planAccept(state: IntentState, op: DecideOp, path: string, source: string): IntentPlan {
+  const folder = posix.dirname(state.streamPath);
+  const record = posix.relative(folder, path);
+  const attributes = rootAttributes(source, "state:decision");
+
+  if (attributes.status !== "proposed" || op.status !== "accepted") {
+    return refused(`${record} already exists as ${String(attributes.status)}; decide on an existing decision only accepts a proposed one, with {decide: ${op.decide}, status: accepted}`);
+  }
+
+  const given = TEXT_KEYS.filter((key) => op[key] !== undefined);
+
+  if (given.length > 0) return refused(`accepting ${record} keeps its text; drop ${given.join(", ")}, giving only affects, invalidates or preserves`);
+
+  const causal = (["affects", "invalidates", "preserves"] as const).filter((key) => (op[key]?.length ?? 0) > 0);
+  const entries = (key: "affects" | "invalidates"): readonly string[] => op[key] ?? (attributes[key] as readonly string[] | undefined) ?? [];
+
+  return {
+    ops: [
+      { doc: path, set: "@status", to: "accepted" },
+      ...causal.map((key): UpdateOp => ({ doc: path, set: `@${key}`, to: op[key] as readonly string[] })),
+      eventOp(state, "decision", posix.basename(folder), `accepted ${record}: ${String(attributes.headline)}`, [], [], path),
+      ...sweepOps(state, path, [...entries("affects"), ...entries("invalidates")]),
+    ],
   };
 }
 
@@ -660,29 +703,35 @@ function supersedeOps(state: IntentState, folder: string, predecessor: string, s
 const SWEPT: readonly string[] = ["planned", "working"];
 
 /**
- * plans the blast-radius sweep of an accepted decision, per `essential:directions/decisions.md`: a done task it names goes
- * stale, evidence it names is listed as invalidated in the sweep event (evidence nodes carry no validity), and every
- * planned or working leaf it names, or that waits on a task it names, is blocked until revalidated; one `sweep` event
- * records it all
+ * plans the blast-radius sweep of an accepted decision, per `essential:directions/decisions.md`: each done task it names,
+ * or done subtask of a task it names, and each evidence node it names goes stale with its status unchanged; each planned
+ * or working leaf that depends, itself or through a parent, on stale work is blocked until revalidated; a task the
+ * decision only directs is left as it is; one `sweep` event records what changed, and a sweep that changes nothing writes
+ * none
  * @param state the stream
- * @param record the decision's path in the stream folder, the reason each change gives
+ * @param path state-root-relative path of the decision
  * @param entries its `affects` and `invalidates` entries, each an id or path with its revision
- * @returns the ops and the evidence it made stale, in words
+ * @returns the ops
  */
-function sweepOps(state: IntentState, record: string, entries: readonly string[]): { readonly ops: readonly UpdateOp[]; readonly notes: readonly string[] } {
+function sweepOps(state: IntentState, path: string, entries: readonly string[]): readonly UpdateOp[] {
+  const folder = posix.dirname(state.streamPath);
+  const record = posix.relative(folder, path);
   const tokens = new Set(entries.flatMap((entry) => entry.split(/[\s,;()@]+/)).map((token) => token.replace(/^.*#/, "")));
-  const named = state.tasks.filter((task) => tokens.has(task.ref));
-  const evidence = [...state.evidence.keys()].filter((ref) => tokens.has(ref));
   const graph = graphOf(state.tasks);
-  const names = new Set(named.map((task) => task.ref));
   const lineage = (ref: string | undefined): readonly string[] => (ref === undefined ? [] : [ref, ...lineage(parentOf(ref))]);
-  const stale = named.filter((task) => fieldText(task, "status") === "done").map((task) => task.ref);
+  const stale = state.tasks.filter((task) => fieldText(task, "status") === "done" && lineage(task.ref).some((ref) => tokens.has(ref))).map((task) => task.ref);
+  const evidence = [...state.evidence.entries()].filter(([ref]) => tokens.has(ref));
+  // work depends on stale output when it waits on a stale task or on a parent holding one
+  const tainted = (ref: string): boolean => stale.some((done) => lineage(done).includes(ref));
+  const dependsOn = (ref: string): readonly string[] => (state.tasks.find((task) => task.ref === ref)?.attributes?.dependsOn as readonly string[] | undefined) ?? [];
   const blocked = state.tasks
     .filter((task) => !graph.parents.has(task.ref) && SWEPT.includes(fieldText(task, "status")))
-    .filter((task) =>
-      lineage(task.ref).some((ref) => names.has(ref) || ((state.tasks.find((other) => other.ref === ref)?.attributes?.dependsOn as readonly string[] | undefined) ?? []).some((dependency) => names.has(dependency))),
-    )
+    .filter((task) => lineage(task.ref).some((ref) => dependsOn(ref).some(tainted)))
     .map((task) => task.ref);
+
+  if (stale.length === 0 && evidence.length === 0 && blocked.length === 0) return [];
+
+  const validity = { state: "stale", reason: record };
   const unblock = `revalidate against ${record}`;
   let after = state.tasks;
 
@@ -703,24 +752,19 @@ function sweepOps(state: IntentState, record: string, entries: readonly string[]
     rolled.push({ doc: "stream", set: `${ref}.status`, to: derived }, ...(derived === "blocked" ? [{ doc: "stream", set: `${ref}.unblock`, to: unblock } as UpdateOp] : []));
   }
 
-  const parts = [
-    stale.length === 0 ? undefined : `stale ${stale.join(", ")}`,
-    blocked.length === 0 ? undefined : `blocked ${blocked.join(", ")}`,
-    evidence.length === 0 ? undefined : `evidence invalidated ${evidence.join(", ")}`,
-  ].filter((part) => part !== undefined);
+  const invalidated = [...stale, ...evidence.map(([ref]) => ref)];
+  const parts = [invalidated.length === 0 ? undefined : `stale ${invalidated.join(", ")}`, blocked.length === 0 ? undefined : `blocked ${blocked.join(", ")}`].filter((part) => part !== undefined);
 
-  return {
-    ops: [
-      ...stale.map((ref): UpdateOp => ({ doc: "stream", set: `${ref}.validity`, to: { state: "stale", reason: record } })),
-      ...blocked.flatMap((ref): readonly UpdateOp[] => [
-        { doc: "stream", set: `${ref}.status`, to: "blocked" },
-        { doc: "stream", set: `${ref}.unblock`, to: unblock },
-      ]),
-      ...rolled,
-      eventOp(state, "sweep", posix.basename(posix.dirname(state.streamPath)), `${record}: ${parts.length === 0 ? "nothing to sweep" : parts.join("; ")}`, [], [...stale, ...evidence]),
-    ],
-    notes: evidence.map((ref) => `${ref} stale (sweep)`),
-  };
+  return [
+    ...stale.map((ref): UpdateOp => ({ doc: "stream", set: `${ref}.validity`, to: validity })),
+    ...evidence.map(([ref, holder]): UpdateOp => ({ doc: holder, set: `${ref}.validity`, to: validity })),
+    ...blocked.flatMap((ref): readonly UpdateOp[] => [
+      { doc: "stream", set: `${ref}.status`, to: "blocked" },
+      { doc: "stream", set: `${ref}.unblock`, to: unblock },
+    ]),
+    ...rolled,
+    eventOp(state, "sweep", posix.basename(folder), `${record}: ${parts.join("; ")}`, [], invalidated, path),
+  ];
 }
 
 /** finding statuses, per `essential:references/reviews.md` */
@@ -729,7 +773,7 @@ const FINDING_STATUSES: readonly string[] = ["open", "fixed", "acknowledged", "d
 /** the closed non-fixed dispositions, which carry a rationale, an owner, and a recheck */
 const RISK: readonly string[] = ["acknowledged", "skipped"];
 
-/** the finding attributes a closed non-fixed disposition alone carries */
+/** the finding attributes a closed non-fixed disposition requires, which a finding keeps as history once reopened or fixed */
 const RISK_KEYS = ["rationale", "owner", "recheck", "riskAcceptance"] as const;
 
 /** a finding's own attributes, in the order they are written */
@@ -759,7 +803,9 @@ function planReview(state: IntentState, op: ReviewOp): IntentPlan {
   const taken = new Set(held.keys());
   const ops: UpdateOp[] = [];
   const added: NodeInput[] = [];
-  const statuses: string[] = [];
+  // every finding's status once the op has run, for the area's counts
+  const statuses = new Map([...held].map(([ref, attributes]) => [ref, String(attributes.status)]));
+  const changed: string[] = [];
 
   for (const [position, finding] of op.findings.entries()) {
     const ref = finding.ref === undefined ? unused(`finding-${slugOf(finding.summary ?? "")}`, taken) : finding.ref.startsWith("finding-") ? finding.ref : `finding-${finding.ref}`;
@@ -770,47 +816,57 @@ function planReview(state: IntentState, op: ReviewOp): IntentPlan {
 
     if (problem !== undefined) return refused(`finding ${position + 1} (${ref}): ${problem}`);
 
-    // a finding leaving a risk disposition drops what only that disposition carries
-    for (const key of RISK.includes(String(merged.status)) ? [] : RISK_KEYS) delete merged[key];
-
-    statuses.push(String(merged.status));
+    statuses.set(ref, String(merged.status));
     taken.add(ref);
+    changed.push(ref);
 
     if (before === undefined) {
       added.push({ type: "finding", ref, attrs: Object.fromEntries(FINDING_KEYS.filter((key) => merged[key] !== undefined).map((key) => [key, merged[key] as StateValue])), ...(finding.location === undefined ? {} : { body: `Location: ${finding.location}` }) });
       continue;
     }
 
-    for (const key of FINDING_KEYS.filter((name) => !isDeepStrictEqual(before[name], merged[name]))) ops.push({ doc: path, set: `${ref}.${key}`, to: merged[key] ?? null });
+    for (const key of FINDING_KEYS.filter((name) => !isDeepStrictEqual(before[name], merged[name]))) ops.push({ doc: path, set: `${ref}.${key}`, to: merged[key] as StateValue });
   }
 
-  const reviewed = (op.tasks ?? state.tasks.filter((task) => parentOf(task.ref) === undefined || !state.tasks.some((other) => other.ref === parentOf(task.ref))).map((task) => task.ref));
-  const missing = reviewed.find((ref) => !state.tasks.some((task) => task.ref === ref));
+  const root = source === undefined ? {} : rootAttributes(source, "state:review-area");
+  // a later review keeps the area's task binding unless it names its own, and rehashes what those tasks now define
+  const bound = ((root.reviewedTasks as readonly string[] | undefined) ?? []).map((link) => link.replace(/^.*#/, ""));
+  const toplevel = state.tasks.filter((task) => parentOf(task.ref) === undefined || !state.tasks.some((other) => other.ref === parentOf(task.ref))).map((task) => task.ref);
+  const reviewed = op.tasks ?? (bound.length > 0 ? bound : toplevel);
+  const missing = (op.tasks ?? []).find((ref) => !state.tasks.some((task) => task.ref === ref));
 
   if (missing !== undefined) return { refusal: `no task ${missing} in ${posix.basename(state.streamPath)}`, status: "not_found" };
 
   const binding = { reviewedTasks: reviewed.map((ref) => `../state.mdcx#${ref}`), taskDefinitionHash: definitionHash(state.tasks, reviewed) };
   const scope = { reviewedAt: state.now, reviewedRevision: state.revision };
+  const tally = (statuses: Iterable<string>): string => {
+    const all = [...statuses];
+
+    return FINDING_STATUSES.map((status) => [status, all.filter((value) => value === status).length] as const)
+      .filter(([, count]) => count > 0)
+      .map(([status, count]) => `${count} ${status}`)
+      .join(", ");
+  };
 
   if (source === undefined) {
     if (op.reviewer === undefined) return refused(`name the reviewer {identity, authority} of a new area; reviews/${area}.mdcx does not exist yet`);
 
     ops.unshift({ create: "review-area", slug: area, attrs: { area, ...scope, ...binding, reviewer: op.reviewer }, body: `# ${titled(area)}`, nodes: added });
   } else {
-    ops.unshift(
-      ...Object.entries({ ...scope, ...(op.tasks === undefined ? {} : binding), ...(op.reviewer === undefined ? {} : { reviewer: op.reviewer }) }).map(([key, value]): UpdateOp => ({ doc: path, set: `@${key}`, to: value })),
-    );
+    const rebound = Object.entries({ ...scope, ...binding, ...(op.reviewer === undefined ? {} : { reviewer: op.reviewer }) }).filter(([key, value]) => key in scope || !isDeepStrictEqual(root[key], value));
+
+    ops.unshift(...rebound.map(([key, value]): UpdateOp => ({ doc: path, set: `@${key}`, to: value })));
     ops.push(...added.map((node): UpdateOp => ({ doc: path, append: node })));
   }
-
-  const counts = FINDING_STATUSES.map((status) => [status, statuses.filter((value) => value === status).length] as const).filter(([, count]) => count > 0);
 
   return {
     ops: [
       ...ops,
       ...(state.read(`${folder}/review.mdcx`) === undefined ? [{ create: "review", attrs: {}, body: "# Review" } as UpdateOp] : []),
-      eventOp(state, "review", posix.basename(folder), `${area}${op.round === undefined ? "" : ` round ${op.round}`}: ${counts.map(([status, count]) => `${count} ${status}`).join(", ")}`, []),
+      eventOp(state, "review", posix.basename(folder), `${area}${op.round === undefined ? "" : ` round ${op.round}`}: ${tally(changed.map((ref) => statuses.get(ref) as string))}`, []),
     ],
+    // a new area's findings are inside its file, so their refs are listed; every review ends with the area's counts
+    notes: [...(source === undefined ? added.map((node) => `+${node.ref} (${String(node.attrs?.severity)} ${String(node.attrs?.status)})`) : []), `${area}: ${tally(statuses.values())}`],
   };
 }
 

@@ -148,6 +148,7 @@ export const TaskAttributes = z.discriminatedUnion("status", [
 export const EvidenceAttributes = z.strictObject({
   ...traced,
   ...Evidence.shape,
+  validity: Validity.optional(),
 });
 
 /** the evidence entity every document that holds evidence declares, one rule so a ref means one shape */
@@ -401,6 +402,7 @@ export const journal = document(
         summary: Text,
         evidence: z.array(EvidenceLink).optional(),
         invalidates: z.array(Text).optional(),
+        decision: DocumentLink.optional(),
       }),
     ),
   },
