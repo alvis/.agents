@@ -15,6 +15,7 @@ interface FixturePlugin {
   readonly name: string;
   readonly path: string;
   readonly enabled: boolean;
+  readonly trusted: boolean;
 }
 
 describe("fn:resolveDomainContext", () => {
@@ -288,5 +289,5 @@ function createPlugin(root: string, name: string): FixturePlugin {
   );
   writeFileSync(join(path, "hooks/MAINAGENT.md"), `${name}-main\n`);
   writeFileSync(join(path, "hooks/SUBAGENT.md"), `${name}-child\n`);
-  return { name, path, enabled: true };
+  return { name, path, enabled: true, trusted: true };
 }
