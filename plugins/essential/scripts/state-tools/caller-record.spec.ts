@@ -70,7 +70,9 @@ describe("fn:callerDirectory", () => {
         seen.push(callerDirectory());
       }
     } finally {
-      process.env.TMPDIR = saved;
+      // assigning undefined stores the string "undefined", which later files in this worker would read as their temporary directory
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
     }
 
     expect(new Set(seen)).toEqual(new Set([callerDirectory(CALLER_BASE)]));
