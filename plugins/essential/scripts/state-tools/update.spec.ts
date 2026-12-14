@@ -84,6 +84,18 @@ function attributesOf(source: string, ref: string): Readonly<Record<string, unkn
   return ((select(parse(source), { ref })[0]?.node as { readonly attributes?: Readonly<Record<string, unknown>> } | undefined)?.attributes) ?? {};
 }
 
+/**
+ * writes evidence nodes into the registry as a stream written before evidence segments holds them, since new evidence
+ * now goes to a segment
+ * @param tree the state tree
+ * @param refs the refs of the nodes
+ */
+function legacyEvidence(tree: StateTree, ...refs: readonly string[]): void {
+  const nodes = refs.map((ref) => `:: state:evidence {summary: ${ref}, locator: {uri: "https://ci.example.com/runs/9"}, inputs: [{uri: "https://ci.example.com/runs/9"}]} #${ref}\n\n`).join("");
+
+  tree.write(state, tree.read(state).replace(":: state:evidence {summary: Contract tests pass", `${nodes}:: state:evidence {summary: Contract tests pass`));
+}
+
 describe("fn:stateUpdate", () => {
   describe("set", () => {
     it("should set one attribute and leave every other byte as written", () => {
@@ -373,12 +385,12 @@ describe("fn:stateUpdate", () => {
     it("should append a node at the end of a section", () => {
       const tree = createStateTree();
 
-      stateUpdate(tree.root, { stream: WORK, ops: [{ append: { ...note, type: "evidence", ref: "ev-more", attrs: { summary: "More", locator: { uri: "ci/runs/1" }, inputs: [{ uri: "ci/runs/1" }] }, body: undefined }, section: "Evidence" }] }, depsFor(tree));
+      stateUpdate(tree.root, { stream: WORK, ops: [{ append: { ...note, ref: "note-more" }, section: "Evidence" }] }, depsFor(tree));
 
       const source = tree.read(state);
 
-      expect(source.indexOf("#ev-more")).toBeGreaterThan(source.indexOf("#ev-contract-tests"));
-      expect(source.indexOf("#ev-more")).toBeLessThan(source.indexOf("## Tasks"));
+      expect(source.indexOf("#note-more")).toBeGreaterThan(source.indexOf("#ev-contract-tests"));
+      expect(source.indexOf("#note-more")).toBeLessThan(source.indexOf("## Tasks"));
     });
 
     it("should refuse an append to a section that does not exist, naming the headings", () => {
@@ -972,15 +984,15 @@ describe("fn:stateUpdate", () => {
         {
           stream: WORK,
           ops: [
-            { append: { type: "evidence", ref: "ev-brief", attrs: { summary: "Brief", locator: { uri: "state.mdcx#task-LFE" }, inputs: [{ uri: "state.mdcx" }] } } },
-            { remove: "ev-brief" },
+            { doc: "evidence-log", append: { type: "evidence", ref: "ev-brief", attrs: { summary: "Brief", locator: { uri: "../state.mdcx#task-LFE" }, inputs: [{ uri: "../state.mdcx" }] } } },
+            { doc: "state/001-evidence.mdcx", remove: "ev-brief" },
           ],
         },
         depsFor(tree),
       );
 
       expect(result.status).toBe("ok");
-      expect(tree.read(state)).not.toContain("#ev-brief");
+      expect(tree.read(`${work}/state/001-evidence.mdcx`)).not.toContain("#ev-brief");
     });
 
     it("should write nothing and keep the revision when the ops change nothing", () => {
@@ -1460,16 +1472,16 @@ describe("fn:stateUpdate", () => {
     it("should hash a chain of citations so each hash matches the node it cites", () => {
       const tree = createStateTree();
 
+      legacyEvidence(tree, "ev-new");
+
       const result = stateUpdate(
         tree.root,
         {
           stream: WORK,
           ops: [
             { set: "ev-contract-tests.locator", to: { uri: "state.mdcx#ev-new" } },
-            {
-              insert: { type: "evidence", ref: "ev-new", attrs: { summary: "New", locator: { uri: "goal.mdcx" }, inputs: [{ uri: "state.mdcx#task-LFE" }] } },
-              after: "ev-contract-tests",
-            },
+            { set: "ev-new.locator", to: { uri: "goal.mdcx" } },
+            { set: "ev-new.inputs", to: [{ uri: "state.mdcx#task-LFE" }] },
           ],
         },
         depsFor(tree),
@@ -1494,13 +1506,16 @@ describe("fn:stateUpdate", () => {
     it("should say once that a document cannot hash itself, however many passes the fill takes", () => {
       const tree = createStateTree();
 
+      legacyEvidence(tree, "ev-new");
+
       const result = stateUpdate(
         tree.root,
         {
           stream: WORK,
           ops: [
             { set: "ev-contract-tests.locator", to: { uri: "state.mdcx#ev-new" } },
-            { insert: { type: "evidence", ref: "ev-new", attrs: { summary: "New", locator: { uri: "state.mdcx" }, inputs: [{ uri: "state.mdcx#task-LFE" }] } }, after: "ev-contract-tests" },
+            { set: "ev-new.locator", to: { uri: "state.mdcx" } },
+            { set: "ev-new.inputs", to: [{ uri: "state.mdcx#task-LFE" }] },
           ],
         },
         depsFor(tree),
@@ -1511,11 +1526,12 @@ describe("fn:stateUpdate", () => {
 
     it("should leave out hashes that cite each other, and say why", () => {
       const tree = createStateTree();
-      const evidence = (ref: string, cites: string): NodeInput => ({ type: "evidence", ref, attrs: { summary: ref, locator: { uri: `state.mdcx#${cites}` }, inputs: [{ uri: "goal.mdcx" }] } });
+
+      legacyEvidence(tree, "ev-a", "ev-b");
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, ops: [{ insert: evidence("ev-a", "ev-b"), after: "ev-contract-tests" }, { insert: evidence("ev-b", "ev-a"), after: "ev-a" }] },
+        { stream: WORK, ops: [{ set: "ev-a.locator", to: { uri: "state.mdcx#ev-b" } }, { set: "ev-b.locator", to: { uri: "state.mdcx#ev-a" } }] },
         depsFor(tree),
       );
       const written = tree.read(state);
@@ -1560,16 +1576,17 @@ describe("fn:stateUpdate", () => {
 
     it("should hash a locator that cites a member of a citation cycle, naming only the members", () => {
       const tree = createStateTree();
-      const evidence = (ref: string, cites: string): NodeInput => ({ type: "evidence", ref, attrs: { summary: ref, locator: { uri: `state.mdcx#${cites}` }, inputs: [{ uri: "goal.mdcx" }] } });
+
+      legacyEvidence(tree, "ev-a", "ev-b", "ev-tail");
 
       const result = stateUpdate(
         tree.root,
         {
           stream: WORK,
           ops: [
-            { insert: evidence("ev-a", "ev-b"), after: "ev-contract-tests" },
-            { insert: evidence("ev-b", "ev-a"), after: "ev-a" },
-            { insert: evidence("ev-tail", "ev-a"), after: "ev-b" },
+            { set: "ev-a.locator", to: { uri: "state.mdcx#ev-b" } },
+            { set: "ev-b.locator", to: { uri: "state.mdcx#ev-a" } },
+            { set: "ev-tail.locator", to: { uri: "state.mdcx#ev-a" } },
           ],
         },
         depsFor(tree),
@@ -2110,6 +2127,27 @@ describe("fn:stateUpdate", () => {
       expect(result.text).not.toContain("## state.mdcx (on disk)");
     });
 
+    it("should render what disk holds for a touched node that a read names in another document", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }], read: [{ doc: "journal", ref: "task-LFE" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.content.replace("Define the typed contract", "Tampered"));
+
+            return { status: "written" };
+          },
+        },
+      );
+
+      expect(result.status).toBe("unverified");
+      expect(result.text).toContain("\n## state.mdcx (on disk)\ntask-LFE · Status: done\nTampered");
+    });
+
     it("should keep the write when a read fails, and number each read", () => {
       const tree = createStateTree();
 
@@ -2145,7 +2183,8 @@ describe("fn:stateUpdate", () => {
       const verified = lines.findIndex((line) => line.startsWith("verified · "));
 
       expect(result.status).toBe("ok");
-      expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx");
+      // state-write marks the checkpoint pending for every canonical file it changes
+      expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx · checkpoint marked pending");
       expect(lines.slice(verified + 1)).toEqual([]);
     });
 
