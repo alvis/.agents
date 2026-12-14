@@ -11,7 +11,7 @@ import { locatorTarget, resolveLink, streamOf } from "../state-codec/links.ts";
 import { verifyReceipt } from "../state-codec/receipt.ts";
 
 import type { CitedContent, ReceiptStatus, ReceiptVerdict } from "../state-codec/receipt.ts";
-import { batchRefusal, isRecord, labelsOf, runBatch, unknownField } from "./batch.ts";
+import { batchRefusal, isRecord, labelsOf, overCap, MAX_ITEMS, runBatch, unknownField } from "./batch.ts";
 import {
   chooseDocument,
   describeParseFailure,
@@ -43,6 +43,7 @@ import type { DocumentKind } from "../state-model.ts";
 import type { DocumentChoice, LoadedDocument, ParseFailure, StateSession } from "./documents.ts";
 import type { FieldSpec, NodeView, RenderContext, RenderParams } from "./prose.ts";
 import type { BatchEntry } from "./batch.ts";
+import type { TaskSeen } from "./presets.ts";
 import type { StateFindInput, StateFindOptions } from "./find.ts";
 import type { StateWhere } from "./query.ts";
 
@@ -180,7 +181,7 @@ export function stateRead(root: string, input: StateReadInput, options: StateRea
  * @returns the reply, with a status per item when the call listed items
  */
 export function readBatch(session: StateSession, input: StateReadInput, options: StateReadOptions = {}): StateReadResult {
-  if (input.items === undefined) return readOne(session, input);
+  if (input.items === undefined) return readOne(session, input, newTaskSeen());
 
   const refusal = batchRefusal(session, input, "items", READ_FIELDS);
 
@@ -191,7 +192,10 @@ export function readBatch(session: StateSession, input: StateReadInput, options:
 
   if (stray >= 0) return refused(`item ${stray + 1} is neither a read nor a search`);
 
-  return runBatch(labelsOf(items as readonly ReadItem[]), (index) => readItem(session, input, items[index] as ReadItem, options));
+  // one record of what the reply printed, so a parent or plan section appears once whichever item names it
+  const seen = newTaskSeen();
+
+  return runBatch(labelsOf(items as readonly ReadItem[]), (index) => readItem(session, input, items[index] as ReadItem, options, seen));
 }
 
 /**
@@ -213,7 +217,7 @@ function isItem(item: unknown): boolean {
  * @param options replacements for collaborators
  * @returns the item's reply, a refusal when it carries a field the tool does not take
  */
-function readItem(session: StateSession, defaults: StateReadInput, item: ReadItem, options: StateReadOptions): StateReadResult {
+function readItem(session: StateSession, defaults: StateReadInput, item: ReadItem, options: StateReadOptions, seen: TaskSeen): StateReadResult {
   if ("find" in item) {
     const stray = unknownField(item.find, FIND_FIELDS);
 
@@ -222,7 +226,7 @@ function readItem(session: StateSession, defaults: StateReadInput, item: ReadIte
 
   const stray = unknownField(item, READ_FIELDS);
 
-  return stray === undefined ? readOne(session, { ...defaults, ...item }) : refused(stray);
+  return stray === undefined ? readOne(session, { ...defaults, ...item }, seen) : refused(stray);
 }
 
 /**
@@ -231,7 +235,7 @@ function readItem(session: StateSession, defaults: StateReadInput, item: ReadIte
  * @param input what to read and how to select it
  * @returns the reply and how the read ended
  */
-function readOne(session: StateSession, input: StateReadInput): StateReadResult {
+function readOne(session: StateSession, input: StateReadInput, seen: TaskSeen): StateReadResult {
   const issue = windowIssue(input);
 
   if (issue !== undefined) return refused(issue);
@@ -251,7 +255,7 @@ function readOne(session: StateSession, input: StateReadInput): StateReadResult 
   const doc = view === "brief" || view === "runnable" || view === "task" ? "stream" : (input.doc ?? "stream");
   const choice = chooseDocument(session, { doc, scope, slug: input.slug ?? input.agent });
 
-  return choice.status === "found" ? readDocument(session, scope, choice.path, input) : answer(session, choice, input);
+  return choice.status === "found" ? readDocument(session, scope, choice.path, input, seen) : answer(session, choice, input);
 }
 
 /** the library's refusal of a malformed query, the one error a read turns into a reply */
@@ -403,6 +407,7 @@ function readDocument(
   scope: string | undefined,
   path: string,
   input: StateReadInput,
+  seen: TaskSeen,
 ): StateReadResult {
   // the chosen file exists
   const loaded = session.load(path) as LoadedDocument | ParseFailure;
@@ -421,7 +426,7 @@ function readDocument(
 
   if (input.view === "runnable") return ok(runnableView(loaded, { ...params, context }));
 
-  if (input.view === "task") return taskRead(session, home, loaded, input);
+  if (input.view === "task") return taskRead(session, home, loaded, input, seen);
 
   return selectDocument(session, home, loaded, input);
 }
@@ -434,12 +439,14 @@ function readDocument(
  * @param input the read, whose `ref` names one task or a list of tasks
  * @returns the reply; a list answers one section per task
  */
-function taskRead(session: StateSession, scope: string | undefined, loaded: LoadedDocument, input: StateReadInput): StateReadResult {
+function taskRead(session: StateSession, scope: string | undefined, loaded: LoadedDocument, input: StateReadInput, seen: TaskSeen): StateReadResult {
   const ref = input.ref;
 
   if (ref === undefined || (Array.isArray(ref) && ref.length === 0)) return refused("view 'task' needs a ref: one task ref or a list of them");
 
   if (isRange(ref)) return refused("view 'task' takes a task ref or a list of them, not a from/to run");
+
+  if (Array.isArray(ref) && ref.length > MAX_ITEMS) return refused(overCap("ref", ref.length));
 
   const parts = taskParts(input.include);
 
@@ -448,11 +455,11 @@ function taskRead(session: StateSession, scope: string | undefined, loaded: Load
   const read = (document: LoadedDocument, part: StateReadInput) => selectDocument(session, scope, document, part);
   const refs = typeof ref === "string" ? [ref] : (ref as readonly string[]);
 
-  const options = { parts, fields: input.fields, seen: newTaskSeen() };
+  const options = { parts, fields: input.fields, seen };
 
   if (typeof ref === "string") return taskView(session, loaded, ref, read, { ...options, list: false }) as StateReadResult;
 
-  return runBatch(refs, (index) => taskView(session, loaded, refs[index] as string, read, { ...options, list: true }) as StateReadResult);
+  return runBatch(refs, (index) => taskView(session, loaded, refs[index] as string, read, { ...options, list: refs.length > 1 }) as StateReadResult);
 }
 
 /**

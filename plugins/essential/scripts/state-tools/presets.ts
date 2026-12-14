@@ -261,7 +261,7 @@ export function taskParts(include: string | readonly string[] | undefined): Read
 }
 
 /** a heading range such as `RUN01–RUN06` */
-const CODE_RANGE = /([A-Z]{3})(\d{2})\s*[\u2013-]\s*\1(\d{2})/g;
+const CODE_RANGE = /\b([A-Z]{3})(\d{2})\s*[\u2013-]\s*\1(\d{2})\b/g;
 
 /**
  * tells whether a plan heading names a task, by its code, its parent's code, or a range of codes
@@ -270,7 +270,7 @@ const CODE_RANGE = /([A-Z]{3})(\d{2})\s*[\u2013-]\s*\1(\d{2})/g;
  * @returns true when the heading covers the task
  */
 function covers(heading: string, codes: readonly string[]): boolean {
-  const tokens: readonly string[] = heading.match(/[A-Z]{3}\d{0,2}/g) ?? [];
+  const tokens: readonly string[] = heading.match(/\b[A-Z]{3}(?:\d{2})?\b/g) ?? [];
   const ranges = [...heading.matchAll(CODE_RANGE)];
 
   // codes of one prefix and width compare in order, so a code between the bounds shares their prefix
@@ -327,15 +327,18 @@ export function taskView(
   const status = fieldText(task, "status");
   const blockers = refs.filter((one) => !graph.done.has(one));
   const settled = SETTLED.has(status);
+  // a blocked task waits on its open predecessors, so its verdict names them; `already` is for a task that needs no more work
   const verdict = settled
     ? `already ${status}`
     : graph.parents.has(ref)
       ? "not a leaf"
-      : !STARTABLE.has(status)
-        ? `already ${status}`
+      : !STARTABLE.has(status) && status !== "blocked"
+        ? status
         : blockers.length > 0
           ? `blocked by ${blockers.join(", ")}`
-          : "runnable";
+          : status === "blocked"
+            ? "blocked"
+            : "runnable";
   // a task that needs no more work has nothing left to wait on
   const dependencies = settled
     ? []
@@ -349,12 +352,15 @@ export function taskView(
 
         return `${line}${summary}`;
       });
+  // a settled task needs no parent for context, and a done parent has no summary worth the characters
   const parentLine =
-    parent === undefined
+    parent === undefined || settled
       ? []
-      : [`parent ${parent.ref} (${fieldText(parent, "status")})${seen.parents.has(parent.ref) ? "" : `: ${cap(fieldText(parent, "summary"))}`}`];
+      : [
+          `parent ${parent.ref} (${fieldText(parent, "status")})${seen.parents.has(parent.ref) || graph.done.has(parent.ref) ? "" : `: ${cap(fieldText(parent, "summary"))}`}`,
+        ];
 
-  if (parent !== undefined) seen.parents.add(parent.ref);
+  if (parent !== undefined && !settled) seen.parents.add(parent.ref);
 
   const scope = posix.dirname(loaded.path);
   const plan = (parts.has("plan") ? planParts(session, scope, ref, read) : []).map((part) => {
@@ -367,7 +373,7 @@ export function taskView(
   const journal = session.load(`${scope}/state/journal.mdcx`);
   const events =
     parts.has("events") && journal !== undefined && "document" in journal
-      ? select(journal.document, { node: "state:event", where: { subject: ref } }).slice(-TASK_EVENTS).reverse()
+      ? select(journal.document, { node: "state:event", where: { subject: { in: [ref, ref.replace(/^task-/, "")] } } }).slice(-TASK_EVENTS).reverse()
       : [];
 
   return {
