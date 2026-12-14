@@ -417,15 +417,19 @@ describe("fn:stateUpdate", () => {
       expect(tree.read(state)).not.toContain("#note-zod-only");
     });
 
-    it("should not trace the citers of an attribute change that leaves what they cite in place", () => {
+    it("should trace the citers of a status change, leaving journal events out of the listing", () => {
       const tree = createStateTree();
-      const deps = depsFor(tree, { citers: [{ path: state, ref: "task-JSN", type: "state:task", cites: "note-zod-only", depth: 1, key: `${state}#task-JSN` }] });
+      const citers: CitingNode[] = [
+        { path: state, ref: "ev-contract-tests", type: "state:evidence", cites: "task-LFE", depth: 1, key: `${state}#ev-contract-tests` },
+        { path: journal, ref: "event-7-2", type: "state:event", cites: "task-LFE", depth: 1, key: `${journal}#event-7-2` },
+      ];
+      const deps = depsFor(tree, { citers });
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps);
+      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.status", to: "working" }] }, deps);
 
-      expect(result.status).toBe("ok");
-      expect(deps.asked).toEqual([]);
-      expect(result.text).not.toContain("cited by");
+      expect(result.status).toBe("dry_run");
+      expect(deps.asked).toEqual([[{ path: state, ref: "task-LFE" }]]);
+      expect(result.text.split("\n").filter((line) => line.startsWith("cited by"))).toEqual(["cited by: state.mdcx#ev-contract-tests (cites task-LFE)"]);
     });
 
     it("should count the citers past three, naming the first three", () => {
@@ -439,11 +443,11 @@ describe("fn:stateUpdate", () => {
 
     it("should list the nodes citing a changed node in the dry-run reply too", () => {
       const tree = createStateTree();
-      const deps = depsFor(tree, { citers: [{ path: journal, ref: "event-7-2", cites: "task-LFE", depth: 2, key: `${journal}#event-7-2` }] });
+      const deps = depsFor(tree, { citers: [{ path: state, ref: "task-JSN", cites: "task-LFE", depth: 2, key: `${state}#task-JSN` }] });
 
       const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define it" }] }, deps);
 
-      expect(result.text).toContain("cited by: state/journal.mdcx#event-7-2 (cites task-LFE, 2 links away)");
+      expect(result.text).toContain("cited by: state.mdcx#task-JSN (cites task-LFE, 2 links away)");
     });
 
     it("should name a citing document with no ref by its path", () => {
@@ -1925,6 +1929,36 @@ describe("fn:stateUpdate", () => {
       },
     );
 
+    it("should name the node shape when a created node's attribute takes a name the node itself carries", () => {
+      const tree = createStateTree();
+      const finding: NodeInput = { type: "finding", ref: "finding-a", attrs: { ref: "x", severity: "P2", status: "open", summary: "A" } };
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "review-area", slug: "security", attrs: {}, nodes: [finding] }] }, depsFor(tree));
+
+      expect(result.text.split("\n")[1]).toMatch(/^op 1 create review-area security: ref names the node, not an attribute; send \{type: "finding", ref: "finding-a", attrs: \{…\}, body: "…"\}/);
+    });
+
+    it("should refuse a create under a registry with no stateRevision rather than write one that is not a number", () => {
+      const tree = createStateTree();
+
+      tree.write(state, tree.read(state).replace(/^stateRevision: \d+\n/m, ""));
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "stream", slug: "ui", attrs: { role: "child", parentTask: "task-LFE" } }] }, depsFor(tree));
+
+      expect(result.text.split("\n")[1]).toBe("op 1 create stream ui: state.mdcx has no stateRevision for the new document to be written under");
+    });
+
+    it.each([
+      ["a parent task", "task-NOPE", [], "parentTask task-NOPE is not a task in state.mdcx; a child stream document refines a registry task"],
+      ["a task", "task-LFE", [{ type: "task", ref: "task-NEW", attrs: {} }], "task-NEW is not a task in state.mdcx; a child stream document cannot introduce a task absent from the root registry"],
+    ] as const)("should refuse a child stream document naming %s the registry lacks", (_, parentTask, nodes, reason) => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "stream", slug: "ui", attrs: { role: "child", parentTask }, nodes: nodes as readonly NodeInput[] }] }, depsFor(tree));
+
+      expect(result.text.split("\n")[1]).toBe(`op 1 create stream ui: ${reason}`);
+    });
+
     it("should create a child stream document, writing its identity, revision and time itself", () => {
       const tree = createStateTree();
 
@@ -2073,6 +2107,7 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("unverified");
       expect(after(result.text, "## read 1 (on disk, unverified)")).toContain("task-LFE · Status: done\nTampered");
       expect(after(result.text, "## read 1 (on disk, unverified)")).not.toContain("Define the typed contract");
+      expect(result.text).not.toContain("## state.mdcx (on disk)");
     });
 
     it("should keep the write when a read fails, and number each read", () => {
@@ -2159,6 +2194,16 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("unverified");
+    });
+
+    it("should reply unchanged to a call that changes nothing, without the lease", () => {
+      const tree = createStateTree();
+      const lost: LeaseGrant = { status: "lost", detail: "expired" };
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.status", to: "done" }] }, { ...depsFor(tree), lease: { status: () => lost, renew: () => lost } });
+
+      expect(result.status).toBe("ok");
+      expect(result.text).toMatch(/^unchanged · nothing written$/m);
     });
 
     it("should say nothing was written when every op leaves its value as it stood", () => {
