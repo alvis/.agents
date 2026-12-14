@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -229,8 +229,8 @@ describe("class:SessionLeases restart reclaim", () => {
   const orphaned = (changes: Record<string, unknown> = {}): string => {
     const work = workDirectory();
 
-    new SessionLeases("s1", "pm", () => new Date((EPOCH - GUARD_SECONDS - 30) * 1000)).ensure(work, "demo");
-    edit(work, { pid: deadPid(), host: hostname(), ...changes });
+    new SessionLeases("s1", "pm", () => new Date((EPOCH - GUARD_SECONDS - 30) * 1000), TTL_SECONDS, true).ensure(work, "demo");
+    edit(work, { server_pid: deadPid(), host: hostname(), ...changes });
 
     return work;
   };
@@ -238,19 +238,68 @@ describe("class:SessionLeases restart reclaim", () => {
   it("should reclaim a live lease of the same session and host whose process is gone and heartbeat is stale", () => {
     const work = orphaned();
 
-    expect(new SessionLeases("s1", "pm", () => NOW).takeover(work, "demo")).toMatchObject({ status: "held", kind: "restart", previous: { owner_session: "s1" } });
+    expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true).takeover(work, "demo")).toMatchObject({ status: "held", kind: "restart", previous: { owner_session: "s1" } });
   });
 
   it.each([
     ["another session", { owner_session: "s9" }],
     ["another host", { host: "elsewhere.invalid" }],
-    ["a process that is still running", { pid: process.pid }],
+    ["a process that is still running", { server_pid: process.pid }],
+    ["a lease that records no server process", { server_pid: undefined }],
     ["a heartbeat inside the last minute", { heartbeat_epoch: EPOCH - 5 }],
   ])("should refuse an early reclaim of a lease held by %s", (_, changes) => {
     const work = orphaned(changes);
     const before = readFileSync(join(work, "lease.json"), "utf8");
 
-    expect(new SessionLeases("s1", "pm", () => NOW).takeover(work, "demo").status).toMatch(/foreign|orphaned/);
+    expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true).takeover(work, "demo").status).toMatch(/foreign|orphaned/);
+    expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
+  });
+
+  it("should never reclaim from the command line, whatever session it names", () => {
+    const work = workDirectory();
+
+    new SessionLeases("s1", "pm", () => new Date(Date.now() - 90_000), TTL_SECONDS, true).ensure(work, "demo");
+    edit(work, { server_pid: deadPid(), host: hostname() });
+
+    const before = readFileSync(join(work, "lease.json"), "utf8");
+    const attack = cli(work, "takeover", "--capability", "evil", "--session", "s1");
+
+    expect(attack.code).toBe(5);
+    expect(attack.reply.token).toBeUndefined();
+    expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
+  });
+
+  it("should keep the holder's pid, host, and session through a heartbeat from a child process, so no other process can reclaim", () => {
+    const work = workDirectory();
+    const server = new SessionLeases("s1", "pm", () => new Date(Date.now() - 200_000), TTL_SECONDS, true);
+
+    server.ensure(work, "demo");
+
+    const held = record(work);
+    const beat = cli(work, "heartbeat", "--token", server.reveal("demo") as string, "--session", "s1");
+
+    expect(beat.code).toBe(0);
+    expect(record(work)).toMatchObject({ pid: held.pid, server_pid: held.server_pid, host: held.host, owner_session: "s1" });
+    expect(record(work).heartbeat_epoch).toBeGreaterThan(held.heartbeat_epoch);
+
+    // the server is gone and the heartbeat is old: only a restarted tool may take it, never the shell
+    edit(work, { server_pid: deadPid(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 });
+
+    const before = readFileSync(join(work, "lease.json"), "utf8");
+
+    expect(cli(work, "takeover", "--capability", "evil", "--session", "s1").code).toBe(5);
+    expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
+  });
+
+  it("should refuse a takeover from the same session 120 seconds after a command-line acquire", () => {
+    const work = workDirectory();
+
+    expect(cli(work, "acquire", "--capability", "pm", "--session", "s1").code).toBe(0);
+
+    const before = readFileSync(join(work, "lease.json"), "utf8");
+
+    expect(record(work).server_pid).toBeUndefined();
+    expect(new SessionLeases("s1", "pm", () => new Date(Date.now() + 120_000), TTL_SECONDS, true).takeover(work, "demo").status).toBe("orphaned");
     expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
   });
 
@@ -263,5 +312,91 @@ describe("class:SessionLeases restart reclaim", () => {
     const token = leases.reveal("demo") as string;
 
     for (const name of readdirSync(work)) expect(readFileSync(join(work, name), "utf8")).not.toContain(token);
+  });
+});
+
+describe("class:SessionLeases guard discipline", () => {
+  it("should report busy at once from the tool and leave the lease untouched", () => {
+    const work = workDirectory();
+    const leases = new SessionLeases("s1", "pm", undefined, TTL_SECONDS, true);
+
+    leases.ensure(work, "demo");
+
+    const before = readFileSync(join(work, "lease.json"), "utf8");
+    const guard = claimGuard(join(work, ".lease.takeover"));
+    const started = Date.now();
+
+    expect(leases.renew(work, "demo").status).toBe("busy");
+    expect(leases.release(work, "demo").status).toBe("busy");
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
+
+    guard?.release();
+
+    expect(leases.release(work, "demo")).toEqual({ status: "released", held: true });
+  });
+
+  it("should refuse a release by an expired owner once a takeover installed another lease, and keep the new one", () => {
+    const work = workDirectory();
+    const first = new SessionLeases("s1", "pm", () => new Date(NOW.getTime() - 2000_000));
+    const second = new SessionLeases("s2", "pm", () => NOW);
+
+    first.ensure(work, "demo");
+
+    expect(second.takeover(work, "demo")).toMatchObject({ status: "held", kind: "expired" });
+    expect(first.release(work, "demo").status).toBe("foreign");
+    expect(record(work).owner_session).toBe("s2");
+    expect(second.release(work, "demo")).toEqual({ status: "released", held: true });
+  });
+
+  it("should recheck the age of a corrupt file under the guard", () => {
+    const work = workDirectory();
+    const lease = join(work, "lease.json");
+
+    writeFileSync(lease, "{ not json");
+    utimesSync(lease, EPOCH - TTL_SECONDS - 10, EPOCH - TTL_SECONDS - 10);
+
+    // a live holder touches the file once the takeover guard is held
+    const clock = (): Date => {
+      if (existsSync(join(work, ".lease.takeover"))) utimesSync(lease, EPOCH - 10, EPOCH - 10);
+
+      return NOW;
+    };
+
+    expect(new SessionLeases("s2", "pm", clock).takeover(work, "demo")).toEqual({ status: "corrupt", recent: true });
+    expect(readFileSync(lease, "utf8")).toBe("{ not json");
+  });
+
+  it("should exit 3 and say contended when the command line meets a busy guard, never report renewed or released", () => {
+    const work = workDirectory();
+    const acquired = cli(work, "acquire", "--capability", "pm", "--session", "s1");
+    const token = acquired.reply.token as string;
+    const before = readFileSync(join(work, "lease.json"), "utf8");
+    const guard = claimGuard(join(work, ".lease.takeover"));
+
+    for (const verb of ["heartbeat", "release"]) {
+      const outcome = cli(work, verb, "--token", token, "--session", "s1");
+
+      expect(outcome.code).toBe(3);
+      expect(outcome.reply.status).toBe("contended");
+    }
+
+    expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
+
+    guard?.release();
+
+    expect(cli(work, "heartbeat", "--token", token, "--session", "s1").code).toBe(0);
+  });
+
+  it("should exit 4 for a heartbeat or release on a lease that lapsed or is gone, and 5 for a lease it does not hold", () => {
+    const work = workDirectory();
+    const token = cli(work, "acquire", "--capability", "pm", "--session", "s1").reply.token as string;
+
+    expect(cli(work, "heartbeat", "--token", "wrong", "--session", "s1").code).toBe(5);
+    expect(cli(work, "release", "--token", "wrong", "--session", "s1").code).toBe(5);
+
+    edit(work, { expires_at_epoch: 1 });
+
+    expect(cli(work, "heartbeat", "--token", token, "--session", "s1").code).toBe(4);
   });
 });

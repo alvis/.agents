@@ -28,8 +28,10 @@ export interface LeaseRecord {
   readonly owner_session: string;
   readonly owner_capability: string;
   readonly host: string;
-  /** the process that last wrote the lease: the server's pid for the stream tool */
+  /** the process that acquired the lease; a heartbeat never changes it */
   readonly pid: number;
+  /** the stream tool's own pid, written only when the tool acquires or takes over; a lease without it was taken by the command line and is never reclaimed as a restart */
+  readonly server_pid?: number;
   readonly token_sha256: string;
   readonly acquired_at: string;
   readonly acquired_epoch: number;
@@ -69,7 +71,8 @@ export type LeaseOutcome =
   | { readonly status: "expired"; readonly record: LeaseRecord }
   | { readonly status: "free" }
   | { readonly status: "corrupt"; /** the file changed within the last lease lifetime, so a holder may still be writing it */ readonly recent?: boolean }
-  | { readonly status: "unsafe"; readonly detail: string };
+  | { readonly status: "unsafe"; readonly detail: string }
+  | { readonly status: "busy" };
 
 /**
  * formats an instant as the state files do
@@ -87,6 +90,7 @@ export class SessionLeases {
   readonly #tokens = new Map<string, string>();
   readonly #clock: () => Date;
   readonly #ttl: number;
+  readonly #server: boolean;
 
   /**
    * starts an empty holder
@@ -94,15 +98,18 @@ export class SessionLeases {
    * @param capability the capability the lease file names
    * @param clock the time source
    * @param ttl the lifetime a written lease grants, in seconds
+   * @param server whether this holder is the stream tool's own long-lived process: only it records a restart-reclaimable pid, and it never blocks its event loop on a busy guard
    */
   constructor(
     readonly owner: string,
     readonly capability: string,
     clock: () => Date = () => new Date(),
     ttl: number = TTL_SECONDS,
+    server = false,
   ) {
     this.#clock = clock;
     this.#ttl = ttl;
+    this.#server = server;
   }
 
   /**
@@ -188,7 +195,7 @@ export class SessionLeases {
   }
 
   /**
-   * replaces a lease another session left: an expired one, an unreadable one older than a lease lifetime, or, for a restarted server, its own session's lease once the recorded process is gone and the heartbeat is stale; never a live lease of anyone else. The caller journals the returned `previous` or `replaced`.
+   * replaces a lease another session left: an expired one, an unreadable one older than a lease lifetime, or, for a restarted stream tool, its own session's lease once the server process it recorded is gone and the heartbeat is stale; never a live lease of anyone else, and never a restart reclaim from the command line. The caller journals the returned `previous` or `replaced`.
    * @param work absolute work directory
    * @param workId the stream
    * @returns held with what was replaced, or the refusal a live lease, a recent corrupt file, a lost race, or an unsafe file earns
@@ -214,9 +221,9 @@ export class SessionLeases {
       return this.#refusal(found.record, false);
     }
 
-    const guard = claimGuard(join(work, ".lease.takeover"));
+    const guard = claimGuard(join(work, ".lease.takeover"), this.#wait());
 
-    if (guard === undefined) return found.kind === "present" ? this.#refusal(found.record, found.expired) : { status: "corrupt" };
+    if (guard === undefined) return { status: "busy" };
 
     try {
       // a competing takeover or renewal that finished first left a lease that is no longer the one judged
@@ -224,6 +231,9 @@ export class SessionLeases {
 
       if (found.kind === "corrupt") {
         if (again.kind !== "corrupt") return again.kind === "present" ? this.#refusal(again.record, again.expired) : { status: "corrupt" };
+
+        // a live holder still writing the file touched it after the age was judged
+        if (this.#corruptAge(work) < this.#ttl) return { status: "corrupt", recent: true };
 
         const bytes = readFileSync(join(work, "lease.json"));
 
@@ -259,10 +269,33 @@ export class SessionLeases {
 
     if (!this.owns(workId, found.record)) return this.#refusal(found.record, found.expired);
 
-    rmSync(join(work, "lease.json"), { force: true });
-    this.#tokens.delete(workId);
+    const guard = claimGuard(join(work, ".lease.takeover"), this.#wait());
 
-    return { status: "released", held: true };
+    if (guard === undefined) return { status: "busy" };
+
+    try {
+      // a takeover that held the guard first replaced the lease this call judged, and removing it would delete the new holder's
+      const again = this.inspect(work);
+
+      if (again.kind === "unsafe") return { status: "unsafe", detail: again.detail };
+
+      if (again.kind === "corrupt") return { status: "corrupt" };
+
+      if (again.kind === "free") {
+        this.#tokens.delete(workId);
+
+        return { status: "released", held: false };
+      }
+
+      if (!this.owns(workId, again.record)) return this.#refusal(again.record, again.expired);
+
+      rmSync(join(work, "lease.json"), { force: true });
+      this.#tokens.delete(workId);
+
+      return { status: "released", held: true };
+    } finally {
+      guard.release();
+    }
   }
 
   /**
@@ -339,12 +372,20 @@ export class SessionLeases {
   }
 
   /**
-   * whether a live lease belongs to this session's previous server: the session and host are the same, the recorded process is gone, and its last heartbeat is older than a guard, so no writer it started can still be in flight. Its token is never on disk, so nothing else proves ownership.
+   * whether a live lease belongs to this session's previous stream tool: only the tool asks, the lease records a server pid, the session and host are the same, that process is gone, and the last heartbeat is older than a guard, so no writer it started can still be in flight. Its token is never on disk, so nothing else proves ownership; the session is the one the tool was started with, never one a caller supplies.
    * @param record the lease on file
    * @returns true when reclaiming it early is safe
    */
   #restarted(record: LeaseRecord): boolean {
-    return record.owner_session === this.owner && record.host === hostname() && pidGone(record.pid) && this.#epoch() - record.heartbeat_epoch > GUARD_SECONDS;
+    return this.#server && record.server_pid !== undefined && record.owner_session === this.owner && record.host === hostname() && pidGone(record.server_pid) && this.#epoch() - record.heartbeat_epoch > GUARD_SECONDS;
+  }
+
+  /**
+   * how long a mutation waits for a busy guard: the stream tool shares one thread with every other call and fails fast, the command line may wait
+   * @returns milliseconds
+   */
+  #wait(): number {
+    return this.#server ? 0 : GUARD_WAIT_MS;
   }
 
   /**
@@ -406,7 +447,7 @@ export class SessionLeases {
   }
 
   /**
-   * rewrites a held lease with a fresh heartbeat under the guard, keeping every field it already records
+   * rewrites a held lease with a fresh heartbeat under the guard, keeping every field it already records, the holder's host, pid, and session included
    * @param work absolute work directory
    * @param workId the stream
    * @param revive whether an expired lease this session holds may be revived
@@ -426,9 +467,9 @@ export class SessionLeases {
 
     if (found.expired && !revive) return { status: "expired", record: found.record };
 
-    const guard = claimGuard(join(work, ".lease.takeover"), GUARD_WAIT_MS);
+    const guard = claimGuard(join(work, ".lease.takeover"), this.#wait());
 
-    if (guard === undefined) return this.#refusal(found.record, found.expired);
+    if (guard === undefined) return { status: "busy" };
 
     try {
       // a takeover that held the guard first replaced the lease this call judged
@@ -439,8 +480,6 @@ export class SessionLeases {
       const now = this.#epoch();
       const record: LeaseRecord = {
         ...again.record,
-        host: hostname(),
-        pid: process.pid,
         heartbeat_at: iso(now),
         heartbeat_epoch: now,
         expires_at: iso(now + this.#ttl),
@@ -473,6 +512,7 @@ export class SessionLeases {
       owner_capability: this.capability,
       host: hostname(),
       pid: process.pid,
+      ...(this.#server ? { server_pid: process.pid } : {}),
       token_sha256: tokenDigest,
       acquired_at: iso(acquired),
       acquired_epoch: acquired,
@@ -514,6 +554,8 @@ export function describeLoss(workId: string, outcome: LeaseOutcome): string {
       return outcome.recent === true ? `${workId}'s lease file is unreadable and changed within the last lease lifetime, so a holder may still be writing it` : `${workId}'s lease file is unreadable`;
     case "unsafe":
       return outcome.detail;
+    case "busy":
+      return `${workId}'s lease guard is busy with another caller`;
     default:
       return `${workId}'s lease is not held`;
   }
@@ -820,6 +862,20 @@ export function runLeaseCli(argv: readonly string[], env: NodeJS.ProcessEnv, ppi
 
     return { code, stdout: `${JSON.stringify({ status, lease_path: leasePath, lease, ...extra })}\n`, stderr: "" };
   };
+  const failure = (outcome: LeaseOutcome): LeaseCliResult => {
+    switch (outcome.status) {
+      case "unsafe":
+        return invalid(outcome.detail);
+      case "busy":
+        return reply(3, "contended", { reason: describeLoss(workId, outcome) });
+      case "free":
+      case "expired":
+      case "corrupt":
+        return reply(4, outcome.status, { reason: describeLoss(workId, outcome) });
+      default:
+        return reply(5, "refused", { reason: describeLoss(workId, outcome) });
+    }
+  };
   const found = leases.inspect(work);
 
   if (found.kind === "unsafe") return invalid(found.detail);
@@ -837,9 +893,9 @@ export function runLeaseCli(argv: readonly string[], env: NodeJS.ProcessEnv, ppi
 
     if (state !== "held") return reply(5, "refused");
 
-    leases.renew(work, workId, stateRevision);
+    const outcome = leases.renew(work, workId, stateRevision);
 
-    return reply(0, "renewed");
+    return outcome.status === "held" ? reply(0, "renewed") : failure(outcome);
   }
 
   if (verb === "release") {
@@ -847,9 +903,9 @@ export function runLeaseCli(argv: readonly string[], env: NodeJS.ProcessEnv, ppi
 
     if (state !== "held" && !(state === "expired" && found.kind === "present" && leases.owns(workId, found.record))) return reply(5, "refused");
 
-    leases.release(work, workId);
+    const outcome = leases.release(work, workId);
 
-    return reply(0, "released");
+    return outcome.status === "released" ? reply(0, "released") : failure(outcome);
   }
 
   if (verb === "takeover") {
@@ -859,7 +915,7 @@ export function runLeaseCli(argv: readonly string[], env: NodeJS.ProcessEnv, ppi
 
     if (outcome.status === "held") return reply(0, "taken_over", { token: leases.reveal(workId), previous_lease: outcome.previous ?? null, ...(outcome.replaced === undefined ? {} : { replaced_file: outcome.replaced }), journal_event: "lease" });
 
-    return outcome.status === "unsafe" ? invalid(outcome.detail) : outcome.status === "corrupt" && outcome.recent !== true ? reply(3, "contended") : reply(5, "refused");
+    return outcome.status === "corrupt" ? reply(outcome.recent === true ? 5 : 3, outcome.recent === true ? "refused" : "contended") : failure(outcome);
   }
 
   // ensure and acquire
@@ -875,7 +931,7 @@ export function runLeaseCli(argv: readonly string[], env: NodeJS.ProcessEnv, ppi
 
   if (outcome.status === "foreign" || outcome.status === "orphaned") return outcome.expired ? reply(4, "takeover_required") : reply(3, "contended");
 
-  return outcome.status === "unsafe" ? invalid(outcome.detail) : reply(4, outcome.status);
+  return failure(outcome);
 }
 
 if (import.meta.main) {

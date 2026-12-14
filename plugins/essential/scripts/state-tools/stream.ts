@@ -117,7 +117,7 @@ export function newStreamSession(
   root: string,
   options: { readonly runtime: string; readonly role?: StreamRole; readonly clock?: () => Date },
 ): StreamSession {
-  return { root, role: options.role ?? "main", runtime: options.runtime, leases: new SessionLeases(options.runtime, CAPABILITY, options.clock) };
+  return { root, role: options.role ?? "main", runtime: options.runtime, leases: new SessionLeases(options.runtime, CAPABILITY, options.clock, undefined, true) };
 }
 
 /**
@@ -399,6 +399,8 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
 
   if (outcome.status === "corrupt") return { status: "failed", text: `failed · ${why}; ${outcome.recent === true ? "ask the user, then run essential:doctor with their approval" : "if it has not changed for 30 minutes, resend open, resume, or lease ensure with takeover: true to replace it, which journals a lease event with its hash and size; otherwise ask the user and run essential:doctor with their approval"}` };
 
+  if (outcome.status === "busy") return { status: "failed", text: `failed · ${why}; nothing changed, so resend the same call` };
+
   return { status: "failed", text: `failed · ${why}` };
 }
 
@@ -427,7 +429,7 @@ function acquire(call: Call): { readonly held: Extract<LeaseOutcome, { status: "
     held.kind === "corrupt"
       ? `replaced an unreadable lease.json (sha256 ${held.replaced?.sha256.slice(0, 12)}, ${held.replaced?.size} bytes)`
       : held.kind === "restart"
-        ? `reclaimed this session's own lease after a server restart (process ${held.previous?.pid} gone, last heartbeat ${held.previous?.heartbeat_at})`
+        ? `reclaimed this session's own lease after a server restart (server process ${held.previous?.server_pid} gone, last heartbeat ${held.previous?.heartbeat_at})`
         : `took over the expired lease of session ${held.previous?.owner_session} (expired ${held.previous?.expires_at})`;
 
   try {
