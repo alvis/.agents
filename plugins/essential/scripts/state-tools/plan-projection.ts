@@ -25,6 +25,8 @@ export interface ProjectionInput {
   readonly state: string;
   /** the stream's current `plan.mdcx`, absent for a first approval */
   readonly remainder: string | undefined;
+  /** the stream's other documents that may cite a criterion or scope id: decisions, reviews, and journal segments, each with its path under the stream */
+  readonly citations?: readonly { readonly path: string; readonly text: string }[];
   /** the instant the build stamps on what changed, as ISO-8601 UTC without milliseconds */
   readonly now: string;
 }
@@ -309,17 +311,41 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
 
   const keep = (type: string): Extract<Block, { type: string }>[] => kept.filter((block): block is Extract<Block, { type: string }> => "type" in block && block.type === type);
   /**
-   * binds each item of a section to the entry it carries over, then names the rest above every ordinal ever held. An id is never reassigned: identical text keeps its entry first, an edited item keeps the entry at its position when the count is unchanged, and a new item takes an ordinal above the highest one the charter holds or any task, journal or plan text cites, so a retired id is not reissued while something still cites it.
+   * binds each item of a section to the entry it carries over, then names the rest above every ordinal ever held. An id is never reassigned to unrelated text: an item ending in `(<id>)` keeps that id, identical text keeps its entry, an edited item takes the entry at its position only when nothing cites that entry, and a cited entry whose text changed without the marker refuses the approval. A new item takes an ordinal above the highest one the charter holds or any document cites, so a retired id is not reissued while something still cites it.
    * @param existing the section's entries in the charter now
-   * @param bodies the section's items in the plan
+   * @param items the section's items in the plan, a keep marker included
    * @param prefix the ref prefix, such as `sc-`
-   * @returns the entry and the ref of each item, in order
+   * @returns the entry, the ref, and the text without its marker for each item, in order, or why the plan cannot be bound
    */
-  const bind = (existing: readonly Extract<Block, { type: string }>[], bodies: readonly string[], prefix: string): { readonly old: Extract<Block, { type: string }> | undefined; readonly ref: string }[] => {
+  const bind = (existing: readonly Extract<Block, { type: string }>[], items: readonly string[], prefix: string): { readonly old: Extract<Block, { type: string }> | undefined; readonly ref: string; readonly body: string }[] | string => {
+    const marker = new RegExp(`\\s*\\((${prefix}\\d+)\\)\\s*$`);
+    const bodies = items.map((item) => item.replace(marker, "").trim());
     const taken = new Set<number>();
     const bound: (number | undefined)[] = bodies.map(() => undefined);
+    let refusal: string | undefined;
+    const sources = [{ path: "state.mdcx", text: input.state }, { path: "plan.mdcx", text: input.remainder ?? "" }, ...(input.citations ?? [])];
+    const citersOf = (ref: string): string[] => sources.flatMap(({ path, text }) => {
+      const count = text.match(new RegExp(`\\b${ref}\\b`, "g"))?.length ?? 0;
+
+      return count === 0 ? [] : [`${path} (${count})`];
+    });
+
+    for (const [index, item] of items.entries()) {
+      const ref = marker.exec(item)?.[1];
+
+      if (ref === undefined) continue;
+
+      const at = existing.findIndex((entry, position) => !taken.has(position) && entry.ref === ref);
+
+      if (at === -1) return `${ref} is marked to be kept but the charter holds no unclaimed entry with that id; remove the marker or name an id the charter holds`;
+
+      taken.add(at);
+      bound[index] = at;
+    }
 
     bodies.forEach((body, index) => {
+      if (bound[index] !== undefined) return;
+
       const at = existing.findIndex((entry, position) => !taken.has(position) && entry.body?.trim() === body);
 
       if (at !== -1) {
@@ -331,19 +357,31 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
     if (bodies.length === existing.length) {
       bodies.forEach((_, index) => {
         if (bound[index] === undefined && !taken.has(index)) {
+          const entry = existing[index] as { ref: string };
+          const citers = citersOf(entry.ref);
+
+          if (citers.length > 0) {
+            refusal ??= `${entry.ref} is cited by ${citers.join(", ")} and its text changed; add (${entry.ref}) at the end of the item if it is the same ${prefix === "sc-" ? "requirement" : "entry"}, or retire ${entry.ref} in an approval of its own before adding the new one`;
+
+            return;
+          }
+
           taken.add(index);
           bound[index] = index;
         }
       });
     }
 
-    const cited = [...existing.map((entry) => entry.ref), ...(input.state?.match(new RegExp(`\\b${prefix}\\d+\\b`, "g")) ?? []), ...(input.remainder?.match(new RegExp(`\\b${prefix}\\d+\\b`, "g")) ?? [])];
+    if (refusal !== undefined) return refusal;
+
+    const pattern = new RegExp(`\\b${prefix}\\d+\\b`, "g");
+    const cited = [...existing.map((entry) => entry.ref), ...sources.flatMap(({ text }) => text.match(pattern) ?? [])];
     let top = cited.reduce((most, ref) => Math.max(most, Number(ref.slice(prefix.length)) || 0), 0);
 
-    return bodies.map((_, index) => {
+    return bodies.map((body, index) => {
       const at = bound[index];
 
-      return at === undefined ? { old: undefined, ref: `${prefix}${(top += 1)}` } : { old: existing[at], ref: (existing[at] as { ref: string }).ref };
+      return at === undefined ? { old: undefined, ref: `${prefix}${(top += 1)}`, body } : { old: existing[at], ref: (existing[at] as { ref: string }).ref, body };
     });
   };
   const blocks: Block[] = [
@@ -354,28 +392,30 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
 
   const requirements = itemsOf(text("requirements"));
 
-  bind(keep("criterion"), requirements, "sc-").forEach(({ old, ref }, index) => {
-    const item = requirements[index] as string;
+  const criteria = bind(keep("criterion"), requirements, "sc-");
 
-    blocks.push({ type: "criterion", ref, attributes: old?.attributes ?? { expectedEvidence: item }, body: item });
-  });
+  if (typeof criteria === "string") return criteria;
+
+  for (const { old, ref, body } of criteria) blocks.push({ type: "criterion", ref, attributes: old?.attributes ?? { expectedEvidence: body }, body });
 
   blocks.push({ prose: "## Scope" });
 
   for (const [disposition, section] of [["in", text("boundary")], ["out", text("out of scope")]] as const) {
     const items = itemsOf(section);
 
-    bind(keep("scope").filter((block) => block.attributes.disposition === disposition), items, `scope-${disposition}-`).forEach(({ old, ref }, index) => {
-      blocks.push({ type: "scope", ref, attributes: { ...old?.attributes, disposition }, body: items[index] as string });
-    });
+    const bound = bind(keep("scope").filter((block) => block.attributes.disposition === disposition), items, `scope-${disposition}-`);
+
+    if (typeof bound === "string") return bound;
+
+    for (const { old, ref, body } of bound) blocks.push({ type: "scope", ref, attributes: { ...old?.attributes, disposition }, body });
   }
 
   const built = encodeDocument("charter", { attributes: attributes as never, blocks: blocks as unknown as DocumentInput<"charter">["blocks"] });
-  const criteria = blocks.filter((block) => "type" in block && block.type === "criterion").length;
+  const criterionCount = blocks.filter((block) => "type" in block && block.type === "criterion").length;
   const scoped = blocks.filter((block) => "type" in block && block.type === "scope").length;
   const unchanged = input.goal !== undefined && built === input.goal;
 
-  return { text: built, notes: [`goal.mdcx · ${current === undefined ? "created" : unchanged ? "unchanged" : "rebuilt"} with ${criteria} criteria and ${scoped} scope entries`] };
+  return { text: built, notes: [`goal.mdcx · ${current === undefined ? "created" : unchanged ? "unchanged" : "rebuilt"} with ${criterionCount} criteria and ${scoped} scope entries`] };
 }
 
 /**

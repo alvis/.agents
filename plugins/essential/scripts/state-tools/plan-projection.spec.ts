@@ -197,11 +197,37 @@ describe("fn:buildProjections stable ids", () => {
     expect(entitiesOf("charter", outcome.goal).entities.find((entity) => entity.ref === "sc-1")?.attributes).toEqual({ expectedEvidence: "One fixture per kind validates" });
   });
 
-  it("should keep an edited requirement's id and expected evidence when the count is unchanged", () => {
-    const outcome = built(inputOf({}, { plan: approvedPlan().replace(`- ${FIRST}\n- Every plan builds three valid projections.`, "- Every document kind validates against its schema.") }));
+  const REPLACED = approvedPlan().replace(`- ${FIRST}\n- Every plan builds three valid projections.`, "- Every document kind validates against its schema.");
+
+  it("should refuse to hand a cited id to reworded text, naming the id and its citers", () => {
+    const outcome = buildProjections(inputOf({}, { plan: REPLACED }));
+
+    expect(outcome).toMatchObject({ status: "refused" });
+    expect((outcome as { reason: string }).reason).toMatch(/^sc-1 is cited by state\.mdcx \(\d+\)/);
+  });
+
+  it("should keep the id and the evidence of a cited requirement the plan marks with its id, and drop the marker from the text", () => {
+    const outcome = built(inputOf({}, { plan: REPLACED.replace("validates against its schema.", "validates against its schema. (sc-1)") }));
 
     expect(criteria(outcome.goal)).toContainEqual(["sc-1", "Every document kind validates against its schema."]);
     expect(entitiesOf("charter", outcome.goal).entities.find((entity) => entity.ref === "sc-1")?.attributes).toEqual({ expectedEvidence: "One fixture per kind validates" });
+  });
+
+  it("should refuse a replacement whose only citer is a decision, review, or journal segment", () => {
+    const outcome = buildProjections(inputOf({}, { plan: REPLACED, goal: charter("Approved hook.").replaceAll("sc-1", "sc-3"), citations: [{ path: "reviews/eng.md", text: "Finding against sc-3." }] }));
+
+    expect(outcome).toMatchObject({ status: "refused" });
+    expect((outcome as { reason: string }).reason).toContain("reviews/eng.md (1)");
+  });
+
+  it("should let an id nothing cites follow an edit in place", () => {
+    const outcome = built(inputOf({}, { plan: REPLACED, goal: charter("Approved hook.").replaceAll("sc-1", "sc-3") }));
+
+    expect(criteria(outcome.goal)).toContainEqual(["sc-3", "Every document kind validates against its schema."]);
+  });
+
+  it("should refuse a keep marker that names no entry the charter holds", () => {
+    expect(buildProjections(inputOf({}, { plan: REPLACED.replace("its schema.", "its schema. (sc-9)") }))).toMatchObject({ status: "refused" });
   });
 
   it("should name a new requirement above every id the stream's tasks cite", () => {

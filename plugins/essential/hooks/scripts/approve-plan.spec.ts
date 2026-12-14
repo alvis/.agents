@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { checkApprovalSource } from "../../scripts/state-tools/approval-record.ts";
+import { checkApprovalSource, consumeApproval } from "../../scripts/state-tools/approval-record.ts";
 
 const pluginRoot = resolve(import.meta.dirname, "../..");
 const script = resolve(import.meta.dirname, "approve-plan");
@@ -119,6 +119,8 @@ describe("approved plan hook delivery", () => {
   }));
 
   describe("approval records", () => {
+    const WHO = { workId: "w", session: "" };
+    const CODEX = { workId: "w", session: "s1" };
     const records = (root: string) => join(root, `essential-plan-approval-${process.getuid?.() ?? 0}`, "records");
     const sourceOf = (result: ReturnType<typeof spawnSync>) => /Approval source: (\S+?)\. /.exec((parse(result).hookSpecificOutput as { additionalContext: string }).additionalContext)?.[1] as string;
 
@@ -126,9 +128,9 @@ describe("approved plan hook delivery", () => {
       const plan = "The approved plan.\n\nSecond paragraph.";
       const source = sourceOf(runHook({ hook_event_name: "PostToolUse", tool_name: "ExitPlanMode", tool_use_id: "toolu_record", tool_response: { plan, isAgent: false } }, "claude", root));
 
-      expect(checkApprovalSource(records(root), source, plan).status).toBe("bound");
-      expect(checkApprovalSource(records(root), source, `${plan} changed`)).toMatchObject({ status: "refused" });
-      expect(checkApprovalSource(records(root), `${source}x`, plan)).toMatchObject({ status: "refused" });
+      expect(checkApprovalSource(records(root), source, plan, WHO).status).toBe("bound");
+      expect(checkApprovalSource(records(root), source, `${plan} changed`, WHO)).toMatchObject({ status: "refused" });
+      expect(checkApprovalSource(records(root), `${source}x`, plan, WHO)).toMatchObject({ status: "refused" });
     }));
 
     it("should record a submitted plan's content from the prompt and a bare approval as source-only", () => withRoot((root) => {
@@ -136,9 +138,20 @@ describe("approved plan hook delivery", () => {
       const carried = sourceOf(runHook({ hook_event_name: "UserPromptSubmit", prompt: `Implement the following plan:\n\n${plan}`, session_id: "s1", turn_id: "t1" }, "codex", root));
       const bare = sourceOf(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", session_id: "s1", turn_id: "t2" }, "codex", root));
 
-      expect(checkApprovalSource(records(root), carried, plan).status).toBe("bound");
-      expect(checkApprovalSource(records(root), carried, "another plan")).toMatchObject({ status: "refused" });
-      expect(checkApprovalSource(records(root), bare, "any plan")).toMatchObject({ status: "bound", note: expect.stringContaining("not this plan's content") });
+      expect(checkApprovalSource(records(root), carried, plan, CODEX).status).toBe("bound");
+      expect(checkApprovalSource(records(root), carried, "another plan", CODEX)).toMatchObject({ status: "refused" });
+      expect(checkApprovalSource(records(root), bare, "any plan", CODEX)).toMatchObject({ status: "bound", note: expect.stringContaining("not this plan's content") });
+    }));
+
+    it("should refuse another session, then bind the record to the first stream that consumed it", () => withRoot((root) => {
+      const plan = "Plan carried in the prompt.";
+      const source = sourceOf(runHook({ hook_event_name: "UserPromptSubmit", prompt: `Implement the following plan:\n\n${plan}`, session_id: "s1", turn_id: "t3" }, "codex", root));
+
+      expect(checkApprovalSource(records(root), source, plan, { workId: "a", session: "s2" })).toMatchObject({ status: "refused", reason: expect.stringContaining("another session") });
+      expect(checkApprovalSource(records(root), source, plan, { workId: "a", session: "s1" }).status).toBe("bound");
+      expect(consumeApproval(records(root), source, "a")).toBeUndefined();
+      expect(checkApprovalSource(records(root), source, plan, { workId: "a", session: "s1" }).status).toBe("bound");
+      expect(checkApprovalSource(records(root), source, plan, { workId: "b", session: "s1" })).toMatchObject({ status: "refused", reason: expect.stringContaining("already consumed by stream a") });
     }));
   });
 });
