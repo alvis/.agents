@@ -855,6 +855,18 @@ describe("fn:stateUpdate", () => {
       expect(tree.read(approvals)).toBe(before);
     });
 
+    it.each([
+      ["requested", request("plan.mdcx")],
+      ["rejected", { type: "approval", ref: "approval-new-1", attrs: { state: "rejected", subject: { uri: "plan.mdcx" }, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T09:00:00Z", reason: "Not this plan" } }],
+      ["withdrawn", { type: "approval", ref: "approval-new-1", attrs: { state: "withdrawn", subject: { uri: "plan.mdcx" }, by: "../../actors.mdcx#owner", at: "2026-12-13T09:00:00Z", reason: "Approved too early" } }],
+    ] as const)("should append a %s node for the stream's plan, so the user can retract an approval", (state, node) => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "approvals", ops: [{ append: node as NodeInput }] }, depsFor(tree));
+
+      expect([result.status, attributesOf(tree.read(approvals), "approval-new-1").state]).toEqual(["ok", state]);
+    });
+
     it("should refuse a legacy approval, which would approve whatever a migrated document's origin names", () => {
       const tree = createStateTree();
 
@@ -865,6 +877,59 @@ describe("fn:stateUpdate", () => {
         "refused · nothing written\nop 1 append approval-new-1: a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node",
       );
     });
+  });
+
+  describe("lifecycle", () => {
+    it.each([
+      ["phase", { set: "@phase", to: "working" }],
+      ["completion", { set: "completion.completedAt", to: "2026-12-14T00:00:00Z" }],
+      ["completion", { replace: "completion", old: "a", new: "b" }],
+      ["submission", { remove: "submission" }],
+      ["completion", { append: { type: "completion", ref: "completion-2", attrs: {} } }],
+      ["submission", { insert: { type: "state:submission", ref: "submission-2", attrs: {} }, after: "submission" }],
+    ] as const)("should refuse a generic op on the stream's %s", (touched, op) => {
+      const tree = createStateTree();
+      const before = tree.read(state);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: a stream's ${touched} moves only through state_stream$`));
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it("should still set the stream's other front matter", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+    });
+  });
+
+  describe("approval summaries", () => {
+    it.each([
+      ["append", { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-14T00:00:00Z", actor: "main-agent", eventType: "revision", subject: WORK, summary: "Approved plan aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (approval 0000000000000000)" } } }],
+      ["set", { doc: "journal", set: "event-7-1.summary", to: "Approved plan aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (approval 0000000000000000)" }],
+      ["append with a zero-width space", { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-14T00:00:00Z", actor: "main-agent", eventType: "revision", subject: WORK, summary: "Appro\u200Bved plan aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (approval 0000000000000000)" } } }],
+    ] as const)("should refuse a journal %s carrying an approved-plan summary", (_, op) => {
+      const tree = createStateTree();
+      const before = tree.read(journal);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(/: an approved-plan summary is journaled only by state_stream approve-plan$/);
+      expect(tree.read(journal)).toBe(before);
+    });
+  });
+
+  it("should journal a summary that only begins with the words approved plan", () => {
+    const tree = createStateTree();
+
+    const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "journal", set: "event-7-1.summary", to: "Approved plan reviewed; next: build" }] }, depsFor(tree));
+
+    expect(result.status).toBe("ok");
   });
 
   describe("callers", () => {

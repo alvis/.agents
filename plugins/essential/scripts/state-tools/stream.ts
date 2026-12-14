@@ -461,9 +461,10 @@ function accessOf(call: Call): ReturnType<SessionLeases["access"]> {
  * @param call the call
  * @param ops the ops
  * @param doc the document they edit, default the stream
+ * @param approval whether approve-plan journals the approval it saved
  * @returns the engine's reply
  */
-function update(call: Call, ops: readonly UpdateOp[], doc?: string): StateUpdateResult {
+function update(call: Call, ops: readonly UpdateOp[], doc?: string, approval = false): StateUpdateResult {
   return stateUpdate(
     call.session.root,
     { stream: call.workId, ...(doc === undefined ? {} : { doc }), ops },
@@ -473,6 +474,7 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string): StateUpdate
       citing: (session, refs, depth) => citingNodes(session, refs, depth),
       ...(call.deps.writer === undefined ? {} : { writer: call.deps.writer }),
       ...(call.deps.now === undefined ? {} : { now: call.deps.now }),
+      ...(approval ? { approval: true } : {}),
     },
   );
 }
@@ -529,6 +531,11 @@ function approvePlan(call: Call): StreamResult {
   if (built.status === "refused") return refused(`${built.reason}; nothing was written`);
 
   // a private directory holds the staged files, so no other user reads them while the helper runs
+  // the record is stamped with this stream before the helper runs, so a second stream cannot spend the same approval while this save is in flight; a replay here passes the check, which accepts the stream the record names
+  const unbound = consumeApproval(records, input.source, workId);
+
+  if (unbound !== undefined) return refused(`the approval record could not be stamped for ${workId}: ${unbound}; nothing was written`);
+
   const staging = mkdtempSync(join(tmpdir(), "state-stream-plan-"));
 
   try {
@@ -554,11 +561,6 @@ function approvePlan(call: Call): StreamResult {
     const saved = planReply(call, completed.stdout, completed.status, [...built.notes, provenance.note]);
 
     if (saved.status !== "ok") return saved;
-
-    // the save landed: the approval now belongs to this stream and no other may use it
-    const unbound = consumeApproval(records, input.source, workId);
-
-    if (unbound !== undefined) return { status: "partial", text: `partial · the plan is saved, but the approval record could not be marked consumed: ${unbound}\n${saved.text}\nresend approve-plan with the same plan and source to finish; the save is idempotent` };
 
     return journalApproval(call, saved, plan, input.source);
   } finally {
@@ -860,7 +862,7 @@ function appendEvent(call: Call, event: { readonly eventType: "status" | "decisi
         attrs: { at: stampOf(call), actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
       },
     },
-  ]);
+  ], undefined, event.capability === "essential:approve-plan");
 
   return expectOk(reply, `appended event-${revision}-${ordinal} to the journal`);
 }

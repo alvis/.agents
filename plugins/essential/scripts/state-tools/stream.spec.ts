@@ -487,6 +487,18 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
   });
 
+  it("should stamp the approval record with the stream before the helper runs, so a failed save still binds it", () => {
+    const { sandbox, session, deps } = approval();
+
+    withJournal(sandbox);
+
+    const result = stateStream(session, input(), { ...deps, helper: { ...deps.helper, env: { ...deps.helper.env, PATH: "/nonexistent" } } });
+    const record = JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string };
+
+    expect([result.status, record.work_id]).toEqual(["failed", "approved-hook"]);
+    expect(stateStream(session, input({ stream: "another-stream" }), deps).text).toContain("already consumed by stream approved-hook");
+  });
+
   it("should refuse the same approval in a second stream, and from another session", () => {
     const { sandbox, root, session, deps } = approval();
 

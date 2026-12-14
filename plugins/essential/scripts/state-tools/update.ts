@@ -191,6 +191,8 @@ export interface UpdateDeps {
   readonly now?: () => Date;
   /** collaborators a search item among the reads needs, as `state_find` takes them */
   readonly read?: StateReadOptions;
+  /** set only by `state_stream` approve-plan, whose journal event records the approval it saved; the server never passes it, so no generic write carries an approval summary */
+  readonly approval?: true;
 }
 
 /** how a write ended */
@@ -258,6 +260,15 @@ const LEDGER_KINDS: ReadonlySet<DocumentKind> = new Set(["approvals", "actors"])
 
 /** kinds whose approval only `state_stream approve-plan` records, since nothing checks an appended node for the user's receipt */
 const ROUTED_SUBJECTS: ReadonlySet<DocumentKind> = new Set(["plan", "charter"]);
+
+/** a stream's lifecycle, as a front-matter key or a node type: only `state_stream` moves it (SEC-7) */
+const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission"]);
+
+/** the summary approve-plan journals, `Approved plan <sha256> (approval <marker>)`, which marks an approval as journaled */
+const APPROVAL_SUMMARY = /^Approved plan [0-9a-f]{64} \(/;
+
+/** characters that render as nothing, so a summary carrying them reads as the approval form */
+const INVISIBLE = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
 
 /** front-matter keys only the tools write: identity, and what the engine derives */
 const ENGINE_KEYS: ReadonlySet<string> = new Set([
@@ -382,6 +393,8 @@ interface Call {
   readonly now: Date;
   /** the agent whose memory a lease-free call writes; undefined for a call under a stream's lease */
   readonly memory?: string;
+  /** whether approve-plan sends the call, so its journal event may carry the approval summary */
+  readonly approval: boolean;
 }
 
 /** attributes an op wrote whose locators need receipt hashes */
@@ -673,6 +686,7 @@ function callOf(session: StateSession, scope: string, deps: UpdateDeps): Call {
     rerouted: new Set(),
     intents: new Map(),
     now: deps.now?.() ?? new Date(),
+    approval: deps.approval === true,
   };
 }
 
@@ -1656,6 +1670,11 @@ interface Step {
 function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: UpdateOp, index: number): Step {
   if (LEDGER_KINDS.has(draft.kind)) refuseLedgerEdit(draft, op, index);
 
+  // no intent owns a lifecycle key either, so the check holds for every op, an intent's own included
+  if (draft.kind === "stream") refuseLifecycleEdit(document, op, index);
+
+  if (draft.kind === "journal" && !call.approval) refuseApprovalSummary(op, index);
+
   if ("set" in op) return setStep(call, draft, document, op, index);
 
   if ("replace" in op) {
@@ -1708,13 +1727,56 @@ function refuseLedgerEdit(draft: Draft, op: UpdateOp, index: number): void {
   // a legacy node approves whatever file a migrated document's origin names, so it could approve a plan or a charter by another name
   if (attributes.state === "legacy") throw refuse("a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node");
 
-  if (typeof uri !== "string") return;
+  // only an approval or a legacy node grants anything; a requested, rejected, or withdrawn node for a plan or a charter lets the user retract an approval through the tool
+  if (typeof uri !== "string" || attributes.state !== "approved") return;
 
   // approvalOf resolves a subject as a locator and the reference as a link; neither may land on a plan or a charter
   const targets = [resolveLink(draft.path, uri), locatorTarget(draft.path, uri)].flatMap((resolved) => (resolved === undefined ? [] : [resolved.target]));
 
   if (targets.some((target) => { const kind = kindForPath(target); return kind !== undefined && ROUTED_SUBJECTS.has(kind); })) {
     throw refuse("plan and charter approvals change only through state_stream approve-plan");
+  }
+}
+
+/**
+ * refuses a generic op on a stream's lifecycle: its phase, completion, and submission move only through `state_stream` (SEC-7)
+ * @param document the stream document's parse
+ * @param op the op
+ * @param index its position
+ */
+function refuseLifecycleEdit(document: Mdcx<ParsedNamespace>, op: UpdateOp, index: number): void {
+  const typeAt = (ref: string): string | undefined => {
+    try {
+      return (nodeOf(document, ref, index).node as NodeView).type;
+    } catch {
+      // a missing ref is the op's own refusal to give
+      return undefined;
+    }
+  };
+  const touched =
+    "set" in op ? (op.set.startsWith("@") ? (LIFECYCLE_KEYS.has(op.set.slice(1)) ? op.set.slice(1) : undefined) : typeAt(op.set.slice(0, Math.max(op.set.indexOf("."), 0))))
+    : "replace" in op ? typeAt(op.replace.split(".")[0] as string)
+    : "remove" in op ? typeAt(op.remove)
+    : "insert" in op ? op.insert.type.replace(/^state:/, "")
+    : "append" in op ? op.append.type.replace(/^state:/, "")
+    : undefined;
+
+  if (touched !== undefined && LIFECYCLE_KEYS.has(touched)) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream`]));
+  }
+}
+
+/**
+ * refuses a journal event whose summary records a plan approval: approve-plan alone journals one, and it skips a save whose approval the journal already records
+ * @param op the op
+ * @param index its position
+ */
+function refuseApprovalSummary(op: UpdateOp, index: number): void {
+  const node = "append" in op ? op.append : "insert" in op ? op.insert : undefined;
+  const summary = node === undefined ? ("set" in op && op.set.endsWith(".summary") ? op.to : undefined) : node.type.replace(/^state:/, "") === "event" ? node.attrs?.summary : undefined;
+
+  if (typeof summary === "string" && APPROVAL_SUMMARY.test(summary.normalize("NFKC").replace(INVISIBLE, ""))) {
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: an approved-plan summary is journaled only by state_stream approve-plan`]));
   }
 }
 

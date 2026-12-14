@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+/** a stamp lock older than this was left by a stamper that died: a stamp is one read, one write and one rename, which take milliseconds, so ten seconds leaves room for a stalled disk without keeping an approval locked for long */
+export const LOCK_STALE_MS = 10_000;
 
 /** the verdict on an approval source */
 export type ApprovalCheck =
@@ -64,19 +67,25 @@ export function checkApprovalSource(directory: string, source: string, plan: str
 }
 
 /**
- * marks an approval record as consumed by a stream once its plan is saved, so the same approval cannot approve a plan in a second stream
+ * stamps an approval record with the stream about to save its plan, before the save runs, so the same approval cannot approve a plan in a second stream even while the first save is in flight. The stamp is compare-and-set: an exclusive sidecar lock serialises stampers across processes, and a record another stream already holds is refused.
  * @param directory the records directory
  * @param source the approval source
- * @param workId the stream that consumed it
- * @returns undefined when the record names the stream, else why it could not be marked
+ * @param workId the stream that consumes it
+ * @returns undefined when the record names the stream, else why it could not be stamped
  */
 export function consumeApproval(directory: string, source: string, workId: string): string | undefined {
   const path = join(directory, `${sha256(source)}.json`);
+  const lock = `${path}.lock`;
+  const busy = claimLock(lock);
+
+  if (busy !== undefined) return busy;
 
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 
     if (record.work_id === workId) return undefined;
+
+    if (record.work_id !== undefined && record.work_id !== null) return `the approval was already consumed by stream ${String(record.work_id)}`;
 
     const staged = join(directory, `.consumed.${randomBytes(6).toString("hex")}`);
 
@@ -86,6 +95,76 @@ export function consumeApproval(directory: string, source: string, workId: strin
     return undefined;
   } catch (exception) {
     return (exception as Error).message;
+  } finally {
+    try {
+      unlinkSync(lock);
+    } catch {
+      // the stamp's verdict stands; a lock left behind goes stale and the next stamper claims it
+    }
+  }
+}
+
+/**
+ * takes the stamp lock, claiming one a dead stamper left once it is older than `LOCK_STALE_MS`
+ * @param lock the lock's path
+ * @returns undefined when this stamper holds the lock, else why it could not take it
+ */
+function claimLock(lock: string): string | undefined {
+  const busy = `another stamp of this approval is in progress: ${lock} is held; if no stamp is running, it is claimed once it is ${LOCK_STALE_MS / 1_000} seconds old`;
+
+  if (createLock(lock)) return undefined;
+
+  let held;
+
+  try {
+    held = lstatSync(lock);
+  } catch {
+    // its holder released it between the two calls
+    return createLock(lock) ? undefined : busy;
+  }
+
+  if (Date.now() - held.mtimeMs <= LOCK_STALE_MS) return busy;
+
+  // a rename moves exactly one file, so of two claimers only one moves the stale lock
+  const claimed = `${lock}.stale.${randomBytes(6).toString("hex")}`;
+
+  try {
+    renameSync(lock, claimed);
+  } catch {
+    return busy;
+  }
+
+  // another claimer replaced the stale lock between the check and the rename, so the moved file is its live lock: put it back
+  if (lstatSync(claimed).ino !== held.ino) {
+    try {
+      linkSync(claimed, lock);
+    } catch {
+      // a third stamper already holds a new lock
+    }
+
+    unlinkSync(claimed);
+
+    return busy;
+  }
+
+  unlinkSync(claimed);
+
+  return createLock(lock) ? undefined : busy;
+}
+
+/**
+ * creates the stamp lock exclusively
+ * @param lock the lock's path
+ * @returns whether this call created it
+ */
+function createLock(lock: string): boolean {
+  try {
+    // `wx` is O_CREAT|O_EXCL: of two stampers, exactly one creates the lock
+    writeFileSync(lock, `${process.pid}\n`, { mode: 0o600, flag: "wx" });
+
+    return true;
+  } catch {
+    return false;
   }
 }
 
