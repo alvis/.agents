@@ -80,6 +80,7 @@ describe("fn:createsPullRequest", () => {
     ["Skill", { skill: "coding:pr", args: "create --stack" }],
     ["Skill", { skill: "coding:pr", args: "update 12" }],
     ["mcp__t3-code__pull_request_create", { draft: true }],
+    ["run_terminal_command", { command: "gh pr create --draft --fill" }],
   ])("should detect pull-request creation through %s %j", (toolName, toolInput) => {
     expect(createsPullRequest(toolName, toolInput)).toBe(true);
   });
@@ -112,6 +113,28 @@ describe("cmd:publication-reminder", () => {
     expect(output.hookSpecificOutput.additionalContext).not.toContain("standards/unused/scan.md");
   });
 
+  it("should remind Grok's main agent, which names no subagent type", () => {
+    const pluginRoot = createPlugin();
+    const cwd = createRepository(["src/Card.tsx"]);
+    const envelope = { tool_name: "run_terminal_command", tool_input: { command: "gh pr create --draft" }, subagentType: null, agent_id: null, cwd };
+
+    const output = JSON.parse(run(envelope, pluginRoot, { GROK_PLUGIN_ROOT: pluginRoot }));
+
+    expect(output.hookSpecificOutput.additionalContext).toContain(`\`${pluginRoot}/standards/ui/scan.md\`: src/Card.tsx`);
+  });
+
+  it("should remind Grok's main agent at an MCP create, which Grok names without the mcp__ prefix", () => {
+    const pluginRoot = createPlugin();
+    const cwd = createRepository(["src/Card.tsx"]);
+    const envelope = { tool_name: "t3-code__pull_request_create", tool_input: { tool_name: "t3-code__pull_request_create", tool_input: { draft: true } }, cwd };
+
+    const grok = JSON.parse(run(envelope, pluginRoot, { GROK_PLUGIN_ROOT: pluginRoot }));
+    const claude = run(envelope, pluginRoot);
+
+    expect(grok.hookSpecificOutput.additionalContext).toContain(`\`${pluginRoot}/standards/ui/scan.md\`: src/Card.tsx`);
+    expect(claude).toBe("");
+  });
+
   it("should stay silent for a pull request that changes no governed file", () => {
     const cwd = createRepository(["src/math.ts"]);
 
@@ -121,8 +144,8 @@ describe("cmd:publication-reminder", () => {
   it.each([
     [{ tool_name: "Bash", tool_input: { command: "gh pr view" } }, {}],
     [{ tool_name: "Bash", tool_input: { command: "gh pr create" }, agent_id: "a1" }, {}],
-    [{ tool_name: "Bash", tool_input: { command: "gh pr create" } }, { GROK_PLUGIN_ROOT: "/g" }],
-  ])("should stay silent for a non-publication, a subagent, or Grok %#", (envelope, env) => {
+    [{ tool_name: "run_terminal_command", tool_input: { command: "gh pr create" }, subagentType: "code-quality-critic", agent_id: null }, { GROK_PLUGIN_ROOT: "/g" }],
+  ])("should stay silent for a non-publication, a subagent, or a Grok child %#", (envelope, env) => {
     expect(run({ ...envelope, cwd: createTemporaryDirectory() }, createPlugin(), env)).toBe("");
   });
 

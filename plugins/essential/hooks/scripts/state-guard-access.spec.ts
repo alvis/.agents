@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { decideRawAccess, splitCommand } from "./state-guard-access.ts";
-import { claudePayload, codexPayload } from "./state-guard-test-support.ts";
+import { claudePayload, codexPayload, grokPayload } from "./state-guard-test-support.ts";
 
 import type { HookPayload } from "./state-guard.ts";
 
@@ -31,6 +31,17 @@ function shell(command: string, cwd = "/work/app"): string | undefined {
 }
 
 describe("fn:decideRawAccess", () => {
+  describe("Grok Build tools", () => {
+    it.each([
+      ["read_file", { target_file: doc }, "read it with state_read"],
+      ["write", { file_path: doc, content: "x" }, "change it with state_update"],
+      ["search_replace", { file_path: doc, old_string: "a", new_string: "b" }, "change it with state_update"],
+      ["run_terminal_command", { command: `cat ${doc}`, description: "read" }, "state_read"],
+    ])("should refuse %s on a state document", (tool, input, fragment) => {
+      expect(refusal(grokPayload(tool, input))).toContain(fragment);
+    });
+  });
+
   describe("file tools", () => {
     it.each([
       ["Read", { file_path: doc }, "read it with state_read"],

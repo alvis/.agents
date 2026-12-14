@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { callerDirectory, takeCallerRecord } from "../../scripts/state-tools/caller-record.ts";
-import { decideStateTool, installedSlug } from "./state-guard.ts";
-import { claudePayload, claudeSubagent, codexPayload } from "./state-guard-test-support.ts";
+import { agentDirectories, decideStateTool, installedSlug } from "./state-guard.ts";
+import { claudePayload, claudeSubagent, codexPayload, grokPayload, grokSubagent } from "./state-guard-test-support.ts";
 
 import type { CallerIdentity } from "../../scripts/state-tools/caller-record.ts";
 import type { GuardContext, HookPayload } from "./state-guard.ts";
@@ -46,7 +46,37 @@ function decide(payload: HookPayload, harness: GuardContext["harness"] = "claude
   return { decision, records };
 }
 
+describe("fn:agentDirectories", () => {
+  it("should look up a Grok child's type in Grok's agents before the Claude agents Grok imports", () => {
+    expect(agentDirectories("grok", { HOME: "/Users/dev", GROK_HOME: "/opt/grok" })).toEqual(["/opt/grok/agents", "/Users/dev/.claude/agents"]);
+  });
+});
+
 describe("fn:decideStateTool", () => {
+  it("should record Grok's main agent for a prefixed state tool with its unwrapped input", () => {
+    const { decision, records } = decide(grokPayload("state__state_read", { doc: "x" }), "grok");
+
+    expect(decision).toEqual({ decision: "ignore" });
+    expect(records).toEqual([{ tool: "state__state_read", input: { doc: "x" }, caller: { role: "main", session: "c56e35ee-edc3-4698-9945-9bfa51cf2f76", cwd: "/work/app" } }]);
+  });
+
+  it("should record a Grok child by its own session and subagent type", () => {
+    const { records } = decide(grokPayload("state__state_read", { doc: "x" }, grokSubagent), "grok");
+
+    expect(records[0]?.caller).toEqual({ role: "subagent", agent: "code-quality-critic", session: "00708049-f73a-479c-b3f9-5fe9fd3b4670", cwd: "/work/app" });
+  });
+
+  it("should refuse a Grok write through the state tools before recording it", () => {
+    const { decision, records } = decide(grokPayload("state__state_update", streamWrite), "grok");
+
+    expect(decision).toMatchObject({ decision: "deny", reason: expect.stringContaining("Grok Build") });
+    expect(records).toEqual([]);
+  });
+
+  it("should not read Grok's bare prefix under another harness", () => {
+    expect(decide(grokPayload("state__state_read", { doc: "x" }), "claude").decision).toEqual({ decision: "ignore" });
+  });
+
   it("should record the main agent from a payload without agent_id and allow the call", () => {
     const { decision, records } = decide(claudePayload(UPDATE, streamWrite));
 
@@ -165,8 +195,11 @@ describe("cmd:state-guard", () => {
     expect(output?.hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
-  it("should stay silent under Grok, which is read-only through the tools", () => {
-    expect(run(claudePayload(UPDATE, streamWrite), { GROK_PLUGIN_ROOT: plugin, CLAUDE_PLUGIN_ROOT: plugin })).toEqual({ status: 0, output: undefined });
+  it("should refuse a Grok write in Grok's top-level envelope", () => {
+    const { status, output } = run(grokPayload("state__state_update", streamWrite), { GROK_PLUGIN_ROOT: plugin, CLAUDE_PLUGIN_ROOT: plugin });
+
+    expect(status).toBe(0);
+    expect(output).toEqual({ decision: "deny", reason: expect.stringContaining("Grok Build") });
   });
 
   it("should be registered for the state tools, file tools, searches, shells, and qmd of both harnesses", () => {

@@ -21,10 +21,11 @@ const SEARCH = "search state with state_find";
 const PROTECTED = /essential-(?:state-callers|plan-approval)-/;
 
 /** the file tools: Claude Code's, plus Codex's `apply_patch` (codex-rs/core/src/tools/hook_names.rs) */
-const FILE_READ = new Set(["Read"]);
-const FILE_WRITE = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+// Grok Build names its file tools `read_file`, `write`, and `search_replace`, and its shell `run_terminal_command`
+const FILE_READ = new Set(["Read", "read_file"]);
+const FILE_WRITE = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit", "write", "search_replace"]);
 /** Claude Code's `Bash`, which Codex also names its shell calls (codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs), and the shell tool names the coding gates match */
-const SHELL = new Set(["Bash", "exec_command", "shell_command"]);
+const SHELL = new Set(["Bash", "exec_command", "shell_command", "run_terminal_command"]);
 /** directories under a stream that hold no MDCX and stay directly reachable (ADR-4, Other files in the state root) */
 const PLAIN_DIRECTORIES = new Set(["artifacts", "spec"]);
 /** commands that read a whole tree */
@@ -49,7 +50,7 @@ export function decideRawAccess(payload: HookPayload, context: AccessContext): G
   const scope = new Scope(context.home);
   const refusal =
     FILE_READ.has(tool) || FILE_WRITE.has(tool)
-      ? fileRefusal(scope, [input.file_path, input.notebook_path], cwd, FILE_WRITE.has(tool))
+      ? fileRefusal(scope, [input.file_path, input.notebook_path, input.target_file], cwd, FILE_WRITE.has(tool))
       : tool === "apply_patch"
         ? fileRefusal(scope, patchedPaths(String(input.command ?? input.patch ?? "")), cwd, true)
         : tool === "Glob" || tool === "Grep"
