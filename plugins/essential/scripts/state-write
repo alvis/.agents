@@ -34,8 +34,8 @@ refuses it.
 An actors.mdcx write holds <state-root>/.actors.mdcx.lock from its check to its
 replace and is refused when another write holds it for 3s.
 Exit codes: 0 written or removed, 2 invalid usage or content, 4 lease
-free/expired, 5 foreign lease or wrong token, 6 migration_required (a legacy
-.md state document).
+free/expired, 5 foreign lease or wrong token, 6 legacy_stream (the target is,
+or stands beside, a legacy .md state document the tools leave to hand editing).
 USAGE
 }
 
@@ -121,14 +121,14 @@ read_verdict() {
 # refuse_document <verdict>: reports a refused document and exits without writing.
 refuse_document() {
   jq --arg target "${state_target:-$target}" '. + {target: $target}' <<<"$1"
-  [[ "$(jq -r '.status // empty' <<<"$1" 2>/dev/null)" != migration_required ]] || exit 6
+  [[ "$(jq -r '.status // empty' <<<"$1" 2>/dev/null)" != legacy_stream ]] || exit 6
   exit 2
 }
 
-# A legacy Markdown state document must be migrated, never rewritten in place.
+# A legacy Markdown state document is never rewritten by these tools; it is handled by hand.
 if [[ "$document_path" == *.md ]]; then
   read_verdict /dev/null
-  [[ "$verdict_status" != migration_required ]] || refuse_document "$verdict"
+  [[ "$verdict_status" != legacy_stream ]] || refuse_document "$verdict"
 fi
 [[ $remove -eq 0 || "$document_path" == *.mdcx ]] || invalid "--remove takes a state document target: $document_path"
 if [[ -n "$state_target" ]]; then

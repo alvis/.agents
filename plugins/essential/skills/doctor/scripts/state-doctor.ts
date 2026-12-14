@@ -1,15 +1,15 @@
 /**
  * structural doctor for typed-MDCX work state: loads the whole selected scope
  * through the state codec as one graph, reports every parse, schema, graph,
- * invariant, and migration issue once under its codec code, then applies the
+ * invariant, and legacy-stream issue once under its codec code, then applies the
  * lifecycle rules a schema cannot express over the decoded documents. It never
  * edits a file and never judges prose.
  *
  * usage: state-doctor (--work-dir <dir> | --state-dir <state-root>) [--json] [--strict]
  *
- * Findings are always printed first. The exit code is 6 when any
- * `migration_required` finding is present, else 1 under `--strict` when an
- * error-severity finding exists, else 0; a usage or scope error exits 2.
+ * Findings are always printed first. The exit code is 1 under `--strict` when
+ * an error-severity finding exists, else 0; a usage or scope error exits 2. A
+ * legacy `.md` stream is an info finding, never an error.
  */
 
 import { createHash } from "node:crypto";
@@ -26,7 +26,6 @@ import {
   streamOf,
 } from "../../../scripts/state-codec.ts";
 import { z } from "zod@4.6.7";
-import { GLOBAL_MARKER, LEGACY_FOLDER, MARKER_NAME } from "./migration/contract.ts";
 
 import type {
   DecodedDocument,
@@ -93,7 +92,6 @@ const BLOCKED_ON_UNKNOWN = "unknown";
 const RETIRED_MOTION = /^(?:running|idle\s+\d+d|waiting\b.*)$/i;
 /** the `work` of a finding outside every stream */
 const STATE_ROOT = "state-root";
-const EXIT_MIGRATION_REQUIRED = 6;
 
 class Report {
   readonly findings: Finding[] = [];
@@ -110,7 +108,7 @@ class Report {
     const stream = streamOf(issue.path);
 
     this.add({
-      severity: "error",
+      severity: issue.code === "legacy_stream" ? "info" : "error",
       work: stream ? basename(stream) : STATE_ROOT,
       check: issue.code,
       message: describeIssue(issue),
@@ -159,8 +157,10 @@ function diagnose(
   const issues = [...graph.issues, ...checkInvariants(graph)];
 
   for (const issue of issues) report.issue(issue);
-  // the global marker is the migration's own record, checked by checkMigrationMarker
-  for (const path of files.flatMap(({ unrecognized }) => unrecognized).filter((path) => path !== GLOBAL_MARKER)) {
+  // `legacy/` and `artifacts/legacy-state/` hold what an earlier migration left; they are native, never unrecognized
+  for (const path of files
+    .flatMap(({ unrecognized }) => unrecognized)
+    .filter((path) => !/^legacy\/|\/artifacts\/legacy-state\//.test(path))) {
     const stream = streamOf(path);
 
     report.add({
@@ -232,12 +232,11 @@ function checkStream(
     workDir: join(graph.stateRoot, work),
     live: area === "works",
     blocked: (path) =>
-      // a legacy sibling is already reported as migration_required
+      // a legacy sibling is already reported as legacy_stream
       issues.some((issue) => issue.path === path || issue.path === path.replace(/\.mdcx$/, ".md")),
   };
 
   checkWorkIdNaming(report, workId);
-  checkMigrationMarker(report, workId, graph.stateRoot, `${work}/${LEGACY_FOLDER}/${MARKER_NAME}`);
 
   const root = rootRegistryOf(report, scope);
 
@@ -314,49 +313,6 @@ function checkLifecycle(report: Report, scope: StreamScope, root: RootStream, no
   }
 
   return { root, ...(charter ? { charter } : {}), ...(progress ? { progress } : {}) };
-}
-
-/** the marker `migrate-state` keeps per scope while it migrates it */
-const MigrationMarker = z.object({ backupDir: z.string(), planDigest: z.string(), status: z.string() });
-
-/**
- * reports a migration that began on a scope and never sealed it; a marker that does not parse is a migration torn before or while writing it
- * @param report findings sink
- * @param label stream identity, or the state-root label for the global scope
- * @param stateRoot absolute state root
- * @param path state-root-relative marker path
- */
-function checkMigrationMarker(report: Report, label: string, stateRoot: string, path: string): void {
-  let text: string;
-
-  try {
-    text = readFileSync(join(stateRoot, path), "utf8");
-  } catch {
-    return;
-  }
-
-  let marker: z.infer<typeof MigrationMarker> | undefined;
-
-  try {
-    marker = MigrationMarker.parse(JSON.parse(text));
-  } catch {
-    marker = undefined;
-  }
-
-  if (marker?.status === "committed") return;
-
-  report.add({
-    severity: "error",
-    work: label,
-    check: "interrupted-migration",
-    message: marker
-      ? `${path} says \`${marker.status}\`: a state migration stopped part-way through this scope`
-      : `${path} does not parse, so its status is unknown: a state migration stopped part-way through this scope`,
-    fix: marker
-      ? `resume with \`migrate-state apply --backup-dir ${marker.backupDir} --approve ${marker.planDigest}\`, or restore from that backup`
-      : "find the run's backup under `~/.agents/backups/states/` and restore from it with `migrate-state restore`",
-    path,
-  });
 }
 
 /**
@@ -1073,13 +1029,10 @@ function run(
     const stateRoot = dirname(dirname(directory));
     const workId = basename(directory);
 
-    checkMigrationMarker(report, STATE_ROOT, stateRoot, GLOBAL_MARKER);
     checkStream(report, diagnose(report, stateRoot, [`${area}/${workId}`]), area, workId, now);
 
     return undefined;
   }
-
-  checkMigrationMarker(report, STATE_ROOT, directory, GLOBAL_MARKER);
 
   const live = workIds(directory, "works");
   const archived = workIds(directory, "archive");
@@ -1101,7 +1054,7 @@ function run(
 /**
  * runs the doctor command line
  * @param argv arguments after the script
- * @returns the exit code: 6 on migration_required, 1 under --strict with errors, 2 on usage, else 0
+ * @returns the exit code: 1 under --strict with errors, 2 on usage, else 0
  */
 export function main(argv: readonly string[]): number {
   const parsed = parseArguments(argv);
@@ -1142,9 +1095,6 @@ export function main(argv: readonly string[]): number {
       if (finding.fix) process.stdout.write(`  fix offered: ${finding.fix}\n`);
     }
   }
-
-  if (report.findings.some(({ check }) => check === "migration_required"))
-    return EXIT_MIGRATION_REQUIRED;
 
   return parsed.strict && report.findings.some(({ severity }) => severity === "error")
     ? 1

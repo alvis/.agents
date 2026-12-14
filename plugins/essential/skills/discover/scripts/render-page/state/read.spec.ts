@@ -185,7 +185,7 @@ describe("fn:readTree", () => {
 
     expect(tree.streams.map(({ id }) => id)).toStrictEqual(["live"]);
     expect(tree.excluded).toMatchObject([
-      { id: "old", issues: [{ code: "migration_required", path: "works/old/state.md" }] },
+      { id: "old", issues: [{ code: "legacy_stream", path: "works/old/state.md" }] },
     ]);
   });
 
@@ -231,16 +231,14 @@ describe("fn:readTree", () => {
     });
   });
 
-  it("should draw a stream beside a legacy document and report it as needing migration", async () => {
+  it("should draw a stream beside a legacy document without flagging it", async () => {
     await stream("works/live", "working");
     await fixture(root, "works/live/state/plan.md", "# Plan\n");
 
     const tree = await readTree(root, NOW);
 
     expect(tree.streams.map(({ id }) => id)).toStrictEqual(["live"]);
-    expect(tree.flagged).toMatchObject([
-      { id: "live", issues: [{ code: "migration_required", path: "works/live/state/plan.md" }] },
-    ]);
+    expect(tree.flagged).toStrictEqual([]);
   });
 
   it("should report legacy state at the state root", async () => {
@@ -248,7 +246,7 @@ describe("fn:readTree", () => {
     await fixture(root, "backlogs.md", "# Backlogs\n");
 
     expect((await readTree(root, NOW)).legacy).toMatchObject([
-      { code: "migration_required", path: "backlogs.md" },
+      { code: "legacy_stream", path: "backlogs.md" },
     ]);
   });
 

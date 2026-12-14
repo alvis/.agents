@@ -17,10 +17,11 @@ import {
   isFilesystemMetadata,
   isLegacyStatePath,
   legacyPredecessor,
+  legacyStreamIssue,
 } from "./state-codec.ts";
 import { commitStateTransaction } from "./state-transaction.ts";
 
-import type { DecodedDocument } from "./state-codec.ts";
+import type { DecodedDocument, StateIssue } from "./state-codec.ts";
 import type { DocumentKind } from "./state-model.ts";
 
 /** one retrospective and where it is filed */
@@ -40,6 +41,8 @@ class PublicationError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    /** the codec issues behind a `legacy_stream` refusal */
+    readonly issues: readonly StateIssue[] = [],
   ) {
     super(message);
   }
@@ -53,7 +56,7 @@ const RECENT_LIMIT = 5;
 /** failure codes with their own exit code; every other failure exits 1 */
 const EXIT_CODES: Readonly<Record<string, number>> = {
   usage: 2,
-  migration_required: 6,
+  legacy_stream: 6,
 };
 
 function main(): void {
@@ -76,7 +79,11 @@ function main(): void {
         ? failure.message
         : "journal publication failed";
     process.stdout.write(
-      `${JSON.stringify({ status: "error", code, error: message })}\n`,
+      `${JSON.stringify(
+        failure instanceof PublicationError && code === "legacy_stream"
+          ? { status: "legacy_stream", issues: failure.issues }
+          : { status: "error", code, error: message },
+      )}\n`,
     );
     process.exitCode = EXIT_CODES[code] ?? 1;
   }
@@ -84,6 +91,18 @@ function main(): void {
 
 function fail(code: string, message: string): never {
   throw new PublicationError(code, message);
+}
+
+/**
+ * refuses the operation because it meets a legacy stream
+ * @param issues the `legacy_stream` issues, as every MDCX-only command reports them
+ */
+function refuseLegacyStream(issues: readonly StateIssue[]): never {
+  throw new PublicationError(
+    "legacy_stream",
+    issues.map(describeIssue).join("; "),
+    issues,
+  );
 }
 
 function parseCommand():
@@ -194,10 +213,7 @@ function inspectPath(
 function refuseLegacy(stateRoot: string, path: string): void {
   const legacy = legacyPredecessor(stateRoot, path);
   if (legacy)
-    fail(
-      "migration_required",
-      `${legacy} is a legacy Markdown state document; route it to essential:doctor`,
-    );
+    refuseLegacyStream([legacyStreamIssue(legacy)]);
 }
 
 /**
@@ -237,11 +253,8 @@ function readExistingSummaries(stateRoot: string): Summary[] {
     inspectPath(folder, "directory", true);
     for (const name of listing(folder)) {
       const target = `journals/${domain}/${name}`;
-      if (isLegacyStatePath(target))
-        fail(
-          "migration_required",
-          `${target} is a legacy Markdown retrospective; route it to essential:doctor`,
-        );
+      // a legacy retrospective stays as written and is never a publication target
+      if (isLegacyStatePath(target)) continue;
       if (!name.endsWith(".mdcx"))
         fail("invalid_history", `unexpected journal entry: ${name}`);
       const path = join(stateRoot, target);
@@ -395,12 +408,10 @@ function commitPublication(
   switch (outcome.status) {
     case "committed":
       return;
-    case "migration_required":
+    case "legacy_stream":
+      refuseLegacyStream(outcome.issues);
     case "invalid":
-      fail(
-        outcome.status === "invalid" ? "invalid_state" : outcome.status,
-        outcome.issues.map(describeIssue).join("; "),
-      );
+      fail("invalid_state", outcome.issues.map(describeIssue).join("; "));
     case "lease_lost":
       fail("invalid_lease", `lease lost writing ${outcome.failed}`);
     case "rolled_back":

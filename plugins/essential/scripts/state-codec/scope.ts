@@ -76,19 +76,24 @@ export function legacyStatePaths(stateRoot: string, scope: string): string[] {
 }
 
 /**
- * applies the {@link legacyStatePaths} definition to one location: the legacy Markdown document standing where a state document belongs
+ * tells whether a location sits in a legacy stream: one whose directory holds `state.md` and no `state.mdcx`. A legacy root document (`overview.md`, `actors.md`, `backlogs.md`, a `MEMORY.md`) never stands in for its `.mdcx` counterpart, so only a stream is ever legacy as a whole
  * @param stateRoot absolute state root
- * @param path state-root-relative `.mdcx` location
- * @returns the present legacy `.md` path, whether or not `path` itself exists, otherwise undefined
+ * @param path state-root-relative location inside a stream
+ * @returns the stream's legacy `state.md` path, or undefined when `path` is outside a stream or its stream has a `state.mdcx` or no `state.md`
  */
 export function legacyPredecessor(
   stateRoot: string,
   path: string,
 ): string | undefined {
-  const legacy = path.replace(/\.mdcx$/, ".md");
+  const stream = /^(?:works|archive)\/[^/]+(?=\/)/.exec(path)?.[0];
 
-  return isLegacyStatePath(legacy) &&
-    lstatSync(join(stateRoot, legacy), { throwIfNoEntry: false })
-    ? legacy
+  if (!stream) return undefined;
+
+  const present = (name: string): boolean =>
+    lstatSync(join(stateRoot, stream, name), { throwIfNoEntry: false }) !==
+    undefined;
+
+  return present("state.md") && !present("state.mdcx")
+    ? `${stream}/state.md`
     : undefined;
 }

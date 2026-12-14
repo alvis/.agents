@@ -245,22 +245,33 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     expect(harness.publish().payload).toMatchObject({ code: "incomplete_work" });
   });
 
-  it.each([
-    ["overview.md", "overview"],
-    [`works/${WORK}/state.md`, "stream root"],
-    [`works/${WORK}/state/working.md`, "unstaged stream document"],
-    ["journals/essential/2026-01-01-legacy.md", "retrospective"],
-  ])("refuses legacy %s (%s) as migration_required with exit 6, without writing", (legacy) => {
+  it("refuses a legacy stream with the shared legacy_stream result and exit 6, without writing", () => {
     const harness = new JournalHarness();
-    mkdirSync(dirname(join(harness.state, legacy)), { recursive: true });
-    writeFileSync(join(harness.state, legacy), "# legacy\n");
+    rmSync(join(harness.work, "state.mdcx"));
+    writeFileSync(join(harness.work, "state.md"), "# legacy\n");
     const before = snapshot(harness.state);
 
     expect(harness.publish()).toMatchObject({
       status: 6,
-      payload: { code: "migration_required" },
+      payload: {
+        status: "legacy_stream",
+        issues: [{ code: "legacy_stream", path: `works/${WORK}/state.md` }],
+      },
     });
     expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it.each([
+    ["overview.md", "root overview"],
+    [`works/${WORK}/state/working.md`, "stream document beside state.mdcx"],
+    ["journals/essential/2026-01-01-legacy.md", "retrospective"],
+  ])("publishes beside legacy %s (%s) and leaves it as written", (legacy) => {
+    const harness = new JournalHarness();
+    mkdirSync(dirname(join(harness.state, legacy)), { recursive: true });
+    writeFileSync(join(harness.state, legacy), "# legacy\n");
+
+    expect(harness.publish().status).toBe(0);
+    expect(readFileSync(join(harness.state, legacy), "utf8")).toBe("# legacy\n");
   });
 
   it("refuses the publication when an unstaged document of the stream breaks the graph, without writing", () => {

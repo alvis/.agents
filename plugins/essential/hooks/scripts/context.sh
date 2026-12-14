@@ -143,8 +143,8 @@ get_repo_root_documents_context() {
         context+="- $rel"$'\n'
       fi
     done
-  elif [[ "$resolver_status" == "migration_required" ]]; then
-    context+="- State needs migration before any reader accepts it; route these legacy Markdown documents to essential:doctor:"$'\n'
+  elif [[ "$resolver_status" == "legacy_stream" ]]; then
+    context+="- Legacy Markdown stream, handled by hand under the state-write lease:"$'\n'
     while IFS= read -r rel; do
       [[ -n "$rel" ]] && context+="  - $rel"$'\n'
     done < <(jq -r '.state_root as $root | .legacy_paths[]? | "\($root)/\(.)"' <<<"$resolver_payload")

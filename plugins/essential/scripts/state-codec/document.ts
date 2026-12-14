@@ -23,7 +23,7 @@ export type StateIssueCode =
   | "schema_violation"
   | "invariant_violation"
   | "graph_violation"
-  | "migration_required";
+  | "legacy_stream";
 
 /** one reason a state document or graph is refused */
 export interface StateIssue {
@@ -201,8 +201,23 @@ export function kindForPath(path: string): DocumentKind | undefined {
 export function isLegacyStatePath(path: string): boolean {
   const successor = path.endsWith(".md") ? kindForPath(`${path}cx`) : undefined;
 
-  // history documents only ever come from a migration, so no legacy Markdown document preceded one
+  // a history document has no Markdown predecessor, so no legacy file stands in its place
   return successor !== undefined && successor !== "history";
+}
+
+/**
+ * builds the one `legacy_stream` issue every reader and writer raises on meeting a legacy `.md` state document: a pre-MDCX stream is read and written by hand under the state-write lease, so the tools name it and its path and stay out of it
+ * @param legacy state-root-relative path of the legacy `.md` document
+ * @returns the issue naming the stream, when the path sits in one, and the legacy path
+ */
+export function legacyStreamIssue(legacy: string): StateIssue {
+  const stream = /^(?:works|archive)\/([^/]+)\//.exec(legacy)?.[1];
+
+  return {
+    code: "legacy_stream",
+    path: legacy,
+    message: `${stream ? `stream ${stream}: ` : ""}${legacy} is a legacy Markdown state document, handled by hand under the state-write lease`,
+  };
 }
 
 /**

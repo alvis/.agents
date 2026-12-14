@@ -39,6 +39,21 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     );
   });
 
+  it("should acknowledge a checkpoint beside legacy root documents, leaving them byte-identical", async (context) => {
+    const harness = await createHarness(context);
+    writeFileSync(join(harness.stateRoot, "overview.md"), "# Legacy overview\n");
+    writeFileSync(join(harness.stateRoot, "actors.md"), "# Legacy actors\n");
+    harness.track();
+    harness.dirty();
+    harness.write("state/journal.mdcx", journal("Verified"));
+    harness.write("state.mdcx", stream("Reconcile the task table"));
+    harness.writeOverview(overview("demo"));
+
+    expect(harness.checkpoint("complete", "--generation", "3")).toMatchObject({ status: 0 });
+    expect(readFileSync(join(harness.stateRoot, "overview.md"), "utf8")).toBe("# Legacy overview\n");
+    expect(readFileSync(join(harness.stateRoot, "actors.md"), "utf8")).toBe("# Legacy actors\n");
+  });
+
   it("should reject malformed and outdated generation acknowledgements without clearing pending work", async (context) => {
     const harness = await createHarness(context);
     harness.track();
@@ -158,8 +173,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
         return () => writeFileSync(state, original);
       }, null, "schema_violation"],
       ["a legacy state.md without its successor", legacy(join(harness.work, "state.md"), state), 6, ""],
-      ["a legacy state.md beside its successor", legacy(join(harness.work, "state.md")), 6, ""],
-      ["a legacy overview.md without its successor", legacy(join(harness.stateRoot, "overview.md"), join(harness.stateRoot, "overview.mdcx")), 6, ""],
+      ["a legacy overview.md without its successor", legacy(join(harness.stateRoot, "overview.md"), join(harness.stateRoot, "overview.mdcx")), null, "missing checkpoint file overview.mdcx"],
     ];
 
     for (const [name, apply, exitCode, reason] of rows) {

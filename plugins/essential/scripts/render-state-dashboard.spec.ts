@@ -163,41 +163,42 @@ describe("cmd:render-state-dashboard", () => {
     }
   });
 
-  it("should exit 6 on a legacy overview beside the migrated one", () => {
+  it("should list a legacy overview beside the migrated one and carry on", () => {
     const tree = createStateTree();
+    const output = join(tree.root, "dashboard.html");
     tree.write("overview.md", "# Overview\n");
 
-    const result = run(tree.root, join(tree.root, "dashboard.html"));
+    const result = run(tree.root, output);
+    const html = readFileSync(output, "utf8");
 
-    expect(result.exitCode).toBe(6);
-    expect(JSON.parse(result.stderr)).toEqual({
-      status: "migration_required",
-      issues: [
-        expect.objectContaining({ code: "migration_required", path: "overview.md" }),
-      ],
-    });
+    expect(result.exitCode).toBe(0);
+    expect(html).toContain("Legacy Markdown state");
+    expect(html).toContain("overview.md");
   });
 
-  it("should surface migration_required for a legacy stream", () => {
+  it("should list a legacy stream with its path", () => {
     const tree = createStateTree();
+    const output = join(tree.root, "dashboard.html");
     rmSync(join(tree.root, work, "state.mdcx"));
     tree.write(`${work}/state.md`, "# Legacy\n");
 
-    const result = run(
-      join(tree.root, work),
-      join(tree.root, "dashboard.html"),
-    );
+    const result = run(join(tree.root, work), output);
 
-    expect(result.exitCode).toBe(6);
-    expect(JSON.parse(result.stderr)).toEqual({
-      status: "migration_required",
-      issues: [
-        expect.objectContaining({
-          code: "migration_required",
-          path: `${work}/state.md`,
-        }),
-      ],
-    });
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(output, "utf8")).toContain(`${work}/state.md`);
+  });
+
+  it("should list a legacy file beside an MDCX stream root without refusing the stream", () => {
+    const tree = createStateTree();
+    const output = join(tree.root, "dashboard.html");
+    tree.write(`${work}/goal.md`, "# Legacy goal\n");
+
+    const result = run(join(tree.root, work), output);
+    const html = readFileSync(output, "utf8");
+
+    expect(result.exitCode).toBe(0);
+    expect(html).toContain(`${work}/goal.md`);
+    expect(html).toContain("Legacy files");
   });
 
   it("should exit 2 with usage for a path that names no state", () => {
