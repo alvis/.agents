@@ -1,0 +1,350 @@
+import { parse, select } from "contextual-markdown@1.1.0";
+import { describe, expect, it } from "vitest";
+
+import { createStateTree, edit, WORK } from "../state-codec/test-support.ts";
+import { stateUpdate } from "./update.ts";
+
+import type { StateTree } from "../state-codec/test-support.ts";
+import type { StateUpdateResult, UpdateDeps, UpdateOp } from "./update.ts";
+
+const work = `works/${WORK}`;
+const state = `${work}/state.mdcx`;
+const journal = `${work}/state/journal.mdcx`;
+
+/** a release parent with two subtasks in a chain, and a changelog task waiting on the whole release */
+const TASKS = [
+  ":: state:task {status: planned, summary: Release the contract, targets: [], dependsOn: [task-LFE], required: true, acceptance: [], owner: {role: Tech lead, agent: tech-lead}} #task-REL",
+  "  The release.",
+  "",
+  ":: state:task {status: planned, summary: Write the release notes, targets: [docs/release.md], dependsOn: [], required: true, acceptance: [goal.mdcx#sc-1], owner: {role: Writer, agent: tech-writer}} #task-REL01",
+  "  Notes for the release.",
+  "",
+  ":: state:task {status: planned, summary: Tag the release, targets: [], dependsOn: [task-REL01], required: true, acceptance: [goal.mdcx#sc-1], owner: {role: Release manager, agent: devops}} #task-REL02",
+  "  Acceptance: the tag points at the merged commit.",
+  "",
+  ":: state:task {status: planned, summary: Publish the changelog, targets: [CHANGELOG.md], dependsOn: [task-REL], required: true, acceptance: [], owner: {role: Tech lead, agent: tech-lead}} #task-CDR",
+  "  The changelog.",
+  "",
+].join("\n");
+
+/**
+ * the example stream reopened at phase working, holding the release tasks
+ * @returns its source
+ */
+function workingStream(): string {
+  return edit("stream", "phase: completed", "phase: working")
+    .replace(":: state:note {topic: decision", `${TASKS}\n:: state:note {topic: decision`)
+    .replace(/\n:: state:submission[\s\S]*$/, "\n");
+}
+
+/**
+ * a state tree whose stream is working on the release
+ * @returns the tree
+ */
+function releaseTree(): StateTree {
+  const tree = createStateTree();
+
+  tree.write(state, workingStream());
+
+  return tree;
+}
+
+/**
+ * the injected dependencies, with a writer applying operations straight to the tree
+ * @param tree the state tree
+ * @returns the dependencies
+ */
+function depsFor(tree: StateTree): UpdateDeps {
+  const held = { status: "held", token: "token", remainingMs: 1_800_000 } as const;
+
+  return {
+    lease: { status: () => held, renew: () => held },
+    citing: () => ({ nodes: [], unreadable: [] }),
+    writer: () => (operation) => {
+      if (!("remove" in operation)) tree.write(operation.path, operation.content);
+
+      return { status: "written" };
+    },
+    now: () => new Date("2026-12-13T10:00:00Z"),
+  };
+}
+
+/**
+ * runs one call against the tree
+ * @param tree the state tree
+ * @param ops the ops
+ * @param extra the rest of the call
+ * @returns the reply
+ */
+function run(tree: StateTree, ops: readonly UpdateOp[], extra: { readonly dryRun?: boolean; readonly read?: readonly object[] } = {}): StateUpdateResult {
+  return stateUpdate(tree.root, { stream: WORK, ops, ...extra } as never, depsFor(tree));
+}
+
+/**
+ * reads one node's attributes
+ * @param source the document
+ * @param ref the node
+ * @returns its attributes
+ */
+function attributesOf(source: string, ref: string): Readonly<Record<string, unknown>> {
+  return ((select(parse(source), { ref })[0]?.node as { readonly attributes?: Readonly<Record<string, unknown>> } | undefined)?.attributes) ?? {};
+}
+
+/** a finish of the first subtask with one file-backed evidence entry */
+const FINISH_NOTES: UpdateOp = { finish: "task-REL01", evidence: [{ uri: "goal.mdcx#sc-1" }], summary: "Release notes written" };
+
+describe("fn:stateUpdate intents", () => {
+  describe("finish", () => {
+    it("should write the task, its evidence, its event, the roll-up and the next action under one revision", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES]);
+      const source = tree.read(state);
+      const hash = expect.stringMatching(/^mdcx-c1:sha256:[\da-f]{64}$/);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL01")).toMatchObject({ status: "done", evidence: ["#ev-rel01"] });
+      expect(attributesOf(source, "ev-rel01")).toEqual({
+        summary: "Release notes written",
+        locator: { uri: "goal.mdcx#sc-1", hash },
+        inputs: [{ uri: "goal.mdcx#sc-1", hash }],
+      });
+      expect(attributesOf(source, "task-REL")).toMatchObject({ status: "working" });
+      expect(attributesOf(source, "")).toBeDefined();
+      expect(source).toContain("nextAction: \"task-REL02: Tag the release\"");
+      expect(source).toContain("nextOwner: devops");
+      expect(source).toContain("stateRevision: 8");
+      expect(source).toContain("updated: 2026-12-13T10:00:00Z");
+      expect(attributesOf(tree.read(journal), "event-8-1")).toEqual({
+        at: "2026-12-13T10:00:00Z",
+        actor: "main-agent",
+        capability: "essential:main",
+        eventType: "status",
+        subject: "task-REL01",
+        summary: "Release notes written",
+        evidence: ["../state.mdcx#ev-rel01"],
+      });
+    });
+
+    it("should list every derived change and say the write is verified", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES]);
+      const [header, changes, ...rest] = result.text.split("\n");
+
+      expect(header).toMatch(/^ok · atlas-billing state r8 · state\.mdcx /);
+      expect(changes?.split(" · ")).toEqual([
+        "+ev-rel01",
+        "task-REL01.status → done",
+        "task-REL01.evidence → [\"#ev-rel01\"]",
+        "task-REL.status → working",
+        "nextAction → task-REL02: Tag the release",
+        "nextOwner → devops",
+        "journal +event-8-1",
+        "checkpoint marked pending",
+      ]);
+      expect(rest.join("\n")).toContain("verified · state.mdcx, state/journal.mdcx");
+    });
+
+    it("should carry the next runnable task after a finish", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES]);
+      const next = result.text.slice(result.text.indexOf("## next runnable"));
+
+      expect(next).toContain("task-REL02");
+      expect(next).toContain("Tag the release");
+      expect(next).toContain("the tag points at the merged commit");
+      expect(next).toContain("devops");
+      expect(next).not.toContain("task-CDR");
+    });
+
+    it("should leave the next runnable task to a read the call already asks for", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES], { read: [{ view: "runnable" }] });
+
+      expect(result.text).not.toContain("## next runnable");
+      expect(result.text).toContain("## read 1\nRunnable (1):");
+    });
+
+    it("should set the next action and owner the op names", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ ...FINISH_NOTES, next: { action: "Ask the user which tag to cut.", owner: "user" } }]);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toContain("nextAction: Ask the user which tag to cut.");
+      expect(tree.read(state)).toContain("nextOwner: user");
+    });
+
+    it("should cite an evidence node the stream already holds by its ref", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ finish: "task-REL01", evidence: ["ev-contract-tests"], summary: "Covered by the contract run" }]);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ evidence: ["#ev-contract-tests"] });
+      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ evidence: ["../state.mdcx#ev-contract-tests"] });
+    });
+
+    it.each([
+      ["a parent", "task-REL", "task-REL is a parent; its status rolls up from its subtasks"],
+      ["a settled task", "task-LFE", "task-LFE is done; finish takes a planned or working task"],
+      ["a task still waiting", "task-REL02", "task-REL02 waits on task-REL01 (planned)"],
+    ])("should refuse to finish %s, writing nothing", (_, ref, reason) => {
+      const tree = releaseTree();
+      const before = tree.read(state);
+
+      const result = run(tree, [{ finish: ref, evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Done" }]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 finish ${ref}: ${reason}` });
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it("should refuse a finish without evidence", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ finish: "task-REL01", evidence: [], summary: "Done" }]);
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 1 finish task-REL01: name at least one evidence entry" });
+    });
+
+    it("should refuse evidence that names a node the stream does not hold", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ finish: "task-REL01", evidence: ["ev-missing"], summary: "Done" }]);
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toContain("op 1 finish task-REL01: no evidence node ev-missing in state.mdcx");
+    });
+
+    it("should say submission is next once no required task remains, leaving the phase", () => {
+      const tree = releaseTree();
+      const evidence = [{ uri: "https://ci.example.com/runs/1" }];
+
+      const result = run(tree, [
+        { finish: "task-REL01", evidence, summary: "Notes written" },
+        { finish: "task-REL02", evidence, summary: "Tagged" },
+        { start: "task-CDR" },
+        { finish: "task-CDR", evidence, summary: "Changelog published" },
+      ]);
+      const source = tree.read(state);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL")).toMatchObject({ status: "done", evidence: ["#ev-rel01", "#ev-rel02"] });
+      expect(source).toContain("phase: working");
+      expect(source).toContain("stateRevision: 8");
+      expect(result.text).toContain("next · every required task is done; submission is next: record it, then move the stream to reviewing (stream-completion.md)");
+      expect(result.text).not.toContain("## next runnable");
+    });
+
+    it("should preview every derived change under a dry run, writing nothing", () => {
+      const tree = releaseTree();
+      const before = [tree.read(state), tree.read(journal)];
+
+      const result = run(tree, [FINISH_NOTES], { dryRun: true });
+
+      expect(result.status).toBe("dry_run");
+      expect(result.text.split("\n")[1]).toContain("task-REL.status → working · nextAction → task-REL02: Tag the release");
+      expect(result.text).toContain("## next runnable");
+      expect([tree.read(state), tree.read(journal)]).toEqual(before);
+    });
+  });
+
+  describe("start", () => {
+    it("should finish one task and start the next in one call (E4)", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [FINISH_NOTES, { start: "task-REL02" }]);
+      const source = tree.read(state);
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "task-REL01")).toMatchObject({ status: "done" });
+      expect(attributesOf(source, "task-REL02")).toMatchObject({ status: "working" });
+      expect(source).toContain("stateRevision: 8");
+      expect(attributesOf(tree.read(journal), "event-8-2")).toMatchObject({ eventType: "status", subject: "task-REL02", summary: "Started: Tag the release" });
+      expect(result.text.split("\n")[1]).toContain("task-REL02.status → working · journal +event-8-2");
+    });
+
+    it("should roll the parent up when its first subtask starts", () => {
+      const tree = releaseTree();
+
+      run(tree, [{ start: "task-REL01" }]);
+
+      expect(attributesOf(tree.read(state), "task-REL")).toMatchObject({ status: "working" });
+    });
+
+    it.each([
+      ["a task waiting on a sibling", "task-REL02", "task-REL02 waits on task-REL01 (planned)"],
+      ["a task waiting on a parent", "task-CDR", "task-CDR waits on task-REL (planned)"],
+      ["a parent", "task-REL", "task-REL is a parent; its status rolls up from its subtasks"],
+      ["a settled task", "task-LFE", "task-LFE is done; start takes a planned task"],
+    ])("should refuse to start %s, writing nothing", (_, ref, reason) => {
+      const tree = releaseTree();
+      const before = tree.read(state);
+
+      const result = run(tree, [{ start: ref }]);
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 start ${ref}: ${reason}` });
+      expect(tree.read(state)).toBe(before);
+    });
+  });
+
+  describe("record", () => {
+    it("should append one event with the ref the engine assigns", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ record: "decision", subject: "task-REL", summary: "Tag from main" }]);
+
+      expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[1]).toBe("+event-8-1 · checkpoint marked pending");
+      expect(attributesOf(tree.read(journal), "event-8-1")).toEqual({
+        at: "2026-12-13T10:00:00Z",
+        actor: "main-agent",
+        capability: "essential:main",
+        eventType: "decision",
+        subject: "task-REL",
+        summary: "Tag from main",
+      });
+    });
+
+    it("should number a second event of the call after the first", () => {
+      const tree = releaseTree();
+
+      run(tree, [
+        { record: "decision", subject: "task-REL", summary: "Tag from main" },
+        { record: "sync", subject: "task-REL", summary: "Synced the tracker" },
+      ]);
+
+      expect(attributesOf(tree.read(journal), "event-8-2")).toMatchObject({ eventType: "sync" });
+    });
+
+    it("should roll a full journal into a new segment", () => {
+      const tree = releaseTree();
+      const padding = Array.from(
+        { length: 80 },
+        (_, index) => `:: state:event {at: 2026-12-05T18:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-LFE, summary: ${"Padding ".repeat(20)}} #event-6-${index + 1}\n`,
+      ).join("\n");
+
+      tree.write(journal, `${tree.read(journal)}\n\n${padding}`);
+
+      const result = run(tree, [{ record: "decision", subject: "task-REL", summary: "Tag from main" }]);
+
+      expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[1]).toBe("+event-8-1 · journal rolled into state/001-journal.mdcx · checkpoint marked pending");
+      expect(attributesOf(tree.read(`${work}/state/001-journal.mdcx`), "event-8-1")).toMatchObject({ eventType: "decision" });
+    });
+
+    it("should refuse an event type outside the journal's", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ record: "review", subject: "task-REL", summary: "Round 2" }]);
+
+      expect(result).toEqual({
+        status: "refused",
+        text: "refused · nothing written\nop 1 record review: no event type 'review'. Types: status, decision, revision, sync, sweep, lease",
+      });
+    });
+  });
+});
