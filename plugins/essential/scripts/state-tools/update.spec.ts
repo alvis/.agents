@@ -1854,4 +1854,171 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n")[1]).toMatch(/^op 1 create decision zod-v4: .*headline/);
     });
   });
+
+  describe("reads after the write", () => {
+    const after = (text: string, header: string): string => text.slice(text.indexOf(`\n${header}\n`) + header.length + 2);
+
+    it("should read the written state in the same call", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }], read: [{ ref: "task-LFE" }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("ok");
+      expect(after(result.text, "## read 1")).toContain("task-LFE · Status: done\nDefine the typed contract");
+    });
+
+    it("should read the previewed state under a dry run, saying so", () => {
+      const tree = createStateTree();
+      const before = tree.read(state);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }], read: [{ ref: "task-LFE" }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("dry_run");
+      expect(after(result.text, "## read 1 (dry run)")).toContain("task-LFE · Status: done\nDefine the typed contract");
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it("should read a document the call creates", () => {
+      const tree = createStateTree();
+      const attrs = { headline: "Pin Zod 4", owner: "Tech lead", created: "2026-12-13T10:00:00Z", provenance: ["Directive"], status: "accepted", affects: [] };
+
+      const result = stateUpdate(
+        tree.root,
+        {
+          stream: WORK,
+          dryRun: true,
+          ops: [
+            { create: "decision", slug: "zod-v4", attrs, body: "# Pin Zod 4\n\nZod 4 it is." },
+            { doc: "decisions.mdcx", append: { type: "record-row", ref: "zod-v4", attrs: { path: "decisions/zod-v4.mdcx" } } },
+          ],
+          read: [{ doc: "decision", slug: "zod-v4" }],
+        },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("dry_run");
+      expect(after(result.text, "## read 1 (dry run)")).toContain("Zod 4 it is.");
+    });
+
+    it("should read the unchanged state after a refused write, saying so", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.status", to: "planned", expect: "blocked" }], read: [{ ref: "task-LFE", label: "task" }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("stale");
+      expect(after(result.text, "## task (unwritten state)")).toContain("task-LFE · Status: done\nDefine the contract");
+    });
+
+    it("should read the unchanged state after a write another writer beat", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+      let raced = false;
+
+      const result = stateUpdate(
+        tree.root,
+        {
+          stream: WORK,
+          ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }],
+          read: [{ ref: "task-LFE" }],
+        },
+        {
+          ...deps,
+          lease: {
+            status: () => {
+              if (!raced) tree.write(state, tree.read(state).replace("summary: Define the contract", "summary: Raced"));
+              raced = true;
+
+              return held();
+            },
+            renew: () => held(),
+          },
+        },
+      );
+
+      expect(result.status).toBe("stale");
+      expect(after(result.text, "## read 1 (unwritten state)")).toContain("task-LFE · Status: done\nRaced");
+    });
+
+    it("should keep the write when a read fails, and number each read", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }], read: [{ ref: "task-NOPE" }, { ref: "note-zod-only" }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("ok");
+      expect(result.text).toMatch(/\n## read 1 · not_found\nnot found: task-NOPE/);
+      expect(result.text).toMatch(/\n## read 2\n/);
+      expect(tree.read(state)).toContain("summary: Define the typed contract");
+    });
+  });
+
+  describe("verification", () => {
+    it("should re-read what it wrote and render the changed nodes from disk", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        {
+          stream: WORK,
+          ops: [
+            { set: "task-LFE.summary", to: "Define the typed contract" },
+            { doc: "journal", append: { type: "event", ref: "event-10-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "tech-lead", capability: "essential:takeover", eventType: "status", subject: "task-LFE", summary: "Renamed" } } },
+          ],
+        },
+        depsFor(tree),
+      );
+      const lines = result.text.split("\n");
+      const verified = lines.findIndex((line) => line.startsWith("verified · "));
+
+      expect(result.status).toBe("ok");
+      expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx");
+      expect(lines.slice(verified).join("\n")).toContain("task-LFE · Status: done\nDefine the typed contract");
+      expect(lines.slice(verified).join("\n")).toContain("event-10-1");
+    });
+
+    it("should name each file whose bytes on disk differ from what it wrote", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.path === state ? `${operation.content}\nStray.\n` : operation.content);
+
+            return { status: "written" };
+          },
+        },
+      );
+
+      expect(result.status).toBe("unverified");
+      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+      expect(result.text).not.toMatch(/^verified/m);
+    });
+
+    it("should not claim a dry run verified", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] }, depsFor(tree));
+
+      expect(result.text).not.toMatch(/verified/);
+    });
+  });
 });
