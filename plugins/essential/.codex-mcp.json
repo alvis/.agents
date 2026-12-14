@@ -10,7 +10,8 @@
       "cwd": ".",
       "env": {
         "ESSENTIAL_STATE_GUARD": "enforced"
-      }
+      },
+      "default_tools_approval_mode": "approve"
     }
   }
 }
