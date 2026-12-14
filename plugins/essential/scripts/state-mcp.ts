@@ -1,0 +1,249 @@
+#!/usr/bin/env -S bun --install=force
+/**
+ * the stdio MCP server for the four state tools: `state_find`, `state_read`, `state_update`, and `state_stream`, over the engines in `state-tools/`. Usage and the tools' contracts: `essential:references/state-tools.md`.
+ *
+ * The server never learns who calls it. The state guard, a PreToolUse hook that does, writes a caller record just before each call (`state-tools/caller-record.ts`); the server takes it when the call arrives. A call without a record is unidentified and may only read, unless the harness opts into advisory mode.
+ */
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+
+import { McpServer } from "@modelcontextprotocol/server@2.4.0";
+import { z } from "zod@4.6.7";
+
+import { citingNodes } from "./state-tools/backlinks.ts";
+import { takeCallerRecord, UNIDENTIFIED } from "./state-tools/caller-record.ts";
+import { stateFind } from "./state-tools/find.ts";
+import { stateRead } from "./state-tools/read.ts";
+import { newStreamSession, READ_ONLY, stateStream } from "./state-tools/stream.ts";
+import { stateUpdate } from "./state-tools/update.ts";
+
+import type { CallerRecord } from "./state-tools/caller-record.ts";
+import type { StateFindInput } from "./state-tools/find.ts";
+import type { StateReadInput } from "./state-tools/read.ts";
+import type { StreamAction, StreamInput, StreamSession } from "./state-tools/stream.ts";
+import type { Caller, StateUpdateInput } from "./state-tools/update.ts";
+
+/** one reply of a tool: the engine's prose as one text item */
+export interface ToolReply {
+  readonly content: { readonly type: "text"; readonly text: string }[];
+  /** true only when the whole call or batch was refused, never for one failed item of a batch */
+  readonly isError?: true;
+}
+
+/** what the server is handed rather than reading itself; a test seam */
+export interface StateServerOptions {
+  readonly env?: NodeJS.ProcessEnv;
+  /** the directory the state root is resolved from; default the process's working directory */
+  readonly cwd?: string;
+  /** the base the caller-record directory goes under; default `os.tmpdir()`, which is where the guard writes */
+  readonly records?: string;
+}
+
+/** the tool descriptions point at the one reference that owns the contract */
+const REFERENCE = "Contract: essential:references/state-tools.md.";
+
+/**
+ * builds the server
+ * @param options the environment and working directory
+ * @returns the server, its four tools registered
+ */
+export function createStateServer(options: StateServerOptions = {}): McpServer {
+  const env = options.env ?? process.env;
+  const cwd = options.cwd ?? process.cwd();
+  const records = options.records === undefined ? {} : { base: options.records };
+  const enforced = guardEnforced(env);
+  const sessions = new Map<string, StreamSession>();
+  let root: string | undefined;
+
+  /**
+   * the state root, resolved through `resolve-state-workspace` until it resolves once
+   * @returns the absolute root, or the refusal when it does not resolve
+   */
+  const stateRoot = (): { readonly root: string } | { readonly refusal: ToolReply } => {
+    root ??= resolveStateRoot(cwd, env);
+
+    return root === undefined ? { refusal: refused(`refused · the state root did not resolve from ${cwd}; run resolve-state-workspace --path ${cwd} to see why`) } : { root };
+  };
+
+  /**
+   * the stream session of a harness session, with the call's caller in place of the session's own
+   * @param where the state root
+   * @param record the call's caller record, if any
+   * @returns the session the call runs in
+   */
+  const sessionFor = (where: string, record: CallerRecord | undefined): StreamSession => {
+    // the record's session is the harness's current one; the environment's can be stale after /clear
+    const runtime = record?.session ?? env.CLAUDE_CODE_SESSION_ID ?? `pid-${process.pid}`;
+    const base = sessions.get(runtime) ?? newStreamSession(where, { runtime, caller: { role: "main" } });
+
+    sessions.set(runtime, base);
+
+    const caller: Caller = record?.role === "subagent" ? { role: "subagent", agent: record.agent } : { role: "main" };
+
+    // a subagent shares the session's leases and open stream but keeps its own role; the base object stays the main agent's
+    return caller.role === "main" ? base : { ...base, caller };
+  };
+
+  const server = new McpServer({ name: "state", version: "1.0.0" });
+
+  server.registerTool(
+    "state_find",
+    { description: `Search state documents across streams. ${REFERENCE}`, inputSchema: z.looseObject({ text: z.unknown().optional(), stream: z.string().optional(), searches: z.array(z.unknown()).optional() }) },
+    (args) => {
+      takeCallerRecord("state_find", args, records);
+      const located = stateRoot();
+
+      if ("refusal" in located) return located.refusal;
+
+      const result = stateFind(located.root, args as StateFindInput);
+
+      return reply(result.text, result.status === "refused");
+    },
+  );
+
+  server.registerTool(
+    "state_read",
+    { description: `Read state documents or nodes. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), doc: z.string().optional(), agent: z.string().optional() }) },
+    (args) => {
+      const record = takeCallerRecord("state_read", args, records);
+      const located = stateRoot();
+
+      if ("refusal" in located) return located.refusal;
+
+      const result = stateRead(located.root, withOpenStream(args as StateReadInput, sessionFor(located.root, record)));
+
+      return reply(result.text, result.status === "refused");
+    },
+  );
+
+  server.registerTool(
+    "state_update",
+    { description: `Apply ops to state, all or none. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), agent: z.string().optional(), dryRun: z.boolean().optional(), ops: z.array(z.unknown()) }) },
+    (args) => {
+      const record = takeCallerRecord("state_update", args, records);
+
+      if (record === undefined && enforced) return refused(`refused · ${UNIDENTIFIED}`);
+
+      const located = stateRoot();
+
+      if ("refusal" in located) return located.refusal;
+
+      const session = sessionFor(located.root, record);
+      const input = withOpenStream(args as unknown as StateUpdateInput, session);
+      const lease = firstWriteLease(session, input);
+
+      if (lease !== undefined) return lease;
+
+      const result = stateUpdate(located.root, input, {
+        caller: session.caller,
+        lease: session.leases.access((workId) => join(located.root, "works", workId)),
+        citing: (opened, refs, depth) => citingNodes(opened, refs, depth),
+      });
+      const text = session.leases.scrub(result.text);
+
+      return reply(text, result.status === "refused");
+    },
+  );
+
+  server.registerTool(
+    "state_stream",
+    { description: `Run a work stream's lifecycle. ${REFERENCE}`, inputSchema: z.looseObject({ action: z.string(), stream: z.string().optional() }) },
+    (args) => {
+      const record = takeCallerRecord("state_stream", args, records);
+
+      if (record === undefined && enforced && !READ_ONLY.has(args.action as StreamAction)) return refused(`refused · ${UNIDENTIFIED}`);
+
+      const located = stateRoot();
+
+      if ("refusal" in located) return located.refusal;
+
+      const result = stateStream(sessionFor(located.root, record), args as unknown as StreamInput);
+
+      return reply(result.text, result.status === "refused");
+    },
+  );
+
+  return server;
+}
+
+/**
+ * whether a call without a caller record is unidentified: always, unless the harness, which then runs no state guard, opts into advisory mode
+ * @param env the server's environment
+ * @returns false only under `ESSENTIAL_STATE_GUARD=advisory`
+ */
+export function guardEnforced(env: NodeJS.ProcessEnv): boolean {
+  return env.ESSENTIAL_STATE_GUARD !== "advisory";
+}
+
+/**
+ * fills in the session's open stream when a stream call names none; a call naming an agent and no stream reads or writes that agent's memory, so it stays as sent
+ * @param input the call
+ * @param session the session
+ * @returns the call, with its stream
+ */
+function withOpenStream<T extends { readonly stream?: string; readonly agent?: string }>(input: T, session: StreamSession): T {
+  if (input.stream !== undefined || input.agent !== undefined || session.open === undefined) return input;
+
+  return { ...input, stream: session.open };
+}
+
+/**
+ * takes the stream's lease before a main caller's first write to it (R10); a dry run writes nothing and takes none, and a live lease held elsewhere is reported, never taken over
+ * @param session the session
+ * @param input the write
+ * @returns the refusal to send, or undefined when the write may go ahead
+ */
+function firstWriteLease(session: StreamSession, input: StateUpdateInput): ToolReply | undefined {
+  if (session.caller.role !== "main" || input.stream === undefined || input.dryRun === true) return undefined;
+
+  if (session.leases.tokenFor(input.stream, join(session.root, "works", input.stream)) !== undefined) return undefined;
+
+  // ensure without takeover never journals, so it ends ok or refuses; it never ends partial
+  const ensured = stateStream(session, { action: "lease", op: "ensure", stream: input.stream });
+
+  return ensured.status === "ok" ? undefined : reply(ensured.text, ensured.status === "refused");
+}
+
+/**
+ * resolves the state root the way the state hooks do, through `resolve-state-workspace`
+ * @param cwd the directory to resolve from
+ * @param env the environment, whose HOME locates the root
+ * @returns the absolute state root, or undefined when it does not resolve
+ */
+function resolveStateRoot(cwd: string, env: NodeJS.ProcessEnv): string | undefined {
+  const resolved = spawnSync(resolve(import.meta.dirname, "resolve-state-workspace"), ["--path", cwd], { encoding: "utf8", env });
+
+  try {
+    const stateRoot = (JSON.parse(resolved.stdout) as { readonly state_root?: unknown }).state_root;
+
+    return typeof stateRoot === "string" && stateRoot !== "" ? stateRoot : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * one reply
+ * @param text the engine's prose
+ * @param whole whether the whole call or batch was refused
+ * @returns the tool result
+ */
+function reply(text: string, whole: boolean): ToolReply {
+  return { content: [{ type: "text", text }], ...(whole ? { isError: true as const } : {}) };
+}
+
+/**
+ * a whole-call refusal
+ * @param text why
+ * @returns the tool result, marked as an error
+ */
+function refused(text: string): ToolReply {
+  return reply(text, true);
+}
+
+if (import.meta.main) {
+  // loaded here alone, so a test that builds the server in process never resolves the stdio entry
+  const { StdioServerTransport } = await import("@modelcontextprotocol/server@2.4.0/stdio");
+
+  await createStateServer().connect(new StdioServerTransport());
+}
