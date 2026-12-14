@@ -135,7 +135,7 @@ function claimLock(lock: string): string | undefined {
   }
 
   // another claimer replaced the stale lock between the check and the rename, so the moved file is its live lock: put it back
-  if (lstatSync(claimed).ino !== held.ino) {
+  if (!stillStale(held, lstatSync(claimed), Date.now())) {
     try {
       linkSync(claimed, lock);
     } catch {
@@ -175,4 +175,18 @@ function createLock(lock: string): boolean {
  */
 function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
+}
+
+/**
+ * whether the lock a claimer moved aside is the stale one it inspected: the same inode alone is not proof, since a released lock's inode can be reused by a fresh one, so its own modification time must still be stale
+ * @param held the lock as inspected before the rename
+ * @param held.ino its inode
+ * @param moved the moved file as it is now
+ * @param moved.ino its inode
+ * @param moved.mtimeMs its modification time
+ * @param now the clock, in milliseconds
+ * @returns true when the moved file is the stale lock
+ */
+export function stillStale(held: { readonly ino: number }, moved: { readonly ino: number; readonly mtimeMs: number }, now: number): boolean {
+  return moved.ino === held.ino && now - moved.mtimeMs > LOCK_STALE_MS;
 }

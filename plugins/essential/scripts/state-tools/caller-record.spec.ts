@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,6 +181,25 @@ describe("fn:takeCallerRecord", () => {
     takeCallerRecord("state_update", args, { base, now: clock(60_001) });
 
     expect(readdirSync(directory).map((name) => name.split(".")[0])).toEqual([callerKey("state_find", args)]);
+  });
+
+  it("should sweep a staging file dated ahead of the clock by more than the skew", () => {
+    const { base, directory } = prepared();
+
+    writeFileSync(join(directory, `.${callerKey("state_find", args)}.${String(at.getTime() + 5_001).padStart(15, "0")}.abcd.tmp`), "{}");
+    takeCallerRecord("state_update", args, { base, now: clock() });
+
+    expect(readdirSync(directory)).toEqual([]);
+  });
+
+  it("should sweep a record that is JSON null, and a FIFO without hanging", () => {
+    const { base, directory } = prepared();
+
+    writeFileSync(join(directory, `${callerKey("state_stream", args)}.000000000000001.abcd.json`), "null");
+    spawnSync("mkfifo", [join(directory, `${callerKey("state_stream", args)}.000000000000002.abcd.json`)]);
+    takeCallerRecord("state_update", args, { base, now: clock() });
+
+    expect(readdirSync(directory)).toEqual([]);
   });
 
   it("should keep a staging file younger than a record may live", () => {

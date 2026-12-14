@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -159,6 +159,32 @@ async function overStdio(where: Fixture): Promise<Served> {
 function leaseElsewhere(where: Fixture): void {
   spawnSync(resolve(import.meta.dirname, "state-lease"), ["acquire", "--work-dir", work(where), "--capability", "pm", "--session", "other-session"], { encoding: "utf8" });
 }
+
+describe("manifest:state server", () => {
+  const plugin = resolve(import.meta.dirname, "..");
+
+  it("should give Codex an MCP file with no state server, since Codex starts it from the plugin root", () => {
+    const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
+    const servers = JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: Record<string, unknown> };
+
+    expect(Object.keys(servers.mcpServers)).not.toContain("state");
+  });
+
+  it("should refuse to launch from a plugin root that is not the essential plugin", () => {
+    const launcher = (JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8")) as { mcpServers: { state: { args: string[] } } }).mcpServers.state.args[1] ?? "";
+    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
+
+    sandboxes.push(impostor);
+    mkdirSync(join(impostor, "scripts"));
+    mkdirSync(join(impostor, ".claude-plugin"));
+    writeFileSync(join(impostor, "scripts/state-mcp.ts"), "");
+    writeFileSync(join(impostor, ".claude-plugin/plugin.json"), JSON.stringify({ name: "impostor" }));
+
+    const result = spawnSync("sh", ["-c", launcher, "state-mcp", impostor], { encoding: "utf8", env: { PATH: process.env.PATH } });
+
+    expect([result.status, result.stderr.trim()]).toEqual([1, `essential state server: plugin root '${impostor}' is not the essential plugin`]);
+  });
+});
 
 describe("fn:guardEnforced", () => {
   it("should enforce the guard unless the harness opts into advisory mode", () => {
