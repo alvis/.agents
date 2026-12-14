@@ -114,6 +114,52 @@ export function openSession(root: string): StateSession {
   };
 }
 
+/** a document a writer staged: its bytes, and the parse it holds for them, if any */
+export interface StagedSource {
+  readonly source: string;
+  readonly parsed?: { readonly source: string; readonly document: Mdcx<ParsedNamespace> };
+}
+
+/**
+ * lays staged documents over a session, so a read sees what a write would leave without the bytes being on disk
+ * @param session the state root
+ * @param staged state-root-relative path → the staged document
+ * @returns a session reading each staged document in place of the file, a new one included in its scope's listing
+ */
+export function overlaySession(session: StateSession, staged: ReadonlyMap<string, StagedSource>): StateSession {
+  const parsed = new Map<string, LoadedDocument | ParseFailure>();
+  const inScope = (scope: string, path: string): boolean =>
+    scope === "" ? !/^(?:works|archive)\//.test(path) : path.startsWith(`${scope}/`);
+
+  return {
+    root: session.root,
+    content: (path) => staged.get(path)?.source ?? session.content(path),
+    bytes: (path) => {
+      const draft = staged.get(path);
+
+      return draft === undefined ? session.bytes(path) : new TextEncoder().encode(draft.source);
+    },
+    load(path) {
+      const draft = staged.get(path);
+
+      if (draft === undefined) return session.load(path);
+
+      if (!parsed.has(path)) {
+        parsed.set(
+          path,
+          draft.parsed?.source === draft.source
+            ? { path, document: draft.parsed.document }
+            : (parseDocument(path, draft.source) as LoadedDocument | ParseFailure),
+        );
+      }
+
+      return parsed.get(path);
+    },
+    documents: (scope) => [...new Set([...session.documents(scope), ...[...staged.keys()].filter((path) => inScope(scope, path))])],
+    streams: () => session.streams(),
+  };
+}
+
 /**
  * reads a file's bytes
  * @param file absolute path

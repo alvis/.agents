@@ -19,9 +19,9 @@ import { receiptHasher } from "../state-codec/receipt.ts";
 import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
-import { chooseDocument, describeParseFailure, isParseFailure, openSession, resolveScope, slugOf } from "./documents.ts";
+import { chooseDocument, describeParseFailure, isParseFailure, openSession, overlaySession, resolveScope, slugOf } from "./documents.ts";
 import { bodyOf } from "./prose.ts";
-import { isTypo } from "./read.ts";
+import { isTypo, readBatch } from "./read.ts";
 
 import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
 
@@ -31,6 +31,7 @@ import type { DocumentKind } from "../state-model.ts";
 import type { StateWriter, TransactionOutcome } from "../state-transaction.ts";
 import type { StateSession } from "./documents.ts";
 import type { NodeView } from "./prose.ts";
+import type { ReadItem, StateReadOptions } from "./read.ts";
 
 /** a JSON value an op writes */
 export type StateValue =
@@ -111,6 +112,8 @@ export interface StateUpdateInput {
   readonly dryRun?: boolean;
   /** applied in order, all or none */
   readonly ops: readonly UpdateOp[];
+  /** reads run after the ops, defaulting to the call's stream: they see the written state, the preview under a dry run, and the unchanged state when the write did not land */
+  readonly read?: readonly ReadItem[];
 }
 
 /** a node that changed or went: its document and ref */
@@ -174,6 +177,8 @@ export interface UpdateDeps {
   readonly writer?: (workDirectory: string, token: string) => StateWriter;
   /** the clock derived timestamps read */
   readonly now?: () => Date;
+  /** collaborators a search item among the reads needs, as `state_find` takes them */
+  readonly read?: StateReadOptions;
 }
 
 /** how a write ended */
@@ -186,7 +191,9 @@ export type StateUpdateStatus =
   | "parse_error"
   | "legacy_stream"
   | "lease_lost"
-  | "write_failed";
+  | "write_failed"
+  // the files landed, but what is on disk now is not what the call wrote
+  | "unverified";
 
 /** what a write returns: prose for the agent, and the outcome in machine form */
 export interface StateUpdateResult {
@@ -332,8 +339,30 @@ interface Fill {
  * @returns the reply and how the write ended
  */
 export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateDeps): StateUpdateResult {
+  const { result, call } = write(root, input, deps);
+
+  if (input.read === undefined || input.read.length === 0) return result;
+
+  // a landed or previewed write is read through its drafts; anything else reads the state as it stands on disk
+  const landed = call !== undefined && (result.status === "ok" || result.status === "unverified" || result.status === "dry_run");
+  const session = landed ? overlaySession(call.session, call.drafts) : openSession(root);
+  const suffix = result.status === "dry_run" ? " (dry run)" : landed ? "" : " (unwritten state)";
+
+  return { ...result, text: `${result.text}\n${reads(session, input, suffix, deps)}` };
+}
+
+/**
+ * applies the ops and writes what they leave
+ * @param root absolute state root
+ * @param input the call
+ * @param deps the lease, the citing trace, the writer, and the clock
+ * @returns the reply, and the working set when the call got as far as opening one
+ */
+function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { readonly result: StateUpdateResult; readonly call?: Call } {
+  let call: Call | undefined;
+
   try {
-    const call = openCall(root, input, deps);
+    call = openCall(root, input, deps);
 
     applyOps(call, input);
 
@@ -346,13 +375,40 @@ export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateD
     const citing = citersOf(call, deps);
     const header = headerOf(call, input);
 
-    if (input.dryRun === true) return { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) };
+    if (input.dryRun === true) return { result: { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) }, call };
 
-    return commit(call, deps, reply(`ok · ${header}`, call, citing));
+    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing)), call };
   } catch (exception) {
-    if (exception instanceof Halt) return exception.result;
+    if (exception instanceof Halt) return { result: exception.result, ...(call === undefined ? {} : { call }) };
 
     throw exception;
+  }
+}
+
+/**
+ * runs the reads of a call, each under its own section, so a failing read never fails the write
+ * @param session the state the reads see
+ * @param input the call, whose stream the reads default to
+ * @param suffix what the headers add to say which state the reads saw
+ * @param deps the collaborators a search needs
+ * @returns the sections
+ */
+function reads(session: StateSession, input: StateUpdateInput, suffix: string, deps: UpdateDeps): string {
+  const items = (input.read ?? []).map((item, index) => ({
+    ...item,
+    label: `${typeof item.label === "string" && item.label !== "" ? item.label : `read ${index + 1}`}${suffix}`,
+  })) as readonly ReadItem[];
+  const [only] = items;
+
+  try {
+    const batch = readBatch(session, { ...(input.stream === undefined ? {} : { stream: input.stream }), items }, deps.read ?? {});
+
+    // a batch of one, or one refused whole, carries no section header of its own
+    return items.length === 1 || batch.results === undefined
+      ? `## ${items.length === 1 ? (only?.label as string) : `read${suffix}`}${batch.status === "ok" ? "" : ` · ${batch.status}`}\n${batch.text}`
+      : batch.text;
+  } catch (exception) {
+    return `## read${suffix} · failed\n${(exception as Error).message}`;
   }
 }
 
@@ -2113,7 +2169,7 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
 
   switch (outcome.status) {
     case "committed":
-      return { status: "ok", text: success };
+      return verified(call, success);
     case "lease_lost":
       return leaseLost(call, outcome.written, outcome.detail);
     case "rolled_back":
@@ -2121,6 +2177,45 @@ function commit(call: Call, deps: UpdateDeps, success: string): StateUpdateResul
     default:
       return issueReply(call, outcome.issues);
   }
+}
+
+/**
+ * re-reads every file the call wrote: a file whose bytes differ from what the call staged is named, otherwise the reply
+ * says so and renders the nodes the ops touched from that re-read
+ * @param call the working set
+ * @param success the reply when every document landed
+ * @returns the reply
+ */
+function verified(call: Call, success: string): StateUpdateResult {
+  const written = changedDrafts(call);
+  const differ = written.filter((draft) => digest(onDisk(call, draft.path)) !== digest(draft.source));
+
+  if (differ.length > 0) {
+    return {
+      status: "unverified",
+      text: [
+        success.replace(/^ok · /, "unverified · "),
+        ...differ.map((draft) => `unverified · ${displayOf(call, draft.path)} on disk does not match what this call wrote; read it before writing again`),
+      ].join("\n"),
+    };
+  }
+
+  const touched = Map.groupBy(
+    call.applied.filter((applied) => applied.ref !== undefined && !applied.change.startsWith("-")),
+    (applied) => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path,
+  );
+  const items = [...touched].map(([path, applied]) => ({ doc: path, ref: [...new Set(applied.map(({ ref }) => ref as string))], label: displayOf(call, path) }));
+  const rendered = items.length === 0 ? undefined : readBatch(openSession(call.session.root), { items });
+  const [only] = items;
+
+  return {
+    status: "ok",
+    text: [
+      success,
+      `verified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}`,
+      ...(rendered === undefined ? [] : [items.length === 1 ? `## ${only?.label}\n${rendered.text}` : rendered.text]),
+    ].join("\n"),
+  };
 }
 
 /**
