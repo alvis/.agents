@@ -139,9 +139,7 @@ describe("Essential context discovery", () => {
     expect(output).not.toContain("\\n");
     assertOrdered(output, [
       "README.md",
-      `${state}/works/eng-42/goal.mdcx`,
-      `${state}/works/eng-42/state/working.mdcx`,
-      `${state}/works/eng-42/state.mdcx`,
+      "- Work stream `eng-42`: read it with `state_read`",
       "docs/README.md",
       "docs/architecture/README.md",
       "docs/design/README.md",
@@ -167,12 +165,13 @@ describe("Essential context discovery", () => {
     expect(output.match(/^- readme\.md$/gim)).toHaveLength(1);
   });
 
-  it("points at state outside the repository by its absolute path", () => {
+  it("names the active stream for the state tools instead of its guarded paths", () => {
     const root = fixture();
     const output = repoContext(root, "eng-42");
-    expect(state.startsWith(root)).toBe(false);
-    expect(output).toContain(`- ${state}/works/eng-42/goal.mdcx\n`);
-    expect(output).not.toContain(".state/");
+    expect(output).toMatch(
+      /^- Work stream `eng-42`: read it with `state_read` \(`stream: "eng-42"`\) per \/.+\/references\/state-tools\.md$/m,
+    );
+    expect(output).not.toContain(".mdcx");
   });
 
   it("says state is unresolved when the repository has no network remote", () => {
@@ -197,6 +196,7 @@ describe("Essential context discovery", () => {
     const output = repoContext(fixture());
     expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/state/);
     expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/goal\.mdcx/);
+    expect(output).not.toContain("Work stream");
     assertOrdered(output, [
       "README.md",
       "docs/README.md",
@@ -212,9 +212,7 @@ describe("Essential context discovery", () => {
     expect(session).not.toContain("\\n");
     expect(session).not.toContain("CONTEXT.md");
     assertOrdered(session, [
-      `${state}/works/eng-42/goal.mdcx`,
-      `${state}/works/eng-42/state/working.mdcx`,
-      `${state}/works/eng-42/state.mdcx`,
+      "- Work stream `eng-42`: read it with `state_read`",
       "docs/README.md",
       "docs/architecture/README.md",
       "docs/design/README.md",
@@ -225,9 +223,7 @@ describe("Essential context discovery", () => {
     expect(subagent).not.toContain("## Target Repo Documents");
     for (const path of [
       "README.md",
-      `${state}/works/eng-42/goal.mdcx`,
-      `${state}/works/eng-42/state/working.mdcx`,
-      `${state}/works/eng-42/state.mdcx`,
+      "- Work stream `eng-42`: read it with `state_read`",
       "docs/README.md",
     ])
       expect(subagent).not.toContain(path);

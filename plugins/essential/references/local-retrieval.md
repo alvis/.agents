@@ -21,7 +21,7 @@ It always exits 0 and prints JSON. Read four fields:
 
 ## Choose collections
 
-Every collection is named `<prefix>-<suffix>`, where `<prefix>` is the `prefix` field from `ensure`. Search every collection `ensure` lists unless the calling workflow names a subset, passing each with its own `-c`. Always pass at least one `-c`, because the index also holds other repositories' collections.
+Every collection is named `<prefix>-<suffix>`, where `<prefix>` is the `prefix` field from `ensure`. Search every collection `ensure` lists unless the calling workflow names a subset, passing each with its own `-c`. Always pass at least one `-c`, because the index also holds other repositories' collections. The state guard refuses qmd on the `streams`, `history`, and `memory` collections: search them with `state_find` ([state-tools.md](state-tools.md)) instead.
 
 | Suffix | Holds | Kind of truth ([truth.md](truth.md)) |
 | --- | --- | --- |
@@ -63,7 +63,8 @@ The `:<from>:<count>` suffix selects lines. The output's folder context restates
 
 How to cite depends on the collection:
 - **docs and code:** these show the default branch at `sha`. Cite the repository-relative path, which is the address with `qmd://<prefix>-<suffix>/` removed, plus the line.
-- **streams, history, memory and notion:** these are live state-root files. Cite their absolute path under `state_root`.
+- **streams, history and memory:** cite the document and ref `state_find` returns.
+- **notion:** a live state-root file. Cite its absolute path under `state_root`.
 
 ## Search the workspace's own changes
 

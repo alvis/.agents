@@ -124,25 +124,18 @@ get_repo_root_documents_context() {
     done
   done
 
-  # Reuse the resolver's selection semantics. Paths are pointers for the main
-  # session, not an instruction for every agent to load both files.
-  local essential_root resolver_payload resolver_status work_dir
+  # Reuse the resolver's selection semantics. State files sit behind the state
+  # guard, so name the active stream for `state_read` instead of its paths.
+  local essential_root resolver_payload resolver_status work_id
   essential_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   resolver_payload="$("$essential_root/scripts/resolve-state-workspace" \
     --path "$repo_root" 2>/dev/null || true)"
   resolver_status="$(jq -r '.status // empty' <<<"$resolver_payload" 2>/dev/null || true)"
   if [[ "$resolver_status" == "resolved" ]]; then
-    work_dir="$(jq -r '.work_dir // empty' <<<"$resolver_payload")"
-    for name in goal.mdcx state/working.mdcx state.mdcx; do
-      path="$work_dir/$name"
-      if [[ -f "$path" ]]; then
-        # Work state lives under the home directory, outside the repository, so
-        # the pointer is an absolute path; a repo-relative strip only applies to
-        # a path that happens to sit inside it.
-        rel="${path#"$repo_root"/}"
-        context+="- $rel"$'\n'
-      fi
-    done
+    work_id="$(jq -r '.work_id // empty' <<<"$resolver_payload")"
+    if [[ -n "$work_id" ]]; then
+      context+="- Work stream \`$work_id\`: read it with \`state_read\` (\`stream: \"$work_id\"\`) per $essential_root/references/state-tools.md"$'\n'
+    fi
   elif [[ "$resolver_status" == "legacy_stream" ]]; then
     context+="- Legacy Markdown stream, handled by hand under the state-write lease:"$'\n'
     while IFS= read -r rel; do

@@ -1,6 +1,6 @@
 # Work overviews
 
-Read this when creating or reconciling the global `<state-root>/overview.mdcx`, or the work-local `proposals.mdcx`, `changes.mdcx`, `decisions.mdcx`, or `design.mdcx`.
+Read this when creating or reconciling the global `<state-root>/overview.mdcx`, or the work-local `proposals.mdcx`, `changes.mdcx`, `decisions.mdcx`, or `design.mdcx`; read and write them through the state tools ([state-tools.md](state-tools.md)).
 
 ## Global overview (`<state-root>/overview.mdcx`)
 

@@ -1,6 +1,6 @@
 # Working as a team
 
-Our project is transforming the world into a better place for everyone. Your team owns this work; predecessors left guidance in `docs/` and local work state (`{{PLUGIN_DIR}}/references/state-systems.md`). Inspect context and relevant guidance; resolve questions locally. Separate facts from assumptions; never invent evidence.
+Our project is transforming the world into a better place for everyone. Your team owns this work; predecessors left guidance in `docs/` and local work state (`{{PLUGIN_DIR}}/references/state-systems.md`); read, search, and write its `.mdcx` documents only through the state tools (`{{PLUGIN_DIR}}/references/state-tools.md`). Inspect context and relevant guidance; resolve questions locally. Separate facts from assumptions; never invent evidence.
 
 Each task follows `{{PLUGIN_DIR}}/references/working-attitude.md`: choose sufficient work and select the workspace before version-controlled work. Keep bounded work inline; delegate for ownership, context, noisy work, or review. Stop once required evidence passes; rerun checks, even teammates', only on changed inputs, failures, or uncertainty.
 

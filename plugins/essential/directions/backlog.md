@@ -7,15 +7,15 @@ Read this when work surfaces an issue outside its goal, and when that work lands
 ## Capture
 
 <capture>
-When the focus test defers an issue, record it as a backlog item and continue the goal without fixing it. First search for an item that already records it: query the `memory` collection under [local retrieval](../references/local-retrieval.md), which covers `backlogs.mdcx` and `backlogs/`, and when an open item matches, add the new source to that item instead of filing a duplicate. Work the current stream will carry out is a task in its [registry](../references/state-format.md#task-identity-and-tables), never a backlog item; the backlog holds only what no stream is carrying out.
+When the focus test defers an issue, record it as a backlog item and continue the goal without fixing it. First search for an item that already records it: search `backlogs.mdcx` and `backlogs/` with `state_find` ([state-tools.md](../references/state-tools.md)), and when an open item matches, add the new source to that item instead of filing a duplicate. Work the current stream will carry out is a task in its [registry](../references/state-format.md#task-identity-and-tables), never a backlog item; the backlog holds only what no stream is carrying out.
 
-The main agent alone writes the backlog, through `state-write --state-target` under an owned stream's [lease](lease.md); a subagent returns the finding, its location, and evidence instead. Work without a stream that must record a finding first [establishes a stream for that work](establish-work-stream.md), never one for the finding alone, so the finding is triaged when the work lands.
+The main agent alone writes the backlog, through `state_update` under an owned stream's [lease](lease.md); a subagent returns the finding, its location, and evidence instead. Work without a stream that must record a finding first [establishes a stream for that work](establish-work-stream.md), never one for the finding alone, so the finding is triaged when the work lands.
 </capture>
 
 ## Items and index
 
 <items>
-Write each item to `<state-root>/backlogs/backlog-<n>-<slug>.mdcx`, named under [naming](../references/naming.md#documents), from [the template](../templates/state/backlogs/backlog.mdcx), replacing every `{{…}}` placeholder; keep `summary` to one clause of at most 19 words so the dashboard row stays scannable, give `owner` as `unowned` when nobody holds it, and delete the Suggested resolution section when no fix is evident. Take `<n>` as one above the highest number in the index or under `backlogs/`; the writer refuses a number another item already holds. Other streams write the index too, so reread `<state-root>/backlogs.mdcx` immediately before upserting the item's row, shaped as in [the backlogs example](../examples/state/backlogs.mdcx):
+Write each item to `<state-root>/backlogs/backlog-<n>-<slug>.mdcx` through `state_update`, named under [naming](../references/naming.md#documents), from [the template](../templates/state/backlogs/backlog.mdcx), replacing every `{{…}}` placeholder; keep `summary` to one clause of at most 19 words so the dashboard row stays scannable, give `owner` as `unowned` when nobody holds it, and delete the Suggested resolution section when no fix is evident. Take `<n>` as one above the highest number in the index or under `backlogs/`; the writer refuses a number another item already holds. Other streams write the index too, so reread `<state-root>/backlogs.mdcx` with `state_read` immediately before upserting the item's row, shaped as in [the backlogs example](../examples/state/backlogs.mdcx):
 
 ```markdown
 :: state:backlog-row {path: backlogs/backlog-<n>-<slug>.mdcx} #backlog-<n>
