@@ -1459,7 +1459,7 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 
   if (single === undefined && own === undefined && inside.length === 0) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
 
-  const path = own ?? (single === undefined ? slugged(kind, inside, op.slug, refuse) : singleFile(call, kind, single, op.slug, refuse));
+  const path = own ?? (single === undefined ? slugged(kind, inside, op.slug, refuse) : singleFile({ call, kind, files: single, slug: op.slug, refuse }));
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
     throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}${op.slug === undefined ? "" : `, slug: ${op.slug}`}`);
@@ -1556,14 +1556,17 @@ function holdsNodes(kind: DocumentKind): boolean {
 
 /**
  * picks the file a create of a single-file kind starts
- * @param call the working set
- * @param kind the kind
- * @param files its files in this stream's folder
- * @param slug the slug the op gives, which only a kind with several files takes
- * @param refuse words a refusal
+ * @param input the create to place
+ * @param input.call the working set
+ * @param input.kind the kind
+ * @param input.files its files in this stream's folder
+ * @param input.slug the slug the op gives, which only a kind with several files takes
+ * @param input.refuse words a refusal
  * @returns the path
  */
-function singleFile(call: Call, kind: DocumentKind, files: readonly string[], slug: string | undefined, refuse: (reason: string) => Halt): string {
+function singleFile(input: { call: Call; kind: DocumentKind; files: readonly string[]; slug: string | undefined; refuse: (reason: string) => Halt }): string {
+  const { call, kind, files, slug, refuse } = input;
+
   if (files.length === 1) {
     const only = files[0] as string;
 
@@ -2207,7 +2210,7 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
     throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${choice.issue.message}` });
   }
 
-  if (choice.status === "missing") throw new Halt({ status: "not_found", text: `${choice.message}${startHint(call, doc, slug)}` });
+  if (choice.status === "missing") throw new Halt({ status: "not_found", text: `${choice.message}${startHint({ call, doc, slug })}` });
 
   if (choice.status === "listing") {
     const names = choice.paths.map((path) => basename(path, ".mdcx"));
@@ -2229,12 +2232,14 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
 /**
  * names the create op that starts an absent document an op addresses, when it is a single-file document of this stream
  * an op may create
- * @param call the working set
- * @param doc the kind or path the op names
- * @param slug the file of a kind that has several
+ * @param address the document the op addresses
+ * @param address.call the working set
+ * @param address.doc the kind or path the op names
+ * @param address.slug the file of a kind that has several
  * @returns `; start it with {create: …}`, or nothing when no create starts it
  */
-function startHint(call: Call, doc: string, slug: string | undefined): string {
+function startHint(address: { call: Call; doc: string; slug: string | undefined }): string {
+  const { call, doc, slug } = address;
   const named = Object.hasOwn(STATE_DOCUMENTS, doc) ? (doc as DocumentKind) : undefined;
   const file = doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`;
   // a path names the document from the stream's folder or from the state root, as chooseDocument reads it

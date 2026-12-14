@@ -2533,12 +2533,28 @@ describe("fn:stateUpdate", () => {
         expect(result.text.endsWith(`; start it with ${hint}`)).toBe(true);
       });
 
-      it("should name no create for an absent document the tools open themselves", () => {
+      it("should name a create without nodes for an absent document that holds none", () => {
         const tree = createStateTree();
 
-        rmSync(join(tree.root, journal));
+        rmSync(join(tree.root, work, "state/working.mdcx"));
 
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "journal", append: { type: "event", ref: "event-8-1", attrs: {} } }] }, depsFor(tree));
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "working", set: "@focus", to: "Discovery" }] }, depsFor(tree));
+
+        expect(result.status).toBe("not_found");
+        expect(result.text.endsWith('; start it with {create: "working", attrs: {…}}')).toBe(true);
+      });
+
+      it.each([
+        ["a document the tools open themselves", "state/journal.mdcx", { doc: "journal" }],
+        ["a lifecycle-owned document", "goal.mdcx", { doc: "goal" }],
+        ["a file of a kind that has many", undefined, { doc: "change", slug: "nope" }],
+        ["a path that names no single-file kind", undefined, { doc: "state/nonsense" }],
+      ])("should name no create for an absent %s", (_, removed, target) => {
+        const tree = createStateTree();
+
+        if (removed !== undefined) rmSync(join(tree.root, work, removed));
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ ...target, set: "@headline", to: "x" }] }, depsFor(tree));
 
         expect(result.status).toBe("not_found");
         expect(result.text).not.toContain("start it with");
