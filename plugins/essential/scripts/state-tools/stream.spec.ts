@@ -474,6 +474,17 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.text).toMatch(/journal · appended/);
   });
 
+  it("should fail, saving and journaling nothing, when the approval helper answers nothing usable", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+    const result = stateStream(session, input(), { ...deps, helper: { ...deps.helper, env: { ...deps.helper.env, PATH: "/nonexistent" } } });
+
+    expect(result.status).toBe("failed");
+    expect(result.text).toContain("answered nothing usable");
+    expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
+  });
+
   it("should refuse the same approval in a second stream, and from another session", () => {
     const { sandbox, root, session, deps } = approval();
 
@@ -743,6 +754,40 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     expect(result.status).not.toBe("ok");
   });
 
+  it("should say a resend cannot release a lease that changed hands during the handover, and return partial", () => {
+    const tree = createStateTree();
+    const lease = join(tree.root, "works", WORK, "lease.json");
+    const session = liveOn(tree.root, "session-a");
+
+    stateStream(session, { action: "open", stream: WORK });
+
+    const checkpoint = ((_action: string) => {
+      writeFileSync(lease, JSON.stringify({ ...leaseOf(tree.root), token_sha256: "0".repeat(64) }));
+
+      return { generation: 1, status: "pending" };
+    }) as never;
+    const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." }, { checkpoint });
+
+    expect(result.status).toBe("partial");
+    expect(result.text).toContain("the lease was not released");
+    expect(result.text).toContain("a resend cannot release it");
+    expect(result.text).not.toContain("resend handover with every step");
+  });
+
+  it("should report a busy guard on the final release as one a resend can clear", () => {
+    const { tree, session } = working();
+    const checkpoint = ((_action: string) => {
+      writeFileSync(join(tree.root, "works", WORK, ".lease.takeover"), `${process.pid}:test\n`);
+
+      return { generation: 1, status: "pending" };
+    }) as never;
+    const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." }, { checkpoint });
+
+    expect(result.status).toBe("partial");
+    expect(result.text).toContain("lease guard is busy");
+    expect(result.text).toContain("resend handover with every step in skip to release it");
+  });
+
   it("should resend only the steps that did not land", () => {
     const { tree, session } = working();
     const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship.", skip: ["journal", "overview", "checkpoint"] });
@@ -961,6 +1006,35 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
     expect(existsSync(join(tree.root, "works", WORK, "state.mdcx"))).toBe(true);
     expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
     expect(session.open).toBe(WORK);
+  });
+
+  it("should report partial when the archived directory's lease cannot be removed", () => {
+    const tree = createStateTree();
+    const archived = join(tree.root, "archive", WORK, "lease.json");
+    const work = join(tree.root, "works", WORK);
+    let swapped = false;
+    const session = newStreamSession(tree.root, {
+      runtime: "session-a",
+      clock: () => {
+        // once the directory has moved, another holder takes the archived lease
+        if (!swapped && !existsSync(work) && existsSync(archived)) {
+          swapped = true;
+          writeFileSync(archived, JSON.stringify({ ...JSON.parse(readFileSync(archived, "utf8")), token_sha256: "0".repeat(64) }));
+        }
+
+        return NOW;
+      },
+    });
+
+    publish(tree);
+    stateStream(session, { action: "open", stream: WORK });
+
+    const result = stateStream(session, { action: "archive" });
+
+    expect(result.status).toBe("partial");
+    expect(result.text).toContain("could not be removed");
+    expect(existsSync(join(tree.root, "archive", WORK, "state.mdcx"))).toBe(true);
+    expect(existsSync(archived)).toBe(true);
   });
 
   it("should refuse a completedAt that is not a date", () => {
