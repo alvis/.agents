@@ -491,9 +491,7 @@ function approvePlan(call: Call): StreamResult {
 
   if (plan === undefined || plan.trim() === "") return refused("approve-plan needs plan: the approved plan, exactly as approved");
 
-  if (input.source === undefined || input.source === "" || input.source.startsWith("fingerprint:")) {
-    return refused("approve-plan needs source: the identity of the approving submission, never a payload fingerprint");
-  }
+  if (input.source === undefined || input.source === "") return refused("approve-plan needs source: the approval source the hook announced for the approving submission");
 
   const records = deps.approvals ?? approvalRecordDirectory();
   const provenance = checkApprovalSource(records, input.source, plan, { workId, session: session.runtime });

@@ -536,7 +536,7 @@ describe("opencode adapter manifest validation", () => {
     const result = { metadata: {}, output: "User approved switching to build agent. Wait for further instructions.", title: "Switching to build agent" };
     await hooks["tool.execute.after"]({ ...input, args: {} }, result);
     expect(result.output.startsWith("User approved switching to build agent. Wait for further instructions.")).toBe(true);
-    expect(result.output).toContain("save-approved-plan");
+    expect(result.output).toContain(join("essential", "directions", "approve-plan.md"));
     expect(result.output).toContain("opencode-v1:PostToolUse");
     expect(result.output).toContain(join(realpathSync(sandbox.project), ".opencode", "plans", "128-approved.md"));
     expect(result.output).toContain(createHash("sha256").update(approvedPlan).digest("hex"));
