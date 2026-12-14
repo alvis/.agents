@@ -6,6 +6,7 @@
     "name": "Alvis"
   },
   "skills": "./skills/",
+  "mcpServers": "./.codex-mcp.json",
   "interface": {
     "displayName": "Essential",
     "shortDescription": "Project orchestration, documentation, and knowledge workflows.",

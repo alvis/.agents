@@ -2,5 +2,6 @@
   "name": "essential",
   "author": {"name": "Alvis"},
   "description": "Documentation creation, code design, product strategy, and Notion integration for knowledge management",
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "mcpServers": "./.mcp.json"
 }

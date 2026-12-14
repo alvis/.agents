@@ -90,7 +90,7 @@ export interface StreamDeps {
 }
 
 /** the actions a subagent session may run: neither writes state */
-const READ_ONLY: ReadonlySet<StreamAction> = new Set(["status", "check"]);
+export const READ_ONLY: ReadonlySet<StreamAction> = new Set(["status", "check"]);
 
 /** the shape of a Work ID, as `resolve-state-workspace` enforces it */
 const WORK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
