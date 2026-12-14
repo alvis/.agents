@@ -17,6 +17,7 @@ import { kindForPath, legacyStreamIssue } from "../state-codec/document.ts";
 import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
 import { allDocuments, citingNodes, streamScopes } from "./backlinks.ts";
+import { batchRefusal, isRecord, labelsOf, runBatch, unknownField } from "./batch.ts";
 import {
   describeParseFailure,
   isParseFailure,
@@ -26,8 +27,9 @@ import {
 } from "./documents.ts";
 import { ancestry, documentLine, head, HIT_CAP, matchDocument, sectionHead, summaryOf } from "./matching.ts";
 import { cap, clean, textOf } from "./prose.ts";
-import { isTypo, whereOf } from "./read.ts";
+import { isTypo, whereOf } from "./query.ts";
 
+import type { BatchEntry } from "./batch.ts";
 import type { StateIssue } from "../state-codec/document.ts";
 import type { DocumentKind } from "../state-model.ts";
 import type { NodeMatch, SourceRange } from "contextual-markdown@1.1.0";
@@ -36,7 +38,7 @@ import type { LoadedDocument, ParseFailure, StateSession } from "./documents.ts"
 import type { DocumentHit, MatchSpec } from "./matching.ts";
 import type { QmdHit, QmdRunner } from "./qmd.ts";
 import type { NodeView } from "./prose.ts";
-import type { StateWhere } from "./read.ts";
+import type { StateWhere } from "./query.ts";
 
 /** the `state_find` input: what to find and where */
 export interface StateFindInput {
@@ -74,10 +76,12 @@ export interface StateFindInput {
   readonly limit?: number;
   /** offset a previous find returned, to continue past `limit` */
   readonly cursor?: string;
+  /** the searches of one call: each overrides these fields, and `label` names its section */
+  readonly searches?: readonly (Omit<StateFindInput, "searches"> & { readonly label?: string })[];
 }
 
 /** how a find ended */
-export type StateFindStatus = "ok" | "empty" | "not_found" | "legacy_stream" | "refused" | "unsupported";
+export type StateFindStatus = "ok" | "empty" | "not_found" | "legacy_stream" | "refused" | "unsupported" | "truncated";
 
 /** what a find returns: prose for the agent, and the reason in machine form */
 export interface StateFindResult {
@@ -87,6 +91,8 @@ export interface StateFindResult {
   readonly text: string;
   /** the refusal behind a `legacy_stream` status */
   readonly issues?: readonly StateIssue[];
+  /** a batch's outcome per search, in input order */
+  readonly results?: readonly BatchEntry<StateFindStatus>[];
 }
 
 /** collaborators a caller can replace */
@@ -114,19 +120,64 @@ interface Found {
   readonly cites?: string;
 }
 
+/** every field of a find, so a batch can tell a stray one; the type keeps the list whole */
+export const FIND_FIELDS: ReadonlySet<string> = new Set(
+  Object.keys({
+    text: 0, regex: 0, caseSensitive: 0, semantic: 0, in: 0, stream: 0, archived: 0, kinds: 0, type: 0, where: 0, phase: 0,
+    context: 0, refersTo: 0, depth: 0, count: 0, limit: 0, cursor: 0,
+  } satisfies Record<keyof Omit<StateFindInput, "searches">, 0>),
+);
+
 /**
  * finds nodes in state
  * @param root absolute state root
- * @param input what to find and where
+ * @param input what to find and where, or the defaults of the `searches` to run
  * @param options replacements for collaborators
  * @returns the reply and how the find ended
  */
 export function stateFind(root: string, input: StateFindInput, options: StateFindOptions = {}): StateFindResult {
+  return findBatch(openSession(root), input, options);
+}
+
+/**
+ * finds nodes through a session the caller supplies, so every search shares what it parsed
+ * @param session the state root, possibly overlaid with bytes the caller drafted
+ * @param input what to find, or the defaults of the `searches` to run
+ * @param options replacements for collaborators
+ * @returns the reply, with a status per search when the call listed searches
+ */
+export function findBatch(session: StateSession, input: StateFindInput, options: StateFindOptions = {}): StateFindResult {
+  if (input.searches === undefined) return findWith(session, input, options);
+
+  const refusal = batchRefusal(session, input, "searches", FIND_FIELDS);
+
+  if (refusal !== undefined) return refusal;
+
+  const searches = input.searches as readonly unknown[];
+  const stray = searches.findIndex((search) => !isRecord(search));
+
+  if (stray >= 0) return { status: "refused", text: `item ${stray + 1} is not a search` };
+
+  return runBatch(labelsOf(searches as readonly { readonly label?: string }[]), (index) => {
+    const search = searches[index] as StateFindInput;
+    const unknown = unknownField(search, FIND_FIELDS);
+
+    return unknown === undefined ? findWith(session, { ...input, ...search }, options) : { status: "refused", text: unknown };
+  });
+}
+
+/**
+ * finds nodes in one session
+ * @param session the state root
+ * @param input what to find and where
+ * @param options replacements for collaborators
+ * @returns the reply and how the find ended
+ */
+export function findWith(session: StateSession, input: StateFindInput, options: StateFindOptions = {}): StateFindResult {
   const refusal = validate(input);
 
   if (refusal !== undefined) return refusal;
 
-  const session = openSession(root);
   const scoped = scopesOf(session, input);
 
   if ("text" in scoped) return scoped;
