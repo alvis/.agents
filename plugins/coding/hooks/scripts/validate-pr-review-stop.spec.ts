@@ -323,7 +323,7 @@ describe("native hook registration", () => {
 
   it("should stay silent under Grok Build", () => {
     const input = { transcriptPath: transcript([create, created]), sessionId, stopHookActive: false };
-    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, TMPDIR: createRoot() });
+    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, TMPDIR: createRoot() });
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });

@@ -126,6 +126,9 @@ function runHook({
           ? "GROK_PLUGIN_ROOT"
           : "PLUGIN_ROOT"
     ] = selectedPluginRoot;
+    // Grok Build sets its compatibility alias to the same root
+    if (environment === "grok")
+      environmentVariables.CLAUDE_PLUGIN_ROOT = selectedPluginRoot;
 
     if (compatibilityRoot) environmentVariables.CLAUDE_PLUGIN_ROOT = pluginRoot;
 
