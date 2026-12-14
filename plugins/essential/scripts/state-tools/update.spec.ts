@@ -17,6 +17,15 @@ import type { CitedNode, CitingNode, LeaseGrant, NodeInput, UpdateDeps, UpdateOp
 const work = `works/${WORK}`;
 const state = `${work}/state.mdcx`;
 const journal = `${work}/state/journal.mdcx`;
+const unresolved = `${work}/state/unresolved.mdcx`;
+
+/** a question whose body takes the unresolved list past the size limit */
+const bigQuestion: NodeInput = {
+  type: "question",
+  ref: "q-3",
+  attrs: { text: "Is this too long?", owner: "../../../actors.mdcx#owner", waitingSince: "2026-12-05T12:00:00Z", awaitingUser: false },
+  body: "y ".repeat(10_000),
+};
 
 /**
  * a held lease grant
@@ -99,7 +108,7 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, depsFor(tree));
 
-      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r8 · state\.mdcx [\d,]+ of 16,384 bytes$/);
+      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r8 · state\.mdcx [\d,]+ bytes$/);
     });
 
     it("should set a front-matter attribute through @", () => {
@@ -618,14 +627,23 @@ describe("fn:stateUpdate", () => {
     it("should refuse a write that would exceed the size limit, with the size", () => {
       const tree = createStateTree();
 
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "unresolved", append: bigQuestion }] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(/^refused · nothing written\nop 1 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
+    });
+
+    it("should let the task registry grow past the limit, which it never splits", () => {
+      const tree = createStateTree();
+
       const result = stateUpdate(
         tree.root,
         { stream: WORK, ops: [{ replace: "task-LFE", old: "Define the contract.", new: "x".repeat(17_000) }] },
         depsFor(tree),
       );
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace task-LFE: state\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
+      expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[0]).toMatch(/ · state\.mdcx [\d,]+ bytes$/);
     });
 
     it("should exempt working memory from the size limit", () => {
@@ -770,12 +788,12 @@ describe("fn:stateUpdate", () => {
     it("should accept a write that does not grow a document already over the limit, and say it is over", () => {
       const tree = createStateTree();
 
-      tree.write(state, tree.read(state).replace("Define the contract.", `Define the contract. ${"y".repeat(20_000)}`));
+      tree.write(unresolved, `${tree.read(unresolved)}\n  ${"y".repeat(20_000)}\n`);
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "risk" }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.text", to: "Are HTML comments prose?" }] }, depsFor(tree));
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[0]).toMatch(/· state\.mdcx [\d,]+ of 16,384 bytes, [\d,]+ over; move content to a child document under state\/$/);
+      expect(result.text.split("\n")[0]).toMatch(/· state\/unresolved\.mdcx [\d,]+ of 16,384 bytes, [\d,]+ over; move content to a child document under state\/$/);
     });
 
     it("should stop at the op that takes a document past its limit", () => {
@@ -783,23 +801,23 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "risk" }, { set: "@nextAction", to: "z".repeat(20_000) }, { remove: "task-MISSING" }] },
+        { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.awaitingUser", to: false }, { append: bigQuestion }, { remove: "q-missing" }] },
         depsFor(tree),
       );
 
       expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 2 set @nextAction: state\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
+      expect(result.text).toMatch(/^refused · nothing written\nop 2 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
     });
 
     it("should refuse a write that grows a document already over the limit", () => {
       const tree = createStateTree();
 
-      tree.write(state, tree.read(state).replace("Define the contract.", `Define the contract. ${"y".repeat(20_000)}`));
+      tree.write(unresolved, `${tree.read(unresolved)}\n  ${"y".repeat(20_000)}\n`);
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.text", to: "Should HTML comments ever be legal prose?" }] }, depsFor(tree));
 
       expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 set note-zod-only\.topic: state\.mdcx would grow from [\d,]+ to [\d,]+ bytes, over the 16,384 limit; move content to a child document under state\/$/);
+      expect(result.text).toMatch(/^refused · nothing written\nop 1 set q-1\.text: state\/unresolved\.mdcx would grow from [\d,]+ to [\d,]+ bytes, over the 16,384 limit; move content to a child document under state\/$/);
     });
   });
 
@@ -1027,7 +1045,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: twoDocuments }, deps);
 
       expect(result.status).toBe("dry_run");
-      expect(result.text.split("\n")[0]).toMatch(/^dry run · would write · atlas-billing state r8 · state\.mdcx [\d,]+ of 16,384 bytes$/);
+      expect(result.text.split("\n")[0]).toMatch(/^dry run · would write · atlas-billing state r8 · state\.mdcx [\d,]+ bytes$/);
       expect(result.text).toContain("journal +event-8-1");
       expect([tree.read(state), tree.read(journal)]).toEqual(before);
       expect(deps.writes).toEqual([]);
