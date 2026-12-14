@@ -583,7 +583,7 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ frobnicate: "x" } as never] }, depsFor(tree));
 
-      expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove. See essential:references/state-tools.md");
+      expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove, create. See essential:references/state-tools.md");
     });
 
     it("should name a document that does not exist", () => {
@@ -1698,6 +1698,160 @@ describe("fn:stateUpdate", () => {
       expect(tree.read(journal)).toMatch(/^segments: \[ ?002-journal\.mdcx, 003-journal\.mdcx ?\]$/m);
       expect(tree.read(`${work}/state/002-journal.mdcx`)).toBe(segment);
       expect(tree.read(`${work}/state/003-journal.mdcx`)).toContain("#event-10-1");
+    });
+  });
+
+  describe("create", () => {
+    const decision = {
+      headline: "Pin Zod 4",
+      owner: "Tech lead",
+      created: "2026-12-13T10:00:00Z",
+      provenance: ["Coordinator directive 2026-12-13"],
+      status: "accepted",
+      affects: ["plugins/essential/scripts/state-model.ts"],
+    };
+    const created = `${work}/decisions/zod-v4.mdcx`;
+    const row: UpdateOp = { doc: "decisions.mdcx", append: { type: "record-row", ref: "zod-v4", attrs: { path: "decisions/zod-v4.mdcx" } } };
+
+    it("should create a document of a kind that has many files, index it, and bump the revision once", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: decision, body: "# Pin Zod 4\n\nThe contract pins Zod 4." }, row] },
+        deps,
+      );
+      const written = tree.read(created);
+
+      expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[1]).toBe("+decisions/zod-v4.mdcx · decisions +zod-v4");
+      expect(written).toMatch(/^---\n\{ kind: state, type: decision, /);
+      expect(written).toContain("schema: essential.state/v1");
+      expect(written).toContain("headline: Pin Zod 4");
+      expect(written).toContain("# Pin Zod 4\n");
+      expect(written).toContain("The contract pins Zod 4.");
+      expect(deps.writes).toContain(created);
+      expect(tree.read(state)).toContain("stateRevision: 8");
+    });
+
+    it("should let later ops of the call edit the document it creates", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        {
+          stream: WORK,
+          ops: [
+            { create: "decision", slug: "zod-v4", attrs: decision, body: "# Pin Zod 4" },
+            { doc: "decision", slug: "zod-v4", set: "@headline", to: "Pin Zod 4.1" },
+            { doc: "decisions/zod-v4.mdcx", set: "@status", to: "proposed" },
+            row,
+          ],
+        },
+        depsFor(tree),
+      );
+      const written = tree.read(created);
+
+      expect(result.status).toBe("ok");
+      expect(written).toContain("headline: Pin Zod 4.1");
+      expect(written).toContain("status: proposed");
+    });
+
+    it("should create a document with state nodes, filling the hash of a locator they write", () => {
+      const tree = createStateTree();
+      const area = `${work}/reviews/security.mdcx`;
+      const finding: NodeInput = {
+        type: "finding",
+        ref: "finding-lease",
+        attrs: { severity: "P2", status: "open", summary: "The lease is unchecked", evidence: [{ summary: "Task", locator: { uri: "../state.mdcx#task-LFE" }, inputs: [{ uri: "../goal.mdcx" }] }] },
+        body: "The commit trusts the lease.",
+      };
+
+      const result = stateUpdate(
+        tree.root,
+        {
+          stream: WORK,
+          ops: [
+            {
+              create: "review-area",
+              slug: "security",
+              attrs: {
+                area: "security",
+                reviewedAt: "2026-12-13T10:00:00Z",
+                reviewedRevision: 7,
+                reviewedTasks: ["../state.mdcx#task-LFE"],
+                taskDefinitionHash: "1bc69279bb5b48e37066e2ae155d143ed5c8779fdd31e52c9a6b7f68af1a59d0",
+                reviewer: { identity: "coding:review-code", authority: "Delegated security review" },
+              },
+              body: "# Security",
+              nodes: [finding],
+            },
+          ],
+        },
+        depsFor(tree),
+      );
+      const written = tree.read(area);
+      const locator = (attributesOf(written, "finding-lease").evidence as readonly { readonly locator: { readonly hash?: string } }[])[0]?.locator;
+
+      expect(result.status).toBe("ok");
+      expect(written).toMatch(/:: state:finding \{[^\n]*\} #finding-lease\n(?: {2}:: common:\n)? {2}The commit trusts the lease\./);
+      expect(locator?.hash).toBe(receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state))).hash);
+    });
+
+    it("should refuse a create that gives one ref twice", () => {
+      const tree = createStateTree();
+      const finding: NodeInput = { type: "finding", ref: "finding-a", attrs: { severity: "P2", status: "open", summary: "A" } };
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "review-area", slug: "security", attrs: {}, nodes: [finding, finding] }] }, depsFor(tree));
+
+      expect(result.text.split("\n")[1]).toBe("op 1 create review-area security: finding-a is given twice");
+    });
+
+    it("should write nothing under a dry run", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "decision", slug: "zod-v4", attrs: decision }, row] }, depsFor(tree));
+
+      expect(result.status).toBe("dry_run");
+      expect(() => tree.read(created)).toThrow();
+    });
+
+    it.each([
+      ["op 1 create decision zod-only: decisions/zod-only.mdcx already exists; edit it with doc: decision, slug: zod-only", { create: "decision", slug: "zod-only", attrs: decision }],
+      ["op 1 create decision Zod V4: slug 'Zod V4' is not lowercase words joined by hyphens", { create: "decision", slug: "Zod V4", attrs: decision }],
+      ["op 1 create decision ../goal: slug '../goal' is not lowercase words joined by hyphens", { create: "decision", slug: "../goal", attrs: decision }],
+      ["op 1 create decision: name the new file with slug", { create: "decision", attrs: decision }],
+      ["op 1 create unresolved more: unresolved has one file; edit it rather than create one", { create: "unresolved", slug: "more", attrs: {} }],
+      ["op 1 create journal 009-journal: journal segments are opened by the tools when a journal fills", { create: "journal", slug: "009-journal", attrs: {} }],
+      ["op 1 create nonsense x: unknown kind 'nonsense'", { create: "nonsense", slug: "x", attrs: {} }],
+      ["op 1 create decision zod-v4: schema is written by the tools, never set by an op", { create: "decision", slug: "zod-v4", attrs: { ...decision, schema: "other" } }],
+    ] as const)("should refuse with %s", (line, op) => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text.split("\n")[1]?.startsWith(line)).toBe(true);
+    });
+
+    it.each(["plan", "charter", "history"])("should refuse to create a %s, which has its own route", (kind) => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: kind, slug: "x", attrs: {} }] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(/^refused · (?:plan|charter|history) /);
+    });
+
+    it("should refuse front matter its kind does not accept, naming the op", () => {
+      const tree = createStateTree();
+      const { headline: _headline, ...headless } = decision;
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "decision", slug: "zod-v4", attrs: headless }, row] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text.split("\n")[1]).toMatch(/^op 1 create decision zod-v4: .*headline/);
     });
   });
 });
