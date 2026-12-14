@@ -293,6 +293,8 @@ function scopesOf(
 
   const resolved = where === "*" ? undefined : resolveScope(session, named);
 
+  if (resolved !== undefined && "invalid" in resolved) return refused(resolved.invalid);
+
   if (resolved !== undefined && "known" in resolved) {
     return { status: "not_found", text: `no stream '${named}'. Streams: ${resolved.known.join(", ") || "none"}` };
   }
