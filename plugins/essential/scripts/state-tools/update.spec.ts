@@ -1914,7 +1914,7 @@ describe("fn:stateUpdate", () => {
     });
 
     it.each([
-      ["op 1 create decision zod-only: decisions/zod-only.mdcx already exists; edit it with doc: decision, slug: zod-only", { create: "decision", slug: "zod-only", attrs: decision }],
+      ["op 1 create decision zod-only: decisions/zod-only.mdcx already exists; accept a proposed decision with {decide: zod-only, status: accepted}, or edit it with doc: decision, slug: zod-only", { create: "decision", slug: "zod-only", attrs: decision }],
       ["op 1 create decision Zod V4: slug 'Zod V4' is not lowercase words joined by hyphens", { create: "decision", slug: "Zod V4", attrs: decision }],
       ["op 1 create decision ../goal: slug '../goal' is not lowercase words joined by hyphens", { create: "decision", slug: "../goal", attrs: decision }],
       ["op 1 create decision: name the new file with slug", { create: "decision", attrs: decision }],
