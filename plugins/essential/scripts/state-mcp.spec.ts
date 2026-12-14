@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -163,11 +163,20 @@ function leaseElsewhere(where: Fixture): void {
 describe("manifest:state server", () => {
   const plugin = resolve(import.meta.dirname, "..");
 
-  it("should give Codex an MCP file with no state server, since Codex starts it from the plugin root", () => {
+  it("should launch Codex's state server from the plugin folder it starts in when no plugin root reaches it", () => {
     const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
-    const servers = JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: Record<string, unknown> };
+    const server = (JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: { state: { args: string[]; cwd: string } } }).mcpServers.state;
+    const launcher = server.args[1] ?? "";
+    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
 
-    expect(Object.keys(servers.mcpServers)).not.toContain("state");
+    sandboxes.push(impostor);
+
+    // a PATH without bun stops the launch at `exec`, after every check of the root has passed
+    const own = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: resolve(plugin, server.cwd), encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    const other = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: impostor, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+
+    expect([own.status, own.stderr]).toEqual([127, expect.stringContaining("bun")]);
+    expect([other.status, other.stderr.trim()]).toEqual([1, `essential state server: no scripts/state-mcp.ts under plugin root '${realpathSync(impostor)}'`]);
   });
 
   it("should refuse to launch from a plugin root that is not the essential plugin", () => {
@@ -224,6 +233,16 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     await call("state_stream", { action: "lease", op: "ensure", stream: WORK }, main);
 
     expect(readFileSync(join(work(where), "lease.json"), "utf8")).toContain('"session-a"');
+  });
+
+  it("should locate the state root from the call's recorded directory when the server runs in its plugin folder", async () => {
+    const where = fixture();
+    const { call } = await inProcess(where, { cwd: resolve(import.meta.dirname, "..") });
+
+    const [unrecorded, recorded] = [await call("state_read", { stream: WORK, doc: "stream" }), await call("state_read", { stream: WORK, doc: "stream" }, { ...main, cwd: where.repository })];
+
+    expect(unrecorded).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}, and this server runs in its plugin folder, so only a recorded call names the project` }], isError: true });
+    expect([recorded.isError, recorded.content[0]?.text]).toEqual([undefined, expect.stringMatching(/^stream ·/)]);
   });
 
   it("should default stream to the session's open stream for a read and an update, but not for a memory call", async () => {

@@ -8,6 +8,11 @@
   "projected_command": "/plugin-skill",
   "canonical_bundle_path": "@plugin:path",
   "projected_bundle_path": "alvis/plugins/<plugin>/<path>",
+  "opencode_mcp_environment": {
+    "state": {
+      "ESSENTIAL_STATE_GUARD": "advisory"
+    }
+  },
   "opencode_hooks": {
     "payloads": {
       "ALLAGENT": {
