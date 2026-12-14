@@ -130,7 +130,7 @@ export function takeCallerRecord(toolName: string, args: unknown, options: Calle
 }
 
 /**
- * removes every expired, future-dated, or invalid record and every staging file older than a record may live
+ * removes every expired, future-dated, or invalid record and every staging file older than a record may live or dated ahead of the clock
  * @param directory the record directory
  * @param now the reader's clock, in milliseconds
  * @returns the live records, oldest first
@@ -142,7 +142,10 @@ function sweep(directory: string, now: number): readonly { readonly name: string
       const path = join(directory, name);
 
       if (name.startsWith(".") && name.endsWith(".tmp")) {
-        if (now - stampOf(name.slice(1)) > RECORD_TTL_MS) remove(path);
+        const age = now - stampOf(name.slice(1));
+
+        // a staging file dated ahead of the clock by more than the skew is forged or corrupt and would otherwise never age out
+        if (age > RECORD_TTL_MS || age < -RECORD_SKEW_MS) remove(path);
 
         return [];
       }
@@ -266,11 +269,17 @@ function readRecord(path: string): CallerRecord | "invalid" | "unreadable" {
   let fd: number | undefined;
 
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // O_NONBLOCK keeps a planted FIFO from hanging the open; fstat then rejects it
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
 
     if (!fstatSync(fd).isFile()) return "invalid";
 
-    const record = JSON.parse(readFileSync(fd, "utf8")) as Partial<CallerRecord>;
+    const parsed = JSON.parse(readFileSync(fd, "utf8")) as unknown;
+
+    // JSON null, an array, or a scalar is a provably invalid record, so the sweep deletes it
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "invalid";
+
+    const record = parsed as Partial<CallerRecord>;
     const identity = validIdentity(record);
 
     if (typeof identity === "string" || typeof record.at !== "string" || Number.isNaN(Date.parse(record.at))) return "invalid";

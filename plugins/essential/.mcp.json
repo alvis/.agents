@@ -4,7 +4,7 @@
       "command": "sh",
       "args": [
         "-c",
-        "root=\"$1\"; case \"$root\" in '$'*) root= ;; esac; [ -n \"$root\" ] || root=\"$CLAUDE_PLUGIN_ROOT\"; [ -n \"$root\" ] || root=\"$PLUGIN_ROOT\"; [ -n \"$root\" ] || root=\"$GROK_PLUGIN_ROOT\"; [ -f \"$root/scripts/state-mcp.ts\" ] || { echo \"essential state server: no scripts/state-mcp.ts under plugin root '$root'\" >&2; exit 1; }; exec bun --install=force \"$root/scripts/state-mcp.ts\"",
+        "root=\"$1\"; case \"$root\" in '$'*) root= ;; esac; [ -n \"$root\" ] || root=\"$CLAUDE_PLUGIN_ROOT\"; [ -n \"$root\" ] || root=\"$PLUGIN_ROOT\"; [ -n \"$root\" ] || root=\"$GROK_PLUGIN_ROOT\"; [ -f \"$root/scripts/state-mcp.ts\" ] || { echo \"essential state server: no scripts/state-mcp.ts under plugin root '$root'\" >&2; exit 1; }; grep -Eq '\"name\"[[:space:]]*:[[:space:]]*\"essential\"' \"$root/.claude-plugin/plugin.json\" 2>/dev/null || { echo \"essential state server: plugin root '$root' is not the essential plugin\" >&2; exit 1; }; exec bun --install=force \"$root/scripts/state-mcp.ts\"",
         "state-mcp",
         "${CLAUDE_PLUGIN_ROOT}"
       ],
