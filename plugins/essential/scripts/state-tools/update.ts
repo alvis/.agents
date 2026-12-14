@@ -7,8 +7,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { basename, join, posix, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, posix, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { ParseError, parse, PatchError, patch, select } from "contextual-markdown@1.1.0";
@@ -23,6 +23,7 @@ import { chooseDocument, describeParseFailure, isParseFailure, openSession, over
 import { isIntent, nextOps, outlook, planIntent, rebased } from "./intents.ts";
 import { bodyOf, isEntity } from "./prose.ts";
 import { isTypo, readBatch } from "./read.ts";
+import { replaceFile } from "./replace-file.ts";
 
 import type { Mdcx, NodeMatch, NodeShape, ParsedNamespace, PatchEdit } from "contextual-markdown@1.1.0";
 
@@ -112,7 +113,7 @@ export interface StateUpdateInput {
   readonly doc?: string;
   /** picks one file of a kind that has several */
   readonly slug?: string;
-  /** the agent whose `memory` to edit */
+  /** the agent whose `memory` to edit; without `stream`, the call writes that memory alone and takes no lease */
   readonly agent?: string;
   /** validate and describe; write nothing */
   readonly dryRun?: boolean;
@@ -269,6 +270,7 @@ const ENGINE_KEYS: ReadonlySet<string> = new Set([
   "updated",
   "writtenUnder",
   "segments",
+  "agent",
 ]);
 
 /** the derived counts of one review area summary */
@@ -378,6 +380,8 @@ interface Call {
   /** position of an intent op → its label, which names an event it appended when the reply collapses what the event changed */
   readonly intents: Map<number, string>;
   readonly now: Date;
+  /** the agent whose memory a lease-free call writes; undefined for a call under a stream's lease */
+  readonly memory?: string;
 }
 
 /** attributes an op wrote whose locators need receipt hashes */
@@ -509,19 +513,24 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
     call = openCall(root, input, deps);
 
     applyOps(call, input);
+    refuseMixed(call);
 
     const engine = rebuildDerived(call);
 
     fillHashes(call);
     checkLimits(call, engine);
-    checkGraph(call);
+
+    // a memory belongs to no stream, so it has no stream graph to check; decoding it in applyOps is its whole check
+    if (call.memory === undefined) checkGraph(call);
 
     const citing = citersOf(call, deps);
     const header = headerOf(call, input);
 
     if (input.dryRun === true) return { result: { status: "dry_run", text: reply(`dry run · would write · ${header}`, call, citing) }, call };
 
-    return { result: commit(call, deps, reply(`ok · ${header}`, call, citing), readKeys(call, input)), call };
+    const success = reply(`ok · ${header}`, call, citing);
+
+    return { result: call.memory === undefined ? commit(call, deps, success, readKeys(call, input)) : commitMemory(call, success, readKeys(call, input)), call };
   } catch (exception) {
     if (exception instanceof Halt) return { result: exception.result, ...(call === undefined ? {} : { call }) };
 
@@ -538,7 +547,10 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
  * @returns the sections
  */
 function reads(session: StateSession, input: StateUpdateInput, suffix: string, deps: UpdateDeps): string {
+  const memory = input.stream === undefined ? input.agent : undefined;
   const items = (input.read ?? []).map((item, index) => ({
+    // with no stream, a read naming no document reads the memory the call wrote
+    ...(memory === undefined || "find" in item || item.doc !== undefined || item.stream !== undefined ? {} : { doc: "memory", agent: memory }),
     ...item,
     label: `${typeof item.label === "string" && item.label !== "" ? item.label : `read ${index + 1}`}${suffix}`,
   })) as readonly ReadItem[];
@@ -579,9 +591,20 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     throw new Halt({ status: "refused", text: `refused · the ops are ${grouped(inputBytes)} bytes; a call carries at most ${grouped(INPUT_LIMIT)}` });
   }
 
+  // the agent names a folder, so it is checked before any path is built from it
+  if (input.agent !== undefined && !SLUG.test(input.agent)) {
+    throw new Halt({ status: "refused", text: `refused · agent '${input.agent}' is not a slug (lowercase words joined by hyphens)` });
+  }
+
+  const named = input.agent === undefined ? undefined : input.ops.map((op) => documentOf(op, input)).find((target) => target.kind === "memory" && target.slug !== input.agent);
+
+  if (named !== undefined) throw new Halt({ status: "refused", text: `refused · ${named.byPath === true ? "memory path" : "slug"} names agent ${String(named.slug)} but the call names agent ${String(input.agent)}` });
+
   const refusal = callerRefusal(deps.caller, input);
 
   if (refusal !== undefined) throw new Halt({ status: "refused", text: `refused · ${refusal}` });
+
+  if (input.stream === undefined && input.agent !== undefined) return openMemory(root, input, input.agent, deps);
 
   if (input.stream === undefined) {
     throw new Halt({ status: "refused", text: "refused · pass stream: writes hold that stream's lease" });
@@ -606,9 +629,39 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${legacyStreamIssue(legacy).message}` });
   }
 
+  return callOf(session, resolved.scope, deps);
+}
+
+/**
+ * opens the working set of a call that writes one agent's memory without a lease, per `essential:references/state-systems.md`
+ * @param root absolute state root
+ * @param input the call
+ * @param agent the agent, already checked as a slug
+ * @param deps the clock
+ * @returns the working set
+ */
+function openMemory(root: string, input: StateUpdateInput, agent: string, deps: UpdateDeps): Call {
+  // the memory route takes no lease, so nothing else may ride it
+  if (!input.ops.every((op) => targetsMemory(op, input, agent))) throw new Halt({ status: "refused", text: "refused · write memory in its own call" });
+
+  const hazard = memoryHazard(root, agent);
+
+  if (hazard !== undefined) throw new Halt({ status: "refused", text: `refused · ${NOTHING_WRITTEN}: ${hazard}` });
+
+  return { ...callOf(openSession(root), posix.dirname(memoryPath(agent)), deps), memory: agent };
+}
+
+/**
+ * opens an empty working set
+ * @param session the state root
+ * @param scope the folder the call writes in
+ * @param deps the clock
+ * @returns the working set
+ */
+function callOf(session: StateSession, scope: string, deps: UpdateDeps): Call {
   return {
     session,
-    scope: resolved.scope,
+    scope,
     drafts: new Map(),
     applied: [],
     derived: [],
@@ -624,6 +677,120 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
 }
 
 /**
+ * names an agent's memory document
+ * @param agent the agent, a slug
+ * @returns its state-root-relative path
+ */
+function memoryPath(agent: string): string {
+  return `memories/${agent}/MEMORY.mdcx`;
+}
+
+/**
+ * tells whether an op writes an agent's memory and nothing else
+ * @param op the op
+ * @param input the call, whose document and slug an op without its own takes
+ * @param agent the agent
+ * @returns true for an op on that agent's memory
+ */
+function targetsMemory(op: UpdateOp, input: StateUpdateInput, agent: string): boolean {
+  const target = documentOf(op, input);
+
+  return target.kind === "memory" && target.slug === agent;
+}
+
+/** the document an op writes, as the op and its call name it */
+interface OpDocument {
+  /** a kind or a path, as `state_read` takes it */
+  readonly doc: string;
+  /** the kind the document is, or `doc` as written when it names none the tools know */
+  readonly kind: string;
+  /** picks one file of a kind that has several; for a memory, the agent it belongs to */
+  readonly slug?: string;
+  /** whether `slug` was read from a path rather than given as a slug */
+  readonly byPath?: true;
+}
+
+/**
+ * derives the document an op writes from the op and its call alone, before any disk access; every rule that reads
+ * which document an op writes, the caller's included, takes it from here
+ * @param op the op
+ * @param input the call, whose document and slug an op without its own takes
+ * @returns the document
+ */
+function documentOf(op: UpdateOp, input: StateUpdateInput): OpDocument {
+  // every intent edits the stream
+  if (isIntent(op)) return { doc: "stream", kind: "stream" };
+
+  // the agent picks a memory, never a file of another kind
+  const agentOf = (kind: string): string | undefined => (kind === "memory" ? input.agent : undefined);
+
+  if ("create" in op) {
+    const slug = op.slug ?? agentOf(op.create);
+
+    return { doc: op.create, kind: op.create, ...(slug === undefined ? {} : { slug }) };
+  }
+
+  // with an agent and no stream, the call writes that agent's memory
+  const doc = op.doc ?? input.doc ?? (input.stream === undefined && input.agent !== undefined ? "memory" : "stream");
+
+  if (!doc.includes("/") && !doc.endsWith(".mdcx")) {
+    const slug = op.slug ?? input.slug ?? agentOf(doc);
+
+    return { doc, kind: doc, ...(slug === undefined ? {} : { slug }) };
+  }
+
+  const file = doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`;
+  const scope = input.stream === undefined ? undefined : `works/${input.stream.replace(/^(?:works|archive)\//, "")}`;
+  const candidates = [...(scope === undefined ? [] : [posix.normalize(posix.join(scope, file))]), posix.normalize(file)];
+  const found = candidates.map((path) => ({ path, kind: kindForPath(path) })).find(({ kind }) => kind !== undefined);
+
+  if (found === undefined) return { doc, kind: doc };
+
+  // a path names its own file, so a memory's agent is its folder
+  const slug = found.kind === "memory" ? slugOf("memory", found.path) : (op.slug ?? input.slug);
+
+  return { doc, kind: found.kind as string, byPath: true, ...(slug === undefined ? {} : { slug }) };
+}
+
+/**
+ * words why an agent's memory cannot be written safely: a lease-free write must land inside the state root, so no
+ * folder on the way and not the file itself may be a symbolic link, and each must be what its place calls for
+ * @param root absolute state root
+ * @param agent the agent
+ * @returns the hazard, or undefined when the path is safe to write
+ */
+function memoryHazard(root: string, agent: string): string | undefined {
+  const path = memoryPath(agent);
+  const segments = path.split("/");
+
+  for (const [position] of segments.entries()) {
+    const prefix = segments.slice(0, position + 1).join("/");
+    const entry = lstatSync(join(root, prefix), { throwIfNoEntry: false });
+
+    // what is absent is created as a plain folder or file
+    if (entry === undefined) return undefined;
+
+    if (entry.isSymbolicLink()) return `${prefix} is a symbolic link; a memory is written only inside the state root`;
+
+    const file = position === segments.length - 1;
+
+    if (file ? !entry.isFile() : !entry.isDirectory()) return `${prefix} is not a ${file ? "regular file" : "folder"}`;
+  }
+
+  return isContained(root, path) ? undefined : `${path} resolves outside the state root`;
+}
+
+/**
+ * refuses a call under a stream's lease that writes a memory beside other documents: a memory is written in its own call
+ * @param call the working set
+ */
+function refuseMixed(call: Call): void {
+  const isMemory = new Set(call.applied.map((applied) => (call.drafts.get(applied.path) as Draft).kind === "memory"));
+
+  if (isMemory.size > 1) throw new Halt({ status: "refused", text: "refused · write memory in its own call" });
+}
+
+/**
  * words why the caller may not send a call: the main agent writes everything the tool allows, and a subagent nothing
  * but its own memory, per `essential:references/state-systems.md`
  * @param caller who sends the call
@@ -633,7 +800,11 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
 function callerRefusal(caller: Caller, input: StateUpdateInput): string | undefined {
   if (caller.role === "main") return undefined;
 
-  return `only the main agent writes ${kindNamed(input.ops[0] as UpdateOp, input)}; return the result to the main agent`;
+  // a subagent writes its own memory alone, which takes no lease
+  const own = input.stream === undefined && input.agent === caller.agent;
+  const denied = input.ops.find((op) => !own || !targetsMemory(op, input, caller.agent));
+
+  return denied === undefined ? undefined : `only the main agent writes ${kindNamed(denied, input)}; return the result to the main agent`;
 }
 
 /**
@@ -643,20 +814,7 @@ function callerRefusal(caller: Caller, input: StateUpdateInput): string | undefi
  * @returns the kind, or the document as written when it names no kind
  */
 function kindNamed(op: UpdateOp, input: StateUpdateInput): string {
-  // every intent edits the stream
-  if (isIntent(op)) return "stream";
-
-  if ("create" in op) return op.create;
-
-  const doc = op.doc ?? input.doc ?? (input.stream === undefined && input.agent !== undefined ? "memory" : "stream");
-
-  if (!doc.includes("/") && !doc.endsWith(".mdcx")) return doc;
-
-  const file = doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`;
-  const scope = input.stream === undefined ? undefined : `works/${input.stream.replace(/^(?:works|archive)\//, "")}`;
-  const candidates = [...(scope === undefined ? [] : [posix.normalize(posix.join(scope, file))]), posix.normalize(file)];
-
-  return candidates.map((path) => kindForPath(path)).find((kind) => kind !== undefined) ?? doc;
+  return documentOf(op, input).kind;
 }
 
 /** consecutive ops on one document, planned against one parse and applied in one patch */
@@ -710,8 +868,7 @@ function applyOps(call: Call, input: StateUpdateInput): void {
         return;
       }
 
-      const doc = op.doc ?? input.doc ?? "stream";
-      const slug = op.slug ?? input.slug ?? input.agent;
+      const { doc, slug } = documentOf(op, input);
       if (isNewEvidence(call, op, doc, slug)) {
         // the segment is measured with every earlier op applied
         run = flush(call, run);
@@ -1284,9 +1441,12 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   // the lease guards this stream's folder only, so a file elsewhere is never this call's to make
   const inside = patterns.filter((pattern) => pattern.startsWith(`${call.scope}/`));
 
-  if (inside.length === 0 && lazy === undefined) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
+  // a lease-free call creates the memory it writes, which openMemory already matched to the call's agent
+  const own = kind === "memory" && call.memory !== undefined ? memoryPath(call.memory) : undefined;
 
-  const path = lazy === undefined ? slugged(kind, inside, op.slug, refuse) : lazy.find((candidate) => (lazy.length === 1 ? op.slug === undefined : posix.basename(candidate, ".mdcx") === op.slug));
+  if (own === undefined && inside.length === 0 && lazy === undefined) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
+
+  const path = own ?? (lazy === undefined ? slugged(kind, inside, op.slug, refuse) : lazy.find((candidate) => (lazy.length === 1 ? op.slug === undefined : posix.basename(candidate, ".mdcx") === op.slug)));
 
   if (path === undefined) throw refuse(`${kind} is one of ${lazy?.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
 
@@ -1383,6 +1543,7 @@ function toolWritten(call: Call, kind: DocumentKind, refuse: (reason: string) =>
       return (revision as number) + 1;
     },
     updated: () => timestamp(call.now),
+    agent: () => call.memory as string,
   };
 
   return Object.fromEntries(Object.entries(values).filter(([key]) => declared.includes(key)).map(([key, value]) => [key, value()]));
@@ -2573,9 +2734,10 @@ function stampRoots(call: Call): void {
 
   if (changed.length === 0) return;
 
-  const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
+  // a memory belongs to no stream, so its write raises no stream's revision
+  const stream = call.memory === undefined ? loadDraft(call, `${call.scope}/state.mdcx`, "stream") : undefined;
 
-  for (const draft of new Set([stream, ...changed])) {
+  for (const draft of new Set([...(stream === undefined ? [] : [stream]), ...changed])) {
     const target = rootOf(parsedOf(draft), draft.kind);
     const attributes = (target.node as NodeView).attributes ?? {};
     const revision = draft === stream ? attributes.stateRevision : undefined;
@@ -2950,6 +3112,56 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
 }
 
 /**
+ * writes an agent's memory without a lease: through a temporary file in its folder renamed over it, refused as stale
+ * when the file moved since the call read it
+ * @param call the working set of a memory call
+ * @param success the reply when the memory lands
+ * @param covered `<path>#<ref>` of each node the call's reads render
+ * @returns the reply
+ */
+function commitMemory(call: Call, success: string, covered: ReadonlySet<string>): StateUpdateResult {
+  const [draft] = changedDrafts(call);
+
+  if (draft === undefined) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
+
+  const target = join(call.session.root, draft.path);
+  const refused = (hazard: string): StateUpdateResult => ({ status: "refused", text: `refused · ${NOTHING_WRITTEN}: ${hazard}` });
+
+  try {
+    const before = memoryHazard(call.session.root, call.memory as string);
+
+    if (before !== undefined) return refused(before);
+
+    mkdirSync(dirname(target), { recursive: true });
+
+    // a folder swapped for a link while the call ran is caught before anything is written through it
+    const after = memoryHazard(call.session.root, call.memory as string);
+
+    if (after !== undefined) return refused(after);
+
+    const expected = join(realpathSync(call.session.root), draft.path);
+    let swapped: string | undefined;
+    // the last look before the rename: the temporary file's folder must still be the memory's own
+    const unchanged = (): boolean => {
+      swapped = memoryHazard(call.session.root, call.memory as string) ?? (realpathSync(dirname(target)) === dirname(expected) ? undefined : `${dirname(draft.path)} resolves outside the state root`);
+
+      return swapped === undefined && digest(onDisk(call, draft.path)) === draft.read;
+    };
+
+    if (!replaceFile(target, draft.source, { unchanged })) return swapped === undefined ? changedSince(call, [draft]) : refused(swapped);
+
+    // a link swapped in between that look and the rename moves the write; say where it went rather than claim it
+    const landed = realpathSync(target);
+
+    if (landed !== expected) return { status: "write_failed", text: `write failed · the memory landed at ${landed}, not ${draft.path} under the state root; remove it there and resend` };
+  } catch (exception) {
+    return { status: "write_failed", text: `write failed · ${NOTHING_WRITTEN}: ${(exception as Error).message}` };
+  }
+
+  return verified(call, success, covered, false);
+}
+
+/**
  * re-reads every file the call wrote: when each holds the bytes the call staged, the reply names the files and renders
  * no node, since those bytes are what the call sent; a file that differs is named, with what disk holds for the nodes
  * the ops touched that the call's reads do not already render
@@ -3013,7 +3225,8 @@ function readKeys(call: Call, input: StateUpdateInput): ReadonlySet<string> {
 
       if (ref === undefined || (stream !== undefined && stream !== input.stream)) return [];
 
-      const choice = chooseDocument(call.session, { doc: doc ?? "stream", scope: call.scope, ...(slug === undefined ? {} : { slug }) });
+      const memory = call.memory !== undefined && doc === undefined && stream === undefined;
+      const choice = chooseDocument(call.session, { doc: memory ? "memory" : (doc ?? "stream"), scope: call.scope, ...(memory ? { slug: call.memory } : slug === undefined ? {} : { slug }) });
 
       return choice.status === "found" ? [ref].flat().map((one) => `${choice.path}#${one}`) : [];
     }),
@@ -3167,6 +3380,12 @@ function changedDrafts(call: Call): readonly Draft[] {
  * @returns the header
  */
 function headerOf(call: Call, input: StateUpdateInput): string {
+  if (call.memory !== undefined) {
+    const draft = call.drafts.get(memoryPath(call.memory)) as Draft;
+
+    return `${draft.path} ${sizeOf(draft)}`;
+  }
+
   const rootPath = `${call.scope}/state.mdcx`;
   const staged = call.drafts.get(rootPath);
   const rootDocument = staged === undefined ? parse(call.session.content(rootPath) as string) : parsedOf(staged);
@@ -3318,7 +3537,8 @@ function refusedLines(lines: readonly string[]): StateUpdateResult {
  * @returns the path inside the stream, or as given for a root document
  */
 function displayOf(call: Call, path: string): string {
-  return path.startsWith(`${call.scope}/`) ? path.slice(call.scope.length + 1) : path;
+  // a memory is named in full, since every memory file has the same name
+  return call.memory === undefined && path.startsWith(`${call.scope}/`) ? path.slice(call.scope.length + 1) : path;
 }
 
 /**

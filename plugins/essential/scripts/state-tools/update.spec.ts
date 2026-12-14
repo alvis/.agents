@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { parse, select } from "contextual-markdown@1.1.0";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createStateTree, edit, example, WORK } from "../state-codec/test-support.ts";
 import { receiptHash } from "../state-codec/receipt.ts";
@@ -13,6 +14,43 @@ import { stateUpdate } from "./update.ts";
 import type { StagedRemoval, StagedWrite, StateWriter, WriteResult } from "../state-transaction.ts";
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { CitedNode, CitingNode, LeaseGrant, NodeInput, UpdateDeps, UpdateOp } from "./update.ts";
+
+// a race the engine cannot be paused for: each hook runs once, at the replace's start or right after its last look
+const race = vi.hoisted(() => ({ atStart: undefined as (() => void) | undefined, afterLook: undefined as (() => void) | undefined }));
+
+vi.mock("./replace-file.ts", async (original) => {
+  const module: typeof import("./replace-file.ts") = await original();
+  const once = (key: "atStart" | "afterLook"): void => {
+    const hook = race[key];
+
+    race[key] = undefined;
+    hook?.();
+  };
+
+  return {
+    ...module,
+    replaceFile: (target: string, text: string, options: Parameters<typeof module.replaceFile>[2] = {}): boolean => {
+      once("atStart");
+
+      const unchanged = options.unchanged;
+
+      return module.replaceFile(target, text, {
+        ...options,
+        ...(unchanged === undefined
+          ? {}
+          : {
+              unchanged: () => {
+                const result = unchanged();
+
+                once("afterLook");
+
+                return result;
+              },
+            }),
+      });
+    },
+  };
+});
 
 const work = `works/${WORK}`;
 const state = `${work}/state.mdcx`;
@@ -856,8 +894,277 @@ describe("fn:stateUpdate", () => {
     });
   });
 
+  describe("agent memory without a stream", () => {
+    const memory = "memories/tech-lead/MEMORY.mdcx";
+    const fact: NodeInput = { type: "fact", ref: "fact-n1", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "Fact." };
+    const subagent = { role: "subagent", agent: "tech-lead" } as const;
+
+    /**
+     * the dependencies of a memory call, whose lease and state-write must never be asked
+     * @param tree the state tree
+     * @param overrides replaced collaborators
+     * @returns the dependencies
+     */
+    const unleased = (tree: StateTree, overrides: Partial<UpdateDeps> = {}): ReturnType<typeof depsFor> => {
+      const never = (): never => {
+        throw new Error("a memory call asked for a lease");
+      };
+
+      return depsFor(tree, { lease: { status: never, renew: never }, ...overrides });
+    };
+
+    it("should let a subagent append to its own memory without a lease", () => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const deps = unleased(tree, { caller: subagent });
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, deps);
+
+      expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[0]).toMatch(/^ok · memories\/tech-lead\/MEMORY\.mdcx [\d,]+ of 16,384 bytes$/);
+      expect(result.text).toContain("verified · memories/tech-lead/MEMORY.mdcx");
+      expect(tree.read(memory)).toContain("#fact-n1");
+      expect(deps.writes).toEqual([]);
+    });
+
+    it("should leave the stream's revision as it was", () => {
+      const tree = createStateTree();
+      const before = tree.read(state);
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-13" }] }, unleased(tree));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it("should create the memory and its folder when absent", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ create: "memory", attrs: {}, body: "# Tech lead memory", nodes: [fact] }] }, unleased(tree, { caller: subagent }));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(memory)).toMatch(/^---\n\{ kind: state, type: memory, agent: tech-lead, schema: essential\.state\/v1 \}\n---\n/);
+      expect(tree.read(memory)).toContain("#fact-n1");
+    });
+
+    it("should write nothing and create no folder under a dry run", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", dryRun: true, ops: [{ create: "memory", attrs: {}, nodes: [fact] }] }, unleased(tree));
+
+      expect(result.status).toBe("dry_run");
+      expect(existsSync(join(tree.root, "memories/tech-lead"))).toBe(false);
+    });
+
+    it("should keep the line limit", () => {
+      const tree = createStateTree();
+      const line = (index: number): string => `:: state:fact {evidence: x, lastVerified: 2026-12-13, appliesTo: x} #fact-n${index}\n  Fact.\n`;
+
+      // the 18-line example plus 44 three-line facts sits at the limit, so one more fact crosses it
+      tree.write(memory, [example("memory").replace(/\n$/, ""), ...Array.from({ length: 44 }, (_, index) => line(index))].join("\n"));
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: { ...fact, ref: "fact-n44" } }] }, unleased(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(/memories\/tech-lead\/MEMORY\.mdcx would be \d+ of 150 lines/);
+    });
+
+    it("should read the memory after the ops when no read names a document", () => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }], read: [{ ref: "fact-n1" }] }, unleased(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.text).toMatch(/## read 1\n[\s\S]*fact-n1[\s\S]*Fact\./);
+    });
+
+    it("should refuse as stale a memory that moved after the call read it", () => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const moved = example("memory").replace("2026-12-05, appliesTo", "2026-12-06, appliesTo");
+      // the trace runs after the call read the memory and before it writes, as another session's write would land
+      const deps = unleased(tree, {
+        citing: () => {
+          tree.write(memory, moved);
+
+          return { nodes: [], unreadable: [] };
+        },
+      });
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.appliesTo", to: "Everything" }] }, deps);
+
+      expect(result).toEqual({ status: "stale", text: "stale · nothing written\nmemories/tech-lead/MEMORY.mdcx changed since this call read it; read it again, then resend" });
+      expect(tree.read(memory)).toBe(moved);
+      expect(readdirSync(join(tree.root, "memories/tech-lead"))).toEqual(["MEMORY.mdcx"]);
+    });
+
+    it.each([
+      ["the agent's folder", "memories/tech-lead"],
+      ["the memories folder", "memories"],
+      ["the memory file", "memories/tech-lead/MEMORY.mdcx"],
+    ])("should refuse a memory reached through a symbolic link at %s", (_, link) => {
+      const tree = createStateTree();
+      const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
+      const target = link.endsWith(".mdcx") ? join(outside, "MEMORY.mdcx") : outside;
+
+      mkdirSync(join(outside, "tech-lead"), { recursive: true });
+
+      for (const file of [join(outside, "MEMORY.mdcx"), join(outside, "tech-lead/MEMORY.mdcx")]) writeFileSync(file, example("memory"));
+
+      mkdirSync(join(tree.root, link, ".."), { recursive: true });
+      symlinkSync(target, join(tree.root, link));
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree));
+
+      expect(result).toEqual({ status: "refused", text: `refused · nothing written: ${link} is a symbolic link; a memory is written only inside the state root` });
+      expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
+      expect(readFileSync(join(outside, "tech-lead/MEMORY.mdcx"), "utf8")).toBe(example("memory"));
+      rmSync(outside, { recursive: true, force: true });
+    });
+
+    it("should refuse a memory whose folder became a symbolic link after the call read it", () => {
+      const tree = createStateTree();
+      const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
+      const folder = join(tree.root, "memories/tech-lead");
+
+      tree.write(memory, example("memory"));
+      writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
+
+      // the trace runs after the call read the memory and before it writes, as a swap racing the call would land
+      const deps = unleased(tree, {
+        caller: subagent,
+        citing: () => {
+          rmSync(folder, { recursive: true });
+          symlinkSync(outside, folder);
+
+          return { nodes: [], unreadable: [] };
+        },
+      });
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.appliesTo", to: "Everything" }] }, deps);
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
+      expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
+      expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
+      rmSync(outside, { recursive: true, force: true });
+    });
+
+    it.each([
+      ["slug", { agent: "tech-lead", ops: [{ slug: "reviewer", append: fact }] }],
+      ["memory path", { agent: "tech-lead", ops: [{ doc: "memories/reviewer/MEMORY.mdcx", append: fact }] }],
+    ])("should refuse a memory whose %s names another agent than the call names", (source, input) => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, input, unleased(tree));
+
+      expect(result).toEqual({ status: "refused", text: `refused · ${source} names agent reviewer but the call names agent tech-lead` });
+      expect(tree.read(memory)).toBe(example("memory"));
+    });
+
+    it("should refuse a memory whose folder became a symbolic link as the replace began", () => {
+      const tree = createStateTree();
+      const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
+      const folder = join(tree.root, "memories/tech-lead");
+
+      tree.write(memory, example("memory"));
+      writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
+
+      // after every check outside the replace, so only its last look before the rename stands between the write and the link
+      race.atStart = () => {
+        rmSync(folder, { recursive: true });
+        symlinkSync(outside, folder);
+      };
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
+      expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
+      expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
+      rmSync(outside, { recursive: true, force: true });
+    });
+
+    it("should report where a memory landed when its folder became a symbolic link after the last look", () => {
+      const tree = createStateTree();
+      const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
+      const folder = join(tree.root, "memories/tech-lead");
+      const moved = join(outside, "tech-lead");
+
+      tree.write(memory, example("memory"));
+
+      // the folder, temporary file included, moves outside the root and a link takes its place, so the rename follows it
+      race.afterLook = () => {
+        renameSync(folder, moved);
+        symlinkSync(moved, folder);
+      };
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
+
+      expect(result).toEqual({
+        status: "write_failed",
+        text: `write failed · the memory landed at ${realpathSync(join(moved, "MEMORY.mdcx"))}, not memories/tech-lead/MEMORY.mdcx under the state root; remove it there and resend`,
+      });
+      rmSync(outside, { recursive: true, force: true });
+    });
+
+    it.each(["../tech-lead", "Tech-Lead", "tech-lead/..", ""])("should refuse the agent %j before touching disk", (agent) => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { agent, ops: [{ append: fact }] }, unleased(tree));
+
+      expect(result).toEqual({ status: "refused", text: `refused · agent '${agent}' is not a slug (lowercase words joined by hyphens)` });
+      expect(existsSync(join(tree.root, "memories"))).toBe(false);
+    });
+
+    it.each<[string, Parameters<typeof stateUpdate>[1]]>([
+      ["another agent's memory", { agent: "reviewer", ops: [{ append: fact }] }],
+      ["its own memory under a stream", { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append: fact }] }],
+    ])("should refuse a subagent's write to %s", (_, input) => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, input, unleased(tree, { caller: subagent }));
+
+      expect(result).toEqual({ status: "refused", text: "refused · only the main agent writes memory; return the result to the main agent" });
+      expect(tree.read(memory)).toBe(example("memory"));
+    });
+
+    it("should refuse a subagent's memory call that also writes the stream, naming the stream", () => {
+      const tree = createStateTree();
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }, { doc: "stream", set: "note-zod-only.topic", to: "dependency" }] }, unleased(tree, { caller: subagent }));
+
+      expect(result).toEqual({ status: "refused", text: "refused · only the main agent writes stream; return the result to the main agent" });
+    });
+
+    it.each<[string, Parameters<typeof stateUpdate>[1]]>([
+      ["without a stream", { agent: "tech-lead", ops: [{ append: fact }, { doc: "stream", set: "note-zod-only.topic", to: "dependency" }] }],
+      ["under a stream", { stream: WORK, agent: "tech-lead", ops: [{ doc: "memory", append: fact }, { set: "note-zod-only.topic", to: "dependency" }] }],
+    ])("should refuse a call %s that writes memory beside another document", (_, input) => {
+      const tree = createStateTree();
+      const before = tree.read(state);
+
+      tree.write(memory, example("memory"));
+
+      const result = stateUpdate(tree.root, input, depsFor(tree));
+
+      expect(result).toEqual({ status: "refused", text: "refused · write memory in its own call" });
+      expect(tree.read(memory)).toBe(example("memory"));
+      expect(tree.read(state)).toBe(before);
+    });
+  });
+
   describe("guards", () => {
-    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments"])(
+    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments", "agent"])(
       "should refuse setting the engine-owned front-matter key %s",
       (key) => {
         const tree = createStateTree();
@@ -2065,7 +2372,7 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n")[1]?.startsWith(line)).toBe(true);
     });
 
-    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments"])(
+    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments", "agent"])(
       "should refuse a create that sets the tool-written key %s",
       (key) => {
         const tree = createStateTree();
