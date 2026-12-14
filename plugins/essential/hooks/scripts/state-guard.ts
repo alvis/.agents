@@ -87,7 +87,7 @@ export function decideStateTool(payload: HookPayload, context: GuardContext): Gu
     return writes ? deny(`refused · the state guard could not record this call's caller (${(exception as Error).message}). ${GUIDE}`) : { decision: "ignore" };
   }
 
-  // Claude Code honours a bare allow, so no permission prompt waits between the record and the call (RECORD_TTL_MS); Codex rejects an allow without updatedInput (codex-rs/hooks/src/engine/output_parser.rs), so there the call takes the harness's own path
+  // Claude Code honours a bare allow, so no permission prompt waits between the record and the call (RECORD_TTL_MS); Codex rejects an allow without updatedInput (codex-rs/hooks/src/engine/output_parser.rs), so there `.codex-mcp.json` approves the state tools instead
   return context.harness === "claude" ? { decision: "allow", reason: "state guard: caller recorded" } : { decision: "ignore" };
 }
 

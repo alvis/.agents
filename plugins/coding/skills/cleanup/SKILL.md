@@ -29,7 +29,7 @@ Own evidence-first cleanup of no-longer-needed development state: branches, regi
 
 <inputs>
 - Optional target, which sets the scope:
-  - a work ID or work directory scopes the audit to that work stream: the Git worktree or jj workspace at its recorded `Location`, the branches and bookmarks of the PRs its `state.mdcx` and `artifacts/pr-monitor.md` record, its jj changes, and its own work directory;
+  - a work ID or work directory scopes the audit to that work stream: the Git worktree or jj workspace at its recorded `Location`, the branches and bookmarks of the PRs its `stream` document and `artifacts/pr-monitor.md` record, its jj changes, and its own work directory;
   - a path scopes it to that repository or workspace and every work stream it holds;
   - with no target, use the current repository/workspace, searching every registered worktree, workspace, and branch for abandoned or orphaned state.
 - `--exclude-remote` skips remote fetch, remote branch deletion candidates, and PR metadata checks.
@@ -53,21 +53,21 @@ Before resolving state paths, read the absolute `state.md` path injected by Esse
    - PRs when authorized: state, merge/close time, base/head, checks, and whether commits are present on the default branch.
 3. **Inventory centralized state.** Resolve one `state_root` from the Essential state contract and enumerate only `<state-root>/works/*`, or only the scoped work directory under a work-stream scope. For each work directory record:
    - state-root identity and the recorded `Location` of its source checkout;
-   - work ID/path, `state/working.mdcx` and `state.mdcx` presence, lifecycle status, owner, goal, repository revision, completion timestamp, and blockers;
+   - work ID/path, whether `state_find` finds its `working` and `stream` documents, lifecycle status, owner, goal, repository revision, completion timestamp, and blockers;
    - `review.mdcx` plus the seven review-area dispositions;
    - durable architecture/design/spec promotion paths and receipts;
    - Notion source identity and completion receipt: outbound push, conflict dispositions, verification pull, and zero unexpected diff;
    - promoted `docs/` paths and the work directory's own final state;
    - applicable landing evidence and timestamps for every closure gate.
 
-   Read `state/working.mdcx` first for navigation, then verify all retirement evidence from `state.mdcx` and its exact links. Read `state.mdcx` (and any `state/*.mdcx` children) directly for every candidate and record lifecycle status, canonical `plan_source: state.mdcx`, status counts, runnable/blocked task IDs, and any inconsistency. State that is malformed, contradictory, or otherwise unreadable makes the candidate ambiguous and ineligible; cleanup never migrates it. Filesystem modification time is only a clue; it never substitutes for lifecycle or promotion timestamps. Recorded source-checkout locations never change where cleanup reads work state.
+   Through `state_read` (`essential:references/state-tools.md`), read the `working` document first for navigation, then verify all retirement evidence from the `stream` document and its exact links. Read the `stream` document and any child documents for every candidate and record lifecycle status, canonical `plan_source: state.mdcx`, status counts, runnable/blocked task IDs, and any inconsistency. State that is malformed, contradictory, or otherwise unreadable makes the candidate ambiguous and ineligible; cleanup never migrates it. Filesystem modification time is only a clue; it never substitutes for lifecycle or promotion timestamps. Recorded source-checkout locations never change where cleanup reads work state.
 4. **Classify lifecycle independently of cleanup eligibility.**
    - **Active**: state says active/in progress, has a live current focus, open implementation, or current branch/PR activity.
    - **Interrupted**: unfinished work is paused or blocked and has a recorded next action.
    - **Completed**: the lifecycle state in `state.mdcx` reads `completed`, every required executable leaf is `done`, no required leaf is planned/working/failed/ blocked, and the applicable landing evidence plus repository revision are coherent. Coding work requires a merge or default-branch revision; non-coding work requires explicit acceptance and a promotion receipt. A prose label or lifecycle field the task entities do not bear out is not completion. An independently unresolved named blocker or open question does not change the completed phase, but it prevents archival under the retirement gate.
    - **Ambiguous**: state is missing/malformed/contradictory, owner, revision, or resolved `state_root` identity is unclear, or authoritative evidence cannot establish one of the prior classes. Preserve it.
 5. **Apply the state retirement gate.** A completed centralized work directory is `recommend archive` only when every condition is evidenced:
-   - a direct reading of `state.mdcx` shows every required executable leaf terminal `done`, with no unresolved contradiction against its task entities; `cancelled` required scope is acceptable only when the approved current plan definition removed its requiredness;
+   - a `state_read` of the `stream` document shows every required executable leaf terminal `done`, with no unresolved contradiction against its task entities; `cancelled` required scope is acceptable only when the approved current plan definition removed its requiredness;
    - all seven reviews agree with `review.mdcx`; its disposition counts derive to zero outstanding findings, so no `open`, `deferred`, or malformed risk disposition remains. Every `fixed` finding has verified closing evidence. Every `acknowledged` or `skipped` finding has non-placeholder rationale, an accountable owner, and an explicit recheck condition; P0/P1 also has explicit risk-acceptance authority and durable evidence. Malformed entries remain outstanding and make the work ineligible for retirement;
    - durable promotion is complete, or explicitly not required with evidence;
    - Notion-backed work has a verified outbound/merge/re-pull/zero-diff completion receipt; non-Notion work is explicitly evidenced as such;

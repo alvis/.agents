@@ -5,7 +5,7 @@ Use this bounded order during diagnosis; do not scan all Markdown by recency:
 
 1. Apply the fix skill's State gate to the resolved work item.
 2. Follow only links relevant to the diagnosed scope:
-   - `review.mdcx` and the named canonical area file for findings;
+   - the `review` document and the named canonical area file for findings, read with `state_read` (`essential:references/state-tools.md`);
    - the active work's materialized `spec/` sources and their receipts;
    - relevant `design/` children and durable `docs/design/` or `docs/architecture/` paths;
    - linked decisions, evidence, validation output, or change children.

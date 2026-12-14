@@ -21,7 +21,7 @@ Assess a rendered interface and report evidence-backed findings. This skill owns
 - Use for design QA, WCAG/accessibility checks, responsive assessment, visual review, and launch readiness.
 - Do not create a direction, edit product source, or claim that a finding was fixed.
 
-Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work directory and start from the exact target/design/review paths in the request or mission capsule. Read `state/working.mdcx` only when navigation is missing and `state.mdcx` only for resume, alignment, or cross-slice dependencies.
+Before creating or materially rewriting a project artifact, read the absolute `state.md` path injected by Essential. If unavailable, stop artifact writes and report the missing contract. Resolve the active work directory and start from the exact target/design/review paths in the request or mission capsule. Through `state_read` (`essential:references/state-tools.md`), read the `working` document only when navigation is missing and the `stream` document only for resume, alignment, or cross-slice dependencies.
 
 The main agent stores raw audit output under `<work-dir>/artifacts/web-audit/<audit-slug>/` and writes canonical `reviews/*.mdcx` areas. A delegated auditor writes only to an assigned temporary directory outside the state root and returns evidence plus complete proposed review content; the main agent imports that directory into `<work-dir>/artifacts/web-audit/<audit-slug>/` and reconciles `review.mdcx`.
 </contract>
