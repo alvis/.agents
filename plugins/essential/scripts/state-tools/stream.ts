@@ -551,6 +551,8 @@ function approvePlan(call: Call): StreamResult {
       ],
       { encoding: "utf8", cwd: deps.helper?.cwd, env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token } },
     );
+    if (completed.error !== undefined) return { status: "failed", text: `failed · the approval helper could not start: ${completed.error.message}` };
+
     const saved = planReply(call, completed.stdout, completed.status, [...built.notes, provenance.note]);
 
     if (saved.status !== "ok") return saved;
@@ -807,7 +809,10 @@ function handover(call: Call): StreamResult {
   const released = session.leases.release(work, workId);
 
   if (released.status !== "released") {
-    return { status: "partial", text: [`partial · every step of the handover of ${workId} landed, but the lease was not released`, ...lines, `lease · ${describeLoss(workId, released)}`, "resend handover with every step in skip to release it"].join("\n") };
+    // only a busy guard is worth resending for: a lease that now belongs to someone else, or is gone, cannot be released by this session
+    const next = released.status === "busy" ? "resend handover with every step in skip to release it" : `a resend cannot release it: ${leaseRefusal(call, released).text}`;
+
+    return { status: "partial", text: [`partial · every step of the handover of ${workId} landed, but the lease was not released`, ...lines, `lease · ${describeLoss(workId, released)}`, next].join("\n") };
   }
 
   lines.push("lease · released");
@@ -863,12 +868,21 @@ function appendEvent(call: Call, event: { readonly eventType: "status" | "decisi
 }
 
 /**
+ * the clock reading of a call
+ * @param call the call
+ * @returns the injected clock's instant, or the system's
+ */
+function nowOf(call: Pick<Call, "deps">): Date {
+  return (call.deps.now ?? (() => new Date()))();
+}
+
+/**
  * the instant of a call, in the form the state files record
  * @param call the call
  * @returns an ISO-8601 UTC instant without milliseconds
  */
 function stampOf(call: Pick<Call, "deps">): string {
-  return isoSeconds((call.deps.now ?? (() => new Date()))());
+  return isoSeconds(nowOf(call));
 }
 
 /**
@@ -947,7 +961,7 @@ function check(call: Call): StreamResult {
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
 
-  const report = runStateDoctor("work", work, (call.deps.now ?? (() => new Date()))().getTime());
+  const report = runStateDoctor("work", work, nowOf(call).getTime());
 
   if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
 
@@ -998,7 +1012,7 @@ function archive(call: Call): StreamResult {
 
   if (!Number.isFinite(completedMs)) return refused(`landing evidence: ${workId}'s completedAt '${completion.completedAt}' is not a date, so the rest period cannot be measured`);
 
-  const days = ((call.deps.now ?? (() => new Date()))().getTime() - completedMs) / 86_400_000;
+  const days = (nowOf(call).getTime() - completedMs) / 86_400_000;
 
   if (days < ARCHIVE_DAYS) return refused(`${workId} landed ${days.toFixed(1)} days ago; it rests ${ARCHIVE_DAYS} days in works/ first`);
 
