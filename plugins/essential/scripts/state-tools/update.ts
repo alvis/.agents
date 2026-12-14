@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from "node:util";
 import { ParseError, parse, PatchError, patch, select } from "contextual-markdown@1.1.0";
 
 import { decodeAnyDocument, encodeDocument, kindForPath, legacyStreamIssue, StateValidationFailure } from "../state-codec/document.ts";
-import { resolveLink } from "../state-codec/links.ts";
+import { locatorTarget, resolveLink } from "../state-codec/links.ts";
 import { receiptHasher } from "../state-codec/receipt.ts";
 import { legacyPredecessor } from "../state-codec/scope.ts";
 import { STATE_DOCUMENTS } from "../state-model.ts";
@@ -173,8 +173,13 @@ export interface LeaseAccess {
   readonly renew: (workId: string) => LeaseGrant;
 }
 
+/** who sends a write, as the server learns it from the harness */
+export type Caller = { readonly role: "main" } | { readonly role: "subagent"; readonly agent: string };
+
 /** what the write engine is handed rather than owning */
 export interface UpdateDeps {
+  /** who sends the call; without one the engine writes nothing */
+  readonly caller: Caller;
   /** the session's lease on a stream; the stream tool owns it */
   readonly lease: LeaseAccess;
   /** the back-link trace */
@@ -245,9 +250,13 @@ const REFUSED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   plan: "plan changes only through essential:plan and state_stream approve-plan",
   charter: "charter changes only through essential:plan and state_stream approve-plan",
   history: "history is read-only",
-  approvals: "approvals change only through state_stream approve-plan",
-  actors: "actors changes only through state bootstrap and the state-write CLI",
 };
+
+/** kinds whose nodes are a record that only grows: per `essential:references/approvals.md` a newer node supersedes an older one and none is edited, and approval nodes link actors */
+const LEDGER_KINDS: ReadonlySet<DocumentKind> = new Set(["approvals", "actors"]);
+
+/** kinds whose approval only `state_stream approve-plan` records, since nothing checks an appended node for the user's receipt */
+const ROUTED_SUBJECTS: ReadonlySet<DocumentKind> = new Set(["plan", "charter"]);
 
 /** front-matter keys only the tools write: identity, and what the engine derives */
 const ENGINE_KEYS: ReadonlySet<string> = new Set([
@@ -555,6 +564,9 @@ function reads(session: StateSession, input: StateUpdateInput, suffix: string, d
  * @returns the working set
  */
 function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call {
+  // the server names the caller, never the call, so a missing one is a server that did not say who writes
+  if ((deps.caller as Caller | undefined) === undefined) throw new Halt({ status: "refused", text: `refused · ${NOTHING_WRITTEN}: no caller names who sends this write` });
+
   if (input.ops.length === 0) throw new Halt({ status: "refused", text: "refused · no ops" });
 
   if (input.ops.length > OP_LIMIT) {
@@ -566,6 +578,10 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
   if (inputBytes > INPUT_LIMIT) {
     throw new Halt({ status: "refused", text: `refused · the ops are ${grouped(inputBytes)} bytes; a call carries at most ${grouped(INPUT_LIMIT)}` });
   }
+
+  const refusal = callerRefusal(deps.caller, input);
+
+  if (refusal !== undefined) throw new Halt({ status: "refused", text: `refused · ${refusal}` });
 
   if (input.stream === undefined) {
     throw new Halt({ status: "refused", text: "refused · pass stream: writes hold that stream's lease" });
@@ -605,6 +621,42 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     intents: new Map(),
     now: deps.now?.() ?? new Date(),
   };
+}
+
+/**
+ * words why the caller may not send a call: the main agent writes everything the tool allows, and a subagent nothing
+ * but its own memory, per `essential:references/state-systems.md`
+ * @param caller who sends the call
+ * @param input the call
+ * @returns the refusal, or undefined when the caller may send every op
+ */
+function callerRefusal(caller: Caller, input: StateUpdateInput): string | undefined {
+  if (caller.role === "main") return undefined;
+
+  return `only the main agent writes ${kindNamed(input.ops[0] as UpdateOp, input)}; return the result to the main agent`;
+}
+
+/**
+ * names the kind of document an op writes from the op alone, so a refusal can name it before any disk access
+ * @param op the op
+ * @param input the call, whose document an op without its own defaults to
+ * @returns the kind, or the document as written when it names no kind
+ */
+function kindNamed(op: UpdateOp, input: StateUpdateInput): string {
+  // every intent edits the stream
+  if (isIntent(op)) return "stream";
+
+  if ("create" in op) return op.create;
+
+  const doc = op.doc ?? input.doc ?? (input.stream === undefined && input.agent !== undefined ? "memory" : "stream");
+
+  if (!doc.includes("/") && !doc.endsWith(".mdcx")) return doc;
+
+  const file = doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`;
+  const scope = input.stream === undefined ? undefined : `works/${input.stream.replace(/^(?:works|archive)\//, "")}`;
+  const candidates = [...(scope === undefined ? [] : [posix.normalize(posix.join(scope, file))]), posix.normalize(file)];
+
+  return candidates.map((path) => kindForPath(path)).find((kind) => kind !== undefined) ?? doc;
 }
 
 /** consecutive ops on one document, planned against one parse and applied in one patch */
@@ -1441,6 +1493,8 @@ interface Step {
  * @returns the edits and the op's account
  */
 function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: UpdateOp, index: number): Step {
+  if (LEDGER_KINDS.has(draft.kind)) refuseLedgerEdit(draft, op, index);
+
   if ("set" in op) return setStep(call, draft, document, op, index);
 
   if ("replace" in op) {
@@ -1467,6 +1521,40 @@ function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: U
   throw new Halt(
     refusedLines([`op ${index + 1}: unsupported op; ops: set, replace, insert, append, remove, create, finish, start, record. See essential:references/state-tools.md`]),
   );
+}
+
+/**
+ * refuses an op that would change what a ledger already records: a ledger takes a new node at its end and nothing else,
+ * and an approval of a plan or a charter only through the route that checks the user's receipt
+ * @param draft the ledger
+ * @param op the op
+ * @param index its position
+ */
+function refuseLedgerEdit(draft: Draft, op: UpdateOp, index: number): void {
+  const refuse = (reason: string): Halt => new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${reason}`]));
+
+  // a node placed before the end would read as older than nodes already recorded, and the newest node decides
+  if (!("append" in op) || op.section !== undefined) {
+    throw refuse(`${draft.kind} only grows: append a new node at its end; an existing node, its body, and the front matter never change`);
+  }
+
+  if (draft.kind !== "approvals") return;
+
+  const attributes = op.append.attrs ?? {};
+  const { subject } = attributes;
+  const uri = typeof subject === "object" && subject !== null && !Array.isArray(subject) ? (subject as Readonly<Record<string, StateValue>>).uri : undefined;
+
+  // a legacy node approves whatever file a migrated document's origin names, so it could approve a plan or a charter by another name
+  if (attributes.state === "legacy") throw refuse("a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node");
+
+  if (typeof uri !== "string") return;
+
+  // approvalOf resolves a subject as a locator and the reference as a link; neither may land on a plan or a charter
+  const targets = [resolveLink(draft.path, uri), locatorTarget(draft.path, uri)].flatMap((resolved) => (resolved === undefined ? [] : [resolved.target]));
+
+  if (targets.some((target) => { const kind = kindForPath(target); return kind !== undefined && ROUTED_SUBJECTS.has(kind); })) {
+    throw refuse("plan and charter approvals change only through state_stream approve-plan");
+  }
 }
 
 /**

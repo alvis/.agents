@@ -60,6 +60,7 @@ function depsFor(
   };
 
   return {
+    caller: { role: "main" },
     lease: { status: () => held(), renew: () => held() },
     citing: (_session, refs) => {
       asked.push(refs);
@@ -732,20 +733,130 @@ describe("fn:stateUpdate", () => {
     });
   });
 
-  describe("guards", () => {
-    it.each([
-      ["approvals", "approvals change only through state_stream approve-plan"],
-      ["approvals.mdcx", "approvals change only through state_stream approve-plan"],
-      ["actors", "actors changes only through state bootstrap and the state-write CLI"],
-      ["../../actors.mdcx", "actors changes only through state bootstrap and the state-write CLI"],
-    ])("should refuse a write to %s, naming the route that owns it", (doc, route) => {
+  describe("ledgers", () => {
+    const approvals = `${work}/approvals.mdcx`;
+
+    /**
+     * an approval request naming a subject
+     * @param uri the subject's uri, relative to approvals.mdcx
+     * @param state the node's state
+     * @returns the node
+     */
+    const request = (uri: string, state = "requested"): NodeInput => ({
+      type: "approval",
+      ref: "approval-new-1",
+      attrs: {
+        state,
+        subject: { uri },
+        approver: "../../actors.mdcx#owner",
+        requestedBy: "../../actors.mdcx#tech-lead",
+        requestedAt: "2026-12-13T09:00:00Z",
+        scope: "The whole file",
+      },
+    });
+    const reviewer: NodeInput = { type: "actor", ref: "reviewer", attrs: { party: "agent", capability: "coding:code-quality-critic", role: "Reviewer" }, body: "Reviews changed code." };
+
+    it("should append an approval of a file that is neither a plan nor a charter", () => {
       const tree = createStateTree();
+      const before = tree.read(approvals);
 
-      const result = stateUpdate(tree.root, { stream: WORK, doc, ops: [{ remove: "approval-plan-1" }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "approvals", ops: [{ append: request("decisions/zod-only.mdcx") }] }, depsFor(tree));
 
-      expect(result).toEqual({ status: "refused", text: `refused · ${route}` });
+      expect(result.status).toBe("ok");
+      expect(tree.read(approvals).startsWith(before.replace(/\n$/, ""))).toBe(true);
+      expect(attributesOf(tree.read(approvals), "approval-new-1")).toMatchObject({ state: "requested", subject: { uri: "decisions/zod-only.mdcx", hash: expect.stringMatching(/^file:sha256:[0-9a-f]{64}$/) } });
     });
 
+    it("should append an actor and stamp the actors' update time", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "actors", ops: [{ append: reviewer }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read("actors.mdcx")).toContain("#reviewer");
+      expect(tree.read("actors.mdcx")).toContain("updated: 2026-12-13T10:00:00Z");
+    });
+
+    it.each<[string, string, UpdateOp]>([
+      ["approvals", "set", { set: "approval-plan-1.scope", to: "Less" }],
+      ["approvals", "set", { set: "@workId", to: "other" }],
+      ["approvals", "replace", { replace: "approval-plan-1", old: "Plan revision 1", new: "Plan revision 2" }],
+      ["approvals", "remove", { remove: "approval-plan-1-request" }],
+      ["approvals", "insert", { insert: { type: "approval", ref: "approval-new-1", attrs: {} }, before: "approval-plan-1" }],
+      ["approvals", "append", { append: { type: "approval", ref: "approval-new-1", attrs: {} }, section: "Approvals" }],
+      ["actors", "set", { set: "owner.name", to: "Someone else" }],
+      ["actors", "set", { set: "@schema", to: "other" }],
+      ["actors", "replace", { replace: "owner", old: "The only actor", new: "Any actor" }],
+      ["actors", "remove", { remove: "unrecorded" }],
+      ["actors", "insert", { insert: reviewer, after: "owner" }],
+    ])("should refuse a %s op that %ss what is recorded", (doc, _, op) => {
+      const tree = createStateTree();
+      const before = tree.read(doc === "actors" ? "actors.mdcx" : approvals);
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc, ops: [op] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: ${doc} only grows: append a new node at its end; an existing node, its body, and the front matter never change$`));
+      expect(tree.read(doc === "actors" ? "actors.mdcx" : approvals)).toBe(before);
+    });
+
+    it.each([
+      ["the stream's plan", "plan.mdcx"],
+      ["the stream's charter", "goal.mdcx"],
+      ["the charter through a dot segment", "./state/../goal.mdcx#sc-1"],
+      ["another stream's plan", "../other-work/plan.mdcx"],
+      ["another stream's charter, from the state root", "works/other-work/goal.mdcx"],
+      ["an archived stream's charter", "../../archive/old-work/goal.mdcx"],
+    ])("should refuse an approval of %s", (_, uri) => {
+      const tree = createStateTree();
+      const before = tree.read(approvals);
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "approvals", ops: [{ append: request(uri, "approved") }] }, depsFor(tree));
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 1 append approval-new-1: plan and charter approvals change only through state_stream approve-plan" });
+      expect(tree.read(approvals)).toBe(before);
+    });
+
+    it("should refuse a legacy approval, which would approve whatever a migrated document's origin names", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "approvals", ops: [{ append: request("goal.md", "legacy") }] }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toBe(
+        "refused · nothing written\nop 1 append approval-new-1: a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node",
+      );
+    });
+  });
+
+  describe("callers", () => {
+    it("should refuse a call without a caller before touching disk", () => {
+      const tree = createStateTree();
+      const { caller: _, ...deps } = depsFor(tree);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps as unknown as UpdateDeps);
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written: no caller names who sends this write" });
+    });
+
+    it.each<[string, Partial<Parameters<typeof stateUpdate>[1]>, string]>([
+      ["the stream", { ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, "stream"],
+      ["a finish", { ops: [{ finish: "task-JSN", evidence: [] } as unknown as UpdateOp] }, "stream"],
+      ["the approvals", { doc: "approvals", ops: [{ append: { type: "approval", ref: "approval-new-1", attrs: {} } }] }, "approvals"],
+      ["the actors by path", { ops: [{ doc: "../../actors.mdcx", remove: "owner" }] }, "actors"],
+      ["a new decision", { ops: [{ create: "decision", slug: "new", attrs: {} }] }, "decision"],
+    ])("should refuse a subagent's write to %s", (_, call, kind) => {
+      const tree = createStateTree();
+      const before = tree.read(state);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [], ...call }, depsFor(tree, { caller: { role: "subagent", agent: "tech-lead" } }));
+
+      expect(result).toEqual({ status: "refused", text: `refused · only the main agent writes ${kind}; return the result to the main agent` });
+      expect(tree.read(state)).toBe(before);
+    });
+  });
+
+  describe("guards", () => {
     it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments"])(
       "should refuse setting the engine-owned front-matter key %s",
       (key) => {
@@ -1344,6 +1455,22 @@ describe("fn:stateUpdate", () => {
           },
         };
       };
+
+      it("should append an actor and an approval through state-write", () => {
+        const tree = createStateTree();
+        const reviewer: NodeInput = { type: "actor", ref: "reviewer", attrs: { party: "agent", capability: "coding:code-quality-critic", role: "Reviewer" } };
+        const request: NodeInput = {
+          type: "approval",
+          ref: "approval-new-1",
+          attrs: { state: "requested", subject: { uri: "decisions/zod-only.mdcx" }, approver: "../../actors.mdcx#owner", requestedBy: "../../actors.mdcx#reviewer", requestedAt: "2026-12-13T09:00:00Z", scope: "The decision" },
+        };
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "actors", append: reviewer }, { doc: "approvals", append: request }] }, realDeps(tree));
+
+        expect(result.status, result.text).toBe("ok");
+        expect(tree.read("actors.mdcx")).toContain("#reviewer");
+        expect(tree.read(`${work}/approvals.mdcx`)).toContain("#approval-new-1");
+      });
 
       it("should commit a shared root document whose bytes are as the call read them", () => {
         const tree = createStateTree();

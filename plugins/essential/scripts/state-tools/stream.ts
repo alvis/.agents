@@ -19,10 +19,7 @@ import { stateUpdate } from "./update.ts";
 
 import type { StateWriter } from "../state-transaction.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { StateUpdateResult, UpdateOp } from "./update.ts";
-
-/** who is calling: a subagent session never runs an action that writes state */
-export type StreamRole = "main" | "subagent";
+import type { Caller, StateUpdateResult, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream` */
 export type StreamAction = "open" | "resume" | "status" | "lease" | "approve-plan" | "checkpoint" | "handover" | "check" | "archive";
@@ -69,8 +66,8 @@ export interface StreamResult {
 export interface StreamSession {
   /** absolute state root */
   readonly root: string;
-  /** a subagent session reads and checks only */
-  readonly role: StreamRole;
+  /** who the harness says the session is; a subagent session reads and checks only */
+  readonly caller: Caller;
   /** the exact runtime session id */
   readonly runtime: string;
   /** the leases this session holds */
@@ -110,14 +107,14 @@ const ARCHIVE_DAYS = 3;
 /**
  * starts a session
  * @param root absolute state root
- * @param options the runtime session id, the role, and the clock
+ * @param options the runtime session id, the caller the harness identified, and the clock
  * @returns a session holding no lease
  */
 export function newStreamSession(
   root: string,
-  options: { readonly runtime: string; readonly role?: StreamRole; readonly clock?: () => Date },
+  options: { readonly runtime: string; readonly caller: Caller; readonly clock?: () => Date },
 ): StreamSession {
-  return { root, role: options.role ?? "main", runtime: options.runtime, leases: new SessionLeases(options.runtime, CAPABILITY, options.clock, undefined, true) };
+  return { root, caller: options.caller, runtime: options.runtime, leases: new SessionLeases(options.runtime, CAPABILITY, options.clock, undefined, true) };
 }
 
 /**
@@ -141,7 +138,7 @@ export function stateStream(session: StreamSession, input: StreamInput, deps: St
  * @returns the reply, before the tokens are scrubbed from it
  */
 function run(session: StreamSession, input: StreamInput, deps: StreamDeps): StreamResult {
-  if (session.role === "subagent" && !READ_ONLY.has(input.action)) {
+  if (session.caller.role === "subagent" && !READ_ONLY.has(input.action)) {
     return refused(`'${input.action}' writes state, which only the main agent's session may do; return the result to the main agent`);
   }
 
@@ -472,6 +469,7 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string): StateUpdate
     { stream: call.workId, ...(doc === undefined ? {} : { doc }), ops },
     {
       lease: accessOf(call),
+      caller: call.session.caller,
       citing: (session, refs, depth) => citingNodes(session, refs, depth),
       ...(call.deps.writer === undefined ? {} : { writer: call.deps.writer }),
       ...(call.deps.now === undefined ? {} : { now: call.deps.now }),

@@ -8,6 +8,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   lstatSync,
   mkdtempSync,
@@ -39,6 +40,9 @@ import {
 } from "./state-codec.ts";
 
 import type { StateIssue } from "./state-codec.ts";
+
+/** the state root's actors, which every stream's approvals link */
+const ACTORS = "actors.mdcx";
 
 /** one staged write of a state-root-relative document */
 export interface StagedWrite {
@@ -171,8 +175,12 @@ export function checkStateTransaction(
 
   if (misplaced.length) return { status: "invalid", issues: misplaced };
 
-  // actors.mdcx outlives every stream: bootstrap creates it and state-write amends it, so no stream's rollback may remove it
-  const actors = paths.filter((path) => path === "actors.mdcx");
+  // actors.mdcx outlives every stream: bootstrap creates it, so a stream only amends one already there, and a rollback restores its bytes rather than removing it
+  const actors = paths.filter(
+    (path) =>
+      path === ACTORS &&
+      !lstatSync(join(stateRoot, path), { throwIfNoEntry: false })?.isFile(),
+  );
 
   if (actors.length)
     return {
@@ -180,7 +188,7 @@ export function checkStateTransaction(
       issues: actors.map((path) => ({
         code: "graph_violation" as const,
         path,
-        message: "is written only by bootstrap and state-write, never staged in a stream's transaction",
+        message: "is created only by bootstrap; a stream's transaction amends an existing one",
       })),
     };
 
@@ -254,7 +262,8 @@ export function commitStateTransaction(
 /**
  * orders a set so every linked document precedes the index linking it: deeper
  * paths first (`changes/<slug>.mdcx` before `changes.mdcx`, `journals/<domain>/…`
- * before `journals.mdcx`), code-unit order within one depth, and the work root last
+ * before `journals.mdcx`), code-unit order within one depth, and the work root last; the state root's actors come
+ * first of all, since approval nodes at any depth link them
  * @param paths staged paths
  * @param rootPath state-root-relative work root
  * @returns the write order
@@ -262,10 +271,10 @@ export function commitStateTransaction(
 function writeOrder(paths: readonly string[], rootPath: string): string[] {
   const depth = (path: string): number => path.split("/").length;
   const leaves = paths
-    .filter((path) => path !== rootPath)
+    .filter((path) => path !== rootPath && path !== ACTORS)
     .sort((a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0));
 
-  return [...leaves, ...paths.filter((path) => path === rootPath)];
+  return [...paths.filter((path) => path === ACTORS), ...leaves, ...paths.filter((path) => path === rootPath)];
 }
 
 /**
@@ -320,7 +329,7 @@ function applyWrites(
         status: "rolled_back",
         failed: path,
         detail: result.detail,
-        unrestored: rollBack(stateRoot, written, prior, writer),
+        unrestored: rollBack(stateRoot, written, prior, documents, writer),
         stale: true,
       };
     }
@@ -330,7 +339,7 @@ function applyWrites(
         status: "rolled_back",
         failed: path,
         detail: result.detail,
-        unrestored: rollBack(stateRoot, touched(path), prior, writer),
+        unrestored: rollBack(stateRoot, touched(path), prior, documents, writer, path),
       };
     }
 
@@ -347,25 +356,44 @@ function applyWrites(
  * @param stateRoot absolute state root
  * @param written paths written so far, in write order
  * @param prior prior bytes by path; undefined where the file did not exist
+ * @param documents the bytes this transaction wrote by path
  * @param writer lease-verified writer
+ * @param failed the path whose write failed midway, which holds neither its prior nor its staged bytes
  * @returns the paths whose bytes on disk still differ from their prior bytes
  */
 function rollBack(
   stateRoot: string,
   written: readonly string[],
   prior: ReadonlyMap<string, string | undefined>,
+  documents: ReadonlyMap<string, string>,
   writer: StateWriter,
+  failed?: string,
 ): string[] {
   return [...written].reverse().filter((path) => {
     const content = prior.get(path);
+    const current = priorBytes(stateRoot, path);
+
+    if (current === content) return false;
+
+    const written = documents.get(path);
+
+    // another writer changed the file after this one, as a stream amending the shared actors does, so its bytes stay
+    if (path !== failed && current !== written) return true;
+
+    // the writer checks the bytes again itself, so a change landing after this read still keeps them;
+    // the half-written failed file has no bytes to expect
+    const expected =
+      path === failed || written === undefined
+        ? {}
+        : { expected: createHash("sha256").update(written).digest("hex") };
     const operation =
       content === undefined
         ? { path, remove: true as const }
-        : { path, content, restore: true as const };
+        : { path, content, restore: true as const, ...expected };
 
     // the disk decides, not the status: state-write can put the prior bytes
     // back and then fail its checkpoint record
-    attempt(writer, operation);
+    if (attempt(writer, operation).status === "stale") return true;
 
     return priorBytes(stateRoot, path) !== content;
   });
