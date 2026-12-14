@@ -99,6 +99,8 @@ while [[ $# -gt 0 ]]; do
     *) usage; invalid "unknown argument: $1" ;;
   esac
 done
+# the token may arrive in the environment, which only the same user can read
+[[ -n "$token" ]] || token="${ESSENTIAL_LEASE_TOKEN:-}"
 
 [[ -n "$work_dir" ]] || invalid "--work-dir is required"
 [[ -d "$work_dir" ]] || invalid "work directory does not exist: $work_dir"

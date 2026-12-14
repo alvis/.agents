@@ -46,7 +46,7 @@ type RootStream = DecodedDocument<"stream"> & {
 };
 
 /** one diagnosis, keyed by the Repairs table's `check` column */
-interface Finding {
+export interface Finding {
   readonly severity: Severity;
   /** Work ID, or {@link STATE_ROOT} for a finding outside every stream */
   readonly work: string;
@@ -1053,6 +1053,28 @@ function run(
 }
 
 /**
+ * diagnoses one stream directory or a whole state root and returns the report, printing nothing
+ * @param scope `work` for one stream directory, `state` for a state root
+ * @param directory absolute stream directory or state root
+ * @param now current epoch milliseconds
+ * @returns the findings, or why the directory cannot be diagnosed
+ */
+export function runStateDoctor(
+  scope: "work" | "state",
+  directory: string,
+  now: number = Date.now(),
+): { readonly findings: readonly Finding[] } | { readonly error: string } {
+  const absolute = resolve(directory);
+
+  if (!isPlain(absolute, "directory")) return { error: `not a directory: ${absolute}` };
+
+  const report = new Report();
+  const refused = run(report, scope, absolute, now);
+
+  return refused ? { error: refused } : { findings: report.findings };
+}
+
+/**
  * runs the doctor command line
  * @param argv arguments after the script
  * @returns the exit code: 1 under --strict with errors, 2 on usage, else 0
@@ -1068,22 +1090,15 @@ export function main(argv: readonly string[]): number {
     return 2;
   }
 
-  const directory = resolve(parsed.directory);
+  const outcome = runStateDoctor(parsed.scope, parsed.directory);
 
-  if (!isPlain(directory, "directory")) {
-    process.stderr.write(`error: not a directory: ${directory}\n`);
-
-    return 2;
-  }
-
-  const report = new Report();
-  const refused = run(report, parsed.scope, directory, Date.now());
-
-  if (refused) {
-    process.stderr.write(`error: ${refused}\n`);
+  if ("error" in outcome) {
+    process.stderr.write(`error: ${outcome.error}\n`);
 
     return 2;
   }
+
+  const report = { findings: outcome.findings };
 
   if (parsed.json) {
     process.stdout.write(`${JSON.stringify({ findings: report.findings }, null, 2)}\n`);

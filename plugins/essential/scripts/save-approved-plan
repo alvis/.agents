@@ -54,7 +54,7 @@ safe_target() {
 write_state() {
   local target="$1" result
   shift
-  if ! result="$("$SCRIPTS_DIR/state-write" --work-dir "$work_dir" --token "$token" --target "$target" "$@")"; then
+  if ! result="$("$SCRIPTS_DIR/state-write" --work-dir "$work_dir" --target "$target" "$@")"; then
     fail "lease-verified snapshot write refused: $result"
   fi
   generated_files="$(jq -c --arg path "$work_dir/$target" '. + [$path]' <<<"$generated_files")"
@@ -87,6 +87,9 @@ while [[ $# -gt 0 ]]; do
     *) fail "unknown argument: $1" ;;
   esac
 done
+[[ -n "$token" ]] || token="${ESSENTIAL_LEASE_TOKEN:-}"
+# every helper below reads the token from the environment, never from its argv
+export ESSENTIAL_LEASE_TOKEN="$token"
 [[ -n "$work_id" && -n "$token" && -n "$approval_source" ]] || fail "work ID, lease token, and approval source are required"
 [[ "$approval_source" != fingerprint:* ]] || fail "approval source requires the actual submission identity, not a payload fingerprint"
 # Freeze all external inputs before identity calculation or any state write.
@@ -113,7 +116,7 @@ plan_file="$staging_dir/approved.txt"
 commit_projections() {
   local mode="$1" staged="$2" result code=0
   local args=(--work-dir "$work_dir" --staged "$staged" --check)
-  [[ "$mode" == check ]] || args=(--work-dir "$work_dir" --staged "$staged" --token "$token")
+  [[ "$mode" == check ]] || args=(--work-dir "$work_dir" --staged "$staged")
   result="$("$SCRIPTS_DIR/state-transaction.ts" "${args[@]}")" || code=$?
   case "$code" in
     0) transaction="$result" ;;
@@ -150,7 +153,7 @@ work_dir="$(jq -r '.work_dir' <<<"$resolved")"
 # the charter may not exist yet: bootstrap leaves goal.mdcx to the first approved plan
 safe_target state.mdcx
 [[ -f "$work_dir/state.mdcx" ]] || fail "work stream must contain state.mdcx"
-lease="$("$SCRIPTS_DIR/state-lease" status --work-dir "$work_dir" --token "$token")" || fail "lease status is unavailable"
+lease="$("$SCRIPTS_DIR/state-lease" status --work-dir "$work_dir")" || fail "lease status is unavailable"
 jq -e '.status == "held"' <<<"$lease" >/dev/null || fail "a current main-agent lease is required"
 state_root="$(dirname "$(dirname "$work_dir")")"
 # approval nodes name their approver in the state root's actors.mdcx
