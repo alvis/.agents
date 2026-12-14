@@ -302,6 +302,16 @@ describe("runBatch", () => {
     expect(batch.results.map(({ status }) => status)).toEqual(["ok", "truncated", "truncated"]);
   });
 
+  it("calls discard for the item it ran and dropped, and names labels in the notice when told the noun", () => {
+    const discarded: number[] = [];
+    const big = "a".repeat(REPLY_BUDGET - 300);
+    const batch = runBatch(["x", "y", "z"], () => ({ status: "ok", text: big }), { noun: "ref", discard: (index) => discarded.push(index) });
+
+    expect(discarded).toEqual([1]);
+    expect(batch.text.endsWith("## 2..3 · truncated\ncontinue with ref y, z")).toBe(true);
+    expect(runBatch(["x", "y"], () => ({ status: "ok", text: big }), { noun: "ref" }).text.endsWith("## 2 · truncated\ncontinue with ref y")).toBe(true);
+  });
+
   it("passes the issues of an item on", () => {
     const issue = { code: "legacy", message: "m" } as never;
     const batch = runBatch(["a", "b"], (index) => ({ status: index === 0 ? "legacy_stream" : "ok", text: "t", issues: index === 0 ? [issue] : undefined }));

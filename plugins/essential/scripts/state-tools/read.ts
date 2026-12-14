@@ -22,7 +22,7 @@ import {
   slugOf,
 } from "./documents.ts";
 import { FIND_FIELDS, findWith } from "./find.ts";
-import { briefView, newTaskSeen, runnableView, taskParts, taskView } from "./presets.ts";
+import { briefView, newTaskSeen, runnableView, snapshotSeen, taskParts, taskView } from "./presets.ts";
 import { isTypo, whereOf } from "./query.ts";
 import {
   bodyOf,
@@ -194,8 +194,18 @@ export function readBatch(session: StateSession, input: StateReadInput, options:
 
   // one record of what the reply printed, so a parent or plan section appears once whichever item names it
   const seen = newTaskSeen();
+  // an item the batch drops for its budget leaves nothing recorded as printed
+  let undo = (): void => undefined;
 
-  return runBatch(labelsOf(items as readonly ReadItem[]), (index) => readItem(session, input, items[index] as ReadItem, options, seen));
+  return runBatch(
+    labelsOf(items as readonly ReadItem[]),
+    (index) => {
+      undo = snapshotSeen(seen);
+
+      return readItem(session, input, items[index] as ReadItem, options, seen);
+    },
+    { discard: () => undo() },
+  );
 }
 
 /**
@@ -459,7 +469,18 @@ function taskRead(session: StateSession, scope: string | undefined, loaded: Load
 
   if (typeof ref === "string") return taskView(session, loaded, ref, read, { ...options, list: false }) as StateReadResult;
 
-  return runBatch(refs, (index) => taskView(session, loaded, refs[index] as string, read, { ...options, list: refs.length > 1 }) as StateReadResult);
+  // a ref the list drops for its budget leaves nothing recorded as printed
+  let undo = (): void => undefined;
+
+  return runBatch(
+    refs,
+    (index) => {
+      undo = snapshotSeen(seen);
+
+      return taskView(session, loaded, refs[index] as string, read, { ...options, list: refs.length > 1 }) as StateReadResult;
+    },
+    { noun: "ref", discard: () => undo() },
+  );
 }
 
 /**
