@@ -25,7 +25,7 @@ export type IntentOp =
       readonly evidence: readonly EvidenceInput[];
       /** the outcome, which the event and any new evidence node carry */
       readonly summary: string;
-      /** the next action and owner; each one left out is derived once every op of the call has run, and the call's last finish wins */
+      /** the next action and owner; an explicit value wins over the derived one, the call's later finish or `set` winning, and each one no op names is derived once every op has run */
       readonly next?: { readonly action?: string; readonly owner?: string };
     }
   | {
@@ -373,22 +373,43 @@ function rollUp(children: readonly TaskNode[], runnable: ReadonlySet<string>): s
   return children.some((task) => status(task) === "working" || runnable.has(task.ref)) ? "working" : "blocked";
 }
 
-/** what the next action says when required work remains yet no task can start */
-export const BLOCKED_NEXT = "No task can start; resolve what the remaining required tasks wait on.";
+/** how many waited-on tasks the blocked next action names; past three the line stops being one imperative sentence */
+const WAITING_LIMIT = 3;
+
+/**
+ * words the next action when required work remains yet no task can start: the tasks the remaining required leaves wait
+ * on, a leaf that cannot start in its own status standing for itself, so the agent need not read them
+ * @param tasks every task of the stream
+ * @returns `No task can start; waiting on <ref> (<status>), …`
+ */
+function blockedNext(tasks: readonly TaskNode[]): string {
+  const graph = graphOf(tasks);
+  const statusOf = (ref: string): string => {
+    const task = tasks.find((candidate) => candidate.ref === ref);
+
+    return task === undefined ? "missing" : fieldText(task, "status");
+  };
+  const remaining = tasks.filter((task) => task.attributes?.required === true && !graph.parents.has(task.ref) && fieldText(task, "status") !== "done");
+  const waited = [...new Set(remaining.flatMap((task) => (["planned", "working"].includes(fieldText(task, "status")) ? waitingOn(graph, task) : [task.ref])))];
+  const named = waited.slice(0, WAITING_LIMIT).map((ref) => `${ref} (${statusOf(ref)})`);
+
+  return `No task can start; waiting on ${named.join(", ")}${waited.length > WAITING_LIMIT ? ", …" : ""}`;
+}
 
 /**
  * plans the next action and owner from the tasks as the call leaves them: what the op names, else the first runnable
- * task and its owner's agent or role, which every task names, else submission or the blocked line, both the main agent's
+ * task and its owner's agent or role, which every task names, else submission or what the remaining work waits on, both the
+ * main agent's
  * @param root the stream's front matter
  * @param tasks the tasks after every op of the call
- * @param next what the call's last finish names
+ * @param next the explicit values that won
  * @returns the ops for the values that change
  */
 export function nextOps(root: Readonly<Record<string, unknown>>, tasks: readonly TaskNode[], next: { readonly action?: string; readonly owner?: string } | undefined): readonly UpdateOp[] {
   const { runnable, remaining } = outlook(tasks);
   const [first] = runnable;
   const owner = first?.attributes?.owner as { readonly agent?: string; readonly role: string } | undefined;
-  const action = next?.action ?? (first === undefined ? (remaining ? BLOCKED_NEXT : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
+  const action = next?.action ?? (first === undefined ? (remaining ? blockedNext(tasks) : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
   const nextOwner = next?.owner ?? (owner === undefined ? ACTOR : (owner.agent ?? owner.role));
 
   return [

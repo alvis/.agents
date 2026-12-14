@@ -67,7 +67,8 @@ export interface StagedRemoval {
 
 /** what one lease-verified write or removal did */
 export type WriteResult =
-  | { readonly status: "written" }
+  /** `marked` when state-write also marked the owning session's checkpoint pending */
+  | { readonly status: "written"; readonly marked?: boolean }
   /** the target no longer held the expected bytes, so nothing was written to it */
   | { readonly status: "stale"; readonly detail: string }
   | { readonly status: "lease_lost"; readonly detail: string }
@@ -92,8 +93,8 @@ export interface StateTransaction {
 
 /** how a transaction ended */
 export type TransactionOutcome =
-  /** every staged document was written, the work root last */
-  | { readonly status: "committed"; readonly written: readonly string[] }
+  /** every staged document was written, the work root last; `marked` when any write marked the owner's checkpoint pending */
+  | { readonly status: "committed"; readonly written: readonly string[]; readonly marked: boolean }
   /** a staged document or the overlaid stream was refused; nothing was written */
   | {
       /** `legacy_stream` when any issue names a legacy Markdown state document */
@@ -288,6 +289,7 @@ function applyWrites(
     order.map((path) => [path, priorBytes(stateRoot, path)]),
   );
   const written: string[] = [];
+  let marked = false;
   // a writer can fail after replacing its target (state-write records the
   // checkpoint after the replace) or midway through it (a copy fallback), so a
   // changed failed path counts as written
@@ -333,9 +335,10 @@ function applyWrites(
     }
 
     written.push(path);
+    marked ||= result.marked === true;
   }
 
-  return { status: "committed", written };
+  return { status: "committed", written, marked };
 }
 
 /**
@@ -461,7 +464,7 @@ export function stateWriter(
     );
     const detail = `${completed.stdout}${completed.stderr}`.trim();
 
-    if (completed.status === 0) return { status: "written" };
+    if (completed.status === 0) return { status: "written", marked: markedBy(completed.stdout) };
 
     if (completed.status === 3) return { status: "stale", detail };
 
@@ -472,6 +475,19 @@ export function stateWriter(
           detail: detail || String(completed.error ?? "state-write failed"),
         };
   };
+}
+
+/**
+ * reads whether state-write marked the owning session's checkpoint pending, from the receipt it prints
+ * @param stdout what state-write printed
+ * @returns true only when the receipt says so
+ */
+function markedBy(stdout: string): boolean {
+  try {
+    return (JSON.parse(stdout) as { readonly checkpoint?: unknown }).checkpoint === "pending";
+  } catch {
+    return false;
+  }
 }
 
 /**

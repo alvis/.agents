@@ -194,7 +194,9 @@ describe("fn:stateUpdate intents", () => {
         "nextOwner → devops",
         "state/evidence.mdcx opened with state/001-evidence.mdcx",
       ]);
-      expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx · checkpoint marked pending");
+      expect(rest.join("\n")).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
+      // the test writer marks no checkpoint
+      expect(result.text).not.toContain("checkpoint");
     });
 
     it("should carry the next runnable task in full after a finish that only mentions it", () => {
@@ -427,6 +429,42 @@ describe("fn:stateUpdate intents", () => {
       expect(result.text.split("\n")[1]).toContain("nextAction → task-CDR: Publish the changelog");
     });
 
+    it.each([
+      ["a set of the call after the finish", [FINISH_NOTES, { set: "@nextAction", to: "Ask the user which tag to cut." }], "Ask the user which tag to cut."],
+      [
+        "the only finish naming one, before a finish naming none",
+        [{ ...FINISH_NOTES, next: { action: "Cut the tag by hand." } }, { finish: "task-REL02", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Tagged" }],
+        "Cut the tag by hand.",
+      ],
+      [
+        "the later of two finishes naming one",
+        [{ ...FINISH_NOTES, next: { action: "Cut the tag by hand." } }, { finish: "task-REL02", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Tagged", next: { action: "Publish the changelog now." } }],
+        "Publish the changelog now.",
+      ],
+    ] as const)("should write the explicit next action %s names over the derived one, reporting it once", (_, ops, action) => {
+      const tree = releaseTree();
+
+      const result = run(tree, ops as readonly UpdateOp[]);
+      const changes = result.text.split("\n")[1]?.split(" · ") ?? [];
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toContain(`nextAction: ${action}`);
+      expect(changes.filter((change) => change.startsWith("nextAction "))).toEqual([`nextAction → ${action}`]);
+    });
+
+    it("should name what the remaining required tasks wait on when none can start", () => {
+      const tree = releaseTree();
+
+      tree.write(state, tree.read(state).replace("{status: planned, summary: Tag the release", "{status: blocked, unblock: Wait for the tag window, summary: Tag the release"));
+
+      const result = run(tree, [FINISH_NOTES]);
+      const source = tree.read(state);
+
+      expect(result.status).toBe("ok");
+      expect(source).toContain('nextAction: "No task can start; waiting on task-REL02 (blocked), task-REL (planned)"');
+      expect(source).toContain("nextOwner: main-agent");
+    });
+
     it("should name the next runnable task's role as the next owner when it names no agent", () => {
       const tree = releaseTree();
 
@@ -555,6 +593,31 @@ describe("fn:stateUpdate intents", () => {
         inputs: [{ uri: "../goal.mdcx#sc-1", hash }],
       });
       expect(result.text.split("\n")[1]?.split(" · ")[0]).toBe("+ev-manual → state/001-evidence.mdcx");
+    });
+
+    it("should refuse new evidence sent to a named segment whose ref the registry holds", () => {
+      const tree = releaseTree();
+
+      tree.write(evidenceIndex, evidenceLog("segments: [001-evidence.mdcx]\n"));
+      tree.write(segment("001"), evidenceLog("", evidenceNode("ev-seg")));
+
+      const result = run(tree, [{ ...proof("ev-contract-tests"), slug: "001-evidence" } as UpdateOp]);
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 1 append ev-contract-tests: ev-contract-tests already names evidence in state.mdcx; pick another ref" });
+    });
+
+    it("should route new evidence sent to an older named segment into the current one", () => {
+      const tree = releaseTree();
+
+      tree.write(evidenceIndex, evidenceLog("segments: [001-evidence.mdcx, 002-evidence.mdcx]\n"));
+      tree.write(segment("001"), evidenceLog("", evidenceNode("ev-seg")));
+      tree.write(segment("002"), evidenceLog("", evidenceNode("ev-seg-2")));
+
+      const result = run(tree, [{ ...proof("ev-one"), slug: "001-evidence" } as UpdateOp]);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(segment("001"))).not.toContain("#ev-one");
+      expect(tree.read(segment("002"))).toContain("#ev-one");
     });
 
     it("should read a path in an evidence-log append relative to the log's folder", () => {

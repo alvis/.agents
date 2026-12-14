@@ -678,20 +678,25 @@ function joinRun(call: Call, run: Run | undefined, draft: Draft, op: UpdateOp, i
 }
 
 /**
- * tells whether an op adds an evidence node to the stream's registry or to its evidence log as a whole, which the tools
+ * tells whether an op adds an evidence node to the stream's registry or to any evidence-log document, which the tools
  * send to the current evidence segment instead
  * @param call the working set
  * @param op the op
  * @param doc the document it names
  * @param slug the file of a kind that has several
- * @returns true for an append or insert of `state:evidence` into `state.mdcx`, and an append to the log without a slug
+ * @returns true for an append or insert of `state:evidence` into `state.mdcx` or an evidence-log document
  */
 function isNewEvidence(call: Call, op: UpdateOp, doc: string, slug: string | undefined): boolean {
-  if (doc === EVIDENCE.kind) return slug === undefined && "append" in op;
-
   const node = "append" in op ? op.append : "insert" in op ? op.insert : undefined;
 
-  return node !== undefined && node.type.replace(/^state:/, "") === "evidence" && isRegistry(draftOf(call, doc, slug).path);
+  if (node === undefined) return false;
+
+  // an evidence log holds only evidence, and the tools own which of its segments takes a new node
+  if (doc === EVIDENCE.kind) return true;
+
+  const path = node.type.replace(/^state:/, "") === "evidence" ? draftOf(call, doc, slug).path : undefined;
+
+  return path !== undefined && (isRegistry(path) || kindForPath(path) === EVIDENCE.kind);
 }
 
 /**
@@ -712,6 +717,7 @@ function routedEvidence(call: Call, op: UpdateOp, doc: string, slug: string | un
     throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: ${node.ref} already names evidence in ${displayOf(call, holder)}; pick another ref`]));
   }
 
+  // every evidence-log document sits in the stream's `state/` folder, which the segment shares
   const named = doc === EVIDENCE.kind ? `${call.scope}/state/${EVIDENCE.name}.mdcx` : draftOf(call, doc, slug).path;
   const folder = `${call.scope}/state`;
   const moved: NodeInput = node.attrs === undefined ? node : { ...node, attrs: rebasedUris(node.attrs, named, folder) as Readonly<Record<string, StateValue>> };
@@ -760,7 +766,8 @@ function evidenceRefs(call: Call): ReadonlyMap<string, string> {
 
 /**
  * writes the next action and owner once every op of the call has run, so they follow every roll-up; only a call that
- * finishes a task derives them
+ * finishes a task writes them. Per key, an explicit value wins over the derived one, and of the explicit ones the later
+ * op's: a finish's `next`, which is written here, or a `set` of the key, which already wrote it
  * @param call the working set
  * @param input the call
  */
@@ -771,9 +778,23 @@ function deriveNext(call: Call, input: StateUpdateInput): void {
 
   const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
   const root = (rootOf(parsedOf(stream), "stream").node as NodeView).attributes ?? {};
+  const fields = { nextAction: "action", nextOwner: "owner" } as const;
+  const next: { action?: string; owner?: string } = {};
+  const setKeys = new Set<string>();
+
+  for (const [key, field] of Object.entries(fields)) {
+    const named = input.ops.findLastIndex((op) => "finish" in op && op.next?.[field] !== undefined);
+    const set = call.applied.findLast((applied) => applied.path === stream.path && "set" in applied.op && applied.op.set === `@${key}` && !isIntent(input.ops[applied.index] as UpdateOp));
+
+    if (set !== undefined && set.index > named) setKeys.add(`@${key}`);
+    else if (named >= 0) next[field] = (input.ops[named] as Extract<IntentOp, { readonly finish: string }>).next?.[field];
+  }
+
   let run: Run | undefined;
 
-  for (const op of nextOps(root, tasksOf(stream), (input.ops[index] as Extract<IntentOp, { readonly finish: string }>).next)) run = joinRun(call, run, stream, op, index);
+  for (const op of nextOps(root, tasksOf(stream), next)) {
+    if (!setKeys.has((op as Extract<UpdateOp, { readonly set: string }>).set)) run = joinRun(call, run, stream, op, index);
+  }
 
   flush(call, run);
 }
@@ -2707,7 +2728,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
 
   switch (outcome.status) {
     case "committed":
-      return verified(call, success, covered);
+      return verified(call, success, covered, outcome.marked);
     case "lease_lost":
       call.landed.push(...outcome.written);
 
@@ -2728,9 +2749,10 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
  * @param call the working set
  * @param success the reply when every document landed
  * @param covered `<path>#<ref>` of each node the call's reads render
+ * @param marked whether state-write marked the owner's checkpoint pending
  * @returns the reply, never thrown away by a failing re-read or render once the files are written
  */
-function verified(call: Call, success: string, covered: ReadonlySet<string>): StateUpdateResult {
+function verified(call: Call, success: string, covered: ReadonlySet<string>, marked: boolean): StateUpdateResult {
   const written = changedDrafts(call);
 
   const unverified = (lines: readonly string[]): StateUpdateResult => ({ status: "unverified", text: [success.replace(/^ok · /, "unverified · "), ...lines].join("\n") });
@@ -2742,8 +2764,8 @@ function verified(call: Call, success: string, covered: ReadonlySet<string>): St
     return unverified([`unverified · could not re-read what this call wrote: ${(exception as Error).message}; read it before writing again`]);
   }
 
-  // state-write marks the owner's checkpoint pending for every canonical file whose bytes it changed, per `essential:directions/checkpoint.md`
-  if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")} · checkpoint marked pending` };
+  // state-write marks the checkpoint pending only for a session that owns the stream, per `essential:directions/checkpoint.md`
+  if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}${marked ? " · checkpoint marked pending" : ""}` };
 
   const homeOf = (applied: Applied): string => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path;
   const touched = Map.groupBy(
@@ -2981,7 +3003,12 @@ function sizeOf(draft: Draft): string {
 function reply(header: string, call: Call, citing: Citations): string {
   const [first] = call.applied;
   const main = (first as Applied).path;
-  const changes = call.applied.map((applied) => {
+  // a key set twice holds only the later value, so only that one is reported
+  const shown = call.applied.filter(
+    (applied, position) =>
+      !("set" in applied.op) || !call.applied.slice(position + 1).some((later) => later.path === applied.path && "set" in later.op && later.op.set === (applied.op as { readonly set: string }).set),
+  );
+  const changes = shown.map((applied) => {
     // new evidence an op named another document for says where it went
     if (applied.added && call.rerouted.has(applied.index)) return `${applied.change} → ${displayOf(call, applied.path)}`;
 

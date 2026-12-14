@@ -2183,9 +2183,29 @@ describe("fn:stateUpdate", () => {
       const verified = lines.findIndex((line) => line.startsWith("verified · "));
 
       expect(result.status).toBe("ok");
-      // state-write marks the checkpoint pending for every canonical file it changes
-      expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx · checkpoint marked pending");
+      // the test writer marks no checkpoint, so the reply claims none
+      expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx");
       expect(lines.slice(verified + 1)).toEqual([]);
+    });
+
+    it("should say the checkpoint is marked when state-write reports marking it", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree);
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.content);
+
+            return { status: "written", marked: true };
+          },
+        },
+      );
+
+      expect(result.text).toMatch(/^verified · state\.mdcx · checkpoint marked pending$/m);
     });
 
     it("should render what disk holds for the nodes it touched in a file that differs", () => {

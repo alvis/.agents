@@ -188,6 +188,17 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     expect(harness.checkpoint("complete", "--generation", "2")).toMatchObject({ status: 0 });
   });
 
+  it("should report a marked checkpoint only for a write by the session that owns the stream", async (context) => {
+    const harness = await createHarness(context);
+
+    expect(harness.write("state.mdcx", stream("Before registration"))).toMatchObject({ checkpoint: "untracked" });
+
+    harness.track();
+
+    expect(harness.write("state.mdcx", stream("After registration"))).toMatchObject({ checkpoint: "pending" });
+    expect(harness.write("state.mdcx", stream("After registration"))).toMatchObject({ checkpoint: "unchanged" });
+  });
+
   it("should checkpoint appended current journal segments while the index is unchanged", async (context) => {
     const harness = await createHarness(context);
     const index = journal("Opened segment 001");
