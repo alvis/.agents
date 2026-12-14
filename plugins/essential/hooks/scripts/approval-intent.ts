@@ -1,9 +1,13 @@
 #!/usr/bin/env bun
 /**
- * decides whether a user's submission approves the plan the assistant presented, for the approval hook (`approve-plan`). A false approval starts execution, so the wording must approve on its own, outside quotes and code, with no hold, negation, or question, and wording that names no plan, such as "approve" or "go ahead", counts only when the transcript shows the previous assistant turn presented one.
+ * decides whether a user's submission approves the plan the assistant presented, for the approval hook (`approve-plan`)
+ *
+ * a false approval starts execution, so the wording must approve on its own, outside quotes and code, with no hold, condition, negation, or question anywhere in the message; wording that names no plan, such as "approve" or "go ahead", counts only when the transcript shows the previous assistant turn presented one
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { isAbsolute } from "node:path";
+
+import { isFence, REQUIRED, sectionHeading } from "../../scripts/state-tools/plan-headings.ts";
 
 /** the verdict on a submission */
 export type SubmissionVerdict = { readonly approved: false } | { readonly approved: true; readonly plan: string | null };
@@ -48,8 +52,11 @@ const APPROVAL = new RegExp(
     ")$",
 );
 
-/** a clause that holds execution back, retracts, or makes approval conditional or partial, which cancels any approval in the same message */
-const HOLD = /^(?:not (?:yet|now)|wait|hold (?:on|off)|no|nope|nah|stop|later|cancel|never ?mind|scratch that|actually|on second thought|hmm+|if|once|first|except|before|until|unless|(?:don'?t|do not|never) (?:yet|start|begin|implement|proceed|execute|go|build|do|make|change|edit|write|code|commit|run|act))\b/;
+/** a clause that holds execution back, retracts, or excludes part of the plan, which cancels any approval in the same message */
+const HOLD = /^(?:not|wait|hold (?:on|off)|no|nope|nah|stop|later|cancel|never ?mind|scratch that|actually|on second thought|hmm+|first|(?:don'?t|do not|never) (?:yet|start|begin|implement|proceed|execute|go|build|do|make|change|edit|write|code|commit|run|act))\b/;
+
+/** a condition or exception wherever it appears, which makes approval conditional or partial and so cancels any approval in the same message */
+const CONDITION = /\b(?:if|unless|until|once|when|whenever|after|before|provided|providing|assuming|pending|as long as|so long as|subject to|except|excluding|in case|depending on)\b/;
 
 /** a retraction or deferral wherever it appears in a clause, which cancels any approval in the same message */
 const RETRACTION = /\b(?:changed? my mind|change of plans?|on hold|not ready|reconsider|never ?mind|scratch that|on second thought)\b/;
@@ -66,7 +73,7 @@ const REVISION = /\b(?:revise|update|change|add|rework|rewrite|fix|modify|edit|a
 /** one clause of the user's own words */
 interface Clause {
   readonly text: string;
-  /** a question mark ends it */
+  /** a question mark ends its sentence */
   readonly question: boolean;
   /** it shares its sentence piece with a clause joined by "and", "but", "then", or "also" */
   readonly joined: boolean;
@@ -91,18 +98,20 @@ export function ownWords(prompt: string): string {
 }
 
 /**
- * splits words into clauses at sentence punctuation and joining words; a colon does not split, so "status: approved" stays one clause that approves nothing
+ * splits words into sentences, then into clauses at commas and joining words; a colon does not split, so "status: approved" stays one clause that approves nothing
  * @param words the user's own words
- * @returns the clauses, stripped of leading and trailing filler
+ * @returns the clauses, stripped of leading and trailing filler, each marked as a question when its sentence asks one
  */
 function clausesOf(words: string): Clause[] {
   const clauses: Clause[] = [];
   const filler = new RegExp(String.raw`^(?:${FILLER}\b[\s!]*)+|(?:[\s]+${FILLER})+$`, "g");
 
-  for (const [, body = "", ends = ""] of words.matchAll(/([^.!?;,\n]*)([.!?;,\n]*)/g)) {
-    const parts = body.split(/\b(?:and|but|then|also)\b/).map((part) => part.replace(/\s+/g, " ").trim().replace(filler, "").trim()).filter((part) => part !== "");
+  for (const [, sentence = "", ends = ""] of words.matchAll(/([^.!?;\n]*)([.!?;\n]*)/g)) {
+    for (const piece of sentence.split(",")) {
+      const parts = piece.split(/\b(?:and|but|then|also)\b/).map((part) => part.replace(/\s+/g, " ").trim().replace(filler, "").trim()).filter((part) => part !== "");
 
-    for (const text of parts) clauses.push({ text, question: ends.includes("?"), joined: parts.length > 1 });
+      for (const text of parts) clauses.push({ text, question: ends.includes("?"), joined: parts.length > 1 });
+    }
   }
 
   return clauses;
@@ -118,7 +127,7 @@ export function approvalWording(prompt: string): ApprovalWording | undefined {
   let found: ApprovalWording | undefined;
 
   for (const clause of clauses) {
-    if (HOLD.test(clause.text) || RETRACTION.test(clause.text) || REVISION.test(clause.text)) return undefined;
+    if (HOLD.test(clause.text) || CONDITION.test(clause.text) || RETRACTION.test(clause.text) || REVISION.test(clause.text)) return undefined;
 
     if (APPROVING_VERB.test(clause.text) && (clause.question || NEGATION.test(clause.text))) return undefined;
 
@@ -227,18 +236,26 @@ function exitPlans(content: unknown): string[] {
 }
 
 /**
- * whether an assistant turn presents a plan: Codex's proposed-plan block, or, outside code, the Goal heading `essential:directions/plan.md` requires with at least one other heading it requires
+ * tells whether an assistant turn presents a plan: Codex's proposed-plan block, or, outside code, every section heading `approve-plan` refuses to save a plan without
  * @param turn the turn's text
  * @returns true when it presents a plan
  */
 export function presentsPlan(turn: string): boolean {
   if (/<proposed_plan>/.test(turn)) return true;
 
-  const prose = turn.replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, " ");
+  const found = new Set<string>();
+  let fenced = false;
 
-  return /^#{1,6}[ \t].*\bgoal\b/im.test(prose) && /^#{1,6}[ \t].*\b(?:context|requirements|boundary|direction|tasks)\b/im.test(prose);
+  for (const line of turn.split("\n")) {
+    if (isFence(line)) fenced = !fenced;
+
+    const name = fenced ? undefined : sectionHeading(line)?.name;
+
+    if (name !== undefined) found.add(name);
+  }
+
+  return REQUIRED.every((heading) => found.has(heading));
 }
-
 
 /**
  * decides whether a submission approves the presented plan

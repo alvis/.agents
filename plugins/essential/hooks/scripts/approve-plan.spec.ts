@@ -114,7 +114,7 @@ describe("approved plan hook delivery", () => {
   ])("should recognize the natural approval %j right after a presented plan", (prompt) => withRoot((root) => {
     const transcript = join(root, "transcript.jsonl");
 
-    writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "## 🎯 Goal\nDeliver.\n\n## 🗂️ Tasks\n- one" }] } })}\n`);
+    writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: approvedPlan() }] } })}\n`);
 
     expect(parse(runHook({ hook_event_name: "UserPromptSubmit", prompt, session_id: "claude-session", transcript_path: transcript }, "claude", root))).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("directions/approve-plan.md") } });
   }));

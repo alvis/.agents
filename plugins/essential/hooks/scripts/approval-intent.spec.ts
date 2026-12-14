@@ -4,9 +4,13 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { approvedPlan } from "../../scripts/state-tools/plan-projection-test-support.ts";
 import { approvalWording, decideSubmission, lastAssistantTurn, presentsPlan, readTranscriptTail, TRANSCRIPT_TAIL_BYTES } from "./approval-intent.ts";
 
-const PLAN = "## 🎯 Goal\nDeliver.\n\n## Tasks\n- one";
+const PLAN = approvedPlan();
+
+/** a drafted pull-request body, whose Goal, Requirements, and Context headings do not make it a plan */
+const PR_BODY = "📌\n\nSummary.\n\n## 🎯 Goal\nShip.\n\n## ✅ Requirements\n- one\n\n## 🧵 Context\nWhy.\n\n## ⚠️ Risk\nLow.";
 
 /**
  * a Claude Code transcript line
@@ -86,6 +90,13 @@ describe("fn:approvalWording", () => {
     "approve the plan, I changed my mind",
     "Go ahead with the plan; put it on hold until Monday.",
     "Review status: APPROVED",
+    "Go ahead, when the tests pass",
+    "Approve, assuming CI is green",
+    "approved, pending review from Sam",
+    "Approve, or should we wait?",
+    "Approve. Not the migration though.",
+    "Implement the plan, provided the API is stable",
+    "go ahead with the plan as long as nothing breaks",
   ])("should not read %j as approval", (prompt) => {
     expect(approvalWording(prompt)).toBeUndefined();
   });
@@ -133,7 +144,10 @@ describe("fn:presentsPlan", () => {
     ["a plan with its required headings", PLAN, true],
     ["a Codex proposed plan", "<proposed_plan>\nShip it.\n</proposed_plan>", true],
     ["a lone summary heading", "## Plan for next steps\nLater.", false],
-    ["headings inside code", "```\n# Goal\n# Tasks\n```", false],
+    ["headings inside code", `\`\`\`\n${PLAN}\n\`\`\``, false],
+    ["a plan missing a required heading", approvedPlan({ without: "direction" }), false],
+    ["a drafted pull-request body", PR_BODY, false],
+    ["a review body with a combined heading", "### 🎯 Goal and Requirements\nDiverges.\n\n### 🧪 Tests\nConvincing.", false],
   ])("should judge %s", (_, turn, presented) => {
     expect(presentsPlan(turn)).toBe(presented);
   });
@@ -163,6 +177,7 @@ describe("fn:decideSubmission", () => {
     ["without a transcript", undefined],
     ["when the last assistant turn presented no plan", ANSWERED],
     ["when the transcript is unrecognized", '{"kind":"other"}'],
+    ["when the last assistant turn drafted a pull-request body", [claude("user", "Draft the PR."), claude("assistant", [{ type: "text", text: PR_BODY }])].join("\n")],
   ])("should refuse contextual wording %s", (_, transcript) => {
     expect(decideSubmission("go ahead", transcript)).toEqual({ approved: false });
   });
