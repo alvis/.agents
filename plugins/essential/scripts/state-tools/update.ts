@@ -93,7 +93,7 @@ export type UpdateOp =
       }
     | { readonly remove: string }
     | {
-        /** a kind that has many files, such as `decision`; the op's `slug` names the new file */
+        /** a kind that has many files, such as `decision`, whose new file the op's `slug` names; or a kind that has one, such as `discovery`, whose file is absent */
         readonly create: string;
         /** its front matter; the tools write `kind`, `type` and `schema` */
         readonly attrs: Readonly<Record<string, StateValue>>;
@@ -300,9 +300,6 @@ const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
 
 /** kinds whose next file the tools open when one fills, so an op can only write less to it */
 const SEGMENTED_KINDS: ReadonlySet<DocumentKind> = new Set(["journal", "evidence-log"]);
-
-/** single-file kinds an op may create while absent: the overviews opened with the first child of their folder */
-const LAZY_KINDS: ReadonlySet<DocumentKind> = new Set(["record-index", "review"]);
 
 /** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -1430,7 +1427,8 @@ function applyStep(call: Call, draft: Draft, op: UpdateOp, index: number): Step 
 }
 
 /**
- * stages a new document of a kind that has many files, as a create op names it
+ * stages a new document as a create op names it: a file of a kind that has many, or the absent file of a kind that has
+ * one in this stream's folder
  * @param call the working set
  * @param op the op
  * @param index its position
@@ -1444,32 +1442,27 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   if (!Object.hasOwn(STATE_DOCUMENTS, op.create)) throw refuse(`unknown kind '${op.create}'. Kinds: ${Object.keys(STATE_DOCUMENTS).join(", ")}`);
 
   const kind = op.create as DocumentKind;
-  const patterns = STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`)).filter((pattern) => pattern.includes("*"));
-
-  // an overview is opened with the first child of its folder, per essential:references/overviews.md
-  const lazy = patterns.length === 0 && LAZY_KINDS.has(kind) ? STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`)) : undefined;
-
-  if (patterns.length === 0 && lazy === undefined) throw refuse(`${kind} has one file; edit it rather than create one`);
-
   const uncreated = UNCREATED_KINDS[kind];
 
   // an intent's own create, such as decide's, is the route the refusal names
   if (uncreated !== undefined && !call.intents.has(index)) throw refuse(uncreated);
 
+  const single = singleFiles(call, kind);
+
   // the lease guards this stream's folder only, so a file elsewhere is never this call's to make
-  const inside = patterns.filter((pattern) => pattern.startsWith(`${call.scope}/`));
+  if (single?.length === 0) throw refuse(`${kind} lives outside this stream's folder; create writes only under ${call.scope}/`);
+
+  const inside = scopedPaths(call, kind).filter((pattern) => pattern.includes("*") && pattern.startsWith(`${call.scope}/`));
 
   // a lease-free call creates the memory it writes, which openMemory already matched to the call's agent
   const own = kind === "memory" && call.memory !== undefined ? memoryPath(call.memory) : undefined;
 
-  if (own === undefined && inside.length === 0 && lazy === undefined) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
+  if (single === undefined && own === undefined && inside.length === 0) throw refuse(`${kind} files live outside this stream's folder; create writes only under ${call.scope}/`);
 
-  const path = own ?? (lazy === undefined ? slugged(kind, inside, op.slug, refuse) : lazy.find((candidate) => (lazy.length === 1 ? op.slug === undefined : posix.basename(candidate, ".mdcx") === op.slug)));
-
-  if (path === undefined) throw refuse(`${kind} is one of ${lazy?.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
+  const path = own ?? (single === undefined ? slugged(kind, inside, op.slug, refuse) : singleFile(call, kind, single, op.slug, refuse));
 
   if (call.drafts.has(path) || call.session.content(path) !== undefined || existsSync(join(call.session.root, path))) {
-    throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}, slug: ${op.slug}`);
+    throw refuse(`${displayOf(call, path)} already exists; edit it with doc: ${kind}${op.slug === undefined ? "" : `, slug: ${op.slug}`}`);
   }
 
   const engine = Object.keys(op.attrs).find((key) => ENGINE_KEYS.has(key));
@@ -1483,6 +1476,9 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
   if (twice !== undefined) throw refuse(`${twice.ref} is given twice`);
 
   for (const node of nodes) refuseNodeKeys(kind, node, op, index);
+
+  // a ledger's first nodes are held to what an append to it may add
+  if (LEDGER_KINDS.has(kind)) for (const node of nodes) refuseLedgerNode({ kind, path }, node, refuse);
 
   if (kind === "stream") {
     // a child refines registry tasks and introduces none, per essential:references/state-format.md
@@ -1521,13 +1517,52 @@ function create(call: Call, op: Extract<UpdateOp, { readonly create: string }>, 
 }
 
 /**
- * writes the front-matter keys a created document's kind declares that only the tools write: the stream it belongs to,
- * the revision this call writes, and the time
+ * lists a kind's path patterns with the stream folder filled in as the call's
  * @param call the working set
- * @param kind the created document's kind
- * @param refuse words a refusal of the create
- * @returns the keys and their values
+ * @param kind the kind
+ * @returns its paths and patterns
  */
+function scopedPaths(call: Call, kind: DocumentKind): readonly string[] {
+  return STATE_DOCUMENTS[kind].paths.map((pattern) => pattern.replace(/^works\/\*\//, `${call.scope}/`));
+}
+
+/**
+ * lists the files of a kind that has a fixed set of them, such as `discovery` or the record indexes, that sit in this stream's folder
+ * @param call the working set
+ * @param kind the kind
+ * @returns the paths, empty when every file sits outside the folder, or undefined when the kind has a file per slug
+ */
+function singleFiles(call: Call, kind: DocumentKind): readonly string[] | undefined {
+  const paths = scopedPaths(call, kind);
+
+  return paths.some((path) => path.includes("*")) ? undefined : paths.filter((path) => path.startsWith(`${call.scope}/`));
+}
+
+/**
+ * picks the file a create of a single-file kind starts
+ * @param call the working set
+ * @param kind the kind
+ * @param files its files in this stream's folder
+ * @param slug the slug the op gives, which only a kind with several files takes
+ * @param refuse words a refusal
+ * @returns the path
+ */
+function singleFile(call: Call, kind: DocumentKind, files: readonly string[], slug: string | undefined, refuse: (reason: string) => Halt): string {
+  const [only] = files;
+
+  if (files.length === 1 && only !== undefined) {
+    if (slug !== undefined) throw refuse(`${kind} has one file, ${displayOf(call, only)}; create it without slug`);
+
+    return only;
+  }
+
+  const path = files.find((candidate) => posix.basename(candidate, ".mdcx") === slug);
+
+  if (path === undefined) throw refuse(`${kind} is one of ${files.map((candidate) => posix.basename(candidate, ".mdcx")).join(", ")}; name it with slug`);
+
+  return path;
+}
+
 /**
  * places a new file of a kind with many files by its slug
  * @param kind the kind
@@ -1548,6 +1583,14 @@ function slugged(kind: DocumentKind, inside: readonly string[], slug: string | u
   return path;
 }
 
+/**
+ * writes the front-matter keys a created document's kind declares that only the tools write: the stream it belongs to,
+ * the revision this call writes, and the time
+ * @param call the working set
+ * @param kind the created document's kind
+ * @param refuse words a refusal of the create
+ * @returns the keys and their values
+ */
 function toolWritten(call: Call, kind: DocumentKind, refuse: (reason: string) => Halt): Readonly<Record<string, StateValue>> {
   const declared = attributeNames(kind, STATE_DOCUMENTS[kind].root);
   const values: Readonly<Record<string, () => StateValue>> = {
@@ -1722,9 +1765,20 @@ function refuseLedgerEdit(draft: Draft, op: UpdateOp, index: number): void {
     throw refuse(`${draft.kind} only grows: append a new node at its end; an existing node, its body, and the front matter never change`);
   }
 
+  refuseLedgerNode(draft, op.append, refuse);
+}
+
+/**
+ * refuses a node a ledger never takes, whether appended or written by the create that starts the ledger: a legacy approval,
+ * or an approval of a plan or a charter, which only the route that checks the user's receipt records
+ * @param draft the ledger's kind and path
+ * @param node the node
+ * @param refuse words a refusal
+ */
+function refuseLedgerNode(draft: Pick<Draft, "kind" | "path">, node: NodeInput, refuse: (reason: string) => Halt): void {
   if (draft.kind !== "approvals") return;
 
-  const attributes = op.append.attrs ?? {};
+  const attributes = node.attrs ?? {};
   const { subject } = attributes;
   const uri = typeof subject === "object" && subject !== null && !Array.isArray(subject) ? (subject as Readonly<Record<string, StateValue>>).uri : undefined;
 
@@ -2124,7 +2178,9 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
   const created = [...call.drafts.values()].find(
     (draft) =>
       draft.created !== undefined &&
-      (doc === draft.kind ? slug === slugOf(draft.kind, draft.path) : [doc, `${doc}.mdcx`].some((file) => [file, posix.join(call.scope, file)].includes(draft.path))),
+      (doc === draft.kind
+        ? slug === slugOf(draft.kind, draft.path) || (slug === undefined && singleFiles(call, draft.kind)?.length === 1)
+        : [doc, `${doc}.mdcx`].some((file) => [file, posix.join(call.scope, file)].includes(draft.path))),
   );
 
   if (created !== undefined) return created;
@@ -2135,7 +2191,7 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
     throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${choice.issue.message}` });
   }
 
-  if (choice.status === "missing") throw new Halt({ status: "not_found", text: choice.message });
+  if (choice.status === "missing") throw new Halt({ status: "not_found", text: `${choice.message}${startHint(call, doc, slug)}` });
 
   if (choice.status === "listing") {
     const names = choice.paths.map((path) => basename(path, ".mdcx"));
@@ -2152,6 +2208,29 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
 
 
   return loadDraft(call, path, choice.kind);
+}
+
+/**
+ * names the create op that starts an absent document an op addresses, when it is a single-file document of this stream
+ * an op may create
+ * @param call the working set
+ * @param doc the kind or path the op names
+ * @param slug the file of a kind that has several
+ * @returns `; start it with {create: …}`, or nothing when no create starts it
+ */
+function startHint(call: Call, doc: string, slug: string | undefined): string {
+  const named = Object.hasOwn(STATE_DOCUMENTS, doc) ? (doc as DocumentKind) : undefined;
+  const path = named === undefined ? posix.normalize(posix.join(call.scope, doc.endsWith(".mdcx") ? doc : `${doc}.mdcx`)) : undefined;
+  const kind = named ?? (path === undefined ? undefined : kindForPath(path));
+
+  if (kind === undefined || REFUSED_KINDS[kind] !== undefined || UNCREATED_KINDS[kind] !== undefined) return "";
+
+  const files = singleFiles(call, kind) ?? [];
+  const file = path ?? (files.length === 1 ? files[0] : files.find((candidate) => posix.basename(candidate, ".mdcx") === slug));
+
+  if (file === undefined || !files.includes(file)) return "";
+
+  return `; start it with {create: "${kind}"${files.length === 1 ? "" : `, slug: "${posix.basename(file, ".mdcx")}"`}, attrs: {…}}`;
 }
 
 /**

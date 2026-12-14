@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createStateTree, edit, example, WORK } from "../state-codec/test-support.ts";
 import { receiptHash } from "../state-codec/receipt.ts";
 import { stateWriter } from "../state-transaction.ts";
+import { stateRead } from "./read.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StagedRemoval, StagedWrite, StateWriter, WriteResult } from "../state-transaction.ts";
@@ -689,7 +690,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, doc: "discovery", ops: [{ remove: "x" }] }, depsFor(tree));
 
       expect(result.status).toBe("not_found");
-      expect(result.text).toBe("no discovery document");
+      expect(result.text).toBe('no discovery document; start it with {create: "discovery", attrs: {…}}');
     });
 
     it("should refuse a kind with several documents when no slug picks one", () => {
@@ -2411,6 +2412,145 @@ describe("fn:stateUpdate", () => {
       expect(() => tree.read(created)).toThrow();
     });
 
+    describe("a single-file document", () => {
+      const discovery = `${work}/state/discovery.mdcx`;
+      const observation: NodeInput = { type: "observation", ref: "obs-e1", attrs: { observedAt: "2026-12-13T09:00:00Z" }, body: "The ledger starts here." };
+
+      // each row lists the files the fixture links the document from, which go with it so its absence breaks no link
+      it.each([
+        ["discovery", "state/discovery.mdcx", {}, [observation], []],
+        ["plan-detail", "state/plan.mdcx", {}, [{ type: "task-detail", ref: "task-LFE" }], []],
+        ["working", "state/working.mdcx", { focus: "Discovery", handback: "Resume the ledger" }, [], []],
+        ["revisions", "state/revisions.mdcx", {}, [], []],
+        ["unresolved", "state/unresolved.mdcx", {}, [], []],
+        ["approvals", "approvals.mdcx", {}, [], ["state/revisions.mdcx", "proposals/zod-only.mdcx", "changes/vendored-zod.mdcx"]],
+      ] as const)("should start an absent %s at its declared path, readable back", (kind, file, attrs, nodes, linking) => {
+        const tree = createStateTree();
+
+        for (const absent of [file, ...linking]) rmSync(join(tree.root, work, absent), { force: true });
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: kind, attrs, nodes: nodes as readonly NodeInput[] }] }, depsFor(tree));
+        const written = tree.read(`${work}/${file}`);
+
+        expect(result.status).toBe("ok");
+        expect(result.text.split("\n")[1]).toBe(`+${file}`);
+        expect(written.startsWith(`---\n{ kind: state, type: ${kind}, `)).toBe(true);
+        expect(written).toContain("schema: essential.state/v1");
+        expect(written).toContain("workId: atlas-billing");
+        expect(stateRead(tree.root, { stream: WORK, doc: kind }).status).toBe("ok");
+      });
+
+      it("should bump the registry revision once and journal nothing, as any generic write", () => {
+        const tree = createStateTree();
+        const before = tree.read(journal);
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "discovery", attrs: {}, nodes: [observation] }] }, depsFor(tree));
+
+        expect(result.status).toBe("ok");
+        expect(tree.read(state)).toContain("stateRevision: 8");
+        expect(tree.read(journal)).toBe(before);
+      });
+
+      it("should write under the stream's lease, and nothing once it is lost", () => {
+        const tree = createStateTree();
+        const asked: string[] = [];
+        const deps = depsFor(tree, {
+          lease: {
+            status: (workId) => {
+              asked.push(workId);
+
+              return { status: "lost", detail: "another session holds it" };
+            },
+            renew: () => held(),
+          },
+        });
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "discovery", attrs: {}, nodes: [observation] }] }, deps);
+
+        expect(result.status).toBe("lease_lost");
+        expect(asked).toEqual([WORK]);
+        expect(existsSync(join(tree.root, discovery))).toBe(false);
+      });
+
+      it("should let later ops of the call append to the document it starts, by its kind or its path", () => {
+        const tree = createStateTree();
+        const second: NodeInput = { type: "observation", ref: "obs-e2", attrs: { observedAt: "2026-12-13T09:30:00Z" }, body: "A second finding." };
+        const third: NodeInput = { type: "observation", ref: "obs-e3", attrs: { observedAt: "2026-12-13T09:45:00Z" }, body: "A third finding." };
+
+        const result = stateUpdate(
+          tree.root,
+          { stream: WORK, ops: [{ create: "discovery", attrs: {}, body: "# Discovery" }, { doc: "discovery", append: second }, { doc: "state/discovery", append: third }] },
+          depsFor(tree),
+        );
+
+        expect(result.status).toBe("ok");
+        expect(tree.read(discovery)).toMatch(/# Discovery[\s\S]*#obs-e2[\s\S]*#obs-e3/);
+      });
+
+      it("should write nothing and take no lease under a dry run", () => {
+        const tree = createStateTree();
+        let leased = false;
+        const deps = depsFor(tree, {
+          lease: {
+            status: () => {
+              leased = true;
+
+              return held();
+            },
+            renew: () => held(),
+          },
+        });
+
+        const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "discovery", attrs: {}, nodes: [observation] }] }, deps);
+
+        expect(result.status).toBe("dry_run");
+        expect(existsSync(join(tree.root, discovery))).toBe(false);
+        expect(deps.writes).toEqual([]);
+        expect(leased).toBe(false);
+      });
+
+      it.each([
+        ["its kind", "discovery"],
+        ["its path", "state/discovery"],
+      ])("should name the create that starts it when an op addresses it absent by %s", (_, doc) => {
+        const tree = createStateTree();
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc, append: observation }] }, depsFor(tree));
+
+        expect(result.status).toBe("not_found");
+        expect(result.text.endsWith('; start it with {create: "discovery", attrs: {…}}')).toBe(true);
+      });
+
+      it("should name no create for an absent document the tools open themselves", () => {
+        const tree = createStateTree();
+
+        rmSync(join(tree.root, journal));
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "journal", append: { type: "event", ref: "event-8-1", attrs: {} } }] }, depsFor(tree));
+
+        expect(result.status).toBe("not_found");
+        expect(result.text).not.toContain("start it with");
+      });
+
+      it("should refuse to start an approvals ledger with an approval of the plan", () => {
+        const tree = createStateTree();
+        const ledger = join(tree.root, work, "approvals.mdcx");
+        const approval: NodeInput = {
+          type: "approval",
+          ref: "approval-plan",
+          attrs: { state: "approved", subject: { uri: "plan.mdcx" }, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T10:00:00Z" },
+        };
+
+        rmSync(ledger);
+
+        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "approvals", attrs: {}, nodes: [approval] }] }, depsFor(tree));
+
+        expect(result.status).toBe("refused");
+        expect(result.text.split("\n")[1]).toBe("op 1 create approvals: plan and charter approvals change only through state_stream approve-plan");
+        expect(existsSync(ledger)).toBe(false);
+      });
+    });
+
     it.each([
       ["op 1 create change vendored-zod: changes/vendored-zod.mdcx already exists; edit it with doc: change, slug: vendored-zod", { create: "change", slug: "vendored-zod", attrs: record }],
       [
@@ -2420,7 +2560,10 @@ describe("fn:stateUpdate", () => {
       ["op 1 create change Zod V4: slug 'Zod V4' is not lowercase words joined by hyphens", { create: "change", slug: "Zod V4", attrs: record }],
       ["op 1 create change ../goal: slug '../goal' is not lowercase words joined by hyphens", { create: "change", slug: "../goal", attrs: record }],
       ["op 1 create change: name the new file with slug", { create: "change", attrs: record }],
-      ["op 1 create unresolved more: unresolved has one file; edit it rather than create one", { create: "unresolved", slug: "more", attrs: {} }],
+      ["op 1 create unresolved more: unresolved has one file, state/unresolved.mdcx; create it without slug", { create: "unresolved", slug: "more", attrs: {} }],
+      ["op 1 create unresolved: state/unresolved.mdcx already exists; edit it with doc: unresolved", { create: "unresolved", attrs: {} }],
+      ["op 1 create record-index: record-index is one of proposals, changes, decisions, design; name it with slug", { create: "record-index", attrs: {} }],
+      ["op 1 create environment: environment lives outside this stream's folder; create writes only under works/atlas-billing/", { create: "environment", attrs: {} }],
       ["op 1 create journal 009-journal: journal segments are opened by the tools when a journal fills", { create: "journal", slug: "009-journal", attrs: {} }],
       ["op 1 create nonsense x: unknown kind 'nonsense'", { create: "nonsense", slug: "x", attrs: {} }],
       ["op 1 create evidence-log 001-evidence: evidence segments and their index are opened by the tools when evidence is recorded", { create: "evidence-log", slug: "001-evidence", attrs: {} }],

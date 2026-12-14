@@ -62,7 +62,7 @@ Generic ops, each of which may name its own `doc` and `slug`:
 | `{ insert: node, before? \| after? }` | Inserts a node next to a ref |
 | `{ append: node, section? }` | Appends a node at the end of a section, default the document |
 | `{ remove: '<ref>' }` | Removes a node |
-| `{ create: '<kind>', slug, attrs, body?, nodes? }` | Creates a file of a many-file kind, such as a decision; the tools write `kind`, `type`, and `schema` |
+| `{ create: '<kind>', slug?, attrs, body?, nodes? }` | Creates a file of a many-file kind, such as a change, named by `slug`; or, without `slug`, starts the absent file of a single-file kind in the stream's folder, such as `discovery`, at its declared path, where a record index takes the `slug` of its file. A file that exists is refused, to be edited instead. Give the first nodes or a title `body`: a document holding neither takes no appended node. The tools write `kind`, `type`, `schema`, and the identity keys the kind declares, such as `workId` |
 
 A node is `{ type, ref, attrs?, body? }`. Evidence is a URI alone, with an optional `revision`, the commit it was observed at; the tools fill in any receipt hash, and a relative URI resolves against the document the op names.
 
@@ -76,7 +76,7 @@ Intents state what happened and leave the derived writes, roll-ups, events, over
 | `{ decide: '<slug>', headline, decision, rationale, provenance, status?, … }` | Writes `decisions/<slug>.mdcx` in the decision template's fields; `accepted` runs the blast-radius sweep of [decisions.md](../directions/decisions.md), and `supersedes` retires the decision it replaces |
 | `{ review: '<area>', findings, round?, reviewer?, tasks? }` | Adds or updates the findings of one review area of [reviews.md](reviews.md); a finding naming a held `ref` updates it, and `reviewer` is required for a new area |
 
-The tool refuses writes to `plan`, `charter`, and `history`, which change only through `essential:plan` and `state_stream`'s `approve-plan`, and an `approved` or `legacy` approval of a plan or charter. Approvals and actors only grow by appending at the end. The first write to a stream takes its lease; a dry run takes none.
+The tool refuses writes to `plan`, `charter`, and `history`, which change only through `essential:plan` and `state_stream`'s `approve-plan`, and an `approved` or `legacy` approval of a plan or charter, whether appended or in the `create` that starts the ledger. `create` also refuses journal and evidence segments, which the tools open, decisions, which `decide` writes, and any file outside the stream's folder. Approvals and actors only grow by appending at the end. The first write to a stream takes its lease; a dry run takes none.
 
 Statuses and what to do:
 
@@ -89,7 +89,8 @@ Statuses and what to do:
 | `lease_lost` | The lease was lost. `nothing written`: run `state_stream` `lease` `ensure`, then resend. `incomplete write`: run `state_stream` `check`, then resend |
 | `write_failed` | Nothing written, or a memory write landed outside the agent's `MEMORY.mdcx`, naming where; report it to the user |
 | `unverified` | The files landed but differ on disk from what the call wrote; read them again |
-| `not_found`, `parse_error`, `legacy_stream` | As in `state_read` |
+| `not_found` | As in `state_read`; for an absent document `create` can start, the reply names that `create` op. Send it, then resend |
+| `parse_error`, `legacy_stream` | As in `state_read` |
 
 ## `state_stream`
 
@@ -140,6 +141,12 @@ Check what cites a node before changing it, then change it only if it still hold
 ```json
 { "tool": "state_find", "in": "*", "refersTo": "task-SRV", "depth": 2 }
 { "tool": "state_update", "stream": "mdcx-tools", "ops": [{ "set": "task-SRV.owner", "to": "tech-lead", "expect": "generalist-engineer" }] }
+```
+
+Start a stream's discovery ledger with its first finding:
+
+```json
+{ "tool": "state_update", "stream": "mdcx-tools", "ops": [{ "create": "discovery", "attrs": {}, "body": "# Discovery", "nodes": [{ "type": "observation", "ref": "obs-e1", "attrs": { "observedAt": "2026-12-14T10:00:00Z" }, "body": "The guard refuses raw writes to state." }] }] }
 ```
 
 Record a lesson in a subagent's own memory:
