@@ -56,15 +56,15 @@ const APPROVAL = new RegExp(
 const HOLD = /^(?:not|wait|hold (?:on|off)|no|nope|nah|stop|later|cancel|never ?mind|scratch that|actually|on second thought|hmm+|first|(?:don'?t|do not|never) (?:yet|start|begin|implement|proceed|execute|go|build|do|make|change|edit|write|code|commit|run|act))\b/;
 
 /** a condition or exception wherever it appears, which makes approval conditional or partial and so cancels any approval in the same message */
-const CONDITION = /\b(?:if|unless|until|once|when|whenever|after|before|provided|providing|assuming|pending|as long as|so long as|subject to|except|excluding|other than|apart from|aside from|minus|without|in case|depending on)\b/;
+const CONDITION = /\b(?:if|unless|until|once|when|whenever|after|before|provided|providing|assuming|pending|as long as|so long as|subject to|except|excluding|other than|apart from|aside from|save for|minus|without|in case|depending on)\b/;
 
 /** a retraction or deferral wherever it appears in a clause, which cancels any approval in the same message */
 const RETRACTION = /\b(?:changed? my mind|change of plans?|hold|not ready|reconsider|never ?mind|scratch that|on second thought)\b/;
 
-/** a word that negates the clause it appears in */
+/** a negation, which in any clause cancels the message: it negates the approval or carves something out of it, as in "just not the migration" */
 const NEGATION = /\b(?:not|never|no)\b|n't\b/;
 
-/** an approving verb, whose presence beside a negation or a question mark cancels the message */
+/** an approving verb, whose presence in a question cancels the message */
 const APPROVING_VERB = /\b(?:approve|approved|accept|accepted|implement|execute|proceed|go ahead)\b/;
 
 /** a clause asking for the plan to change, which means it is not yet the plan the user approves */
@@ -130,9 +130,9 @@ export function approvalWording(prompt: string): ApprovalWording | undefined {
   let found: ApprovalWording | undefined;
 
   for (const clause of clauses) {
-    if (HOLD.test(clause.text) || CONDITION.test(clause.text) || RETRACTION.test(clause.text) || REVISION.test(clause.text)) return undefined;
+    if (HOLD.test(clause.text) || CONDITION.test(clause.text) || RETRACTION.test(clause.text) || REVISION.test(clause.text) || NEGATION.test(clause.text)) return undefined;
 
-    if (APPROVING_VERB.test(clause.text) && (clause.question || NEGATION.test(clause.text))) return undefined;
+    if (APPROVING_VERB.test(clause.text) && clause.question) return undefined;
 
     if (!APPROVAL.test(clause.text)) continue;
 

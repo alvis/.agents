@@ -105,6 +105,8 @@ describe("fn:approvalWording", () => {
     "Go ahead, though hold the migration",
     "Go ahead, and delete the release branch",
     "Approve, then delete the release branch",
+    "Go ahead, save for task 3",
+    "Go ahead, just not the migration",
   ])("should not read %j as approval", (prompt) => {
     expect(approvalWording(prompt)).toBeUndefined();
   });
