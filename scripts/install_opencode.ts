@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Project this marketplace into an OpenCode V1 config directory. */
+/** Project this marketplace into an OpenCode V2 config directory. */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -41,11 +41,6 @@ import {
 } from "../plugins/essential/skills/install/scripts/stitch_agent.ts";
 import type { AgentSources } from "../plugins/essential/skills/install/scripts/stitch_agent.ts";
 
-import {
-  defaultWritableRoots,
-  planOpencodeGrant,
-} from "../plugins/essential/scripts/installation/write-grant.ts";
-import { commitFiles } from "../plugins/essential/scripts/installation/transaction.ts";
 import { resolveHookReceipts } from "./opencode_hook_receipts.ts";
 
 import type { HookReceipt } from "./opencode_hook_receipts.ts";
@@ -59,6 +54,12 @@ const MARKETPLACE_PATH = join(ROOT, ".claude-plugin", "marketplace.json");
 const ADAPTER_PATH = join(ROOT, "scripts", "opencode_adapter.js");
 const CONTRACT_PATH = join(ROOT, "scripts", "opencode_contract.json");
 const MANIFEST_RELATIVE_PATH = "alvis/manifest.json";
+const ADAPTER_RELATIVE_PATH = "plugins/alvis-marketplace.js";
+/** the V1 installer's manager, which also named its state folder */
+const V1_MANAGER = "alvis-opencode-v1";
+/** the V1 adapter's plugin factory was a named export; the V2 adapter exports a default object */
+const V1_ADAPTER_EXPORT_PATTERN =
+  /\bexport\s+(?:const|let|var|(?:async\s+)?function)\s+AlvisMarketplace\b|\bexport\s*\{[^}]*\bAlvisMarketplace\b/;
 const SKILL_LINK_PATTERN = /(\]\()([^)\s]+)(\))/g;
 const JSON_RELATIVE_PATH_PATTERN = /"(\.\.?\/[^"\\]+)"/g;
 const SKILL_DIRECTORY_PATH_PATTERN =
@@ -72,25 +73,67 @@ const PROJECTED_TEXT_SUFFIXES = new Set([
   ".toml",
   ".ts",
 ]);
+/**
+ * V2 drops an agent color that is not `#rrggbb`, so each Claude color name maps
+ * to its Tailwind 500 shade, a mid-tone that stays legible on light and dark themes
+ */
 const OPEN_CODE_COLOR_BY_CLAUDE_COLOR: Readonly<Record<string, string>> = {
-  blue: "info",
-  cyan: "info",
-  green: "success",
-  magenta: "accent",
-  orange: "warning",
-  purple: "accent",
-  red: "error",
-  yellow: "warning",
+  blue: "#3b82f6",
+  cyan: "#06b6d4",
+  green: "#22c55e",
+  magenta: "#d946ef",
+  orange: "#f97316",
+  purple: "#a855f7",
+  red: "#ef4444",
+  yellow: "#eab308",
 };
-type PermissionRules = readonly (readonly [pattern: string, action: "allow" | "deny"])[];
+
+/** one entry of a V2 agent `permissions` list; OpenCode applies the last entry whose action and resource match */
+interface PermissionRule {
+  readonly action: string;
+  /** glob whose `*` crosses `/`; OpenCode expands a leading `~/` for path actions */
+  readonly resource: string;
+  readonly effect: "allow" | "ask" | "deny";
+}
 
 interface ReadOnlyAgentPolicy {
   readonly hook_sha256: string;
-  /** matched against the edited path relative to the worktree, which reaches the home state root through `../` */
-  readonly edit_rules: PermissionRules;
-  /** matched against the absolute parent directory of an external path; OpenCode expands a leading `~` */
-  readonly external_rules: PermissionRules;
+  /** ordered so every broad deny precedes the narrower allow that reopens the memory folder */
+  readonly rules: readonly PermissionRule[];
 }
+
+/**
+ * actions a fenced reviewer keeps under its deny-all base: the built-in reading tools, and the
+ * projected read-only MCP tools, whose action is `<server>_<tool>`; every other action, such as
+ * `subagent`, worktree, automation or a generator, stays denied so no delegate can write for it
+ */
+const READ_ONLY_ACTIONS = [
+  "read",
+  "glob",
+  "grep",
+  "webfetch",
+  "websearch",
+  "skill",
+  "question",
+  "state_state_read",
+  "state_state_find",
+  "state_state_stream",
+  "context7_*",
+  "grep_*",
+] as const;
+
+/** the host's own secret-file read rules, restated because the reviewer's later `read *` allow would otherwise win over them */
+const SECRET_READ_RULES: readonly PermissionRule[] = [
+  { action: "read", resource: "*.env", effect: "ask" },
+  { action: "read", resource: "*.env.*", effect: "ask" },
+  { action: "read", resource: "*.env.example", effect: "allow" },
+];
+
+/** the home state root; edit and external_directory resources outside the project are absolute paths */
+const STATE_ROOT_GLOB = "~/.agents/states";
+
+/** path forms that could step out of the memory folder if a resource is matched before normalisation; mirrors the Claude fence's refusals */
+const TRAVERSAL_GLOBS = ["*/../*", "*/..", "*/./*", "*//*"] as const;
 
 /** state-root subtrees a critic's memory glob could otherwise reach before its own folder, because OpenCode's `*` crosses `/`; mirrors the Claude fence */
 const MEMORY_GLOB_ESCAPES = [
@@ -102,23 +145,32 @@ const MEMORY_GLOB_ESCAPES = [
   "notion",
 ] as const;
 
-/** rules that let a fenced critic write only its own memory folder, under `essential:templates/memory.md`; OpenCode applies the last matching rule */
-function criticMemoryRules(root: string, name: string): PermissionRules {
+/** rules that reopen only a fenced critic's own memory folder, under `essential:templates/memory.md`, after the deny-all base */
+function criticMemoryRules(action: string, name: string): readonly PermissionRule[] {
+  const deny = (resource: string): PermissionRule => ({ action, resource, effect: "deny" });
   return [
-    ["*", "deny"],
-    [`${root}/*/memories/${name}/*`, "allow"],
-    ...MEMORY_GLOB_ESCAPES.map(
-      (subtree) =>
-        [`${root}/*/${subtree}/*memories/${name}/*`, "deny"] as const,
+    { action, resource: `${STATE_ROOT_GLOB}/*/memories/${name}/*`, effect: "allow" },
+    ...MEMORY_GLOB_ESCAPES.map((subtree) =>
+      deny(`${STATE_ROOT_GLOB}/*/${subtree}/*memories/${name}/*`),
     ),
+    ...TRAVERSAL_GLOBS.map(deny),
   ];
 }
 
+/** a deny-all fence that keeps reading and reopens writes to the critic's memory folder alone */
 function criticMemoryPolicy(name: string, hookSha256: string): ReadOnlyAgentPolicy {
   return {
     hook_sha256: hookSha256,
-    edit_rules: criticMemoryRules("../*.agents/states", name),
-    external_rules: criticMemoryRules("~/.agents/states", name),
+    rules: [
+      // V2 allows every action, outside folders included, unless a later rule denies it
+      { action: "*", resource: "*", effect: "deny" },
+      ...READ_ONLY_ACTIONS.map(
+        (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
+      ),
+      ...SECRET_READ_RULES,
+      ...criticMemoryRules("edit", name),
+      ...criticMemoryRules("external_directory", name),
+    ],
   };
 }
 
@@ -234,11 +286,15 @@ function fileDigest(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-function stateDirectory(target: string): string {
+/** a target's installer state directory under the given manager's folder */
+function managerStateDirectory(manager: string, target: string): string {
   const stateHome =
     process.env.XDG_STATE_HOME ?? join(homeDirectory(), ".local", "state");
-  const targetKey = sha256Text(target);
-  return resolvePath(expandUser(stateHome), "alvis-opencode-v1", targetKey);
+  return resolvePath(expandUser(stateHome), manager, sha256Text(target));
+}
+
+function stateDirectory(target: string): string {
+  return managerStateDirectory(contractString("manager"), target);
 }
 
 function ownershipPath(target: string): string {
@@ -246,28 +302,71 @@ function ownershipPath(target: string): string {
 }
 
 /**
- * Grants OpenCode write access to every root Essential's tools write.
+ * Lists the paths of a V1 projection of the target that the user must remove.
  *
- * Only the user scope is edited: a project config may be committed and must
- * not carry a path from one person's home folder.
- *
- * @returns the grant outcome reported in the installer result
+ * @param target OpenCode config directory being projected
+ * @returns absolute paths, empty when no V1 artefact is present
  */
-function grantWriteAccess(
-  scope: "project" | "user",
-  target: string,
-  apply: boolean,
-): string {
-  if (scope !== "user") return "skipped-project-scope";
-  // a dry run of a first install has no config to read yet
-  if (!pathExists(target)) return "would-grant";
-  const plan = planOpencodeGrant(target, defaultWritableRoots());
-  const byHand = plan.manual === undefined ? undefined : `grant by hand: ${plan.manual}`;
-  if (plan.changes.length === 0) return byHand ?? "present";
-  if (apply) commitFiles(plan.changes);
-  const outcome = apply ? "granted" : "would-grant";
-  // a refused root still lets the others through, so both are reported
-  return byHand === undefined ? outcome : `${outcome}; ${byHand}`;
+function v1ProjectionPaths(target: string): readonly string[] {
+  const found = new Set<string>();
+  const v1State = managerStateDirectory(V1_MANAGER, target);
+  if (pathExists(v1State)) found.add(v1State);
+  const manifestPath = join(target, MANIFEST_RELATIVE_PATH);
+  const manifest = readOptionalJsonObject(manifestPath);
+  if (manifest?.manager === V1_MANAGER) {
+    found.add(join(target, "alvis"));
+    const managedPaths = Array.isArray(manifest.managed_paths)
+      ? manifest.managed_paths.filter((path) => typeof path === "string")
+      : [];
+    for (const path of managedPaths) {
+      const unit = v1RemovalUnit(normalizedParts(path));
+      if (unit !== undefined && pathExists(join(target, unit))) {
+        found.add(join(target, unit));
+      }
+    }
+  }
+  const adapterPath = join(target, ADAPTER_RELATIVE_PATH);
+  if (
+    lstatSync(adapterPath, { throwIfNoEntry: false })?.isFile() === true &&
+    V1_ADAPTER_EXPORT_PATTERN.test(readFileSync(adapterPath, "utf8"))
+  ) {
+    found.add(adapterPath);
+  }
+  return [...found];
+}
+
+/** the smallest path that removes a V1 managed file with the artefact owning it, or undefined for an unsafe path */
+function v1RemovalUnit(parts: readonly string[]): string | undefined {
+  if (parts.length === 0 || parts.includes("..")) return undefined;
+  if (parts[0] === "alvis") return "alvis";
+  if (parts[0] === "skills" && parts.length >= 2) return `skills/${parts[1]}`;
+  return parts.join("/");
+}
+
+/** Stops before any write when a V1 projection occupies the target; V1 artefacts are never removed or migrated. */
+function rejectV1Projection(target: string): void {
+  const paths = v1ProjectionPaths(target);
+  if (paths.length > 0) {
+    throw new ProjectionError(
+      [
+        "an OpenCode V1 projection blocks this install; remove these paths, then rerun:",
+        ...paths.map((path) => `  ${path}`),
+      ].join("\n"),
+    );
+  }
+}
+
+/** a JSON object at a regular file, or undefined when absent, a symlink, or unparseable */
+function readOptionalJsonObject(path: string): JsonObject | undefined {
+  if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) {
+    return undefined;
+  }
+  try {
+    return readJsonObject(path);
+  } catch {
+    // an unreadable manifest is not V1 evidence; the managed-manifest check reports it
+    return undefined;
+  }
 }
 
 function transactionPath(target: string): string {
@@ -329,14 +428,10 @@ function existsFollowing(path: string): boolean {
   }
 }
 
-function ownershipRecord(
-  target: string,
-  manifestPath: string,
-  schemaVersion: number = contractSchemaVersion(),
-): JsonObject {
+function ownershipRecord(target: string, manifestPath: string): JsonObject {
   return {
     manager: contractString("manager"),
-    schema_version: schemaVersion,
+    schema_version: contractSchemaVersion(),
     target,
     manifest_sha256: fileDigest(manifestPath),
   };
@@ -374,11 +469,7 @@ function canonicalJson(value: unknown): string {
   return ensureAscii(renderCanonical(value));
 }
 
-function readValidOwnership(
-  target: string,
-  manifestPath: string,
-  schemaVersion: number = contractSchemaVersion(),
-): JsonObject {
+function readValidOwnership(target: string, manifestPath: string): JsonObject {
   const recordPath = ownershipPath(target);
   const info = lstatSync(recordPath, { throwIfNoEntry: false });
   if (!info || !info.isFile()) {
@@ -387,7 +478,7 @@ function readValidOwnership(
     );
   }
   const record = readJsonObject(recordPath);
-  const expected = ownershipRecord(target, manifestPath, schemaVersion);
+  const expected = ownershipRecord(target, manifestPath);
   if (canonicalJson(record) !== canonicalJson(expected)) {
     throw new ProjectionError(
       `managed manifest ownership does not match ${recordPath}`,
@@ -973,20 +1064,16 @@ function writeAgent(agentRoot: string, destination: string): string {
     `steps: ${steps}`,
   ];
   if (projectedColor !== undefined)
-    frontmatter.push(`color: ${projectedColor}`);
+    // quoted because YAML reads an unquoted `#` as a comment
+    frontmatter.push(`color: ${JSON.stringify(projectedColor)}`);
   if (permissions !== undefined) {
-    const rules = (key: string, entries: PermissionRules): string[] => [
-      `  ${key}:`,
-      ...entries.map(
-        ([pattern, action]) =>
-          `    ${ensureAscii(JSON.stringify(pattern))}: ${action}`,
-      ),
-    ];
     frontmatter.push(
-      "permission:",
-      ...rules("edit", permissions.edit_rules),
-      "  bash: deny",
-      ...rules("external_directory", permissions.external_rules),
+      "permissions:",
+      ...permissions.rules.flatMap(({ action, effect, resource }) => [
+        `  - action: ${JSON.stringify(action)}`,
+        `    resource: ${ensureAscii(JSON.stringify(resource))}`,
+        `    effect: ${effect}`,
+      ]),
     );
   }
   frontmatter.push("---", "");
@@ -1072,7 +1159,7 @@ function buildProjection(
   mkdirSync(join(stagedRoot, "alvis"));
   copyRegularFile(
     ADAPTER_PATH,
-    join(stagedRoot, "plugins", "alvis-marketplace.js"),
+    join(stagedRoot, ADAPTER_RELATIVE_PATH),
   );
   copyRegularFile(CONTRACT_PATH, join(stagedRoot, "alvis", "contract.json"));
 
@@ -1188,7 +1275,7 @@ function isCanonicalManagedPath(
   if (
     joined === MANIFEST_RELATIVE_PATH ||
     joined === "alvis/contract.json" ||
-    joined === "plugins/alvis-marketplace.js"
+    joined === ADAPTER_RELATIVE_PATH
   ) {
     return true;
   }
@@ -1215,12 +1302,10 @@ function isCanonicalManagedPath(
   );
 }
 
-type ExistingProjectionClassification =
-  "authenticated-schema-v1" | "fresh" | "managed-schema-v2";
+type ExistingProjectionClassification = "fresh" | "managed";
 
 interface PreviousProjection {
   readonly classification: ExistingProjectionClassification;
-  readonly legacySymlinkPaths: ReadonlySet<string>;
   readonly managedPaths: ReadonlySet<string>;
 }
 
@@ -1255,35 +1340,25 @@ function validateManagedPathState(
   }
 }
 
-function loadPreviousProjection(
-  target: string,
-  desiredPaths: ReadonlySet<string>,
-): PreviousProjection {
+function loadPreviousProjection(target: string): PreviousProjection {
   const manifestPath = join(target, MANIFEST_RELATIVE_PATH);
   const info = lstatSync(manifestPath, { throwIfNoEntry: false });
-  if (!info) {
-    return {
-      classification: "fresh",
-      legacySymlinkPaths: new Set(),
-      managedPaths: new Set(),
-    };
-  }
+  if (!info) return { classification: "fresh", managedPaths: new Set() };
   if (info.isSymbolicLink()) {
     throw new ProjectionError(
       `managed manifest must not be a symlink: ${manifestPath}`,
     );
   }
   const manifest = readJsonObject(manifestPath);
-  const schemaVersion = manifest.schema_version;
   if (
     manifest.manager !== contractString("manager") ||
-    (schemaVersion !== 1 && schemaVersion !== contractSchemaVersion())
+    manifest.schema_version !== contractSchemaVersion()
   ) {
     throw new ProjectionError(
       `unmanaged or incompatible manifest: ${manifestPath}`,
     );
   }
-  readValidOwnership(target, manifestPath, schemaVersion);
+  readValidOwnership(target, manifestPath);
   const paths = manifest.managed_paths;
   if (
     !Array.isArray(paths) ||
@@ -1369,32 +1444,14 @@ function loadPreviousProjection(
       );
     }
   }
-  const legacySymlinkPaths = new Set<string>();
   for (const path of expectedDigestPaths) {
-    const destination = join(target, path);
-    validateManagedPathParents(target, destination);
-    const pathInfo = lstatSync(destination, { throwIfNoEntry: false });
-    if (schemaVersion === 1 && pathInfo?.isSymbolicLink()) {
-      if (desiredPaths.has(path)) {
-        throw new ProjectionError(
-          `legacy managed symlink overlaps the desired projection: ${destination}`,
-        );
-      }
-      legacySymlinkPaths.add(path);
-      continue;
-    }
     validateManagedPathState(
       target,
       path,
       (digests as Record<string, string>)[path]!,
     );
   }
-  return {
-    classification:
-      schemaVersion === 1 ? "authenticated-schema-v1" : "managed-schema-v2",
-    legacySymlinkPaths,
-    managedPaths,
-  };
+  return { classification: "managed", managedPaths };
 }
 
 function journalPaths(journal: JsonObject, key: string): Set<string> {
@@ -1459,14 +1516,6 @@ function validateRecoveryFile(path: string, expectedDigest: string): void {
   }
 }
 
-function validateRecoverySymlink(path: string): void {
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new ProjectionError(
-      `transaction recovery path is not a symlink: ${path}`,
-    );
-  }
-}
-
 function cleanupTransaction(target: string): void {
   const directory = stateDirectory(target);
   const backupRoot = join(directory, "backup");
@@ -1483,24 +1532,17 @@ function rmRecursive(path: string): void {
 
 function restorePreparedTransaction(target: string, journal: JsonObject): void {
   const previousPaths = journalPaths(journal, "previous_paths");
-  const previousSymlinkPaths = journalPaths(journal, "previous_symlink_paths");
   const desiredPaths = journalPaths(journal, "desired_paths");
   const previousDigests = journalDigests(journal, "previous_file_digests");
   const desiredDigests = journalDigests(journal, "desired_file_digests");
   const sameMembers = (
     keys: ReadonlySet<string>,
     digests: Record<string, string>,
-  ) =>
+  ): boolean =>
     keys.size === Object.keys(digests).length &&
     Object.keys(digests).every((key) => keys.has(key));
-  const previousRegularPaths = new Set(
-    [...previousPaths].filter((path) => !previousSymlinkPaths.has(path)),
-  );
   if (
-    [...previousSymlinkPaths].some(
-      (path) => !previousPaths.has(path) || desiredPaths.has(path),
-    ) ||
-    !sameMembers(previousRegularPaths, previousDigests) ||
+    !sameMembers(previousPaths, previousDigests) ||
     !sameMembers(desiredPaths, desiredDigests)
   ) {
     throw new ProjectionError(
@@ -1512,10 +1554,8 @@ function restorePreparedTransaction(target: string, journal: JsonObject): void {
   for (const relativePath of [...previousPaths].sort()) {
     const destination = join(target, relativePath);
     const backup = join(backupRoot, relativePath);
-    const isPreviousSymlink = previousSymlinkPaths.has(relativePath);
     if (pathExists(backup)) {
-      if (isPreviousSymlink) validateRecoverySymlink(backup);
-      else validateRecoveryFile(backup, previousDigests[relativePath]!);
+      validateRecoveryFile(backup, previousDigests[relativePath]!);
       if (pathExists(destination)) {
         if (!desiredPaths.has(relativePath)) {
           throw new ProjectionError(
@@ -1528,8 +1568,7 @@ function restorePreparedTransaction(target: string, journal: JsonObject): void {
       mkdirSync(dirname(destination), { recursive: true });
       renameSync(backup, destination);
     } else {
-      if (isPreviousSymlink) validateRecoverySymlink(destination);
-      else validateRecoveryFile(destination, previousDigests[relativePath]!);
+      validateRecoveryFile(destination, previousDigests[relativePath]!);
     }
   }
 
@@ -1652,7 +1691,7 @@ function installStagedProjection(
   target: string,
 ): PreviousProjection {
   const desiredPaths = new Set(stagedFiles(stagedRoot));
-  const previousProjection = loadPreviousProjection(target, desiredPaths);
+  const previousProjection = loadPreviousProjection(target);
   const previousPaths = previousProjection.managedPaths;
   validateCollisions(target, desiredPaths, previousPaths);
   const affectedPaths = [
@@ -1686,11 +1725,9 @@ function installStagedProjection(
     target,
     status: "prepared",
     previous_paths: [...existingPreviousPaths].sort(),
-    previous_symlink_paths: [...previousProjection.legacySymlinkPaths].sort(),
     desired_paths: [...desiredPaths].sort(),
     previous_file_digests: Object.fromEntries(
       [...existingPreviousPaths]
-        .filter((path) => !previousProjection.legacySymlinkPaths.has(path))
         .sort()
         .map((path) => [path, fileDigest(join(target, path))]),
     ),
@@ -1793,7 +1830,7 @@ const usage = `usage: ${program} [-h] --scope {user,project} (--plugin NAME | --
 ${" ".repeat(program.length + 8)}[--project-root PROJECT_ROOT] [--dry-run]`;
 const help = `${usage}
 
-Project this marketplace into an OpenCode V1 config directory.
+Project this marketplace into an OpenCode V2 config directory.
 
 options:
   -h, --help            show this help message and exit
@@ -1905,7 +1942,7 @@ export function parseArgs(argv: readonly string[]): ParsedArguments {
 }
 
 /**
- * Builds and optionally installs an OpenCode V1 projection.
+ * Builds and optionally installs an OpenCode V2 projection.
  *
  * @param argv - command-line arguments; defaults to `process.argv.slice(2)`
  * @returns the process exit code
@@ -1928,6 +1965,7 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
       : [...new Set(args.plugins)];
     const resolvedPlugins = resolvePlugins(selectedPlugins, pluginsByName);
     const target = projectTarget(args.scope, args.projectRoot);
+    rejectV1Projection(target);
     if (args.dryRun) {
       if (pathExists(transactionPath(target))) {
         throw new ProjectionError(
@@ -1955,11 +1993,10 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
         pluginsByName,
       );
       if (args.dryRun) {
-        const desiredPaths = new Set(stagedFiles(stagedRoot));
-        previousProjection = loadPreviousProjection(target, desiredPaths);
+        previousProjection = loadPreviousProjection(target);
         validateCollisions(
           target,
-          desiredPaths,
+          stagedFiles(stagedRoot),
           previousProjection.managedPaths,
         );
       } else {
@@ -1972,19 +2009,15 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     if (!Array.isArray(managedPaths)) {
       throw new ProjectionError("generated manifest has no managed paths");
     }
-    const writeGrant = grantWriteAccess(args.scope, target, !args.dryRun);
     process.stdout.write(
       `${ensureAscii(
         JSON.stringify(
           {
             status: args.dryRun ? "dry-run" : "installed",
             target,
-            write_grant: writeGrant,
             selected_plugins: selectedPlugins,
             resolved_plugins: resolvedPlugins,
             existing_projection: previousProjection.classification,
-            retired_legacy_symlink_count:
-              previousProjection.legacySymlinkPaths.size,
             managed_file_count: managedPaths.length,
           },
           null,

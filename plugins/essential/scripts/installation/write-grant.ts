@@ -44,7 +44,7 @@ export interface WriteGrant {
  * folder or disk.
  * @returns the folders to grant and the refused ones
  */
-export function defaultWritableRoots(): WritableRoots {
+function defaultWritableRoots(): WritableRoots {
   const home = resolve(userHome());
   const { QMD_CONFIG_DIR, XDG_CACHE_HOME, XDG_CONFIG_HOME } = process.env;
   const candidates = [
@@ -110,44 +110,6 @@ export function planWriteGrant(harness: HarnessName, paths: WriteGrantPaths): Wr
   const configHome = canonicalDirectory(paths.configHome);
   const plan = harness === "claude" ? planClaude : harness === "codex" ? planCodex : planGrok;
   return grantRoots(paths.writableRoots, (roots) => plan(configHome, roots));
-}
-
-/**
- * spells the entry OpenCode reads as permission to touch a folder outside the project
- * @param root absolute writable root
- * @returns the `permission.external_directory` key covering the root and everything below it
- */
-export function opencodeGrantKey(root: string): string {
-  return `${tildePath(root) ?? root}/**`;
-}
-
-/**
- * plans the OpenCode V1 grant in whichever config file already exists
- * @param configHome directory holding opencode.json or opencode.jsonc
- * @param writableRoots folders OpenCode must be able to write, and refused ones
- * @returns the edit, and the lines to add by hand or refused roots when there are any
- */
-export function planOpencodeGrant(configHome: string, writableRoots: WritableRoots): WriteGrant {
-  return grantRoots(writableRoots, (roots) => {
-    const directory = canonicalDirectory(configHome);
-    const existing = ["opencode.json", "opencode.jsonc"]
-      .map((name) => join(directory, name))
-      .filter((path) => readSnapshot(path) !== undefined);
-    const keys = roots.map(({ path }) => opencodeGrantKey(path));
-    const manual = keys.map((key) => `permission.external_directory["${key}"] = "allow"`).join(" and ");
-    if (existing.length > 1) throw new InstallationError(`add ${manual} to ${existing[0]}`);
-    const path = existing[0] ?? join(directory, "opencode.json");
-    return editJson(path, manual, (config) => {
-      // a blanket "allow" already covers every root
-      if (config.permission === "allow") return false;
-      const permission = child(config, "permission");
-      if (permission.external_directory === "allow") return false;
-      const external = child(permission, "external_directory");
-      const missing = keys.filter((key) => external[key] !== "allow");
-      for (const key of missing) external[key] = "allow";
-      return missing.length > 0;
-    });
-  });
 }
 
 type Table = Record<string, unknown>;

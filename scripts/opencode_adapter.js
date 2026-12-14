@@ -1,41 +1,434 @@
-import { createHash, randomBytes } from "node:crypto"
+/** @import { Plugin } from "@opencode/plugin" */
+/** @import { MCPEditor } from "@opencode/plugin/dist/promise/mcp.js" */
+/** @import { PermissionEvaluation } from "@opencode/plugin/dist/promise/permission.js" */
+/** @import { SessionContext, SessionIdle, SessionPrompt } from "@opencode/plugin/dist/promise/session.js" */
+/** @import { ToolHooks } from "@opencode/plugin/dist/promise/tool.js" */
+import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { lstat, readFile, realpath } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve } from "node:path"
-import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 const adapterDirectory = dirname(fileURLToPath(import.meta.url))
 const configRoot = resolve(adapterDirectory, "..")
-const identifierCharacters =
-  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+// the host refuses a second plugin with an id already loaded, so the project copy, which the user copy defers to, needs its own
+const pluginID = basename(configRoot) === ".opencode" ? "alvis-marketplace-project" : "alvis-marketplace"
+const enforcementModes = ["after", "before", "context", "domain", "prompt", "stop", "unavailable"]
+const sourceEvents = ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]
+// OpenCode V2 renamed these tool input fields; guards read the canonical Claude-shaped names
+const canonicalToolFields = {
+  edit: { path: "file_path" },
+  read: { path: "file_path" },
+  skill: { id: "name" },
+  subagent: { agent: "subagent_type", sessionID: "task_id" },
+  write: { path: "file_path" },
+}
+
+/**
+ * OpenCode V2 plugin entry; `Plugin.define` is identity, so the plain object needs no npm import
+ * @type {Plugin.Plugin}
+ */
+export default { id: pluginID, setup }
+
+/**
+ * registers the projection's hooks against one OpenCode location
+ * @param {Plugin.Context} context the host plugin context
+ * @returns {Promise<Plugin.Cleanup>} cleanup ending the session-event subscription
+ */
+async function setup(context) {
+  const { contract, manifest } = await loadProjection(configRoot)
+  const directory = context.location.directory
+  const log = createLogger(manifest.manager)
+  if (await isSuppressedByProjectProjection(manifest, contract, context.location.project.directory)) {
+    log("info", "skipped user projection because the project has its own", { directory })
+    return () => {}
+  }
+  const adapter = createAdapter({ context, contract, directory, log, manifest })
+  const modelContextProtocolServers = await readModelContextProtocolServers(configRoot, manifest, contract.opencode_mcp_environment)
+  const registrations = await Promise.all([
+    context.mcp.transform((editor) => addModelContextProtocolServers(editor, modelContextProtocolServers, log)),
+    context.session.hook("context", adapter.injectContext),
+    context.session.hook("prompt", adapter.submitPrompt),
+    context.tool.hook("execute.before", adapter.guardToolCall),
+    context.tool.hook("execute.after", adapter.reviewToolResult),
+    context.permission.hook("evaluate", adapter.evaluatePermission),
+    context.session.hook("experimental.idle", adapter.enforceStop),
+  ])
+  const subscription = new AbortController()
+  void adapter.retireDeletedSessions(subscription.signal)
+  log("info", "registered hooks", { directory, registrations: registrations.length })
+  return () => {
+    subscription.abort()
+    adapter.clear()
+  }
+}
+
+/**
+ * binds hook handlers to one loaded projection and location
+ * @param {{ context: Plugin.Context, contract: Record<string, any>, directory: string, log: Logger, manifest: Record<string, any> }} params adapter inputs
+ * @returns the hook handlers and their state reset
+ */
+function createAdapter({ context, contract, directory, log, manifest }) {
+  const hookBindings = manifest.plugins.flatMap((plugin) => plugin.hooks.map((receipt) => ({ plugin, receipt })))
+  const domainRuntimeResource = resolveDomainRuntimeResource(hookBindings)
+  const domainPlugins = manifest.plugins.filter((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))
+  // one deduplicated note set per session, reset by each prompt so hook output lasts exactly one turn
+  const turnNotes = new Map()
+  const transientDomainReceipts = new Map()
+  const permissionActions = new Set(hookBindings.flatMap(({ receipt }) => receipt.permission_actions))
+  // each session's guarded calls of a permission-gated tool, by call id, until the call finishes
+  const guardedCalls = new Map()
+  // each session's current Stop episode, held in memory so a drifting transcript cannot admit a second correction in one turn
+  const stopEpisodes = new Map()
+  const projectionIdentity = createHash("sha256").update(JSON.stringify(manifest.file_digests)).digest("hex")
+  const domainIdentity = (sessionID, audience) => ["opencode", sessionID, configRoot, directory, audience, projectionIdentity]
+  const audienceOf = (sessionID) => resolveSessionAudience(context.session, sessionID)
+  const run = (plugin, receipt, input) => runHookReceipt(configRoot, manifest, plugin, receipt, input, directory)
+  // a V2 shell call may name its own working directory, which the host resolves against the location
+  const workingDirectoryOf = (toolInput) => isRecord(toolInput) && typeof toolInput.cwd === "string" ? resolve(directory, toolInput.cwd) : directory
+
+  const forgetSession = (sessionID) => {
+    turnNotes.delete(sessionID)
+    guardedCalls.delete(sessionID)
+    stopEpisodes.delete(sessionID)
+  }
+
+  const addTurnNote = (sessionID, note) => {
+    if (note === "") return
+    const notes = turnNotes.get(sessionID) ?? new Set()
+    notes.add(note)
+    turnNotes.set(sessionID, notes)
+  }
+
+  const domainRuntime = async () => {
+    if (domainRuntimeResource === undefined) throw new Error("Alvis domain runtime is unavailable")
+    const runtime = await readManagedFile(configRoot, manifest, domainRuntimeResource)
+    return import(pathToFileURL(runtime.path).href)
+  }
+
+  const domainContext = async (sessionID, evidence, reconstruct) => {
+    if (domainPlugins.length === 0) return ""
+    let audience
+    try {
+      audience = await audienceOf(sessionID)
+    } catch (error) {
+      log("warn", "could not resolve domain audience", { error: /** @type {Error} */ (error).message, sessionID })
+      return ""
+    }
+    for (const plugin of domainPlugins) {
+      const resources = new Set(plugin.hooks.filter((receipt) => receipt.enforcement_mode === "domain")
+        .flatMap((receipt) => [
+          receipt.managed_resource,
+          receipt.requirements.supporting_resource,
+          ...(receipt.requirements.supporting_resources ?? []),
+          receipt.requirements.runtime_resource,
+        ].filter((resource) => resource !== undefined)))
+      for (const resource of resources) await readManagedFile(configRoot, manifest, resource)
+    }
+    const { resolveDomainContext, readDomainReceipt, writeDomainReceipt } = await domainRuntime()
+    const identity = domainIdentity(sessionID, audience)
+    const receiptKey = JSON.stringify(identity)
+    const transientReceipt = transientDomainReceipts.get(receiptKey)
+    const result = resolveDomainContext({
+      plugins: domainPlugins.map((plugin) => ({ name: plugin.name, path: join(configRoot, plugin.bundle_path) })),
+      audience: audience === "root" ? "main" : "subagent",
+      cwd: directory,
+      evidence,
+      receipt: transientReceipt ?? readDomainReceipt(identity),
+      reconstruct,
+    })
+    if (!reconstruct) {
+      if (writeDomainReceipt(identity, result.receipt)) transientDomainReceipts.delete(receiptKey)
+      else transientDomainReceipts.set(receiptKey, result.receipt)
+      return result.context
+    }
+    // recover already acknowledged state; reconstructed content does not advance delivery hashes
+    if (transientReceipt && writeDomainReceipt(identity, transientReceipt)) transientDomainReceipts.delete(receiptKey)
+    return result.context
+  }
+
+  const bindingsFor = async (enforcementMode, sessionID, matches) => {
+    const matching = hookBindings.filter(({ receipt }) => receipt.enforcement_mode === enforcementMode && matches(receipt))
+    // a receipt for both audiences needs no session lookup
+    if (matching.every(({ receipt }) => receipt.audiences.length === 2)) return matching
+    let audience
+    try {
+      audience = await audienceOf(sessionID)
+    } catch (error) {
+      log("warn", "could not resolve hook audience", { error: /** @type {Error} */ (error).message, sessionID })
+      return matching.filter(({ receipt }) => receipt.audiences.length === 2)
+    }
+    return matching.filter(({ receipt }) => receipt.audiences.includes(audience))
+  }
+
+  return {
+    clear() {
+      turnNotes.clear()
+      transientDomainReceipts.clear()
+      guardedCalls.clear()
+      stopEpisodes.clear()
+    },
+
+    /** @param {SessionContext} request model request receiving the system context */
+    async injectContext(request) {
+      const system = await buildSystemContext({ audienceOf, contract, directory, log, manifest, sessionID: request.sessionID })
+      request.system.push({ type: "text", text: system })
+      const activeContext = await domainContext(request.sessionID, {}, true)
+      if (activeContext) request.system.push({ type: "text", text: activeContext })
+      const notes = turnNotes.get(request.sessionID)
+      if (notes !== undefined && notes.size > 0) {
+        request.system.push({ type: "text", text: ["## Alvis hook notes for this turn", "", ...notes].join("\n\n") })
+      }
+    },
+
+    /** @param {SessionPrompt} submission user prompt entering the session */
+    async submitPrompt(submission) {
+      const prompt = submission.prompt.text
+      turnNotes.delete(submission.sessionID)
+      await domainContext(submission.sessionID, { prompt }, false)
+      for (const { plugin, receipt } of hookBindings.filter(({ receipt }) => receipt.enforcement_mode === "prompt")) {
+        const result = await run(plugin, receipt, {
+          approval_origin: "opencode",
+          approval_reference: `session:${submission.sessionID}:message:${submission.messageID}`,
+          hook_event_name: "UserPromptSubmit",
+          prompt,
+          session_id: submission.sessionID,
+        })
+        addTurnNote(submission.sessionID, parseHookOutput(result, "prompt").context)
+      }
+    },
+
+    /** @param {ToolHooks["execute.before"]} call tool call about to execute */
+    async guardToolCall(call) {
+      const toolInput = canonicalToolInput(call.tool, call.input)
+      const bindings = await bindingsFor("before", call.sessionID, (receipt) => receipt.tool_aliases.includes(call.tool))
+      for (const { plugin, receipt } of bindings) {
+        const result = await run(plugin, receipt, {
+          cwd: workingDirectoryOf(toolInput),
+          hook_event_name: "PreToolUse",
+          session_id: call.sessionID,
+          tool_input: toolInput,
+          tool_name: call.tool,
+        })
+        addTurnNote(call.sessionID, parseHookOutput(result, call.tool).advice)
+      }
+      const activatedContext = await domainContext(call.sessionID, { tool_name: call.tool, tool_input: toolInput }, false)
+      if (activatedContext) throw new Error(`${activatedContext}\n\nRead and follow this domain context before retrying the operation.`)
+      if (permissionActions.has(call.tool)) {
+        const calls = guardedCalls.get(call.sessionID) ?? new Map()
+        calls.set(call.id, { tool: call.tool, toolInput })
+        guardedCalls.set(call.sessionID, calls)
+      }
+    },
+
+    /** @param {ToolHooks["execute.after"]} call finished tool call */
+    async reviewToolResult(call) {
+      guardedCalls.get(call.sessionID)?.delete(call.id)
+      // native PostToolUse runs only after a successful tool call
+      if (call.status !== "completed") return
+      const toolOutput = isRecord(call.result.output) ? call.result.output : {}
+      const exitCode = toolOutput.exitCode
+      const bindings = await bindingsFor("after", call.sessionID, (receipt) => receipt.tool_aliases.includes(call.tool))
+      for (const { plugin, receipt } of bindings) {
+        const result = await run(plugin, receipt, {
+          cwd: workingDirectoryOf(call.input),
+          exit_code: exitCode,
+          hook_event_name: "PostToolUse",
+          session_id: call.sessionID,
+          tool_input: canonicalToolInput(call.tool, call.input),
+          tool_name: call.tool,
+          tool_output: { ...toolOutput, exit_code: exitCode },
+        })
+        addTurnNote(call.sessionID, parseHookOutput(result, call.tool).advice)
+      }
+    },
+
+    /** @param {PermissionEvaluation} evaluation pending allow or ask decision */
+    async evaluatePermission(evaluation) {
+      const bindings = await bindingsFor("before", evaluation.sessionID, (receipt) => receipt.permission_actions.includes(evaluation.action))
+      const source = evaluation.source
+      const call = source?.type === "tool" ? guardedCalls.get(evaluation.sessionID)?.get(source.id) : undefined
+      // the host scans a command into simple commands without their `cd` or wrapper, which the gates read to judge it, so a
+      // call the tool hook saw is gated whole; this point still runs every gate itself, and gates each scanned command alone
+      // when no such call is known
+      const guarded = call?.tool === evaluation.action ? call.toolInput : undefined
+      const scanned = evaluation.resources.map((resource) => ({ command: resource }))
+      const guardedCommand = isRecord(guarded) && typeof guarded.command === "string" ? guarded.command : undefined
+      // a later plugin may replace the call's input after the tool hook saw it, so the whole call stands in for the
+      // scanned commands only while it still contains every one of them
+      const toolInputs = guarded === undefined
+        ? scanned
+        : evaluation.resources.every((resource) => guardedCommand?.includes(resource) === true) ? [guarded] : [guarded, ...scanned]
+      for (const { plugin, receipt } of bindings) {
+        for (const toolInput of toolInputs) {
+          try {
+            const result = await run(plugin, receipt, {
+              cwd: workingDirectoryOf(toolInput),
+              hook_event_name: "PreToolUse",
+              session_id: evaluation.sessionID,
+              tool_input: toolInput,
+              tool_name: evaluation.action,
+            })
+            parseHookOutput(result, evaluation.action)
+          } catch (error) {
+            // a gate that cannot decide fails closed, as its native block failure mode does
+            evaluation.effect = "deny"
+            evaluation.message = /** @type {Error} */ (error).message
+            return
+          }
+        }
+      }
+    },
+
+    /** @param {SessionIdle} idle session about to go idle */
+    async enforceStop(idle) {
+      // the session's own background work wakes it again, and the Stop check reruns then
+      if (idle.background.some((work) => work.sessionID === idle.sessionID)) return
+      try {
+        await continueOnceOnBlockingStop(idle.sessionID)
+      } catch (error) {
+        // a failed check lets the session go idle, as a failing native Stop hook does, and stays visible in the log
+        log("error", "stop check failed", { error: /** @type {Error} */ (error).message, sessionID: idle.sessionID })
+      }
+    },
+
+    /** @param {AbortSignal} signal ends the subscription at cleanup */
+    async retireDeletedSessions(signal) {
+      try {
+        for await (const event of context.event.subscribe({ signal, types: ["session.deleted"] })) {
+          const sessionID = event.data.sessionID
+          forgetSession(sessionID)
+          if (domainPlugins.length === 0) continue
+          const { deleteDomainReceipt } = await domainRuntime()
+          for (const audience of ["root", "child"]) {
+            const identity = domainIdentity(sessionID, audience)
+            transientDomainReceipts.delete(JSON.stringify(identity))
+            deleteDomainReceipt(identity)
+          }
+        }
+      } catch (error) {
+        if (!signal.aborted) log("error", "session event subscription ended", { error: /** @type {Error} */ (error).message })
+      }
+    },
+  }
+
+  /**
+   * admits one corrective message per idle episode when a Stop check blocks
+   * @param {string} sessionID session about to go idle
+   * @returns {Promise<void>}
+   */
+  async function continueOnceOnBlockingStop(sessionID) {
+    const bindings = await bindingsFor("stop", sessionID, () => true)
+    if (bindings.length === 0) return
+    const messages = await context.session.context({ sessionID })
+    const episode = currentStopEpisode(sessionID, messages)
+    // a correction this adapter admitted, or one an earlier adapter left in the transcript, marks this idle as its one continuation
+    const isContinuation = episode.admitted || messages.some((message) => message.id === episode.correctionID)
+    const reasons = []
+    for (const { plugin, receipt } of bindings) {
+      const result = await run(plugin, receipt, {
+        cwd: directory,
+        hook_event_name: "Stop",
+        session_id: sessionID,
+        stop_hook_active: isContinuation,
+        turn_id: episode.turnID,
+      })
+      const reason = parseStopOutput(result)
+      if (reason !== undefined) reasons.push(reason)
+    }
+    if (reasons.length === 0) return
+    if (isContinuation) {
+      log("warn", "stop check still blocks after its one corrective continuation", { reasons, sessionID })
+      return
+    }
+    // the admitted correction may run, and reach the next idle, before the host answers, so the episode counts it first
+    episode.admitted = true
+    try {
+      // the host returns the original item for a repeated id, so a retried idle cannot admit a second correction
+      await context.session.synthetic({
+        description: "Alvis Stop check",
+        id: episode.correctionID,
+        metadata: { source: "alvis-stop" },
+        sessionID,
+        text: reasons.join("\n\n"),
+      })
+    } catch (error) {
+      episode.admitted = false
+      throw error
+    }
+  }
+
+  /**
+   * returns the session's Stop episode, opening a new one only for a user message the session has not shown before
+   * @param {string} sessionID session about to go idle
+   * @param {readonly { id: string, type: string }[]} messages the session's current transcript
+   * @returns {{ admitted: boolean, correctionID: string, seen: Set<string>, turnID: string | undefined }} the episode
+   */
+  function currentStopEpisode(sessionID, messages) {
+    const userMessageIDs = messages.filter((message) => message.type === "user").map((message) => message.id)
+    const latest = userMessageIDs.at(-1)
+    const episode = stopEpisodes.get(sessionID)
+    // compaction can drop the turn's user message or leave only earlier ones, which must not reopen the turn
+    if (episode !== undefined && (latest === undefined || episode.seen.has(latest))) return episode
+    const next = {
+      admitted: false,
+      correctionID: stopCorrectionID(sessionID, latest),
+      seen: new Set([...(episode?.seen ?? []), ...userMessageIDs]),
+      turnID: latest,
+    }
+    stopEpisodes.set(sessionID, next)
+    return next
+  }
+}
+
+function resolveDomainRuntimeResource(hookBindings) {
+  const resources = new Set(hookBindings
+    .filter(({ receipt }) => receipt.enforcement_mode === "domain")
+    .map(({ receipt }) => receipt.requirements.runtime_resource))
+  if (resources.size > 1 || resources.has(undefined)) {
+    throw new Error("invalid Alvis OpenCode domain runtime receipt")
+  }
+  return resources.values().next().value
+}
+
+function stopCorrectionID(sessionID, userMessageID) {
+  const digest = createHash("sha256").update(JSON.stringify([sessionID, userMessageID ?? null])).digest("hex")
+  return `msg_alvis_stop_${digest.slice(0, 32)}`
+}
+
+function canonicalToolInput(tool, input) {
+  const renames = canonicalToolFields[tool]
+  if (renames === undefined || !isRecord(input)) return input
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [renames[key] ?? key, value]))
+}
+
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** @typedef {(level: "error" | "info" | "warn", message: string, extra?: Record<string, unknown>) => void} Logger */
+
+/**
+ * creates a structured logger; OpenCode V2 gives plugins no log API, so each JSON line goes to the server's stderr
+ * @param {string} service projection manager naming the log source
+ * @returns {Logger} the logger
+ */
+function createLogger(service) {
+  return (level, message, extra) => {
+    process.stderr.write(`${JSON.stringify({ service, level, message, ...extra })}\n`)
+  }
+}
 
 async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"))
 }
 
-function createOpenCodePartId() {
-  const time = (BigInt(Date.now()) * 0x1000n + 1n)
-    .toString(16)
-    .padStart(12, "0")
-    .slice(-12)
-  const entropy = Array.from(
-    randomBytes(14),
-    (byte) => identifierCharacters[byte % identifierCharacters.length],
-  ).join("")
-  return `prt_${time}${entropy}`
-}
-
 // per-server environment the OpenCode projection sets over a plugin's own, such as the state server's mode where OpenCode runs no guard
 function validMcpEnvironment(environments) {
   if (environments === undefined) return true
-  if (typeof environments !== "object" || environments === null || Array.isArray(environments)) return false
+  if (!isRecord(environments)) return false
   return Object.values(environments).every(
-    (environment) =>
-      typeof environment === "object" &&
-      environment !== null &&
-      !Array.isArray(environment) &&
-      Object.values(environment).every((value) => typeof value === "string"),
+    (environment) => isRecord(environment) && Object.values(environment).every((value) => typeof value === "string"),
   )
 }
 
@@ -53,72 +446,53 @@ function validateContract(contract) {
     stringKeys.some((key) => typeof contract?.[key] !== "string") ||
     !Number.isInteger(contract?.schema_version) ||
     contract?.skill_separator !== "-" ||
-    typeof contract?.opencode_hooks !== "object" ||
-    contract?.opencode_hooks === null ||
-    Array.isArray(contract?.opencode_hooks) ||
+    !isRecord(contract?.opencode_hooks) ||
     !validMcpEnvironment(contract?.opencode_mcp_environment)
   ) {
     throw new Error("invalid Alvis OpenCode projection contract")
   }
 }
 
+function isStringSet(value) {
+  return Array.isArray(value) &&
+    value.every((entry) => typeof entry === "string" && entry !== "") &&
+    new Set(value).size === value.length
+}
+
+function isBundleResource(resource, plugin, manifest) {
+  return typeof resource === "string" &&
+    resource.startsWith(`${plugin.bundle_path}/`) &&
+    Object.hasOwn(manifest.file_digests, resource)
+}
+
 function validateHookReceipt(receipt, plugin, manifest) {
-  const audiences = receipt?.audiences
-  const aliases = receipt?.tool_aliases
   const requirements = receipt?.requirements
   if (
-    !Array.isArray(audiences) ||
-    audiences.length === 0 ||
-    audiences.some((audience) => !["root", "child"].includes(audience)) ||
-    new Set(audiences).size !== audiences.length ||
-    !["advisory", "after", "before", "context", "domain", "prompt", "unavailable"].includes(
-      receipt?.enforcement_mode,
-    ) ||
-    typeof receipt?.managed_resource !== "string" ||
-    !receipt.managed_resource.startsWith(`${plugin.bundle_path}/`) ||
-    typeof receipt?.requirements !== "object" ||
-    receipt.requirements === null ||
-    Array.isArray(receipt.requirements) ||
+    !isStringSet(receipt?.audiences) ||
+    receipt.audiences.length === 0 ||
+    receipt.audiences.some((audience) => !["root", "child"].includes(audience)) ||
+    !enforcementModes.includes(receipt?.enforcement_mode) ||
+    !isBundleResource(receipt?.managed_resource, plugin, manifest) ||
+    !isStringSet(receipt?.permission_actions) ||
+    !isRecord(requirements) ||
     Object.entries(requirements).some(([key, value]) =>
       key === "supporting_resources"
-        ? !Array.isArray(value) ||
-          value.length === 0 ||
-          value.some((entry) => typeof entry !== "string")
+        ? !Array.isArray(value) || value.length === 0 || value.some((entry) => typeof entry !== "string")
         : typeof value !== "string") ||
-    !["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"].includes(
-      receipt?.source_event,
-    ) ||
+    !sourceEvents.includes(receipt?.source_event) ||
     !Number.isInteger(receipt?.source_order) ||
     receipt.source_order < 0 ||
     receipt?.source_plugin !== plugin.name ||
     typeof receipt?.source_scope !== "string" ||
-    !Array.isArray(aliases) ||
-    aliases.some((alias) => typeof alias !== "string" || alias === "") ||
-    new Set(aliases).size !== aliases.length ||
-    !Object.hasOwn(manifest.file_digests, receipt.managed_resource)
-  ) {
-    throw new Error("invalid Alvis OpenCode hook receipt")
-  }
-  const supportingResource = requirements.supporting_resource
-  if (
-    supportingResource !== undefined &&
-    (typeof supportingResource !== "string" ||
-      !supportingResource.startsWith(`${plugin.bundle_path}/`) ||
-      !Object.hasOwn(manifest.file_digests, supportingResource))
+    !isStringSet(receipt?.tool_aliases) ||
+    (requirements.supporting_resource !== undefined && !isBundleResource(requirements.supporting_resource, plugin, manifest)) ||
+    (requirements.supporting_resources ?? []).some((resource) => !isBundleResource(resource, plugin, manifest))
   ) {
     throw new Error("invalid Alvis OpenCode hook receipt")
   }
   const runtimeResource = requirements.runtime_resource
-  if (runtimeResource !== undefined && (!Object.hasOwn(manifest.file_digests, runtimeResource)
-    || (receipt.enforcement_mode !== "domain" && !runtimeResource.startsWith(`${plugin.bundle_path}/`)))) {
-    throw new Error("invalid Alvis OpenCode hook receipt")
-  }
-  const supportingResources = requirements.supporting_resources ?? []
-  if (supportingResources.some(
-    (resource) =>
-      !resource.startsWith(`${plugin.bundle_path}/`) ||
-      !Object.hasOwn(manifest.file_digests, resource),
-  )) {
+  if (runtimeResource !== undefined && (!Object.hasOwn(manifest.file_digests, runtimeResource) ||
+    (receipt.enforcement_mode !== "domain" && !runtimeResource.startsWith(`${plugin.bundle_path}/`)))) {
     throw new Error("invalid Alvis OpenCode hook receipt")
   }
 }
@@ -129,9 +503,7 @@ function validateManifest(manifest, contract) {
     manifest?.schema_version !== contract.schema_version ||
     !["project", "user"].includes(manifest?.scope) ||
     !Array.isArray(manifest?.plugins) ||
-    typeof manifest?.file_digests !== "object" ||
-    Array.isArray(manifest?.file_digests) ||
-    manifest?.file_digests === null
+    !isRecord(manifest?.file_digests)
   ) {
     throw new Error("invalid Alvis OpenCode manifest")
   }
@@ -146,9 +518,7 @@ function validateManifest(manifest, contract) {
     ) {
       throw new Error("invalid Alvis OpenCode plugin receipt")
     }
-    for (const receipt of plugin.hooks) {
-      validateHookReceipt(receipt, plugin, manifest)
-    }
+    for (const receipt of plugin.hooks) validateHookReceipt(receipt, plugin, manifest)
     names.add(plugin.name)
   }
   if (!names.has("essential")) {
@@ -172,10 +542,7 @@ async function readManagedFile(root, manifest, relativePath) {
       throw new Error(`symlinked runtime path ${relativePath}`)
     }
   }
-  const [resolvedRoot, resolvedFile] = await Promise.all([
-    realpath(root),
-    realpath(current),
-  ])
+  const [resolvedRoot, resolvedFile] = await Promise.all([realpath(root), realpath(current)])
   const containment = relative(resolvedRoot, resolvedFile)
   if (containment.startsWith("..") || isAbsolute(containment)) {
     throw new Error(`runtime path escapes projection ${relativePath}`)
@@ -215,26 +582,10 @@ async function loadProjection(root, expectedContract) {
   return { contract, manifest }
 }
 
-async function logWarning(client, service, message, extra = {}) {
-  try {
-    await client.app.log({
-      body: {
-        service,
-        level: "warn",
-        message,
-        extra,
-      },
-    })
-  } catch {
-    // logging must never disable the adapter
-  }
-}
-
 function openCodeChildEnvironment(pluginRoot) {
   const environment = { ...process.env }
   delete environment.CLAUDE_PLUGIN_ROOT
   delete environment.GROK_PLUGIN_ROOT
-  delete environment.PLUGIN_ROOT
   environment.PLUGIN_ROOT = pluginRoot
   return environment
 }
@@ -259,8 +610,7 @@ async function runProcess({ command, environment, input, workingDirectory }) {
     childProcess.on("error", rejectProcess)
     childProcess.on("close", (status) => {
       if (status !== 0) {
-        const detail =
-          standardError.trim() || standardOutput.trim() || `exit ${status}`
+        const detail = standardError.trim() || standardOutput.trim() || `exit ${status}`
         rejectProcess(new Error(`${command[0]} failed: ${detail}`))
         return
       }
@@ -270,18 +620,20 @@ async function runProcess({ command, environment, input, workingDirectory }) {
   })
 }
 
-function parseHookOutput(result, tool) {
+function parseHookJson(result, tool) {
   const standardOutput = result.standardOutput.trim()
-  const diagnostics = result.standardError.trim()
-  if (standardOutput === "") {
-    return { advice: diagnostics, context: "" }
-  }
-  let parsed
+  if (standardOutput === "") return undefined
   try {
-    parsed = JSON.parse(standardOutput)
+    return JSON.parse(standardOutput)
   } catch {
     throw new Error(`${tool} hook emitted invalid JSON`)
   }
+}
+
+function parseHookOutput(result, tool) {
+  const diagnostics = result.standardError.trim()
+  const parsed = parseHookJson(result, tool)
+  if (parsed === undefined) return { advice: diagnostics, context: "" }
   const hookOutput = parsed?.hookSpecificOutput
   const decision = hookOutput?.permissionDecision ?? parsed?.decision
   const reason = hookOutput?.permissionDecisionReason ?? parsed?.reason
@@ -297,40 +649,31 @@ function parseHookOutput(result, tool) {
     .join("\n\n")
   return {
     advice,
-    context:
-      typeof hookOutput?.additionalContext === "string"
-        ? hookOutput.additionalContext
-        : "",
+    context: typeof hookOutput?.additionalContext === "string" ? hookOutput.additionalContext : "",
   }
 }
 
-async function runHookReceipt(
-  projectionRoot,
-  manifest,
-  plugin,
-  receipt,
-  input,
-  workingDirectory,
-) {
+// a blocking Stop hook names its reason; any other output lets the session go idle
+function parseStopOutput(result) {
+  const parsed = parseHookJson(result, "Stop")
+  return parsed?.decision === "block" && typeof parsed.reason === "string" && parsed.reason.trim() !== ""
+    ? parsed.reason
+    : undefined
+}
+
+async function runHookReceipt(projectionRoot, manifest, plugin, receipt, input, workingDirectory) {
   const resources = [
     receipt.managed_resource,
     receipt.requirements.supporting_resource,
     ...(receipt.requirements.supporting_resources ?? []),
   ].filter((value) => typeof value === "string")
   const managedFiles = await Promise.all(
-    resources.map((relativePath) =>
-      readManagedFile(projectionRoot, manifest, relativePath),
-    ),
+    resources.map((relativePath) => readManagedFile(projectionRoot, manifest, relativePath)),
   )
   const executable = managedFiles[0]
-  const command = executable.path.endsWith(".sh")
-    ? ["bash", executable.path]
-    : [executable.path]
   return runProcess({
-    command,
-    environment: openCodeChildEnvironment(
-      join(projectionRoot, plugin.bundle_path),
-    ),
+    command: executable.path.endsWith(".sh") ? ["bash", executable.path] : [executable.path],
+    environment: openCodeChildEnvironment(join(projectionRoot, plugin.bundle_path)),
     input: JSON.stringify(input),
     workingDirectory,
   })
@@ -345,12 +688,8 @@ function expandPluginRoot(value, pluginRoot) {
 // OpenCode expands no plugin root in a local MCP server's command, so the projection substitutes the projected bundle path, as Claude Code does for ${CLAUDE_PLUGIN_ROOT}
 function translateModelContextProtocolServer(server, pluginRoot, environment = {}) {
   if (server?.type === "http" && typeof server.url === "string") {
-    return {
-      type: "remote",
-      url: server.url,
-      enabled: true,
-      headers: server.headers,
-    }
+    // the host schema rejects an explicit undefined, so a server without headers omits the key
+    return { type: "remote", url: server.url, ...(server.headers === undefined ? {} : { headers: server.headers }) }
   }
   if (typeof server?.command === "string") {
     return {
@@ -358,7 +697,6 @@ function translateModelContextProtocolServer(server, pluginRoot, environment = {
       command: [server.command, ...(Array.isArray(server.args) ? server.args : [])].map((part) =>
         expandPluginRoot(part, pluginRoot),
       ),
-      enabled: true,
       environment: {
         ...Object.fromEntries(
           Object.entries(server.env ?? {}).map(([key, value]) => [key, expandPluginRoot(value, pluginRoot)]),
@@ -371,146 +709,92 @@ function translateModelContextProtocolServer(server, pluginRoot, environment = {
   throw new Error("unsupported Claude MCP server definition")
 }
 
-async function configureModelContextProtocol(
-  config,
-  projectionRoot,
-  manifest,
-  client,
-  environments = {},
-) {
-  config.mcp ??= {}
+// the transform callback is synchronous, so every digest-checked definition is read during setup
+async function readModelContextProtocolServers(projectionRoot, manifest, environments = {}) {
+  const servers = []
   for (const plugin of manifest.plugins) {
     const relativePath = `${plugin.bundle_path}/.mcp.json`
     if (!Object.hasOwn(manifest.file_digests, relativePath)) continue
-    const sourceFile = await readManagedFile(
-      projectionRoot,
-      manifest,
-      relativePath,
-    )
-    const source = JSON.parse(sourceFile.text)
+    const source = JSON.parse((await readManagedFile(projectionRoot, manifest, relativePath)).text)
     for (const [name, server] of Object.entries(source.mcpServers ?? {})) {
-      if (Object.hasOwn(config.mcp, name)) {
-        await logWarning(client, manifest.manager, `kept existing MCP server ${name}`, {
-          plugin: plugin.name,
-        })
-        continue
-      }
-      config.mcp[name] = translateModelContextProtocolServer(
-        server,
-        join(projectionRoot, plugin.bundle_path),
-        environments[name],
-      )
+      servers.push({
+        config: translateModelContextProtocolServer(server, join(projectionRoot, plugin.bundle_path), environments[name]),
+        name,
+        plugin: plugin.name,
+      })
     }
+  }
+  return servers
+}
+
+/**
+ * adds each projected MCP server the user has not configured under the same name
+ * @param {MCPEditor} editor host MCP configuration editor
+ * @param {readonly { config: any, name: string, plugin: string }[]} servers translated projection servers
+ * @param {Logger} log structured logger
+ */
+function addModelContextProtocolServers(editor, servers, log) {
+  for (const { config, name, plugin } of servers) {
+    if (editor.get(name) !== undefined) {
+      log("warn", "kept existing MCP server", { name, plugin })
+      continue
+    }
+    editor.set(name, config)
   }
 }
 
 async function readReceiptPayload(projectionRoot, manifest, plugin, receipt) {
-  const payload = await readManagedFile(
-    projectionRoot,
-    manifest,
-    receipt.managed_resource,
-  )
-  return payload.text.replaceAll(
-    "{{PLUGIN_DIR}}",
-    join(projectionRoot, plugin.bundle_path),
-  )
+  const payload = await readManagedFile(projectionRoot, manifest, receipt.managed_resource)
+  return payload.text.replaceAll("{{PLUGIN_DIR}}", join(projectionRoot, plugin.bundle_path))
 }
 
-async function resolveSessionAudience(client, sessionId) {
-  if (!sessionId) throw new Error("system transform has no session ID")
-  const result = await client.session.get({ path: { id: sessionId } })
-  if (result?.error || !result?.data || typeof result.data !== "object") {
+async function resolveSessionAudience(sessions, sessionID) {
+  if (!sessionID) throw new Error("request has no session ID")
+  const session = await sessions.get({ sessionID })
+  if (!isRecord(session) || session.id !== sessionID) {
     throw new Error("session lookup returned no session")
   }
-  return result.data.parentID ? "child" : "root"
+  return session.parentID ? "child" : "root"
 }
 
 function buildIdentifierContext(contract) {
   return [
-    "## Alvis OpenCode V1 projection",
+    "## Alvis OpenCode projection",
     "",
     `- \`${contract.canonical_skill}\` and \`${contract.canonical_command}\` map to \`${contract.projected_skill}\` and \`${contract.projected_command}\`.`,
     `- \`${contract.canonical_bundle_path}\` maps to \`${contract.projected_bundle_path}\` under this OpenCode config root.`,
-    "- OpenCode child sessions are task subagents; persistent teammate identities and direct peer messaging are unavailable.",
+    "- OpenCode child sessions are subagent-tool sessions; persistent teammate identities and direct peer messaging are unavailable.",
   ].join("\n")
 }
 
-async function buildSystemContext(
-  projectionRoot,
-  contract,
-  manifest,
-  client,
-  sessionId,
-  workingDirectory,
-) {
+async function buildSystemContext({ audienceOf, contract, directory, log, manifest, sessionID }) {
   let sessionAudience
   try {
-    sessionAudience = await resolveSessionAudience(client, sessionId)
+    sessionAudience = await audienceOf(sessionID)
   } catch (error) {
-    const caughtError = /** @type {Error} */ (error)
-    await logWarning(client, manifest.manager, "could not resolve session audience", {
-      error: caughtError.message,
-    })
+    log("warn", "could not resolve session audience", { error: /** @type {Error} */ (error).message, sessionID })
   }
-
-  const contextAudience = sessionAudience === "root" ? "session" : "subagent"
+  // an unresolved session never receives root or child payloads
+  if (!sessionAudience) return buildIdentifierContext(contract)
   const payloads = []
-  if (!sessionAudience) {
-    payloads.push(buildIdentifierContext(contract))
-    return payloads.join("\n\n")
-  }
   for (const plugin of manifest.plugins) {
     const receipts = plugin.hooks
-      .filter(
-        (receipt) =>
-          ["advisory", "context"].includes(receipt.enforcement_mode) &&
-          receipt.audiences.includes(sessionAudience),
-      )
+      .filter((receipt) => receipt.enforcement_mode === "context" && receipt.audiences.includes(sessionAudience))
       .sort((left, right) => left.source_order - right.source_order)
     for (const receipt of receipts) {
-      if (receipt.requirements.supporting_resource !== undefined) {
-        await readManagedFile(
-          projectionRoot,
-          manifest,
-          receipt.requirements.supporting_resource,
-        )
-      }
-      if (receipt.enforcement_mode === "advisory") {
-        const advisory = await readReceiptPayload(
-          projectionRoot,
-          manifest,
-          plugin,
-          receipt,
-        )
-        payloads.push(
-          [
-            "## OpenCode host limitation: Stop hook is advisory",
-            "",
-            advisory.trim(),
-          ].join("\n"),
-        )
-        continue
-      }
       if (receipt.managed_resource.endsWith(".md")) {
-        payloads.push(
-          await readReceiptPayload(
-            projectionRoot,
-            manifest,
-            plugin,
-            receipt,
-          ),
-        )
+        payloads.push(await readReceiptPayload(configRoot, manifest, plugin, receipt))
         continue
       }
       const result = await runHookReceipt(
-        projectionRoot,
+        configRoot,
         manifest,
         plugin,
         receipt,
         receipt.source_event === "SessionStart" ? { source: "unknown" } : {},
-        workingDirectory,
+        directory,
       )
-      const context = parseHookOutput(result, contextAudience).context
+      const context = parseHookOutput(result, sessionAudience === "root" ? "session" : "subagent").context
       if (context) payloads.push(context)
     }
   }
@@ -518,392 +802,24 @@ async function buildSystemContext(
   return payloads.join("\n\n")
 }
 
-async function isSuppressedByProjectProjection(manifest, contract, worktree) {
-  if (manifest.scope !== "user" || !worktree) return false
+async function isSuppressedByProjectProjection(manifest, contract, projectDirectory) {
+  if (manifest.scope !== "user") return false
   try {
-    const projectRoot = resolve(worktree, ".opencode")
+    const projectRoot = resolve(projectDirectory, ".opencode")
     const project = await loadProjection(projectRoot, contract)
     if (project.manifest.scope !== "project") return false
     await Promise.all(
       project.manifest.plugins.flatMap((plugin) =>
         plugin.hooks.flatMap((receipt) =>
-          [
-            receipt.managed_resource,
-            receipt.requirements.supporting_resource,
-          ]
+          [receipt.managed_resource, receipt.requirements.supporting_resource]
             .filter((value) => typeof value === "string")
-            .map((relativePath) =>
-              readManagedFile(projectRoot, project.manifest, relativePath),
-            ),
+            .map((relativePath) => readManagedFile(projectRoot, project.manifest, relativePath)),
         ),
       ),
     )
     return true
   } catch {
+    // an absent or invalid project projection leaves the user projection active
     return false
-  }
-}
-
-/**
- * reads the current session plan using OpenCode's Session.plan storage contract
- * @returns {Promise<{path: string, text: string}>} the disk-backed plan presented by plan_exit
- */
-async function readSessionPlan(client, sessionID, directory, worktree) {
-  const [sessionResult, projectResult] = await Promise.all([
-    client.session.get({ path: { id: sessionID } }),
-    client.project.current({ query: { directory } }),
-  ]).catch((error) => {
-    throw new Error("Plan validation is unavailable: current session metadata lookup failed", {
-      cause: error,
-    })
-  })
-  const session = sessionResult.data
-  const project = projectResult.data
-  if (
-    typeof session?.slug !== "string" ||
-    !/^[A-Za-z0-9_-]+$/.test(session.slug) ||
-    !Number.isSafeInteger(session?.time?.created) ||
-    session.time.created < 0 ||
-    typeof project !== "object" ||
-    project === null
-  ) {
-    throw new Error("Plan validation is unavailable: invalid current session metadata")
-  }
-  // mirrors Session.plan in OpenCode v1; project VCS determines plan storage
-  const dataHome = process.env.XDG_DATA_HOME
-  const globalData = dataHome && isAbsolute(dataHome)
-    ? dataHome
-    : join(homedir(), ".local", "share")
-  if (project.vcs && (typeof worktree !== "string" || !isAbsolute(worktree))) {
-    throw new Error("Plan validation is unavailable: missing current worktree")
-  }
-  const planDirectory = project.vcs
-    ? join(worktree, ".opencode", "plans")
-    : join(globalData, "opencode", "plans")
-  const planPath = join(planDirectory, `${session.time.created}-${session.slug}.md`)
-  try {
-    const [path, text] = await Promise.all([
-      realpath(planPath),
-      readFile(planPath, "utf8"),
-    ])
-    return { path, text }
-  } catch (error) {
-    throw new Error("Plan validation is unavailable: the current session plan cannot be read", {
-      cause: error,
-    })
-  }
-}
-
-export const AlvisMarketplace = async ({ client, directory, worktree }) => {
-  const { contract, manifest } = await loadProjection(configRoot)
-  if (await isSuppressedByProjectProjection(manifest, contract, worktree)) return {}
-
-  const hookBindings = manifest.plugins.flatMap((plugin) =>
-    plugin.hooks.map((receipt) => ({ plugin, receipt })),
-  )
-  const domainRuntimeResources = new Set(hookBindings
-    .filter(({ receipt }) => receipt.enforcement_mode === "domain")
-    .map(({ receipt }) => receipt.requirements.runtime_resource))
-  if (domainRuntimeResources.size > 1 || domainRuntimeResources.has(undefined)) {
-    throw new Error("invalid Alvis OpenCode domain runtime receipt")
-  }
-  const domainRuntimeResource = domainRuntimeResources.values().next().value
-  const pendingAdvice = new Map()
-  const pendingPlans = new Map()
-  const transientDomainReceipts = new Map()
-  const projectionIdentity = createHash("sha256").update(JSON.stringify(manifest.file_digests)).digest("hex")
-  const domainIdentity = (sessionID, audience) => ["opencode", sessionID, configRoot, directory, audience, projectionIdentity]
-  const domainRuntime = async () => {
-    if (domainRuntimeResource === undefined) throw new Error("Alvis domain runtime is unavailable")
-    const runtime = await readManagedFile(configRoot, manifest, domainRuntimeResource)
-    return import(pathToFileURL(runtime.path).href)
-  }
-
-  const domainContext = async (sessionID, evidence, reconstruct = false) => {
-    const plugins = manifest.plugins.filter((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))
-    if (plugins.length === 0) return ""
-    let audience
-    try { audience = await resolveSessionAudience(client, sessionID) }
-    catch { return "" }
-    for (const plugin of plugins) {
-      const resources = new Set(plugin.hooks.filter((receipt) => receipt.enforcement_mode === "domain")
-        .flatMap((receipt) => [
-          receipt.managed_resource,
-          receipt.requirements.supporting_resource,
-          ...(receipt.requirements.supporting_resources ?? []),
-          receipt.requirements.runtime_resource,
-        ].filter((resource) => resource !== undefined)))
-      for (const resource of resources) await readManagedFile(configRoot, manifest, resource)
-    }
-    const { resolveDomainContext, readDomainReceipt, writeDomainReceipt } = await domainRuntime()
-    const identity = domainIdentity(sessionID, audience)
-    const receiptKey = JSON.stringify(identity)
-    const transientReceipt = transientDomainReceipts.get(receiptKey)
-    const params = {
-      plugins: plugins.map((plugin) => ({ name: plugin.name, path: join(configRoot, plugin.bundle_path) })),
-      audience: audience === "root" ? "main" : "subagent", cwd: directory, evidence,
-      receipt: transientReceipt ?? readDomainReceipt(identity),
-    }
-    const result = resolveDomainContext({ ...params, reconstruct })
-    if (!reconstruct) {
-      if (writeDomainReceipt(identity, result.receipt)) transientDomainReceipts.delete(receiptKey)
-      else transientDomainReceipts.set(receiptKey, result.receipt)
-      return result.context
-    }
-    // recover already acknowledged state; reconstructed content does not advance delivery hashes
-    if (transientReceipt && writeDomainReceipt(identity, transientReceipt)) transientDomainReceipts.delete(receiptKey)
-    // system transforms reconstruct active context; they never acknowledge incremental delivery
-    return result.context
-  }
-
-  const adviceKey = (sessionID, callID) => `${sessionID}\0${callID}`
-  const clearSessionAdvice = (sessionID) => {
-    const prefix = `${sessionID}\0`
-    for (const key of pendingAdvice.keys()) {
-      if (key.startsWith(prefix)) pendingAdvice.delete(key)
-    }
-    for (const key of pendingPlans.keys()) {
-      if (key.startsWith(prefix)) pendingPlans.delete(key)
-    }
-  }
-
-  const audienceForToolCall = async (bindings, sessionID) => {
-    if (
-      bindings.every(
-        ({ receipt }) =>
-          receipt.audiences.includes("root") &&
-          receipt.audiences.includes("child"),
-      )
-    ) {
-      return undefined
-    }
-    try {
-      return await resolveSessionAudience(client, sessionID)
-    } catch (error) {
-      const exception = /** @type {Error} */ (error)
-      await logWarning(client, manifest.manager, "could not resolve hook audience", {
-        error: exception.message,
-      })
-      return null
-    }
-  }
-
-  const bindingsForTool = async (enforcementMode, input) => {
-    const matching = hookBindings.filter(
-      ({ receipt }) =>
-        receipt.enforcement_mode === enforcementMode &&
-        receipt.tool_aliases.includes(input.tool),
-    )
-    const audience = await audienceForToolCall(matching, input.sessionID)
-    return matching.filter(
-      ({ receipt }) => audience === undefined || receipt.audiences.includes(audience),
-    )
-  }
-
-  return {
-    dispose: async () => {
-      pendingAdvice.clear()
-      pendingPlans.clear()
-      transientDomainReceipts.clear()
-    },
-    event: async ({ event }) => {
-      if (event.type === "session.idle") {
-        clearSessionAdvice(event.properties.sessionID)
-      }
-      if (event.type === "session.deleted") {
-        clearSessionAdvice(event.properties.info.id)
-        if (manifest.plugins.some((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))) {
-          const { deleteDomainReceipt } = await domainRuntime()
-          for (const audience of ["root", "child"]) {
-            const identity = domainIdentity(event.properties.info.id, audience)
-            transientDomainReceipts.delete(JSON.stringify(identity))
-            deleteDomainReceipt(identity)
-          }
-        }
-      }
-    },
-    config: async (config) =>
-      configureModelContextProtocol(config, configRoot, manifest, client, contract.opencode_mcp_environment),
-    "chat.message": async (input, output) => {
-      if (typeof output.message?.id !== "string") {
-        throw new Error("OpenCode chat.message output has no message ID")
-      }
-      const prompt = output.parts
-        .filter(
-          (part) =>
-            part?.type === "text" &&
-            part.synthetic !== true &&
-            typeof part.text === "string",
-        )
-        .map((part) => part.text)
-        .join("\n")
-      await domainContext(input.sessionID, { prompt })
-      for (const { plugin, receipt } of hookBindings.filter(
-        ({ receipt }) => receipt.enforcement_mode === "prompt",
-      )) {
-        const result = await runHookReceipt(
-          configRoot,
-          manifest,
-          plugin,
-          receipt,
-          {
-            approval_origin: "opencode-v1",
-            approval_reference: `session:${input.sessionID}:message:${output.message.id}`,
-            hook_event_name: "UserPromptSubmit",
-            prompt,
-            session_id: input.sessionID,
-          },
-          directory,
-        )
-        const context = parseHookOutput(result, "prompt").context
-        if (context) {
-          output.parts.push({
-            id: createOpenCodePartId(),
-            messageID: output.message.id,
-            sessionID: input.sessionID,
-            type: "text",
-            text: context,
-            synthetic: true,
-          })
-        }
-      }
-    },
-    "experimental.chat.system.transform": async (input, output) => {
-      const context = await buildSystemContext(
-        configRoot,
-        contract,
-        manifest,
-        client,
-        input.sessionID,
-        directory,
-      )
-      output.system.push(context)
-      const activeContext = await domainContext(input.sessionID, {}, true)
-      if (activeContext) output.system.push(activeContext)
-    },
-    "tool.execute.before": async (input, output) => {
-      const advice = []
-      let currentPlan
-      for (const { plugin, receipt } of await bindingsForTool("before", input)) {
-        const toolInput = input.tool === "plan_exit"
-          ? {
-              ...output.args,
-              plan: (currentPlan ??= await readSessionPlan(
-                client,
-                input.sessionID,
-                directory,
-                worktree,
-              )).text,
-            }
-          : output.args
-        const result = await runHookReceipt(
-          configRoot,
-          manifest,
-          plugin,
-          receipt,
-          { tool_input: toolInput, tool_name: input.tool },
-          directory,
-        )
-        const parsed = parseHookOutput(result, input.tool)
-        if (parsed.advice) advice.push(parsed.advice)
-      }
-      const activatedContext = await domainContext(input.sessionID, { tool_name: input.tool, tool_input: output.args })
-      if (activatedContext) throw new Error(`${activatedContext}\n\nRead and follow this domain context before retrying the operation.`)
-      if (advice.length > 0) {
-        pendingAdvice.set(adviceKey(input.sessionID, input.callID), advice)
-      }
-      if (input.tool === "plan_exit" && currentPlan !== undefined) {
-        pendingPlans.set(adviceKey(input.sessionID, input.callID), currentPlan)
-      }
-    },
-    "tool.execute.after": async (input, output) => {
-      const key = adviceKey(input.sessionID, input.callID)
-      const advice = pendingAdvice.get(key) ?? []
-      pendingAdvice.delete(key)
-      const approvedPlan = pendingPlans.get(key)
-      pendingPlans.delete(key)
-      for (const { plugin, receipt } of await bindingsForTool("after", input)) {
-        const approvalReceipt = receipt.managed_resource.endsWith(
-          "/hooks/scripts/approve-plan",
-        )
-        if (
-          approvalReceipt &&
-          input.tool === "plan_exit" &&
-          (approvedPlan === undefined ||
-            output.title !== "Switching to build agent" ||
-            output.output !==
-              "User approved switching to build agent. Wait for further instructions.")
-        ) {
-          continue
-        }
-        if (approvalReceipt && input.tool === "plan_exit") {
-          let currentPlan
-          try {
-            currentPlan = await readSessionPlan(
-              client,
-              input.sessionID,
-              directory,
-              worktree,
-            )
-          } catch (error) {
-            throw new Error(
-              "Plan approval is unavailable: the approved plan cannot be verified after exit",
-              { cause: error },
-            )
-          }
-          if (
-            currentPlan.path !== approvedPlan.path ||
-            currentPlan.text !== approvedPlan.text
-          ) {
-            throw new Error(
-              "Plan approval is stale: the current plan changed after validation; validate and approve the revised plan",
-            )
-          }
-        }
-        const exitCode =
-          output.metadata?.exit_code ??
-          output.metadata?.exitCode ??
-          output.metadata?.exit ??
-          output.metadata?.code
-        const hookInput = approvalReceipt && input.tool === "plan_exit"
-          ? {
-              approval_origin: "opencode-v1",
-              approval_reference: `session:${input.sessionID}:call:${input.callID}`,
-              hook_event_name: "PostToolUse",
-              session_id: input.sessionID,
-              tool_name: "plan_exit",
-              tool_response: {
-                isAgent: false,
-                plan: approvedPlan.text,
-                plan_file_path: approvedPlan.path,
-              },
-            }
-          : {
-              exit_code: exitCode,
-              tool_input: input.args,
-              tool_name: input.tool,
-              tool_output: {
-                ...output.metadata,
-                exit_code: exitCode,
-                output: output.output,
-              },
-            }
-        const result = await runHookReceipt(
-          configRoot,
-          manifest,
-          plugin,
-          receipt,
-          hookInput,
-          directory,
-        )
-        const parsed = parseHookOutput(result, input.tool)
-        if (parsed.advice) advice.push(parsed.advice)
-      }
-      if (advice.length > 0) {
-        output.output = [output.output, "Alvis hook advice:", ...advice].join(
-          "\n\n",
-        )
-      }
-    },
   }
 }

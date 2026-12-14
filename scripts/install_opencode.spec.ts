@@ -30,7 +30,7 @@ const repositoryRoot = resolve(import.meta.dirname, "..");
 const scriptPath = resolve(import.meta.dirname, "install_opencode.ts");
 const programName = "install_opencode.ts";
 const usage = `usage: ${programName} [-h] --scope {user,project} (--plugin NAME | --all)\n${" ".repeat(programName.length + 8)}[--project-root PROJECT_ROOT] [--dry-run]`;
-const help = `${usage}\n\nProject this marketplace into an OpenCode V1 config directory.\n\noptions:\n  -h, --help            show this help message and exit\n  --scope {user,project}\n  --plugin NAME\n  --all\n  --project-root PROJECT_ROOT\n  --dry-run\n`;
+const help = `${usage}\n\nProject this marketplace into an OpenCode V2 config directory.\n\noptions:\n  -h, --help            show this help message and exit\n  --scope {user,project}\n  --plugin NAME\n  --all\n  --project-root PROJECT_ROOT\n  --dry-run\n`;
 const spawnTimeout = 20_000;
 
 const execFileAsync = promisify(execFile);
@@ -73,20 +73,6 @@ interface FixtureRepository {
   readonly scriptPath: string;
 }
 
-interface LegacyProjection {
-  readonly externalTarget: string;
-  readonly legacyPath: string;
-}
-
-/** the installer imports the shared transaction and grant modules from the Essential plugin */
-function copyInstallationModules(repository: string): void {
-  for (const name of ["write-grant.ts", "transaction.ts"]) {
-    const relative = `plugins/essential/scripts/installation/${name}`;
-    mkdirSync(dirname(join(repository, relative)), { recursive: true });
-    copyFileSync(resolve(repositoryRoot, relative), join(repository, relative));
-  }
-}
-
 async function createFixtureRepository(sandbox: Sandbox): Promise<FixtureRepository> {
   const repository = join(sandbox.root, "repository");
   await writeFixture(
@@ -126,47 +112,9 @@ async function createFixtureRepository(sandbox: Sandbox): Promise<FixtureReposit
   const stitcher = "plugins/essential/skills/install/scripts/stitch_agent.ts";
   mkdirSync(dirname(join(repository, stitcher)), { recursive: true });
   copyFileSync(resolve(repositoryRoot, stitcher), join(repository, stitcher));
-  copyInstallationModules(repository);
   execFileSync("git", ["init", "--quiet"], { cwd: repository });
   execFileSync("git", ["add", "."], { cwd: repository });
   return { repository, scriptPath: join(repository, "scripts", "install_opencode.ts") };
-}
-
-function writeLegacyProjection(sandbox: Sandbox): LegacyProjection {
-  const target = targetOf(sandbox);
-  const legacyPath = "alvis/plugins/fixture/skills/probe/.venv/bin/python";
-  const externalTarget = join(sandbox.root, "external-python");
-  writeFileSync(externalTarget, "external target remains unchanged\n");
-  mkdirSync(dirname(join(target, legacyPath)), { recursive: true });
-  symlinkSync(externalTarget, join(target, legacyPath));
-  const manifest = {
-    schema_version: 1,
-    manager: "alvis-opencode-v1",
-    scope: "project",
-    selected_plugins: ["fixture"],
-    resolved_plugins: ["fixture"],
-    plugins: [{ bundle_path: "alvis/plugins/fixture", name: "fixture" }],
-    file_digests: { [legacyPath]: sha256(readFileSync(externalTarget)) },
-    managed_paths: [legacyPath, "alvis/manifest.json"],
-  };
-  const manifestPath = join(target, "alvis/manifest.json");
-  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  const stateDirectory = stateKeyDirectory(sandbox);
-  mkdirSync(stateDirectory, { recursive: true });
-  writeFileSync(
-    join(stateDirectory, "ownership.json"),
-    `${JSON.stringify(
-      {
-        manager: "alvis-opencode-v1",
-        schema_version: 1,
-        target,
-        manifest_sha256: sha256(readFileSync(manifestPath)),
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  return { externalTarget, legacyPath };
 }
 
 function projectedHookRegistrationCount(target: string, digests: Readonly<Record<string, string>>): number {
@@ -253,7 +201,7 @@ function targetOf(sandbox: Sandbox): string {
 function stateKeyDirectory(sandbox: Sandbox): string {
   return join(
     realpathSync(sandbox.state),
-    "alvis-opencode-v1",
+    "alvis-opencode",
     sha256(targetOf(sandbox)),
   );
 }
@@ -416,32 +364,56 @@ describe("projection inventory", () => {
       const projected = readFileSync(join(targetOf(sandbox), `agents/${role}.md`), "utf8");
       const frontmatter = projected.split("---\n", 3)[1]!;
       expect(frontmatter).toMatch(/^mode: subagent$/m);
-      expect(frontmatter).toMatch(/^permission:$/m);
-      expect(frontmatter).toMatch(/^  edit:$/m);
-      expect(frontmatter).toMatch(/^    "\*": deny$/m);
-      expect(frontmatter).toMatch(/^  bash: deny$/m);
-      const memoryRules = (root: string): string =>
-        [
-          '    "*": deny',
-          `    "${root}/*/memories/code-quality-critic/*": allow`,
-          ...["memories/*", "works", "archive", "journals", "backlogs", "notion"].map(
-            (subtree) => `    "${root}/*/${subtree}/*memories/code-quality-critic/*": deny`,
-          ),
-        ].join("\n");
-      expect(frontmatter).toContain(`  edit:\n${memoryRules("../*.agents/states")}\n  bash: deny\n`);
-      expect(frontmatter.endsWith(`  external_directory:\n${memoryRules("~/.agents/states")}\n`)).toBe(true);
+      const rules = [
+        ...frontmatter.matchAll(
+          /^ {2}- action: "(.+)"\n {4}resource: "(.+)"\n {4}effect: (allow|ask|deny)$/gm,
+        ),
+      ].map(([, action, resource, effect]) => ({ action: action!, resource: resource!, effect: effect! }));
+      expect(frontmatter.split("\n").filter((line) => line.startsWith("  "))).toHaveLength(rules.length * 3);
 
-      // OpenCode V1 compiles `*` to `.*` and applies the last matching rule.
-      const decide = (key: string, target: string): string | undefined => {
-        const block = frontmatter.split(`  ${key}:\n`)[1]!.split(/\n  (?! )/)[0]!;
-        let action: string | undefined;
-        for (const [, pattern, rule] of block.matchAll(/^ {4}"(.+)": (allow|deny)$/gm)) {
-          const source = pattern!.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
-          if (new RegExp(`^${source}$`).test(target)) action = rule;
-        }
-        return action;
-      };
-      const root = "/Users/dev/.agents/states/github.com/acme/shop";
+      // OpenCode V2 prepends its own rules, expands a leading `~/` in path rules, compiles `*` to `.*` in actions and resources, and applies the last matching rule.
+      const home = "/Users/dev";
+      const glob = (pattern: string, value: string): boolean =>
+        new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*")}$`, "s").test(value);
+      const hostDefaults = [
+        { action: "*", resource: "*", effect: "allow" },
+        { action: "read", resource: "*.env", effect: "ask" },
+      ];
+      const decide = (action: string, resource: string): string | undefined =>
+        [...hostDefaults, ...rules].findLast(
+          (rule) => glob(rule.action, action) && glob(rule.resource.replace(/^~\//, `${home}/`), resource),
+        )?.effect;
+      const root = `${home}/.agents/states/github.com/acme/shop`;
+      for (const [action, resource] of [
+        ["shell", "git status"],
+        ["edit", "src/index.ts"],
+        ["external_directory", "/tmp/elsewhere/*"],
+        ["subagent", "build"],
+        ["opencode_worktree_create", "*"],
+        ["automation_create", "*"],
+        ["generate_image", "*"],
+        ["state_state_update", "*"],
+      ] as const) {
+        expect(decide(action, resource), action).toBe("deny");
+      }
+      for (const [action, resource] of [
+        ["read", `${root}/overview.md`],
+        ["grep", "TODO"],
+        ["state_state_read", "*"],
+        ["context7_query-docs", "*"],
+      ] as const) {
+        expect(decide(action, resource), action).toBe("allow");
+      }
+      expect(decide("read", "/repo/.env")).toBe("ask");
+      for (const escape of [
+        "memories/code-quality-critic/../../works/demo/state.mdcx",
+        "memories/code-quality-critic/./MEMORY.mdcx",
+        "memories/code-quality-critic//MEMORY.mdcx",
+      ]) {
+        expect(decide("edit", `${root}/${escape}`), escape).toBe("deny");
+        expect(decide("external_directory", `${root}/${escape.replace(/\/[^/]+$/, "/*")}`), escape).toBe("deny");
+      }
+      expect(decide("external_directory", `${root}/memories/code-quality-critic/..`)).toBe("deny");
       for (const [suffix, expected] of [
         ["memories/code-quality-critic/MEMORY.mdcx", "allow"],
         ["memories/code-quality-critic/archive/2026-11.md", "allow"],
@@ -451,9 +423,9 @@ describe("projection inventory", () => {
         ["works/demo/memories/code-quality-critic/MEMORY.mdcx", "deny"],
         ["overview.md", "deny"],
       ] as const) {
-        const relative = `../../.agents/states/github.com/acme/shop/${suffix}`;
-        const parent = `${root}/${suffix}`.replace(/\/[^/]+$/, "/*").replace("/Users/dev", "~");
-        expect(decide("edit", relative), relative).toBe(expected);
+        const file = `${root}/${suffix}`;
+        const parent = file.replace(/\/[^/]+$/, "/*");
+        expect(decide("edit", file), file).toBe(expected);
         expect(decide("external_directory", parent), parent).toBe(expected);
       }
       expect(frontmatter).not.toMatch(/^(?:model|effort|model_reasoning_effort): /m);
@@ -493,7 +465,8 @@ describe("projection inventory", () => {
       expect(frontmatter).toMatch(/^description: /m);
       expect(frontmatter).toMatch(/^mode: subagent$/m);
       expect(frontmatter).toMatch(/^steps: 4$/m);
-      expect(frontmatter).toMatch(/^color: /m);
+      // V2 silently drops an agent color that is not #rrggbb
+      expect(frontmatter).toMatch(/^color: "#[0-9a-f]{6}"$/m);
       expect(frontmatter).not.toMatch(/^(?:model|effort|model_reasoning_effort): /m);
     } finally {
       await removeTemporaryDirectory(sandbox.root);
@@ -682,8 +655,6 @@ describe("projection inventory", () => {
         "plugins/fixture/.claude-plugin/plugin.json",
         "plugins/fixture/skills/probe/SKILL.md",
         "plugins/essential/skills/install/scripts/stitch_agent.ts",
-        "plugins/essential/scripts/installation/write-grant.ts",
-        "plugins/essential/scripts/installation/transaction.ts",
         "scripts/harness_contract.ts",
         "scripts/install_opencode.ts",
         "scripts/opencode_adapter.js",
@@ -731,8 +702,8 @@ describe("project-scope installation", () => {
       const manifestPath = join(target, "alvis", "manifest.json");
       const manifestBytes = readFileSync(manifestPath);
       const manifest = JSON.parse(manifestBytes.toString("utf8")) as Record<string, unknown>;
-      expect(manifest.schema_version).toBe(2);
-      expect(manifest.manager).toBe("alvis-opencode-v1");
+      expect(manifest.schema_version).toBe(1);
+      expect(manifest.manager).toBe("alvis-opencode");
       expect(manifest.scope).toBe("project");
       expect(manifest.selected_plugins).toEqual(["essential"]);
       expect(manifest.resolved_plugins).toEqual(["essential"]);
@@ -817,8 +788,8 @@ describe("project-scope installation", () => {
       ).toBe(true);
 
       const receipt = readJson(join(stateKeyDirectory(sandbox), "ownership.json"));
-      expect(receipt.manager).toBe("alvis-opencode-v1");
-      expect(receipt.schema_version).toBe(2);
+      expect(receipt.manager).toBe("alvis-opencode");
+      expect(receipt.schema_version).toBe(1);
       expect(receipt.target).toBe(target);
       expect(receipt.manifest_sha256).toBe(sha256(manifestBytes));
       expect(existsSync(join(stateKeyDirectory(sandbox), "transaction.json"))).toBe(false);
@@ -923,7 +894,7 @@ describe("project-scope installation", () => {
     }
   }, spawnTimeout);
 
-  it("should reject a schema-v2 managed path replaced by a symlink", async () => {
+  it("should reject a managed path replaced by a symlink", async () => {
     const sandbox = await createSandbox();
     try {
       expect((await installEssential(sandbox)).exitCode).toBe(0);
@@ -943,115 +914,75 @@ describe("project-scope installation", () => {
     }
   }, spawnTimeout);
 
-  it("should retire authenticated schema-v1 symlinks without dereferencing them", async () => {
+  it.each([
+    ["an install", []],
+    ["a dry run", ["--dry-run"]],
+  ] as const)("should stop %s before any write and name every V1 path to remove", async (_name, extra) => {
     const sandbox = await createSandbox();
     try {
-      const fixture = await createFixtureRepository(sandbox);
-      const legacy = writeLegacyProjection(sandbox);
-
-      const dryRun = await runInstaller(
-        [
-          "--scope",
-          "project",
-          "--project-root",
-          sandbox.project,
-          "--plugin",
-          "fixture",
-          "--dry-run",
+      const target = targetOf(sandbox);
+      const v1Manifest = `${JSON.stringify({
+        manager: "alvis-opencode-v1",
+        schema_version: 2,
+        managed_paths: [
+          "alvis/manifest.json",
+          "alvis/plugins/essential/README.md",
+          "skills/essential-plan/SKILL.md",
+          "commands/essential-plan.md",
+          "agents/tech-lead.md",
         ],
+      })}\n`;
+      await writeFixture(join(target, "alvis"), "manifest.json", v1Manifest);
+      await writeFixture(join(target, "skills/essential-plan"), "SKILL.md", "v1 skill\n");
+      await writeFixture(join(target, "commands"), "essential-plan.md", "v1 command\n");
+      await writeFixture(join(target, "plugins"), "alvis-marketplace.js", "export const AlvisMarketplace = async () => ({})\n");
+      const v1State = join(realpathSync(sandbox.state), "alvis-opencode-v1", sha256(target));
+      await writeFixture(v1State, "ownership.json", "{}\n");
+
+      const result = await runInstaller(
+        ["--scope", "project", "--project-root", sandbox.project, "--plugin", "essential", ...extra],
         sandbox,
-        { scriptPath: fixture.scriptPath },
       );
 
-      expect(dryRun.exitCode).toBe(0);
-      expect(JSON.parse(dryRun.stdout)).toMatchObject({
-        existing_projection: "authenticated-schema-v1",
-        retired_legacy_symlink_count: 1,
-        status: "dry-run",
-      });
-      expect(lstatSync(join(targetOf(sandbox), legacy.legacyPath)).isSymbolicLink()).toBe(
-        true,
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout).toBe("");
+      const listed = result.stderr.split("\n").filter((line) => line.startsWith("  ")).map((line) => line.trim());
+      expect(listed.sort()).toEqual(
+        [
+          v1State,
+          join(target, "alvis"),
+          join(target, "skills/essential-plan"),
+          join(target, "commands/essential-plan.md"),
+          join(target, "plugins/alvis-marketplace.js"),
+        ].sort(),
       );
-
-      const installed = await runInstaller(
-        ["--scope", "project", "--project-root", sandbox.project, "--plugin", "fixture"],
-        sandbox,
-        { scriptPath: fixture.scriptPath },
-      );
-
-      expect(installed.exitCode).toBe(0);
-      expect(JSON.parse(installed.stdout)).toMatchObject({
-        existing_projection: "authenticated-schema-v1",
-        retired_legacy_symlink_count: 1,
-        status: "installed",
-      });
-      expect(existsSync(join(targetOf(sandbox), legacy.legacyPath))).toBe(false);
-      expect(readFileSync(legacy.externalTarget, "utf8")).toBe(
-        "external target remains unchanged\n",
-      );
-      expect(readJson(join(targetOf(sandbox), "alvis/manifest.json")).schema_version).toBe(
-        2,
-      );
-      expect(readJson(join(stateKeyDirectory(sandbox), "ownership.json")).schema_version).toBe(
-        2,
-      );
+      expect(readdirSync(target).sort()).toEqual(["alvis", "commands", "plugins", "skills"]);
+      expect(readFileSync(join(target, "alvis/manifest.json"), "utf8")).toBe(v1Manifest);
+      expect(readdirSync(realpathSync(sandbox.state))).toEqual(["alvis-opencode-v1"]);
     } finally {
       await removeTemporaryDirectory(sandbox.root);
     }
   }, spawnTimeout);
 
-  it("should restore an interrupted legacy retirement before retrying migration", async () => {
+  it.each([
+    ["the V1 installer state alone", "state"],
+    ["a V1 adapter alone", "adapter"],
+  ] as const)("should stop when %s remains", async (_name, artefact) => {
     const sandbox = await createSandbox();
     try {
-      const fixture = await createFixtureRepository(sandbox);
-      const legacy = writeLegacyProjection(sandbox);
       const target = targetOf(sandbox);
-      const manifestPath = join(target, "alvis/manifest.json");
-      const manifestDigest = sha256(readFileSync(manifestPath));
-      const stateDirectory = stateKeyDirectory(sandbox);
-      const backupRoot = join(stateDirectory, "backup");
-      for (const relativePath of ["alvis/manifest.json", legacy.legacyPath]) {
-        const backupPath = join(backupRoot, relativePath);
-        mkdirSync(dirname(backupPath), { recursive: true });
-        renameSync(join(target, relativePath), backupPath);
-      }
-      writeFileSync(
-        join(stateDirectory, "transaction.json"),
-        `${JSON.stringify(
-          {
-            desired_file_digests: {},
-            desired_paths: [],
-            manager: "alvis-opencode-v1",
-            previous_file_digests: {
-              "alvis/manifest.json": manifestDigest,
-            },
-            previous_ownership: readJson(join(stateDirectory, "ownership.json")),
-            previous_paths: ["alvis/manifest.json", legacy.legacyPath],
-            previous_symlink_paths: [legacy.legacyPath],
-            schema_version: 2,
-            status: "prepared",
-            target,
-          },
-          null,
-          2,
-        )}\n`,
-      );
+      const path =
+        artefact === "state"
+          ? join(realpathSync(sandbox.state), "alvis-opencode-v1", sha256(target))
+          : join(target, "plugins/alvis-marketplace.js");
+      if (artefact === "state") mkdirSync(path, { recursive: true });
+      else await writeFixture(dirname(path), basename(path), "export { AlvisMarketplace }\n");
 
-      const result = await runInstaller(
-        ["--scope", "project", "--project-root", sandbox.project, "--plugin", "fixture"],
-        sandbox,
-        { scriptPath: fixture.scriptPath },
-      );
+      const result = await installEssential(sandbox);
 
-      expect(result.exitCode).toBe(0);
-      expect(JSON.parse(result.stdout).existing_projection).toBe(
-        "authenticated-schema-v1",
-      );
-      expect(readFileSync(legacy.externalTarget, "utf8")).toBe(
-        "external target remains unchanged\n",
-      );
-      expect(existsSync(join(stateDirectory, "transaction.json"))).toBe(false);
-      expect(existsSync(backupRoot)).toBe(false);
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr.split("\n").filter((line) => line.startsWith("  "))).toEqual([`  ${path}`]);
+      expect(existsSync(join(target, "alvis"))).toBe(false);
     } finally {
       await removeTemporaryDirectory(sandbox.root);
     }
@@ -1072,14 +1003,13 @@ describe("project-scope installation", () => {
           {
             desired_file_digests: { [commandRelative]: sha256(partialContent) },
             desired_paths: [commandRelative],
-            manager: "alvis-opencode-v1",
+            manager: "alvis-opencode",
             previous_file_digests: {},
             previous_ownership: null,
             previous_paths: [],
-            schema_version: 2,
+            schema_version: 1,
             status: "prepared",
             target: targetOf(sandbox),
-            previous_symlink_paths: [],
           },
           null,
           2,
@@ -1111,14 +1041,13 @@ describe("project-scope installation", () => {
         `${JSON.stringify({
           desired_file_digests: { [commandRelative]: sha256("recorded\n") },
           desired_paths: [commandRelative],
-          manager: "alvis-opencode-v1",
+          manager: "alvis-opencode",
           previous_file_digests: {},
           previous_ownership: null,
           previous_paths: [],
-          schema_version: 2,
+          schema_version: 1,
           status: "prepared",
           target: targetOf(sandbox),
-          previous_symlink_paths: [],
         })}\n`,
       );
 
@@ -1190,6 +1119,23 @@ describe("target resolution", () => {
       expect(rejected.stderr).toBe(
         `${programName}: error: --project-root is valid only with --scope project\n`,
       );
+    } finally {
+      await removeTemporaryDirectory(sandbox.root);
+    }
+  }, spawnTimeout);
+
+  it("should leave the user's OpenCode config files alone", async () => {
+    const sandbox = await createSandbox();
+    try {
+      const configDirectory = join(realpathSync(sandbox.config), "opencode");
+      const config = '{ // mine\n  "theme": "x"\n}\n';
+      await writeFixture(configDirectory, "opencode.jsonc", config);
+
+      const installed = await runInstaller(["--scope", "user", "--plugin", "essential"], sandbox);
+
+      expect(installed.exitCode, installed.stderr).toBe(0);
+      expect(readFileSync(join(configDirectory, "opencode.jsonc"), "utf8")).toBe(config);
+      expect(existsSync(join(configDirectory, "opencode.json"))).toBe(false);
     } finally {
       await removeTemporaryDirectory(sandbox.root);
     }
@@ -1276,8 +1222,7 @@ describe("runtime path rewriting", () => {
     const stitcher = "plugins/essential/skills/install/scripts/stitch_agent.ts";
     mkdirSync(dirname(join(repository, stitcher)), { recursive: true });
     copyFileSync(resolve(repositoryRoot, stitcher), join(repository, stitcher));
-    copyInstallationModules(repository);
-    execFileSync("git", ["init", "--quiet"], { cwd: repository });
+      execFileSync("git", ["init", "--quiet"], { cwd: repository });
     execFileSync("git", ["add", "."], { cwd: repository });
     scriptPathInFixture = join(repository, "scripts", "install_opencode.ts");
   });
@@ -1340,108 +1285,4 @@ describe("runtime path rewriting", () => {
       missing: "../../fixture/scripts/tool.py",
     });
   });
-});
-
-describe("write grant", () => {
-  const entries = {
-    "~/.agents/states/**": "allow",
-    "~/.cache/qmd/**": "allow",
-    "~/.config/qmd/**": "allow",
-  };
-  let sandbox: Sandbox;
-  let fixture: FixtureRepository;
-
-  beforeEach(async () => {
-    sandbox = await createSandbox();
-    fixture = await createFixtureRepository(sandbox);
-  });
-
-  afterEach(async () => {
-    await removeTemporaryDirectory(sandbox.root);
-  });
-
-  const install = (extra: readonly string[] = []) =>
-    runInstaller(["--scope", "user", "--plugin", "fixture", ...extra], sandbox, {
-      scriptPath: fixture.scriptPath,
-    });
-  const configDirectory = () => join(realpathSync(sandbox.config), "opencode");
-  const external = (name: string) =>
-    (readJson(join(configDirectory(), name)).permission as {
-      external_directory: Record<string, string>;
-    }).external_directory;
-
-  it("creates opencode.json with every root and keeps reruns idempotent", async () => {
-    expect((await install()).exitCode).toBe(0);
-    expect(external("opencode.json")).toEqual(entries);
-    const second = await install();
-    expect(JSON.parse(second.stdout).write_grant).toBe("present");
-    expect(external("opencode.json")).toEqual(entries);
-  }, spawnTimeout * 2);
-
-  it("edits the existing opencode.jsonc and keeps user settings", async () => {
-    mkdirSync(configDirectory(), { recursive: true });
-    const file = join(configDirectory(), "opencode.jsonc");
-    writeFileSync(
-      file,
-      `${JSON.stringify({ theme: "x", permission: { external_directory: { "/mine/**": "allow", "~/.cache/qmd/**": "allow" } } }, null, 2)}\n`,
-    );
-    expect((await install()).exitCode).toBe(0);
-    expect(existsSync(join(configDirectory(), "opencode.json"))).toBe(false);
-    const edited = readJson(file) as { theme: string };
-    expect(edited.theme).toBe("x");
-    expect(external("opencode.jsonc")).toEqual({ "/mine/**": "allow", ...entries });
-  }, spawnTimeout);
-
-  it("asks for every entry by hand when both config files exist, and still installs", async () => {
-    mkdirSync(configDirectory(), { recursive: true });
-    writeFileSync(join(configDirectory(), "opencode.json"), "{}\n");
-    writeFileSync(join(configDirectory(), "opencode.jsonc"), "{}\n");
-    const result = await install();
-    expect(result.exitCode).toBe(0);
-    const grant = JSON.parse(result.stdout).write_grant as string;
-    expect(grant).toMatch(/^grant by hand: add permission\.external_directory/);
-    for (const entry of Object.keys(entries)) expect(grant).toContain(`["${entry}"]`);
-    expect(readFileSync(join(configDirectory(), "opencode.json"), "utf8")).toBe("{}\n");
-  }, spawnTimeout);
-
-  it("grants the other roots and reports a QMD_CONFIG_DIR that is the home folder", async () => {
-    const result = await runInstaller(["--scope", "user", "--plugin", "fixture"], sandbox, {
-      scriptPath: fixture.scriptPath,
-      env: { QMD_CONFIG_DIR: sandbox.home },
-    });
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout).write_grant).toBe(
-      `granted; grant by hand: QMD_CONFIG_DIR=${sandbox.home} makes ${sandbox.home} a root, which is the home folder; not granted`,
-    );
-    expect(external("opencode.json")).toEqual({
-      "~/.agents/states/**": "allow",
-      "~/.cache/qmd/**": "allow",
-    });
-  }, spawnTimeout);
-
-  it("leaves an unparseable jsonc file as it is and asks for the entry by hand", async () => {
-    mkdirSync(configDirectory(), { recursive: true });
-    const file = join(configDirectory(), "opencode.jsonc");
-    writeFileSync(file, '{ // keep\n}\n');
-    const result = await install();
-    expect(JSON.parse(result.stdout).write_grant).toMatch(/^grant by hand: /);
-    expect(readFileSync(file, "utf8")).toBe("{ // keep\n}\n");
-  }, spawnTimeout);
-
-  it("reports a pending grant in a dry run and writes no config", async () => {
-    mkdirSync(configDirectory(), { recursive: true });
-    const result = await install(["--dry-run"]);
-    expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout).write_grant).toBe("would-grant");
-    expect(existsSync(join(configDirectory(), "opencode.json"))).toBe(false);
-  }, spawnTimeout);
-
-  it("leaves a project-scope config untouched", async () => {
-    const result = await runInstaller(
-      ["--scope", "project", "--project-root", sandbox.project, "--plugin", "fixture"],
-      sandbox,
-      { scriptPath: fixture.scriptPath },
-    );
-    expect(JSON.parse(result.stdout).write_grant).toBe("skipped-project-scope");
-  }, spawnTimeout);
 });

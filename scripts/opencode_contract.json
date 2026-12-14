@@ -1,6 +1,6 @@
 {
-  "manager": "alvis-opencode-v1",
-  "schema_version": 2,
+  "manager": "alvis-opencode",
+  "schema_version": 1,
   "skill_separator": "-",
   "canonical_skill": "plugin:skill",
   "canonical_command": "/plugin:skill",
@@ -57,10 +57,9 @@
         },
         {
           "audiences": ["root", "child"],
-          "enforcement_mode": "after",
+          "enforcement_mode": "unavailable",
           "event": "PostToolUse",
           "matcher": "ExitPlanMode",
-          "opencode_aliases": ["plan_exit"],
           "supporting_resource": "hooks/scripts/context.sh"
         }
       ],
@@ -80,11 +79,12 @@
       },
       "stop-first": {
         "audiences": ["root", "child"],
-        "enforcement_mode": "advisory",
+        "enforcement_mode": "stop",
         "event": "Stop",
-        "managed_resource": "hooks/STOP.md",
         "matcher": null,
-        "native_arguments": ["hooks/STOP.md"]
+        "native_arguments": ["hooks/STOP.md"],
+        "supporting_resource": "scripts/state-checkpoint.ts",
+        "supporting_resources": ["hooks/STOP.md"]
       },
       "subagent-start": {
         "audiences": ["child"],
@@ -98,15 +98,14 @@
         "enforcement_mode": "before",
         "event": "PreToolUse",
         "matcher": "Agent|spawn_agent|Task|spawn_subagent",
-        "opencode_aliases": ["task"],
+        "opencode_aliases": ["subagent"],
         "supporting_resource": "hooks/scripts/context.sh"
       },
       "validate-plan": {
         "audiences": ["root", "child"],
-        "enforcement_mode": "before",
+        "enforcement_mode": "unavailable",
         "event": "PreToolUse",
         "matcher": "ExitPlanMode|update_plan|enter_plan_mode|exit_plan_mode",
-        "opencode_aliases": ["plan_exit"],
         "supporting_resource": "hooks/scripts/context.sh"
       },
       "state-guard": {
@@ -138,7 +137,8 @@
         "event": "PreToolUse",
         "matcher": "Bash|exec_command|shell_command",
         "native_failure_mode": "block",
-        "opencode_aliases": ["bash"],
+        "opencode_aliases": ["shell"],
+        "opencode_permission_actions": ["shell"],
         "supporting_resource": "hooks/scripts/validate-pr-close.ts"
       },
       "validate-pr-review-stop": {
@@ -172,7 +172,8 @@
         "event": "PreToolUse",
         "matcher": "Bash|exec_command|shell_command",
         "native_failure_mode": "block",
-        "opencode_aliases": ["bash"],
+        "opencode_aliases": ["shell"],
+        "opencode_permission_actions": ["shell"],
         "supporting_resource": "skills/pr/scripts/review-publication.ts",
         "supporting_resources": [
           "skills/pr/templates/inline-review.md",
@@ -194,14 +195,14 @@
         "enforcement_mode": "after",
         "event": "PostToolUse",
         "matcher": "Bash",
-        "opencode_aliases": ["bash"]
+        "opencode_aliases": ["shell"]
       },
       "coding/skills/commit/scripts/pre-commit-hook.sh": {
         "audiences": ["root", "child"],
         "enforcement_mode": "before",
         "event": "PreToolUse",
         "matcher": "Bash",
-        "opencode_aliases": ["bash"]
+        "opencode_aliases": ["shell"]
       }
     }
   }

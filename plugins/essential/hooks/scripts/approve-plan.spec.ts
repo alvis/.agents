@@ -47,15 +47,18 @@ describe("approved plan hook delivery", () => {
     expect((result.hookSpecificOutput as { additionalContext: string }).additionalContext.length).toBeGreaterThan(0);
   });
 
-  it("should retain verified OpenCode approval provenance", () => {
-    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: "opencode-v1", approval_reference: "session-current:call-approved", session_id: "session-current" }));
-    expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("opencode-v1:UserPromptSubmit") } });
-    expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("session-current:call-approved") } });
+  it("should retain OpenCode approval provenance although the adapter sets the native root", () => {
+    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: "opencode", approval_reference: "session:current:message:msg_approved", session_id: "current" }));
+    expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining('Approval source: opencode:UserPromptSubmit:"session:current:message:msg_approved".') } });
   });
 
-  it("should ignore an unrecognized provenance override", () => {
-    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: "unrecognized-harness", session_id: "session-current" }));
+  it.each(["unrecognized-harness", "opencode-v1"])("should ignore the unrecognized provenance override %s", (origin) => {
+    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: origin, session_id: "session-current" }));
     expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("codex:UserPromptSubmit") } });
+  });
+
+  it("should not treat an OpenCode plan_exit result as a plan approval", () => {
+    expect(runHook({ hook_event_name: "PostToolUse", tool_name: "plan_exit", session_id: "session-current", tool_response: { plan: "# Goal\nDeliver.", isAgent: false } }).stdout).toBe("");
   });
 
   it("should identify Codex approval by its session and turn rather than payload bytes", () => {
