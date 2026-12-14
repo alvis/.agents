@@ -14,9 +14,6 @@ const CHECKPOINTS = ["EXPLORE", "IMPLEMENTATION", "REVIEW", "FOLLOWUP"];
 /** the task states a plan row may introduce; any other needs evidence or a reason only execution can supply */
 const NEW_TASK_STATES = new Set(["planned", "working"]);
 
-/** the work-Markdown limit per projection in bytes, `references/output-manifest.md` */
-export const PROJECTION_LIMIT = 16_384;
-
 /** what the builder needs: the approved plan and the stream's current documents */
 export interface ProjectionInput {
   readonly workId: string;
@@ -311,19 +308,43 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
   if (typeof attributes === "string") return attributes;
 
   const keep = (type: string): Extract<Block, { type: string }>[] => kept.filter((block): block is Extract<Block, { type: string }> => "type" in block && block.type === type);
-  const reuse = (type: string, body: string): Extract<Block, { type: string }> | undefined => keep(type).find((block) => block.body?.trim() === body);
-  const next = (prefix: string, used: readonly string[]): string => {
-    let ordinal = 1;
+  /**
+   * binds each item of a section to the entry it carries over, then names the rest above every ordinal ever held. An id is never reassigned: identical text keeps its entry first, an edited item keeps the entry at its position when the count is unchanged, and a new item takes an ordinal above the highest one the charter holds or any task, journal or plan text cites, so a retired id is not reissued while something still cites it.
+   * @param existing the section's entries in the charter now
+   * @param bodies the section's items in the plan
+   * @param prefix the ref prefix, such as `sc-`
+   * @returns the entry and the ref of each item, in order
+   */
+  const bind = (existing: readonly Extract<Block, { type: string }>[], bodies: readonly string[], prefix: string): { readonly old: Extract<Block, { type: string }> | undefined; readonly ref: string }[] => {
+    const taken = new Set<number>();
+    const bound: (number | undefined)[] = bodies.map(() => undefined);
 
-    while (used.includes(`${prefix}${ordinal}`)) ordinal += 1;
+    bodies.forEach((body, index) => {
+      const at = existing.findIndex((entry, position) => !taken.has(position) && entry.body?.trim() === body);
 
-    return `${prefix}${ordinal}`;
-  };
-  const refs = new Set<string>();
-  const take = (candidate: string): string => {
-    refs.add(candidate);
+      if (at !== -1) {
+        taken.add(at);
+        bound[index] = at;
+      }
+    });
 
-    return candidate;
+    if (bodies.length === existing.length) {
+      bodies.forEach((_, index) => {
+        if (bound[index] === undefined && !taken.has(index)) {
+          taken.add(index);
+          bound[index] = index;
+        }
+      });
+    }
+
+    const cited = [...existing.map((entry) => entry.ref), ...(input.state?.match(new RegExp(`\\b${prefix}\\d+\\b`, "g")) ?? []), ...(input.remainder?.match(new RegExp(`\\b${prefix}\\d+\\b`, "g")) ?? [])];
+    let top = cited.reduce((most, ref) => Math.max(most, Number(ref.slice(prefix.length)) || 0), 0);
+
+    return bodies.map((_, index) => {
+      const at = bound[index];
+
+      return at === undefined ? { old: undefined, ref: `${prefix}${(top += 1)}` } : { old: existing[at], ref: (existing[at] as { ref: string }).ref };
+    });
   };
   const blocks: Block[] = [
     { prose: `# ${titleOfCharter(kept) ?? heading}` },
@@ -331,27 +352,22 @@ function buildGoal(input: ProjectionInput, heading: string, text: (name: string)
     { prose: "## Success criteria" },
   ];
 
-  for (const item of itemsOf(text("requirements"))) {
-    const old = reuse("criterion", item);
-    const ref = old !== undefined && !refs.has(old.ref) ? take(old.ref) : take(next("sc-", [...refs]));
+  const requirements = itemsOf(text("requirements"));
+
+  bind(keep("criterion"), requirements, "sc-").forEach(({ old, ref }, index) => {
+    const item = requirements[index] as string;
 
     blocks.push({ type: "criterion", ref, attributes: old?.attributes ?? { expectedEvidence: item }, body: item });
-  }
+  });
 
   blocks.push({ prose: "## Scope" });
 
-  const scopes: [string, string][] = [
-    ["in", text("boundary")],
-    ["out", text("out of scope")],
-  ];
+  for (const [disposition, section] of [["in", text("boundary")], ["out", text("out of scope")]] as const) {
+    const items = itemsOf(section);
 
-  for (const [disposition, section] of scopes) {
-    for (const item of itemsOf(section)) {
-      const old = keep("scope").find((block) => block.body?.trim() === item && block.attributes.disposition === disposition && !refs.has(block.ref));
-      const ref = old === undefined ? take(next(`scope-${disposition}-`, [...refs])) : take(old.ref);
-
-      blocks.push({ type: "scope", ref, attributes: { ...old?.attributes, disposition }, body: item });
-    }
+    bind(keep("scope").filter((block) => block.attributes.disposition === disposition), items, `scope-${disposition}-`).forEach(({ old, ref }, index) => {
+      blocks.push({ type: "scope", ref, attributes: { ...old?.attributes, disposition }, body: items[index] as string });
+    });
   }
 
   const built = encodeDocument("charter", { attributes: attributes as never, blocks: blocks as unknown as DocumentInput<"charter">["blocks"] });
@@ -430,7 +446,7 @@ function buildState(input: ProjectionInput, attributes: Readonly<Record<string, 
     if (at !== -1) {
       const old = merged[at] as Extract<Block, { type: string }>;
 
-      merged[at] = { ...old, attributes: { ...old.attributes, summary: row.summary, owner: { ...(old.attributes.owner as Record<string, unknown>), ...owner } }, body: old.body ?? row.summary };
+      merged[at] = { ...old, attributes: { ...old.attributes, summary: row.summary, owner: { ...(old.attributes.owner as Record<string, unknown>), ...owner } }, body: old.body === undefined || old.body.trim() === String(old.attributes.summary ?? "").trim() ? row.summary : old.body };
       updated += 1;
       continue;
     }

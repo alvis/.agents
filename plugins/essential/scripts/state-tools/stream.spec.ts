@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -37,6 +39,18 @@ function sessionOn(root: string, runtime: string, options: { readonly role?: "ma
  */
 function liveOn(root: string, runtime: string): StreamSession {
   return newStreamSession(root, { runtime });
+}
+
+/**
+ * writes the record the approval hook leaves for a source
+ * @param directory the records directory
+ * @param source the approval source
+ * @param plan the plan the record binds, or undefined for a record that binds the source only
+ */
+function recordApproval(directory: string, source: string, plan: string | undefined): void {
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  writeFileSync(join(directory, `${sha(source)}.json`), JSON.stringify({ source, plan_sha256: plan === undefined ? null : sha(plan), session: "s", event: "PostToolUse" }), { mode: 0o600 });
 }
 
 /** what a lease line reads on the real clock */
@@ -147,6 +161,8 @@ describe("fn:stateStream lease", () => {
     current = LATER;
 
     expect(access.status(WORK)).toEqual({ status: "lost", detail: `${WORK}'s lease expired at 2026-12-14T10:30:00Z` });
+    expect(access.renew(WORK)).toEqual({ status: "lost", detail: `${WORK}'s lease expired at 2026-12-14T10:30:00Z` });
+    expect(stateStream(holder, { action: "lease", stream: WORK, op: "ensure" }).status).toBe("ok");
     expect(access.renew(WORK).status).toBe("held");
     expect(sessionOn(tree.root, "session-b", { now: LATER }).leases.access((workId) => join(tree.root, "works", workId)).status(WORK).status).toBe("lost");
   });
@@ -398,8 +414,11 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     rmSync(join(sandbox.work, "lease.json"));
 
     const session = liveOn(root, "session-a");
+    const approvals = mkdtempSync(join(tmpdir(), "approval-records-"));
 
-    return { sandbox, root, session, deps: { helper: { cwd: sandbox.root, env: { HOME: sandbox.home } } } };
+    recordApproval(approvals, "codex:turn-approved", approvedPlan());
+
+    return { sandbox, root, session, approvals, deps: { approvals, helper: { cwd: sandbox.root, env: { HOME: sandbox.home } } } };
   }
 
   const input = (extra: Partial<StreamInput> = {}): StreamInput => ({ action: "approve-plan", stream: "approved-hook", plan: approvedPlan(), source: "codex:turn-approved", ...extra });
@@ -422,7 +441,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.status).toBe("ok");
     expect(result.text).toMatch(/goal\.mdcx · rebuilt with 2 criteria and 2 scope entries/);
     expect(result.text).toMatch(/state\.mdcx · 1 task\(s\) added, 1 updated/);
-    expect(result.text).toMatch(/journal · appended event-8-1/);
+    expect(result.text).toMatch(/journal · appended event-9-1/);
     expect(result.text).toMatch(/wrote .*goal\.mdcx/);
     expect(result.text).not.toMatch(TOKEN_SHAPE);
 
@@ -437,7 +456,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     const again = stateStream(session, input(), deps);
 
-    expect(again.text.split("\n")[0]).toMatch(/^ok · plan unchanged/);
+    expect(again.text.split("\n")[0]).toBe("ok · plan already approved and journaled");
     expect(again.text).toContain("journal · already records this approval");
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
@@ -446,6 +465,8 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan({ without: "boundary" }));
+
     const result = stateStream(session, input({ plan: approvedPlan({ without: "boundary" }) }), deps);
 
     expect(result.status).toBe("refused");
@@ -458,6 +479,8 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = readFileSync(journal, "utf8");
+    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan({ role: "" }));
+
     const result = stateStream(session, input({ plan: approvedPlan({ role: "" }) }), deps);
 
     expect(result.status).toBe("refused");
@@ -492,6 +515,94 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const { session, deps } = approval();
 
     expect(stateStream(session, input({ stream: "never-opened" }), deps).status).toBe("not_found");
+  });
+
+  it("should refuse a source no approval record names, writing nothing", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+    const result = stateStream(session, input({ source: "codex:turn-invented" }), deps);
+
+    expect(result.status).toBe("refused");
+    expect(result.text).toContain("no approval record names source 'codex:turn-invented'");
+    expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
+  });
+
+  it("should refuse a recorded source presented with a different plan", () => {
+    const { sandbox, session, deps } = approval();
+
+    withJournal(sandbox);
+
+    const result = stateStream(session, input({ plan: `${approvedPlan()}\n- an extra line the user never approved` }), deps);
+
+    expect(result.status).toBe("refused");
+    expect(result.text).toContain("binds a different plan");
+  });
+
+  it("should accept a record that binds the source only, and say the plan content is unbound", () => {
+    const { sandbox, session, approvals, deps } = approval();
+
+    withJournal(sandbox);
+    recordApproval(approvals, "codex:turn-approved", undefined);
+
+    const result = stateStream(session, input(), deps);
+
+    expect(result.status).toBe("ok");
+    expect(result.text).toContain("binds the source but not this plan's content");
+  });
+
+  it("should refuse a record file the agent could have written for anyone to read or change", () => {
+    const { sandbox, session, approvals, deps } = approval();
+
+    withJournal(sandbox);
+    spawnSync("chmod", ["666", join(approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`)]);
+
+    expect(stateStream(session, input(), deps).text).toContain("not a private regular file");
+  });
+
+  it("should journal nothing when the helper refuses the save", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = readFileSync(journal, "utf8");
+    const long = `${approvedPlan()}\n\n${"A long paragraph of direction text. ".repeat(3000)}`;
+
+    recordApproval(deps.approvals, "codex:turn-approved", long);
+
+    const result = stateStream(session, input({ plan: long }), deps);
+
+    expect(result.status).toBe("refused");
+    expect(result.text).toContain("nothing was saved or journaled");
+    expect(readFileSync(journal, "utf8")).toBe(before);
+  });
+
+  it("should return partial with the resend when the journal append fails after the save, and journal once on the resend", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const broken = stateStream(session, input(), { ...deps, writer: () => { throw new Error("disk full"); } });
+
+    expect(broken.status).toBe("partial");
+    expect(broken.text).toContain("the plan is saved, but the journal event failed");
+    expect(broken.text).toContain("resend approve-plan with the same plan and source");
+    expect(readFileSync(journal, "utf8")).not.toMatch(/eventType: revision/);
+
+    const resent = stateStream(session, input(), deps);
+
+    expect(resent.status).toBe("ok");
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+  });
+
+  it("should refuse the same source for a different plan, as the helper does, and journal nothing more", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+
+    stateStream(session, input(), deps);
+
+    const revised = `${approvedPlan()}\n\nA revised closing note.`;
+
+    recordApproval(deps.approvals, "codex:turn-approved", revised);
+
+    expect(stateStream(session, input({ plan: revised }), deps).status).toBe("refused");
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 });
 

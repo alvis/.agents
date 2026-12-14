@@ -106,7 +106,8 @@ done
 # the token travels in the environment, which only the same user can read; an argv token shows in every local `ps`
 [[ -n "$token" ]] || token="${ESSENTIAL_LEASE_TOKEN:-}"
 [[ -n "$token" ]] || invalid "the lease token is required: set ESSENTIAL_LEASE_TOKEN or pass --token"
-export ESSENTIAL_LEASE_TOKEN="$token"
+# the token reaches only the heartbeat that needs it, never every child this script starts
+unset ESSENTIAL_LEASE_TOKEN
 [[ -n "$target" || -n "$state_target" ]] || invalid "--target or --state-target is required"
 [[ -z "$target" || -z "$state_target" ]] || invalid "--target and --state-target are mutually exclusive"
 [[ "$ttl" =~ ^[0-9]+$ && "$ttl" -gt 0 ]] || invalid "--ttl must be a positive integer"
@@ -242,7 +243,7 @@ expires_epoch="$(jq -r '.expires_at_epoch // empty' <<<"$lease")"
 # Removal undoes a write this holder made (a transaction's rollback); it records
 # no new material change, since the write it undoes already marked the checkpoint.
 if [[ $remove -eq 1 ]]; then
-  "$(dirname "$0")/state-lease" heartbeat \
+  ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
     --work-dir "$work_dir" --ttl "$ttl" >/dev/null
   verify_expected
   rm -f -- "$target_path"
@@ -310,7 +311,7 @@ fi
 # Heartbeat (refresh expiry, preserve acquisition and ownership), then apply
 # the write (atomically where the filesystem allows; see replace-file.sh).
 now="$(date +%s)"
-"$(dirname "$0")/state-lease" heartbeat \
+ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-lease" heartbeat \
   --work-dir "$work_dir" --ttl "$ttl" >/dev/null
 mkdir_target="$(dirname "$target_path")"
 [[ -d "$mkdir_target" ]] || mkdir -p -- "$mkdir_target"
@@ -325,10 +326,10 @@ trap - EXIT
 recorded='{"status":"unchanged"}'
 if [[ "$changed" == true ]]; then
   if [[ -n "$state_target" ]]; then
-    recorded="$("$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
+    recorded="$(ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-checkpoint.ts" record-global-write --work-dir "$work_dir" \
       --target "$state_target" --ttl "$ttl")"
   elif [[ "$target" != state/checkpoints/* && "$target" != artifacts/* && "$target" != lease.json ]]; then
-    recorded="$("$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
+    recorded="$(ESSENTIAL_LEASE_TOKEN="$token" "$(dirname "$0")/state-checkpoint.ts" record-write --work-dir "$work_dir" \
       --target "$target" --previous-hash "$previous_hash" --ttl "$ttl")"
   fi
 fi

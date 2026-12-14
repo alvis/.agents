@@ -7,13 +7,14 @@ import { join, resolve } from "node:path";
 import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
-import { decodeDocument, describeIssue } from "../state-codec.ts";
-import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
+import { decodeDocument } from "../state-codec.ts";
+import { commitStateTransaction } from "../state-transaction.ts";
+import { approvalRecordDirectory, checkApprovalSource } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
 import { openSession } from "./documents.ts";
-import { buildProjections, PROJECTION_LIMIT } from "./plan-projection.ts";
+import { buildProjections } from "./plan-projection.ts";
 import { stateRead } from "./read.ts";
-import { describeLoss, SessionLeases } from "./stream-lease.ts";
+import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StateWriter } from "../state-transaction.ts";
@@ -87,6 +88,8 @@ export interface StreamDeps {
   readonly checkpoint?: typeof runOwnerAction;
   /** where the approval helper runs: its resolver finds the state root from the checkout and `HOME`, so a test points both at a sandbox */
   readonly helper?: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv };
+  /** where the approval hook records the sources it announced; a test points it at a sandbox */
+  readonly approvals?: string;
 }
 
 /** the actions a subagent session may run: neither writes state */
@@ -249,11 +252,10 @@ function bootstrap(call: Call): StreamResult {
 
   if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
 
-  const clock = deps.now ?? (() => new Date());
   const documents = bootstrapDocuments({
     workId,
     writtenUnder: stateContractRevision(),
-    timestamp: clock().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    timestamp: stampOf(call),
   }).filter((document) => !existsSync(join(session.root, document.path)));
   const outcome = commitStateTransaction({
     workDirectory: work,
@@ -270,7 +272,7 @@ function bootstrap(call: Call): StreamResult {
 /**
  * takes the lease and answers everything the next step needs in one reply
  * @param call the call
- * @returns the brief, the newest journal events, the runnable tasks, and the open findings
+ * @returns the brief, the runnable tasks, and the open findings, with the worst status the reads returned
  */
 function resume(call: Call): StreamResult {
   const { session, workId, work } = call;
@@ -283,7 +285,9 @@ function resume(call: Call): StreamResult {
 
   session.open = workId;
 
-  return { status: "ok", text: [`resumed ${workId} · ${leaseLine(taken.held)}`, ...taken.notes, summaryOf(call)].join("\n") };
+  const summary = summaryOf(call);
+
+  return { status: summary.status, text: [`resumed ${workId} · ${leaseLine(taken.held)}`, ...taken.notes, summary.text].join("\n") };
 }
 
 /**
@@ -305,16 +309,17 @@ function status(call: Call): StreamResult {
       : found.kind === "free"
         ? "no lease"
         : "lease file unreadable";
+  const summary = summaryOf(call);
 
-  return { status: "ok", text: [`status ${workId} · ${lease}`, summaryOf(call)].join("\n") };
+  return { status: summary.status, text: [`status ${workId} · ${lease}`, summary.text].join("\n") };
 }
 
 /**
  * reads the resume view as one batch, so the engine's budget caps it; the brief already shows the newest journal events, so no separate tail repeats them
  * @param call the call
- * @returns the batch's prose
+ * @returns the batch's prose and the worst status any item returned, so a caller that branches on status sees a legacy, unparsable, or refused read
  */
-function summaryOf(call: Call): string {
+function summaryOf(call: Call): StreamResult {
   const { session, workId } = call;
   const reply = stateRead(session.root, {
     stream: workId,
@@ -324,8 +329,10 @@ function summaryOf(call: Call): string {
       { find: { kinds: ["review-area"], type: "finding", where: { status: "open" }, in: "stream" } },
     ],
   });
+  const statuses: readonly string[] = [reply.status, ...(reply.results ?? []).map((entry) => entry.status)];
+  const worst = (["legacy_stream", "parse_error", "refused", "not_found"] as const).find((candidate) => statuses.includes(candidate));
 
-  return reply.text;
+  return { status: worst === undefined ? "ok" : worst === "parse_error" ? "failed" : worst, text: reply.text };
 }
 
 /**
@@ -387,14 +394,16 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
   if (outcome.status === "orphaned" || outcome.status === "expired") {
     const expired = outcome.status === "expired" || outcome.expired;
 
-    return { status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true"}` };
+    return { status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true; if this server restarted, resend with takeover: true once its process is gone and its heartbeat is over a minute old"}` };
   }
+
+  if (outcome.status === "corrupt") return { status: "failed", text: `failed · ${why}; ${outcome.recent === true ? "ask the user, then run essential:doctor with their approval" : "if it has not changed for 30 minutes, resend open, resume, or lease ensure with takeover: true to replace it, which journals a lease event with its hash and size; otherwise ask the user and run essential:doctor with their approval"}` };
 
   return { status: "failed", text: `failed · ${why}` };
 }
 
 /**
- * holds the stream's lease: acquires it, renews one this session holds, or, only when asked and only when its holder's has expired, takes it over and journals the lease event
+ * holds the stream's lease: acquires it, renews one this session holds, or, only when asked, takes it over under the rules of `SessionLeases.takeover` and journals the lease event
  * @param call the call
  * @returns the held lease with any notes the reply carries, or the refusal
  */
@@ -402,19 +411,24 @@ function acquire(call: Call): { readonly held: Extract<LeaseOutcome, { status: "
   const { session, workId, work, input } = call;
   let held = session.leases.ensure(work, workId);
 
-  if (held.status !== "held" && input.takeover === true && (held.status === "foreign" || held.status === "orphaned")) {
-    if (!held.expired) {
-      return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, held)}; takeover is allowed only when the holder's lease has expired, and this one is live, so wait or ask the user` };
-    }
-
+  if (held.status !== "held" && input.takeover === true && (held.status === "foreign" || held.status === "orphaned" || held.status === "corrupt")) {
     held = session.leases.takeover(work, workId);
+
+    if ((held.status === "foreign" || held.status === "orphaned") && !held.expired) {
+      return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, held)}; takeover is allowed only when the holder's lease has expired${held.status === "orphaned" ? ", or after a restart once its process is gone and its heartbeat is over a minute old" : ""}, and this one is live, so wait or ask the user` };
+    }
   }
 
   if (held.status !== "held") return leaseRefusal(call, held);
 
-  if (held.previous === undefined) return { held, notes: [] };
+  if (held.previous === undefined && held.replaced === undefined) return { held, notes: [] };
 
-  const took = `took over the expired lease of session ${held.previous.owner_session} (expired ${held.previous.expires_at})`;
+  const took =
+    held.kind === "corrupt"
+      ? `replaced an unreadable lease.json (sha256 ${held.replaced?.sha256.slice(0, 12)}, ${held.replaced?.size} bytes)`
+      : held.kind === "restart"
+        ? `reclaimed this session's own lease after a server restart (process ${held.previous?.pid} gone, last heartbeat ${held.previous?.heartbeat_at})`
+        : `took over the expired lease of session ${held.previous?.owner_session} (expired ${held.previous?.expires_at})`;
 
   try {
     const logged = appendEvent(call, { eventType: "lease", summary: `${took}; ${CAPABILITY} holds ${workId} from ${held.record.acquired_at}` });
@@ -464,7 +478,7 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string): StateUpdate
 }
 
 /**
- * builds the three projections from the approved plan, journals the approval, and saves both through the approval helper
+ * builds the three projections from the approved plan, saves them through the approval helper, and only then journals the approval
  * @param call the call
  * @returns the reply naming what was built and written
  */
@@ -477,6 +491,10 @@ function approvePlan(call: Call): StreamResult {
   if (input.source === undefined || input.source === "" || input.source.startsWith("fingerprint:")) {
     return refused("approve-plan needs source: the identity of the approving submission, never a payload fingerprint");
   }
+
+  const provenance = checkApprovalSource(deps.approvals ?? approvalRecordDirectory(), input.source, plan);
+
+  if (provenance.status === "refused") return refused(provenance.reason);
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}; open it first` };
 
@@ -495,36 +513,21 @@ function approvePlan(call: Call): StreamResult {
       return undefined;
     }
   };
-  const stamp = (deps.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z");
-  const build = () => (read("state.mdcx") === undefined ? undefined : buildProjections({ workId, plan, goal: read("goal.mdcx"), state: read("state.mdcx") as string, remainder: read("plan.mdcx"), now: stamp }));
-  const first = build();
+  const state = read("state.mdcx");
 
-  if (first === undefined) return refused(`${workId} has no state.mdcx; open the stream first`);
+  if (state === undefined) return refused(`${workId} has no state.mdcx; open the stream first`);
 
-  if (first.status === "refused") return refused(`${first.reason}; nothing was written`);
+  if (openSession(session.root).content(`works/${workId}/state/journal.mdcx`) === undefined) return refused(`${workId} has no state/journal.mdcx to record the approval in; open the stream first`);
 
-  const named = { "goal.mdcx": first.goal, "state.mdcx": first.state, "plan.mdcx": first.remainder };
+  // a redelivered approval that already landed and was journaled changes nothing: the journal event moved state.mdcx, so the helper would see new projections for an old approval
+  const marker = approvalMarker(input.source, plan);
 
-  for (const [name, text] of Object.entries(named)) {
-    if (Buffer.byteLength(text) > PROJECTION_LIMIT) return refused(`the built ${name} is ${Buffer.byteLength(text)} bytes, over the ${PROJECTION_LIMIT}-byte work-Markdown limit; shorten the plan and approve the revised plan`);
-  }
+  if ((openSession(session.root).content(`works/${workId}/state/journal.mdcx`) ?? "").includes(marker)) return { status: "ok", text: `ok · plan already approved and journaled\njournal · already records this approval` };
 
-  const invalid = checkStateTransaction({ workDirectory: work, documents: new Map(Object.entries(named).map(([name, text]) => [`works/${workId}/${name}`, text])) });
+  // the projections are built once, from the state as it stands; the helper's check refuses an oversize or invalid set before it writes
+  const built = buildProjections({ workId, plan, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), now: stampOf(call) });
 
-  if (invalid !== undefined) return refused(`the projections built from the plan are not a valid state set: ${invalid.issues.slice(0, 5).map(describeIssue).join("; ")}; nothing was written`);
-
-  const marker = `approval ${createHash("sha256").update(input.source).digest("hex").slice(0, 16)}`;
-  const journal = openSession(session.root).content(`works/${workId}/state/journal.mdcx`);
-
-  if (journal === undefined) return refused(`${workId} has no state/journal.mdcx to record the approval in; open the stream first`);
-
-  const logged = journal.includes(marker)
-    ? "journal · already records this approval"
-    : `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: `Approved plan ${createHash("sha256").update(plan).digest("hex").slice(0, 12)} (${marker})` })}`;
-  // the journal append moved the stream's revision, so the projections are built again from what is on disk now
-  const built = build();
-
-  if (built === undefined || built.status === "refused") return { status: "failed", text: `failed · the plan could not be projected after the journal event: ${built === undefined ? "state.mdcx vanished" : built.reason}` };
+  if (built.status === "refused") return refused(`${built.reason}; nothing was written`);
 
   // a private directory holds the staged files, so no other user reads them while the helper runs
   const staging = mkdtempSync(join(tmpdir(), "state-stream-plan-"));
@@ -534,7 +537,7 @@ function approvePlan(call: Call): StreamResult {
 
     for (const [name, text] of Object.entries(files)) writeFileSync(join(staging, name), text, { mode: 0o600 });
 
-    // the token rides the environment, which only this user can read, never the argv every local `ps` shows
+    // the token rides the environment of the one child that needs it, which only this user can read, never the argv every local `ps` shows
     const completed = spawnSync(
       resolve(import.meta.dirname, "../save-approved-plan"),
       [
@@ -547,10 +550,44 @@ function approvePlan(call: Call): StreamResult {
       ],
       { encoding: "utf8", cwd: deps.helper?.cwd, env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token } },
     );
+    const saved = planReply(call, completed.stdout, completed.status, [...built.notes, provenance.note]);
 
-    return planReply(call, completed.stdout, completed.status, [...built.notes, logged]);
+    return saved.status === "ok" ? journalApproval(call, saved, plan, input.source) : saved;
   } finally {
     rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * names one approval in the journal: the source and the plan's SHA-256 together, so the same source for another plan is another approval
+ * @param source the approving submission
+ * @param plan the approved plan
+ * @returns the marker the journal event carries
+ */
+function approvalMarker(source: string, plan: string): string {
+  const digest = createHash("sha256").update(plan).digest("hex");
+
+  return `approval ${createHash("sha256").update(`${source}\n${digest}`).digest("hex").slice(0, 16)}`;
+}
+
+/**
+ * journals an approval that is already saved, once per source and plan
+ * @param call the call
+ * @param saved the helper's ok reply
+ * @param plan the approved plan
+ * @param source the approving submission
+ * @returns the reply with the journal line, or `partial` naming the resend when the append failed
+ */
+function journalApproval(call: Call, saved: StreamResult, plan: string, source: string): StreamResult {
+  const digest = createHash("sha256").update(plan).digest("hex");
+  const marker = approvalMarker(source, plan);
+
+  try {
+    const line = `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: `Approved plan ${digest.slice(0, 12)} (${marker})` })}`;
+
+    return { status: "ok", text: `${saved.text}\n${line}` };
+  } catch (exception) {
+    return { status: "partial", text: `partial · the plan is saved, but the journal event failed: ${(exception as Error).message}\n${saved.text}\nresend approve-plan with the same plan and source to append it; the save is idempotent` };
   }
 }
 
@@ -559,7 +596,7 @@ function approvePlan(call: Call): StreamResult {
  * @param call the call
  * @param stdout what it printed
  * @param code how it exited
- * @param notes what the build and the journal did, which an ok reply lists
+ * @param notes what the build and the provenance check did, which an ok reply lists
  * @returns the reply
  */
 function planReply(call: Call, stdout: string, code: number | null, notes: readonly string[]): StreamResult {
@@ -586,7 +623,7 @@ function planReply(call: Call, stdout: string, code: number | null, notes: reado
     };
   }
 
-  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; the journal event, if any, is already appended` };
+  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; nothing was saved or journaled` };
 }
 
 /**
@@ -621,7 +658,10 @@ function checkpoint(call: Call): StreamResult {
 
   if (held.status !== "held") return leaseRefusal(call, held);
 
-  const token = session.leases.tokenFor(workId, work) as string;
+  const token = session.leases.tokenFor(workId, work);
+
+  if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
+
   const run = deps.checkpoint ?? runOwnerAction;
   const options = {
     work,
@@ -673,6 +713,7 @@ function handover(call: Call): StreamResult {
     { name: "checkpoint", run: () => checkpointStep(call) },
   ];
   const lines: string[] = [];
+  const ran: string[] = [];
 
   for (const step of steps) {
     if (skipped.has(step.name)) {
@@ -682,9 +723,9 @@ function handover(call: Call): StreamResult {
 
     try {
       lines.push(`${step.name} · ${step.run()}`);
+      ran.push(step.name);
     } catch (exception) {
-      const done = steps.map(({ name }) => name).filter((name) => lines.some((line) => line.startsWith(`${name} · `)));
-      const resend = [...skipped, ...done].map((name) => `"${name}"`).join(", ");
+      const resend = [...new Set([...skipped, ...ran])].map((name) => `"${name}"`).join(", ");
 
       return {
         status: "partial",
@@ -700,7 +741,11 @@ function handover(call: Call): StreamResult {
 
   const released = session.leases.release(work, workId);
 
-  lines.push(`lease · ${released.status === "released" ? "released" : describeLoss(workId, released)}`);
+  if (released.status !== "released") {
+    return { status: "partial", text: [`partial · every step of the handover of ${workId} landed, but the lease was not released`, ...lines, `lease · ${describeLoss(workId, released)}`, "resend handover with every step in skip to release it"].join("\n") };
+  }
+
+  lines.push("lease · released");
 
   if (session.open === workId) session.open = undefined;
 
@@ -725,31 +770,40 @@ function journalStep(call: Call): string {
  */
 function appendEvent(call: Call, event: { readonly eventType: "status" | "decision" | "revision" | "sync" | "sweep" | "lease"; readonly summary: string; readonly capability?: string }): string {
   const { session, workId } = call;
-  const clock = call.deps.now ?? (() => new Date());
-  const stamp = clock().toISOString().replace(/\.\d{3}Z$/, "Z");
   const opened = openSession(session.root);
   const journal = opened.load(`works/${workId}/state/journal.mdcx`);
 
   if (journal === undefined) throw new Error(`works/${workId}/state/journal.mdcx is missing; open the stream first`);
 
-  const revision = Number(/stateRevision:\s*(\d+)/.exec(opened.content(`works/${workId}/state.mdcx`) ?? "")?.[1] ?? "0") + 1;
-  const used = opened.content(`works/${workId}/state/journal.mdcx`) ?? "";
-  let ordinal = 1;
-
-  while (used.includes(`#event-${revision}-${ordinal}`)) ordinal += 1;
-
+  // the refs come from the decoded documents, never from counting raw text: the revision the append will carry, then the next ordinal among that revision's events
+  const stream = decodeDocument(opened.content(`works/${workId}/state.mdcx`) ?? "", "stream", `works/${workId}/state.mdcx`);
+  const events = decodeDocument(opened.content(`works/${workId}/state/journal.mdcx`) ?? "", "journal", `works/${workId}/state/journal.mdcx`);
+  const current = stream.status === "decoded" ? Number((stream.document.attributes as { stateRevision?: number }).stateRevision ?? 0) : 0;
+  const revision = current + 1;
+  const used = events.status === "decoded" ? events.document.blocks.flatMap((block) => ("ref" in block && typeof block.ref === "string" ? [block.ref] : [])) : [];
+  const ordinals = used.flatMap((ref) => (ref.startsWith(`event-${revision}-`) ? [Number(ref.slice(`event-${revision}-`.length))] : [])).filter(Number.isInteger);
+  const ordinal = Math.max(0, ...ordinals) + 1;
   const reply = update(call, [
     {
       doc: "journal",
       append: {
         type: "event",
         ref: `event-${revision}-${ordinal}`,
-        attrs: { at: stamp, actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
+        attrs: { at: stampOf(call), actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
       },
     },
   ]);
 
   return expectOk(reply, `appended event-${revision}-${ordinal} to the journal`);
+}
+
+/**
+ * the instant of a call, in the form the state files record
+ * @param call the call
+ * @returns an ISO-8601 UTC instant without milliseconds
+ */
+function stampOf(call: Pick<Call, "deps">): string {
+  return isoSeconds((call.deps.now ?? (() => new Date()))());
 }
 
 /**
@@ -791,7 +845,10 @@ function overviewStep(call: Call): string {
  */
 function checkpointStep(call: Call): string {
   const { session, workId, work, deps } = call;
-  const token = session.leases.tokenFor(workId, work) as string;
+  const token = session.leases.tokenFor(workId, work);
+
+  if (token === undefined) throw new Error(describeLoss(workId, { status: "free" }));
+
   const run = deps.checkpoint ?? runOwnerAction;
   const options = { work, token, session: session.runtime, files: [], prompt: "" };
   const tracked = run("track", options) as { generation?: number; status?: string };
@@ -872,8 +929,11 @@ function archive(call: Call): StreamResult {
 
   if (unmerged !== undefined) return refused(`landing evidence: pull request #${unmerged.number ?? "?"} is ${unmerged.status ?? "of unknown status"}, not merged; coding work lands only on a merged pull request`);
 
-  const clock = call.deps.now ?? (() => new Date());
-  const days = (clock().getTime() - new Date(completion.completedAt).getTime()) / 86_400_000;
+  const completedMs = Date.parse(completion.completedAt);
+
+  if (!Number.isFinite(completedMs)) return refused(`landing evidence: ${workId}'s completedAt '${completion.completedAt}' is not a date, so the rest period cannot be measured`);
+
+  const days = ((call.deps.now ?? (() => new Date()))().getTime() - completedMs) / 86_400_000;
 
   if (days < ARCHIVE_DAYS) return refused(`${workId} landed ${days.toFixed(1)} days ago; it rests ${ARCHIVE_DAYS} days in works/ first`);
 
@@ -895,16 +955,21 @@ function archive(call: Call): StreamResult {
 
   if (existsSync(target) || isLink(target)) return refused(`archive/${workId} already exists`);
 
-  const released = session.leases.release(work, workId);
-
-  if (released.status !== "released") return leaseRefusal(call, released);
-
-  mkdirSync(join(session.root, "archive"), { recursive: true });
-  renameSync(work, target);
+  // the move happens while the lease is still held, so no other session can acquire it in between and have it archived under them
+  try {
+    mkdirSync(join(session.root, "archive"), { recursive: true });
+    renameSync(work, target);
+  } catch (exception) {
+    return { status: "failed", text: `failed · the move of works/${workId}/ to archive/${workId}/ failed: ${(exception as Error).message}; nothing moved and the lease is kept; fix the cause, then resend archive` };
+  }
 
   if (session.open === workId) session.open = undefined;
 
-  return { status: "ok", text: [`ok · archived ${workId}`, `moved works/${workId}/ to archive/${workId}/`, "released the lease", "the overview row is dropped by the next handover of the state root; no write was made to it here"].join("\n") };
+  const released = session.leases.release(target, workId);
+
+  if (released.status !== "released") return { status: "partial", text: [`partial · moved works/${workId}/ to archive/${workId}/, but its lease.json could not be removed: ${describeLoss(workId, released)}`, `remove archive/${workId}/lease.json once the lease has expired`].join("\n") };
+
+  return { status: "ok", text: [`ok · archived ${workId}`, `moved works/${workId}/ to archive/${workId}/`, "removed the lease from the archived directory", "the overview row is dropped by the next handover of the state root; no write was made to it here"].join("\n") };
 }
 
 /**
@@ -936,9 +1001,10 @@ function retrospectiveGap(root: string, workId: string): string | undefined {
 
   if (retrospective.status !== "decoded") return `${found} does not parse`;
 
-  const index = openSession(root).content("journals.mdcx") ?? "";
+  const indexed = decodeDocument(openSession(root).content("journals.mdcx") ?? "", "journals", "journals.mdcx");
+  const entry = indexed.status === "decoded" ? indexed.document.blocks.find((block) => "type" in block && block.type === "journal-entry" && (block.attributes as { path?: unknown }).path === found) : undefined;
 
-  return index.includes(found) ? undefined : `journals.mdcx has no entry for ${found}`;
+  return entry === undefined ? `journals.mdcx has no entry for ${found}` : undefined;
 }
 
 /**

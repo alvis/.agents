@@ -172,3 +172,57 @@ describe("fn:buildProjections", () => {
     expect(buildProjections(inputOf({ environment: "In the repository." }, { goal: undefined }))).toEqual({ status: "refused", reason: expect.stringContaining("needs a workspace anchor") });
   });
 });
+
+describe("fn:buildProjections stable ids", () => {
+  const FIRST = "Every document kind validates.";
+  const criteria = (goal: string) => entitiesOf("charter", goal).entities.filter((entity) => entity.type === "criterion").map((entity) => [entity.ref, entity.body?.trim()]);
+
+  it("should keep an old id on its old text when a requirement is inserted above it", () => {
+    const plan = approvedPlan().replace(`- ${FIRST}`, `- A brand-new first requirement.\n- ${FIRST}`);
+    const outcome = built(inputOf({}, { plan }));
+    const goal = entitiesOf("charter", outcome.goal).entities;
+
+    expect(criteria(outcome.goal)).toContainEqual(["sc-1", FIRST]);
+    expect(criteria(outcome.goal)).toContainEqual(["sc-2", "A brand-new first requirement."]);
+    expect(goal.find((entity) => entity.ref === "sc-1")?.attributes).toEqual({ expectedEvidence: "One fixture per kind validates" });
+  });
+
+  it("should keep every id and its evidence when requirements are reordered", () => {
+    const plan = approvedPlan();
+    const lines = /### .*Requirements\n([\s\S]*?)\n###/.exec(plan)?.[1] ?? "";
+    const reversed = lines.split("\n").filter((line) => line.startsWith("- ")).reverse().join("\n");
+    const outcome = built(inputOf({}, { plan: plan.replace(lines, reversed) }));
+
+    expect(criteria(outcome.goal)).toEqual(expect.arrayContaining([["sc-1", FIRST]]));
+    expect(entitiesOf("charter", outcome.goal).entities.find((entity) => entity.ref === "sc-1")?.attributes).toEqual({ expectedEvidence: "One fixture per kind validates" });
+  });
+
+  it("should keep an edited requirement's id and expected evidence when the count is unchanged", () => {
+    const outcome = built(inputOf({}, { plan: approvedPlan().replace(`- ${FIRST}\n- Every plan builds three valid projections.`, "- Every document kind validates against its schema.") }));
+
+    expect(criteria(outcome.goal)).toContainEqual(["sc-1", "Every document kind validates against its schema."]);
+    expect(entitiesOf("charter", outcome.goal).entities.find((entity) => entity.ref === "sc-1")?.attributes).toEqual({ expectedEvidence: "One fixture per kind validates" });
+  });
+
+  it("should name a new requirement above every id the stream's tasks cite", () => {
+    const outcome = built(inputOf({}, { state: `${stream("Plan the hook.")}\nEvidence cites sc-7.\n` }));
+    const refs = criteria(outcome.goal).map(([ref]) => ref);
+
+    expect(refs).toEqual(["sc-1", "sc-8"]);
+  });
+
+  it("should keep a scope entry's ref and attributes through an edit", () => {
+    const before = entitiesOf("charter", built(inputOf()).goal).entities.find((entity) => entity.type === "scope" && entity.attributes.disposition === "in");
+    const body = (before?.body ?? "").trim();
+    const outcome = built(inputOf({}, { plan: approvedPlan().replace(body, `${body} (widened)`) }));
+    const after = entitiesOf("charter", outcome.goal).entities.find((entity) => entity.ref === before?.ref);
+
+    expect(after?.body?.trim()).toBe(`${body} (widened)`);
+  });
+
+  it("should update a task's body when its description is edited and its body was the old description", () => {
+    const state = built(inputOf({}, { plan: approvedPlan().replace("Build the projections from the plan.", "Build the projections from the approved plan.") })).state;
+
+    expect(entitiesOf("stream", state).entities.find((entity) => entity.ref === "task-HKE")?.body).toContain("from the approved plan");
+  });
+});
