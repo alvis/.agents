@@ -166,12 +166,12 @@ describe("fn:stateUpdate", () => {
 
       const result = counted(tree, [
         { set: "ev-contract-tests.summary", to: "Contract tests still pass" },
-        { append: { ...note("note-big"), body: "y ".repeat(10_000) } },
+        { doc: "unresolved", append: { type: "question", ref: "q-3", attrs: { text: "Is this too long?", owner: "../../../actors.mdcx#owner", waitingSince: "2026-12-05T12:00:00Z", awaitingUser: false }, body: "y ".repeat(10_000) } },
         { set: "task-JSN.summary", to: "Generate a JSON Schema" },
       ]);
 
       expect(result.status).toBe("refused");
-      expect(result.text.split("\n")[1]).toMatch(/^op 2 append note-big: state\.mdcx would be [\d,]+ of 16,384 bytes/);
+      expect(result.text.split("\n")[1]).toMatch(/^op 2 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes/);
     });
 
     it("should check a document once its last op has run, so an order that passes through an invalid node is accepted", () => {

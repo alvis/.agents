@@ -264,8 +264,23 @@ const CREATED_KEYS: ReadonlySet<string> = new Set(["kind", "type", "schema"]);
 /** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** a numbered journal segment's file name */
-const SEGMENT = /^(\d{3})-journal\.mdcx$/;
+/** a document kind kept as an index in `state/` and numbered segments beside it that roll at the size limit */
+interface Family {
+  readonly kind: "journal" | "evidence-log";
+  /** the index's file name, which is also what segment names end with */
+  readonly name: "journal" | "evidence";
+  /** the heading a new segment opens with */
+  readonly title: string;
+}
+
+/** the journal, whose new events roll into a segment once a call fills the current file */
+const JOURNAL: Family = { kind: "journal", name: "journal", title: "# Journal" };
+
+/** new evidence, kept out of the task registry per `essential:references/state-format.md` */
+const EVIDENCE: Family = { kind: "evidence-log", name: "evidence", title: "# Evidence" };
+
+/** the bytes a receipt hash the tools fill in adds to one locator: `, hash: mdcx-c1:sha256:` and 64 hex digits, with room for quoting */
+const HASH_BYTES = 96;
 
 /** a URI with a scheme, which is never fetched or hashed */
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -567,7 +582,18 @@ function applyOps(call: Call, input: StateUpdateInput): void {
         return;
       }
 
-      run = joinRun(call, run, draftOf(call, op.doc ?? input.doc ?? "stream", op.slug ?? input.slug ?? input.agent), op, index);
+      const doc = op.doc ?? input.doc ?? "stream";
+      const slug = op.slug ?? input.slug ?? input.agent;
+
+      // new evidence appended to the log goes to its current segment, opening or rolling one as it fills
+      if (doc === EVIDENCE.kind && slug === undefined && "append" in op) {
+        run = flush(call, run);
+        run = joinRun(call, run, evidenceHome(call, nodeBytes(call, op.append, op, index), new Map()), op, index);
+
+        return;
+      }
+
+      run = joinRun(call, run, draftOf(call, doc, slug), op, index);
     });
     flush(call, run);
   } catch (exception) {
@@ -603,7 +629,7 @@ function joinRun(call: Call, run: Run | undefined, draft: Draft, op: UpdateOp, i
  */
 function intend(call: Call, op: IntentOp, index: number): void {
   const stream = loadDraft(call, `${call.scope}/state.mdcx`, "stream");
-  const plan = planIntent(intentState(call, stream), op);
+  const plan = planIntent(intentState(call, stream, op, index), op);
 
   if ("refusal" in plan) {
     throw new Halt({ status: plan.status, text: refusedLines([`op ${index + 1} ${labelOf(op)}: ${plan.refusal}`]).text });
@@ -626,19 +652,26 @@ function intend(call: Call, op: IntentOp, index: number): void {
  * @param stream the stream's draft
  * @returns the state
  */
-function intentState(call: Call, stream: Draft): IntentState {
+function intentState(call: Call, stream: Draft, op: IntentOp, index: number): IntentState {
   const document = parsedOf(stream);
-  const evidence = select(document, { node: "state:evidence" }).flatMap((match) => (match.node.ref === undefined ? [] : [match.node.ref]));
   const root = (rootOf(document, "stream").node as NodeView).attributes ?? {};
-  const last = evidence.at(-1);
+  const logs = [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((path) => kindForPath(path) === EVIDENCE.kind);
+  const evidence = new Map<string, string>();
+  const pending = new Map<string, number>();
+
+  for (const [path, parsed] of [[stream.path, document] as const, ...logs.map((path) => [path, parsedOf(loadDraft(call, path, EVIDENCE.kind))] as const)]) {
+    for (const match of select(parsed, { node: "state:evidence" })) {
+      if (match.node.ref !== undefined && !evidence.has(match.node.ref)) evidence.set(match.node.ref, path);
+    }
+  }
 
   return {
     streamPath: stream.path,
     tasks: tasksOf(stream),
-    evidence: new Set(evidence),
-    ...(last === undefined ? {} : { lastEvidence: last }),
+    evidence,
     root,
     event: () => eventRef(call, root.stateRevision),
+    evidenceHome: (node) => evidenceHome(call, nodeBytes(call, node, op as UpdateOp, index), pending).path,
     now: timestamp(call.now),
   };
 }
@@ -1438,6 +1471,7 @@ function draftOf(call: Call, doc: string, slug: string | undefined): Draft {
   // new events go to the newest segment unless the op names a file
   const path = doc === "journal" && slug === undefined ? newestSegment(call, choice.path) : choice.path;
 
+
   return loadDraft(call, path, choice.kind);
 }
 
@@ -1485,22 +1519,121 @@ function stage(call: Call, path: string, kind: DocumentKind): Draft {
  * @returns the path
  */
 function newestSegment(call: Call, journal: string): string {
-  const [newest] = segmentsOf(call).slice(-1);
+  const [newest] = segmentsOf(call, JOURNAL).slice(-1);
 
   return newest === undefined ? journal : `${call.scope}/state/${newest}`;
 }
 
 /**
- * lists the stream's numbered journal segments
+ * lists the stream's numbered segments of a family, on disk and opened by this call
  * @param call the working set
+ * @param family the family
  * @returns their file names in order
  */
-function segmentsOf(call: Call): readonly string[] {
-  return call.session
-    .documents(call.scope)
+function segmentsOf(call: Call, family: Family): readonly string[] {
+  const pattern = segmentPattern(family);
+
+  return [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])]
+    .filter((path) => path.startsWith(`${call.scope}/state/`))
     .map((path) => posix.basename(path))
-    .filter((name) => SEGMENT.test(name))
+    .filter((name) => pattern.test(name))
     .sort();
+}
+
+/**
+ * matches a family's segment file names
+ * @param family the family
+ * @returns `<NNN>-<name>.mdcx`, capturing the number
+ */
+function segmentPattern(family: Family): RegExp {
+  return new RegExp(`^(\\d{3})-${family.name}\\.mdcx$`);
+}
+
+/**
+ * names the segment after the given ones
+ * @param family the family
+ * @param names segment file names already taken
+ * @returns the next file name
+ */
+function nextSegment(family: Family, names: readonly string[]): string {
+  const numbers = names.map((name) => Number(segmentPattern(family).exec(name)?.[1]));
+
+  return `${String(Math.max(0, ...numbers) + 1).padStart(3, "0")}-${family.name}.mdcx`;
+}
+
+/**
+ * picks the evidence segment new evidence goes to: the newest while it holds the node within the size limit, else a new
+ * one, opening the index on first use
+ * @param call the working set
+ * @param bytes what the node adds, with its receipt hashes
+ * @param pending bytes already routed to a segment by ops not yet applied
+ * @returns the segment's draft
+ */
+function evidenceHome(call: Call, bytes: number, pending: Map<string, number>): Draft {
+  const names = segmentsOf(call, EVIDENCE);
+  const newest = names.at(-1);
+  const current = newest === undefined ? undefined : loadDraft(call, `${call.scope}/state/${newest}`, "evidence-log");
+
+  if (current !== undefined && byteLength(current.source) + (pending.get(current.path) ?? 0) + bytes <= DOCUMENT_LIMIT) {
+    pending.set(current.path, (pending.get(current.path) ?? 0) + bytes);
+
+    return current;
+  }
+
+  const name = nextSegment(EVIDENCE, names);
+  const path = `${call.scope}/state/${name}`;
+  const index = `${call.scope}/state/${EVIDENCE.name}.mdcx`;
+  const source = segmentSource(EVIDENCE, call.scope, []);
+  const draft: Draft = { path, kind: EVIDENCE.kind, original: "", read: undefined, source, created: source };
+
+  call.drafts.set(path, draft);
+  pending.set(path, bytes);
+
+  if (call.drafts.has(index) || call.session.content(index) !== undefined) {
+    linkSegments(call, EVIDENCE, [name]);
+    call.derived.push(`evidence rolled into state/${name}`);
+  } else {
+    const opened = segmentSource(EVIDENCE, call.scope, [], [name]);
+
+    call.drafts.set(index, { path: index, kind: EVIDENCE.kind, original: "", read: undefined, source: opened, created: opened });
+    call.derived.push(`state/${EVIDENCE.name}.mdcx opened with state/${name}`);
+  }
+
+  return draft;
+}
+
+/**
+ * measures what a node adds to a segment, counting the receipt hashes the tools will fill in
+ * @param call the working set
+ * @param node the node
+ * @param op the op that writes it
+ * @param index its position
+ * @returns the bytes
+ */
+function nodeBytes(call: Call, node: NodeInput, op: UpdateOp, index: number): number {
+  const shell = segmentSource(EVIDENCE, call.scope, []);
+  const document = parse(shell);
+  const scratch: Draft = { path: "", kind: EVIDENCE.kind, original: shell, read: undefined, source: shell };
+  const { content } = nodeShape(scratch, document, node, op, index);
+  const written = patch(shell, [{ action: "insert", target: rootOf(document, EVIDENCE.kind), position: "last", content }]).source;
+
+  return byteLength(written) - byteLength(shell) + HASH_BYTES * hashedLocators(node.attrs);
+}
+
+/**
+ * counts the locators in a value whose uri the tools hash: those without a scheme
+ * @param value the value
+ * @returns the count
+ */
+function hashedLocators(value: unknown): number {
+  if (Array.isArray(value)) return value.reduce((count: number, item) => count + hashedLocators(item), 0);
+
+  if (typeof value !== "object" || value === null) return 0;
+
+  const uri = (value as { readonly uri?: unknown }).uri;
+  const own = typeof uri === "string" && !SCHEME.test(uri) ? 1 : 0;
+
+  return own + Object.values(value).reduce((count: number, item) => count + hashedLocators(item), 0);
 }
 
 /**
@@ -2089,8 +2222,7 @@ function rollJournals(call: Call): void {
       return draft.source.slice(range.start.offset, range.end.offset);
     });
     // segments this loop already opened count too, so two rolls in one call never share a number
-    const numbers = [...segmentsOf(call), ...names].map((name) => Number(SEGMENT.exec(name)?.[1]));
-    const name = `${String(Math.max(0, ...numbers) + 1).padStart(3, "0")}-journal.mdcx`;
+    const name = nextSegment(JOURNAL, [...segmentsOf(call, JOURNAL), ...names]);
     const segment = `${call.scope}/state/${name}`;
 
     draft.source = draft.original;
@@ -2102,41 +2234,44 @@ function rollJournals(call: Call): void {
       kind: "journal",
       original: "",
       read: undefined,
-      source: segmentSource(call.scope, nodes),
+      source: segmentSource(JOURNAL, call.scope, nodes),
     });
     call.derived.push(`journal rolled into state/${name}`);
   }
 
-  if (names.length > 0) linkSegments(call, names);
+  if (names.length > 0) linkSegments(call, JOURNAL, names);
 }
 
 /**
- * lists new segments in the journal index, after every roll so a rolled index keeps them
+ * lists new segments in a family's index, after every roll so a rolled index keeps them
  * @param call the working set
+ * @param family the family
  * @param names the new segments' file names
  */
-function linkSegments(call: Call, names: readonly string[]): void {
-  const index = `${call.scope}/state/journal.mdcx`;
-  const journal = call.drafts.get(index) ?? stage(call, index, "journal");
-  const linked = (rootOf(parse(journal.source), "journal").node as NodeView).attributes?.segments;
+function linkSegments(call: Call, family: Family, names: readonly string[]): void {
+  const index = `${call.scope}/state/${family.name}.mdcx`;
+  const draft = call.drafts.get(index) ?? stage(call, index, family.kind);
+  const linked = (rootOf(parsedOf(draft), family.kind).node as NodeView).attributes?.segments;
 
-  setRoot(journal, "segments", [...((linked as readonly string[] | undefined) ?? []), ...names]);
+  setRoot(draft, "segments", [...((linked as readonly string[] | undefined) ?? []), ...names]);
 }
 
 /**
- * writes a new journal segment holding events
+ * writes a new segment of a family, or its index
+ * @param family the family
  * @param scope the stream directory
- * @param nodes the events' source
- * @returns the segment's source
+ * @param nodes the source of the nodes it holds
+ * @param segments for an index, the segments it lists
+ * @returns the source
  */
-function segmentSource(scope: string, nodes: readonly string[]): string {
-  const shell = encodeDocument("journal", {
-    attributes: { schema: "essential.state/v1", workId: posix.basename(scope) },
-    blocks: [{ prose: "# Journal" }],
+function segmentSource(family: Family, scope: string, nodes: readonly string[], segments?: readonly string[]): string {
+  const shell = encodeDocument(family.kind, {
+    attributes: { schema: "essential.state/v1", workId: posix.basename(scope), ...(segments === undefined ? {} : { segments }) } as never,
+    blocks: [{ prose: family.title }],
   });
 
   return nodes.reduce(
-    (source, node) => patch(source, [{ action: "insert", target: rootOf(parse(source), "journal"), position: "last", content: node }]).source,
+    (source, node) => patch(source, [{ action: "insert", target: rootOf(parse(source), family.kind), position: "last", content: node }]).source,
     shell,
   );
 }
@@ -2215,7 +2350,19 @@ function sizeRefusal(call: Call, draft: Draft, bytes: number): string | undefine
  * @returns the ceiling for a size-exempt document, otherwise the limit
  */
 function limitOf(path: string): number {
+  if (isRegistry(path)) return Number.POSITIVE_INFINITY;
+
   return isExempt(path) ? EXEMPT_CEILING : DOCUMENT_LIMIT;
+}
+
+/**
+ * tells whether a document is a stream's task registry, which has no byte limit: it keeps one entry per task, and new
+ * evidence goes to segments, per `essential:references/output-manifest.md`
+ * @param path state-root-relative path
+ * @returns true for `works/<id>/state.mdcx`
+ */
+function isRegistry(path: string): boolean {
+  return /^works\/[^/]+\/state\.mdcx$/.test(path);
 }
 
 /**
@@ -2224,7 +2371,7 @@ function limitOf(path: string): number {
  * @returns true for working memory and the two root indexes
  */
 function isExempt(path: string): boolean {
-  return path.endsWith("/state/working.mdcx") || path === "journals.mdcx" || path === "backlogs.mdcx";
+  return path.endsWith("/state/working.mdcx") || path === "journals.mdcx" || path === "backlogs.mdcx" || isRegistry(path);
 }
 
 /**

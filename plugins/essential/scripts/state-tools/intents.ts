@@ -10,9 +10,9 @@ import { fieldText } from "./prose.ts";
 import { graphOf, parentOf, runnableTasks, SETTLED, waitingOn } from "./presets.ts";
 
 import type { TaskNode } from "./presets.ts";
-import type { StateValue, UpdateOp } from "./update.ts";
+import type { NodeInput, StateValue, UpdateOp } from "./update.ts";
 
-/** proof an intent cites: the ref of an evidence node the stream holds, or a new node the tools write */
+/** proof an intent cites: the ref of an evidence node the stream holds, or a new node the tools write, whose uri is a URL or a path relative to the stream directory */
 export type EvidenceInput = string | { readonly uri: string; readonly summary?: string; readonly revision?: string };
 
 /** an op that states what happened and leaves the derived writes to the tools; it always writes the call's stream */
@@ -44,10 +44,10 @@ export interface IntentState {
   /** state-root-relative path of the stream's `state.mdcx` */
   readonly streamPath: string;
   readonly tasks: readonly TaskNode[];
-  /** refs of the evidence nodes the stream holds */
-  readonly evidence: ReadonlySet<string>;
-  /** the last evidence node, which new ones follow */
-  readonly lastEvidence?: string;
+  /** every evidence node the stream holds, in its registry or its evidence segments: ref → state-root-relative path */
+  readonly evidence: ReadonlyMap<string, string>;
+  /** the state-root-relative path of the evidence segment a new node goes to */
+  readonly evidenceHome: (node: NodeInput) => string;
   /** the stream's front matter */
   readonly root: Readonly<Record<string, unknown>>;
   /** the ref of the next event this call appends */
@@ -118,11 +118,11 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
 
   return {
     ops: [
-      ...proof.ops,
       { doc: "stream", set: `${op.finish}.status`, to: "done" },
       { doc: "stream", set: `${op.finish}.evidence`, to: evidence },
       ...rollUpOps(after, op.finish),
       ...nextOps(state, after, op.next),
+      ...proof.ops,
       eventOp(state, "status", op.finish, op.summary, proof.cited),
     ],
   };
@@ -208,13 +208,13 @@ function executable(
 }
 
 /**
- * plans the evidence an intent cites: existing nodes by ref, and one new node per entry; the one place new evidence is
- * routed, so a change of where evidence lives changes only this
+ * plans the evidence an intent cites: existing nodes by ref, and one new node per entry in the current evidence segment;
+ * the one place new evidence is routed
  * @param state the stream
  * @param entries the entries
  * @param subject what the evidence proves, which names new nodes
  * @param summary the outcome, the summary of a new node that names none
- * @returns the insert ops and where each cited node lives, or the refusal
+ * @returns the append ops and where each cited node lives, or the refusal
  */
 function evidenceOps(
   state: IntentState,
@@ -224,33 +224,56 @@ function evidenceOps(
 ): { readonly ops: readonly UpdateOp[]; readonly cited: readonly Cited[] } | Extract<IntentPlan, { readonly refusal: string }> {
   const ops: UpdateOp[] = [];
   const cited: Cited[] = [];
-  const taken = new Set(state.evidence);
+  const taken = new Set(state.evidence.keys());
   const base = `ev-${subject.replace(/^task-/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "event"}`;
-  let anchor = state.lastEvidence;
+  // every segment sits in the stream's `state/` folder
+  const folder = `${posix.dirname(state.streamPath)}/state`;
 
   for (const entry of entries) {
     if (typeof entry === "string") {
       const ref = entry.replace(/^#/, "");
+      const path = state.evidence.get(ref);
 
-      if (!state.evidence.has(ref)) return refused(`no evidence node ${ref} in ${posix.basename(state.streamPath)}`);
+      if (path === undefined) return refused(`no evidence node ${ref} in the stream`);
 
-      cited.push({ path: state.streamPath, ref });
+      cited.push({ path, ref });
       continue;
     }
 
     if (typeof entry.uri !== "string" || entry.uri.trim() === "") return refused("give each evidence entry a uri");
 
     const ref = unused(base, taken);
-    const locator = { uri: entry.uri, ...(entry.revision === undefined ? {} : { revision: entry.revision }) };
-    const node = { type: "evidence", ref, attrs: { summary: entry.summary ?? summary, locator, inputs: [locator] } };
+    const locator = { uri: rebased(entry.uri, state.streamPath, folder), ...(entry.revision === undefined ? {} : { revision: entry.revision }) };
+    const node: NodeInput = { type: "evidence", ref, attrs: { summary: entry.summary ?? summary, locator, inputs: [locator] } };
+    const path = state.evidenceHome(node);
 
-    ops.push(anchor === undefined ? { doc: "stream", append: node } : { doc: "stream", insert: node, after: anchor });
-    cited.push({ path: state.streamPath, ref });
+    ops.push({ doc: path, append: node });
+    cited.push({ path, ref });
     taken.add(ref);
-    anchor = ref;
   }
 
   return { ops, cited };
+}
+
+/** a URI with a scheme, which names no file to rebase */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * rewrites a path the op gives relative to the stream directory so it resolves from a document in another folder, as a
+ * link does; a URL, an absolute path, and a state-root path under `works/` resolve the same from anywhere
+ * @param uri the uri as the op gives it
+ * @param stream the stream's `state.mdcx`, whose folder the path is relative to
+ * @param folder the folder of the document that will hold it
+ * @returns the uri for that document
+ */
+function rebased(uri: string, stream: string, folder: string): string {
+  if (SCHEME.test(uri) || uri.startsWith("/") || uri.split("/")[0] === "works") return uri;
+
+  const [path = "", ...fragment] = uri.split("#");
+  const target = path === "" ? stream : posix.join(posix.dirname(stream), path);
+  const relative = posix.relative(folder, target) || ".";
+
+  return `${relative}${path.endsWith("/") ? "/" : ""}${fragment.length > 0 ? `#${fragment.join("#")}` : ""}`;
 }
 
 /** an evidence node an intent cites */
