@@ -56,7 +56,9 @@ is_plugin_root() {
   local manifest
   [[ -d "$candidate" ]] || return 1
   candidate=$(cd "$candidate" 2>/dev/null && pwd -P) || return 1
-  for manifest in ".${harness}-plugin/plugin.json" .claude-plugin/plugin.json; do
+  local manifests=(.claude-plugin/plugin.json)
+  [[ "$harness" != codex ]] || manifests=(.codex-plugin/plugin.json .claude-plugin/plugin.json)
+  for manifest in "${manifests[@]}"; do
     [[ -f "$candidate/$manifest" ]] || continue
     jq -e --arg name "$plugin_name" '.name == $name' "$candidate/$manifest" >/dev/null 2>&1 && return 0
   done

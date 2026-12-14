@@ -118,6 +118,8 @@ function harnessEnvironment(variable: string): NodeJS.ProcessEnv {
   const environment = { ...process.env };
   for (const name of HARNESS_ROOT_VARIABLES) delete environment[name];
   environment[variable] = plugin;
+  // Grok Build sets its compatibility alias to the same root
+  if (variable === "GROK_PLUGIN_ROOT") environment.CLAUDE_PLUGIN_ROOT = plugin;
   return environment;
 }
 
@@ -263,7 +265,7 @@ describe("PreToolUse hook wiring", () => {
   it("should resolve two set harness variables by chain precedence", () => {
     expect(grokDenialReason(
       runHookWithVariables(questions, violations[questions]!, {
-        CLAUDE_PLUGIN_ROOT: "/plugins/claude-compatibility",
+        CLAUDE_PLUGIN_ROOT: plugin,
         GROK_PLUGIN_ROOT: plugin,
       }),
     )).toContain("Consolidate purchasing");

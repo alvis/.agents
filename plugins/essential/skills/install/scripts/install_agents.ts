@@ -641,12 +641,11 @@ export function installAgents(
       content: readFileSync(sourceDirection),
       kind: "support",
     });
-  installManagedFiles(
-    canonicalDestination,
-    files,
-    { ...options, harness, stdout: write },
-    resolve(root, "directions/GROK.md"),
-  );
+  installManagedFiles(canonicalDestination, files, {
+    ...options,
+    harness,
+    stdout: write,
+  });
   write(`done — installed ${staged.length} agent(s) into ${destination}\n`);
   if (marketplace !== undefined)
     write(

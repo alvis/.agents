@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -7,12 +6,18 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+
+import { readGrokPlugins, readGrokRegistryPlugins } from "./grok.ts";
+
+/** payload token of Essential's own registration that carries Grok's delivery */
+export const GROK_DELIVERY = "GROK";
 
 type Audience = "main" | "subagent";
 type JsonRecord = Record<string, unknown>;
@@ -44,8 +49,6 @@ export interface DomainContextParams {
   readonly evidence?: JsonRecord;
   /** previous delivery receipt for the current plugin set */
   readonly receipt?: string;
-  /** receipts emitted by earlier per-plugin native hook invocations */
-  readonly deliveredReceipts?: readonly string[];
   /** whether to discard prior delivery state for startup or a cleared session */
   readonly reset?: boolean;
   /** whether to re-emit all active context despite prior delivery identities */
@@ -111,47 +114,7 @@ export function resolveDomainContext(
         ? undefined
         : requireRecord(JSON.parse(policyText), "invalid domain policy");
     const policyHash = hashContext(policyText ?? "universal");
-    const prior = (reset ? [] : (params.deliveredReceipts ?? [])).reduce<
-      DeliveryDomain | undefined
-    >((retained, deliveredReceipt) => {
-      const delivered = readDeliveryReceipt(deliveredReceipt, [
-        scope[0],
-        audience,
-        [realpathSync(plugin.path)],
-      ])[plugin.path];
-      if (
-        !delivered ||
-        delivered.policy !== policyHash ||
-        !Object.entries(delivered.files).every(([name, identity]) => {
-          if (
-            ![
-              "ALLAGENT",
-              audience === "main" ? "MAINAGENT" : "SUBAGENT",
-            ].includes(name)
-          )
-            return false;
-          const path = join(plugin.path, "hooks", `${name}.md`);
-          if (!existsSync(path) || !statSync(path).isFile()) return false;
-          return (
-            identity ===
-            hashContext(
-              readFileSync(path, "utf8").replaceAll(
-                "{{PLUGIN_DIR}}",
-                () => plugin.path,
-              ),
-            )
-          );
-        })
-      )
-        return retained;
-      return {
-        policy: policyHash,
-        files: {
-          ...(retained?.policy === policyHash ? retained.files : {}),
-          ...delivered.files,
-        },
-      };
-    }, previous[plugin.path]);
+    const prior: DeliveryDomain | undefined = previous[plugin.path];
     if (policy && !prior && !matchesDomain(policy, evidence)) continue;
     const files: Record<string, string> = { ...prior?.files };
     for (const name of payloadNames) {
@@ -214,49 +177,26 @@ export function runNativeDomainHook(
   } catch {
     input = {};
   }
-  const session =
-    nonemptyString(input.session_id ?? input.sessionId) ??
-    (harness === "grok"
-      ? nonemptyString(process.env.GROK_SESSION_ID)
-      : undefined);
-  const actor =
-    nonemptyString(input.agent_id ?? input.agentId) ??
-    (harness === "grok" && nonemptyString(input.subagentType)
-      ? session
-      : undefined);
+  if (harness === "grok") {
+    runGrokDelivery(event, payloadName, input);
+    return;
+  }
+  // the Grok delivery registration has nothing to deliver under another harness
+  if (payloadName === GROK_DELIVERY) return;
+  const session = nonemptyString(input.session_id ?? input.sessionId);
+  const actor = nonemptyString(input.agent_id ?? input.agentId);
   const audience =
     event === "SubagentStart" || actor || input.agent_type || input.subagentType
       ? "subagent"
       : "main";
-  if (harness === "grok" && payloadName !== "ALLAGENT") return;
   if (payloadName === "MAINAGENT" && audience !== "main") return;
   const cwd = realpathSync(nonemptyString(input.cwd) ?? process.cwd());
   const canonicalRoot = realpathSync(root);
   const identity: ReceiptIdentity | undefined =
     session && (audience === "main" || actor)
-      ? [
-          harness,
-          session,
-          actor ?? null,
-          cwd,
-          canonicalRoot,
-          audience,
-          harness === "grok" ? "domain" : payloadName,
-        ]
+      ? [harness, session, actor ?? null, cwd, canonicalRoot, audience, payloadName]
       : undefined;
-  if (harness === "grok") {
-    if (
-      event === "SessionStart" &&
-      !["resume", "compact"].includes(nonemptyString(input.source) ?? "") &&
-      identity
-    )
-      deleteDomainReceipt(identity);
-    if (event === "PostToolUse") {
-      if (identity) acknowledgeGrokLoader(input, root, audience, cwd, identity);
-      return;
-    }
-    if (event !== "PreToolUse") return;
-  } else if (event === "PostToolUse") return;
+  if (event === "PostToolUse") return;
   const receipt = identity ? readDomainReceipt(identity) : undefined;
   const result = resolveDomainContext({
     plugins: [{ name: basename(canonicalRoot), path: root }],
@@ -272,92 +212,339 @@ export function runNativeDomainHook(
     reset:
       event === "SessionStart" &&
       !["resume", "compact"].includes(nonemptyString(input.source) ?? ""),
-    payloadNames: harness === "grok" ? undefined : [payloadName],
+    payloadNames: [payloadName],
   });
   if (identity) writeDomainReceipt(identity, result.receipt);
-  if (result.context)
-    process.stdout.write(
-      JSON.stringify(
-        harness === "grok"
-          ? {
-              decision: "deny",
-              reason: JSON.stringify({
-                context: result.context,
-                receipt: result.receipt,
-                retry:
-                  "Read and follow this context, retain its receipt for the next loader call with --delivered-receipt, then retry the operation.",
-              }),
-            }
-          : {
-              hookSpecificOutput: {
-                hookEventName: event,
-                additionalContext: result.context,
-              },
-            },
-      ) + "\n",
-    );
+  if (result.context) addContext(event, result.context);
 }
 
-function acknowledgeGrokLoader(
+/** Grok's documented ceiling on one additionalContext delivery */
+const GROK_CONTEXT_LIMIT = 10_000;
+
+/** Grok's file-reading tool, under its own and its Claude Code name */
+const GROK_READ_TOOLS = new Set(["read_file", "Read"]);
+
+/** calls refused while an over-cap context file stays unread, after which calls run and the pointer rides their output */
+const GROK_HOLD_LIMIT = 3;
+
+interface GrokDeliveryFiles {
+  /** receipt of the context the session has been given */
+  readonly marker: string;
+  /** context written but not yet delivered, with the calls held for it */
+  readonly pending: string;
+  /** the full context, attached to the next call or, past Grok's cap, read by the model */
+  readonly context: string;
+}
+
+interface GrokPending {
+  /** receipt recorded as delivered once the context reaches the model or the hold is released */
+  readonly receipt: string;
+  /** calls refused so far while the context is undelivered */
+  readonly holds: number;
+  /** whether the context fits Grok's cap and rides the next call's PreToolUse additionalContext */
+  readonly inline: boolean;
+}
+
+/**
+ * delivers every enabled Grok plugin's context through Essential's own registration
+ *
+ * Grok shows only the first denying hook's reason, cut to about 250 characters,
+ * and drops every hook's additionalContext on a denied call, so one hook carries
+ * all plugins' payloads and the other plugins' registrations stay silent. A
+ * session's first call, a subagent's included, and the first call after
+ * compaction are refused once with a short reason that names no file; the calls
+ * after it run with the full context as PreToolUse additionalContext until one
+ * of them has run, so a deny from another hook never consumes it. Only a context
+ * past Grok's cap goes to a file the model is pointed at: every call but the read
+ * of that file is held until a successful read has run, at most
+ * {@link GROK_HOLD_LIMIT} times, and the first call to run past that limit carries
+ * the pointer in its PostToolUse additionalContext and ends the hold. A call is
+ * refused only once its refusal is recorded, so unwritable state never holds a
+ * call. Later newly applicable payloads ride PostToolUse additionalContext once
+ * their call has run; an addition past Grok's cap goes to the context file and
+ * holds the same way.
+ * @param event native hook event
+ * @param payloadName registered payload token; only {@link GROK_DELIVERY} delivers
+ * @param input hook input Grok wrote to standard input
+ */
+function runGrokDelivery(
+  event: string,
+  payloadName: string,
   input: JsonRecord,
-  root: string,
-  audience: Audience,
-  cwd: string,
-  identity: ReceiptIdentity,
 ): void {
-  const command = asRecord(input.toolInput)?.command;
-  const args = contextLoaderArguments(command);
-  const result = asRecord(input.toolResult);
-  if (
-    !args ||
-    input.toolInputTruncated ||
-    input.toolResultTruncated ||
-    result?.type !== "Bash" ||
-    result.exit_code !== 0 ||
-    result.command !== command ||
-    typeof result.output_for_prompt !== "string" ||
-    !result.output_for_prompt
-  )
+  if (payloadName !== GROK_DELIVERY) return;
+  const session =
+    nonemptyString(input.session_id ?? input.sessionId) ??
+    nonemptyString(process.env.GROK_SESSION_ID);
+  const data = nonemptyString(process.env.GROK_PLUGIN_DATA);
+  if (!session || !data) return;
+  const folder = join(data, "context");
+  const key = hashContext(session).slice(0, 16);
+  const files: GrokDeliveryFiles = {
+    marker: join(folder, `${key}.json`),
+    pending: join(folder, `${key}.pending.json`),
+    context: join(folder, `${key}.md`),
+  };
+  // compaction discards what the model was told, so the next call holds again
+  if (event === "PostCompact") {
+    for (const path of [files.marker, files.pending]) rmSync(path, { force: true });
     return;
-  try {
-    const loader = realpathSync(args[0]);
-    if (loader !== realpathSync(join(import.meta.dirname, "context.ts")))
+  }
+  if (event !== "PreToolUse" && event !== "PostToolUse") return;
+  const pending = existsSync(files.context)
+    ? readGrokPending(files.pending)
+    : undefined;
+  const delivered = readGrokState(files.marker);
+  if (pending !== undefined || delivered === undefined)
+    holdUntilRead(event, input, files, pending);
+  else if (event === "PostToolUse") deliverGrokAdditions(input, delivered, files);
+}
+
+/**
+ * holds a session's first call, then delivers its context inline or, past Grok's cap, through a bounded file hold
+ * @param event PreToolUse or PostToolUse
+ * @param input hook input
+ * @param files the session's delivery files
+ * @param pending the undelivered context's state, if one is written
+ */
+function holdUntilRead(
+  event: string,
+  input: JsonRecord,
+  files: GrokDeliveryFiles,
+  pending: GrokPending | undefined,
+): void {
+  if (pending?.inline) return deliverInline(event, files, pending);
+  const reading = pending !== undefined && readsFile(input, files.context);
+  if (event === "PostToolUse") {
+    if (pending === undefined) return;
+    // delivered once the read has run and returned the file
+    const read = reading && readSucceeded(input.toolResult ?? input.tool_response);
+    if (!read && pending.holds < GROK_HOLD_LIMIT) return;
+    // past the limit this call ran unheld, so its output carries the pointer instead
+    if (!read)
+      addContext(
+        "PostToolUse",
+        `Your installed plugins' instructions for this session are in ${files.context}. Read it with your file-reading tool before you continue.`,
+      );
+    if (writeGrokState(files.marker, pending.receipt))
+      rmSync(files.pending, { force: true });
+    return;
+  }
+  if (reading || (pending?.holds ?? 0) >= GROK_HOLD_LIMIT) return;
+  let receipt = pending?.receipt;
+  let inline = false;
+  if (receipt === undefined) {
+    try {
+      const result = resolveDomainContext({
+        plugins: enabledGrokPlugins(),
+        audience: grokAudience(input),
+        cwd: realpathSync(nonemptyString(input.cwd) ?? process.cwd()),
+        evidence: grokEvidence(input),
+        reset: true,
+      });
+      if (!result.context) {
+        writeGrokState(files.marker, result.receipt);
+        return;
+      }
+      mkdirSync(dirname(files.context), { recursive: true, mode: 0o700 });
+      writeFileSync(files.context, `${result.context}\n`, { mode: 0o600 });
+      receipt = result.receipt;
+      inline = result.context.length <= GROK_CONTEXT_LIMIT;
+    } catch (error) {
+      // refuse once so the failure is seen, then let the session work without it
+      if (writeGrokState(files.marker, "{}"))
+        holdCall(
+          `Plugin context is unavailable: ${clip((error as Error).message, 140)}. Retry and continue without it.`,
+        );
       return;
-    const declaredAudience = args[args.indexOf("--audience") + 1];
-    if (declaredAudience !== audience) return;
-    const validation = spawnSync(
-      "bun",
-      ["--install=force", ...args, "--verify-output", result.output_for_prompt],
-      { cwd, encoding: "utf8" },
+    }
+  }
+  // a refusal is issued only once it is counted, so unwritable state never holds a call
+  const holds = (pending?.holds ?? 0) + 1;
+  if (!writeGrokState(files.pending, JSON.stringify({ receipt, holds, inline })))
+    return;
+  // the over-cap pointer names the file as the user's own plugins' instructions so a model does not dismiss it as
+  // untrusted tool output, and stays under 230 characters for plugin data under a 32-character macOS home
+  holdCall(
+    inline
+      ? "Your installed plugins' instructions for this session arrive with your next tool call; retry this call."
+      : `Your installed plugins' instructions for this session are in ${files.context}. Read it with your file-reading tool, then retry.`,
+  );
+}
+
+/**
+ * attaches a held session's context to each call until one of them has run
+ * @param event PreToolUse or PostToolUse
+ * @param files the session's delivery files
+ * @param pending the undelivered context's state
+ */
+function deliverInline(
+  event: string,
+  files: GrokDeliveryFiles,
+  pending: GrokPending,
+): void {
+  if (event === "PostToolUse") {
+    if (writeGrokState(files.marker, pending.receipt))
+      rmSync(files.pending, { force: true });
+    return;
+  }
+  const context = readGrokState(files.context)?.trimEnd();
+  if (context) addContext("PreToolUse", context);
+}
+
+/**
+ * delivers newly applicable payloads after a call has run, holding for a file past Grok's cap
+ * @param input hook input
+ * @param delivered receipt of what the session already received
+ * @param files the session's delivery files
+ */
+function deliverGrokAdditions(
+  input: JsonRecord,
+  delivered: string,
+  files: GrokDeliveryFiles,
+): void {
+  let result: DomainContextResult;
+  try {
+    result = resolveDomainContext({
+      plugins: enabledGrokPlugins(),
+      audience: grokAudience(input),
+      cwd: realpathSync(nonemptyString(input.cwd) ?? process.cwd()),
+      evidence: grokEvidence(input),
+      receipt: delivered,
+    });
+  } catch (error) {
+    process.stderr.write(
+      `plugin context additions unavailable: ${(error as Error).message}\n`,
     );
-    if (validation.status !== 0) return;
-    const loaderOutput = requireRecord(
-      JSON.parse(result.output_for_prompt),
-      "invalid loader output",
+    return;
+  }
+  let context = result.context;
+  if (context.length > GROK_CONTEXT_LIMIT) {
+    // the session's context file is already read, so it carries the addition and later calls hold for it
+    writeFileSync(files.context, `${context}\n`, { mode: 0o600 });
+    writeGrokState(
+      files.pending,
+      JSON.stringify({ receipt: result.receipt, holds: 0, inline: false }),
     );
-    if (typeof loaderOutput.receipt !== "string") return;
-    const delivered = requireRecord(
-      JSON.parse(loaderOutput.receipt),
-      "invalid loader receipt",
-    );
-    const deliveredDomains = asRecord(delivered.domains);
-    const domain = deliveredDomains?.[root];
-    if (!isDeliveryDomain(domain)) return;
-    const body = {
-      version: 1,
-      scope: [
-        realpathSync(cwd),
-        audience,
-        [realpathSync(root)],
-      ] as DeliveryScope,
-      domains: { [root]: domain },
-    };
-    writeDomainReceipt(
-      identity,
-      JSON.stringify({ ...body, checksum: hashContext(JSON.stringify(body)) }),
+    context = `Your installed plugins' new instructions for this session are in ${files.context}. Read it with your file-reading tool before you continue.`;
+  }
+  if (context) addContext("PostToolUse", context);
+  // recorded only after the output is written, so an unwritten delivery repeats
+  writeGrokState(files.marker, result.receipt);
+}
+
+function addContext(event: string, context: string): void {
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: event, additionalContext: context },
+    }) + "\n",
+  );
+}
+
+function holdCall(reason: string): void {
+  process.stdout.write(JSON.stringify({ decision: "deny", reason }) + "\n");
+}
+
+function clip(text: string, length: number): string {
+  const line = text.replaceAll(/\s+/g, " ").trim();
+  return line.length > length ? `${line.slice(0, length - 1)}…` : line;
+}
+
+function grokAudience(input: JsonRecord): Audience {
+  return nonemptyString(input.subagentType ?? input.agent_type)
+    ? "subagent"
+    : "main";
+}
+
+function grokEvidence(input: JsonRecord): JsonRecord {
+  return {
+    ...input,
+    tool_name: input.tool_name ?? input.toolName,
+    tool_input: input.tool_input ?? input.toolInput,
+    agent_type: input.agent_type ?? input.subagentType,
+  };
+}
+
+/** whether a call reads exactly the given file with Grok's file-reading tool */
+function readsFile(input: JsonRecord, file: string): boolean {
+  if (!GROK_READ_TOOLS.has(String(input.toolName ?? input.tool_name))) return false;
+  const toolInput = asRecord(input.toolInput ?? input.tool_input);
+  const target = nonemptyString(
+    toolInput?.target_file ?? toolInput?.file_path ?? toolInput?.path,
+  );
+  if (!target) return false;
+  try {
+    return (
+      realpathSync(resolve(nonemptyString(input.cwd) ?? process.cwd(), target)) ===
+      realpathSync(file)
     );
   } catch {
-    /* unverified output never acknowledges delivery */
+    return false;
+  }
+}
+
+/** whether a read's tool result returned file content rather than an error */
+function readSucceeded(result: unknown): boolean {
+  let parsed = result;
+  if (typeof parsed === "string")
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return false;
+    }
+  const record = asRecord(parsed);
+  return record?.type === "ReadFile" && asRecord(record.FileContent) !== undefined;
+}
+
+/**
+ * lists the enabled, trusted plugins Grok loads, one root per plugin name
+ * @returns plugin roots whose payloads Grok delivery may carry
+ */
+function enabledGrokPlugins(): DomainPlugin[] {
+  const essentialRoot = realpathSync(join(import.meta.dirname, ".."));
+  // a Grok install is read from Grok's own record; the command is needed only for a plugin Grok loads from Claude Code
+  const plugins = readGrokRegistryPlugins(essentialRoot) ?? readGrokPlugins();
+  const chosen = new Map<string, DomainPlugin>();
+  for (const plugin of plugins) {
+    if (!plugin.enabled || !plugin.trusted) continue;
+    const sibling =
+      dirname(realpathSync(plugin.path)) === dirname(essentialRoot);
+    if (!chosen.has(plugin.name) || sibling)
+      chosen.set(plugin.name, { name: plugin.name, path: plugin.path });
+  }
+  return [...chosen.values()];
+}
+
+function readGrokState(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+function readGrokPending(path: string): GrokPending | undefined {
+  try {
+    const state = asRecord(JSON.parse(readFileSync(path, "utf8")));
+    return typeof state?.receipt === "string" &&
+      Number.isInteger(state.holds) &&
+      typeof state.inline === "boolean"
+      ? { receipt: state.receipt, holds: state.holds as number, inline: state.inline }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeGrokState(path: string, state: string): boolean {
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    const staged = `${path}.${randomUUID()}`;
+    writeFileSync(staged, state, { mode: 0o600 });
+    renameSync(staged, path);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -462,8 +649,6 @@ function hashContext(value: string): string {
 }
 
 function matchesDomain(policy: JsonRecord, evidence: JsonRecord): boolean {
-  const toolInput = asRecord(evidence.tool_input ?? evidence.toolInput);
-  if (isContextLoaderCommand(toolInput?.command)) return false;
   const categories = [
     ["request_patterns", String(evidence.prompt ?? "")],
     ["tool_patterns", String(evidence.tool_name ?? "")],
@@ -478,94 +663,6 @@ function matchesDomain(policy: JsonRecord, evidence: JsonRecord): boolean {
       throw new Error(`invalid domain policy: ${key}`);
     return policy[key].some((pattern) => new RegExp(pattern, "i").test(value));
   });
-}
-
-function isContextLoaderCommand(command: unknown): boolean {
-  return contextLoaderArguments(command) !== undefined;
-}
-
-function contextLoaderArguments(command: unknown): string[] | undefined {
-  if (typeof command !== "string" || command.includes("\n")) return undefined;
-  const words: string[] = [];
-  let word = "",
-    quote = "",
-    started = false;
-  for (let index = 0; index < command.length; index += 1) {
-    const character = command[index];
-    if (quote === "'") {
-      if (character === "'") quote = "";
-      else word += character;
-      continue;
-    }
-    if (character === "\\") {
-      const next = command[++index];
-      if (next === undefined) return undefined;
-      word +=
-        quote === '"' && !['"', "\\", "$", "`"].includes(next)
-          ? `\\${next}`
-          : next;
-      started = true;
-      continue;
-    }
-    if (
-      character === "$" ||
-      character === "`" ||
-      (!quote && ";|&<>()*?[]{}".includes(character))
-    )
-      return undefined;
-    if (quote === '"') {
-      if (character === '"') quote = "";
-      else word += character;
-      continue;
-    }
-    if (character === "'" || character === '"') {
-      quote = character;
-      started = true;
-      continue;
-    }
-    if (/\s/.test(character)) {
-      if (started) words.push(word);
-      word = "";
-      started = false;
-      continue;
-    }
-    word += character;
-    started = true;
-  }
-  if (quote) return undefined;
-  if (started) words.push(word);
-  if (words[0] === "rtk") {
-    words.shift();
-    if (words.at(0) === "proxy") words.shift();
-  }
-  if (words.shift() !== "bun") return undefined;
-  if (words[0] === "--install=force") words.shift();
-  if (words[0] === "run") words.shift();
-  if (!isAbsolute(words[0] ?? "") || !words[0].endsWith("/scripts/context.ts"))
-    return undefined;
-  const flags = new Set<string>();
-  for (let index = 1; index < words.length; index += 1) {
-    const flag = words[index];
-    if (
-      (flags.has(flag) && flag !== "--delivered-receipt") ||
-      ![
-        "--audience",
-        "--prompt",
-        "--receipt",
-        "--delivered-receipt",
-        "--reset",
-      ].includes(flag)
-    )
-      return undefined;
-    flags.add(flag);
-    if (flag !== "--reset" && words[++index] === undefined) return undefined;
-  }
-  if (
-    !flags.has("--audience") ||
-    !["main", "subagent"].includes(words[words.indexOf("--audience") + 1])
-  )
-    return undefined;
-  return words;
 }
 
 function readDeliveryReceipt(

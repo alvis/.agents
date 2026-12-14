@@ -29,7 +29,7 @@ Practical consequences you will see day to day:
 - **Completed work stays completed.** When a decision or spec change invalidates a finished task, its task block keeps `status: done` and gains `validity: {state: stale, reason: …}`; new remediation tasks carry the rework. The system recomputes only what the changed truth touched instead of restarting everything — and history is never falsified.
 - **Approvals bind to exact revisions.** "Approved" names the artifact, its hash or immutable revision, the reviewer, and the scope. An approval of v7 never silently carries to v8.
 - **Concurrency is technical, not social.** One coordinator per work stream holds an on-disk lease (`state-lease`); state writes are atomic and bump a monotonic `stateRevision`; an append-only journal records causality so drift between the state documents is settled by evidence, not guesswork. A small read-only `state-doctor` catches structural defects (cycles, dangling dependencies, contradictory statuses) without ever judging prose.
-- **Context is revealed progressively.** Small hook payloads carry shared and audience-specific instructions. Claude and Codex inject them natively; Grok receives bootstrap instructions, and OpenCode V2 uses its context adapter. Contracts load on demand at the moment they matter, so agents spend context on your work, not on ceremony.
+- **Context is revealed progressively.** Small hook payloads carry shared and audience-specific instructions. Claude and Codex inject them natively; Grok receives them through hooks alone, attached to the call after each session's one refused first call and later as PostToolUse context, and OpenCode V2 uses its context adapter. Contracts load on demand at the moment they matter, so agents spend context on your work, not on ceremony.
 
 ## Install
 
@@ -73,9 +73,13 @@ grok plugin install plugins/specification --trust
 
 Grok reads `.grok-plugin/marketplace.json`, a structural projection of the authoritative Claude catalog, and validates each plugin's thin `.grok-plugin/plugin.json` adapter. Install is source-scoped: `grok plugin install` takes a local path directly and `--trust` enables it, while `marketplace add` only lists discovery entries.
 
-Ask Grok to run [essential:install](plugins/essential/skills/install/SKILL.md). It stitches this repository's agent templates into Grok's personal agent directory and adds a managed reference to [GROK.md](plugins/essential/directions/GROK.md) in the user `AGENTS.md`. Start a fresh session afterward. The bootstrap directs Grok to a loader that discovers enabled plugins and returns their instructions for the current main or subagent session. Grok 1.0.30 read the bootstrap but did not reliably execute those instructions; see [compatibility](COMPATIBILITY.md) for the observed limits.
+Grok 2.0 also auto-loads every plugin installed in Claude Code. When the same name exists in both, Grok uses Claude Code's copy and ignores its own install, so using both apps means the Claude Code copy wins. To use only the Grok copy, uninstall the plugin in Claude Code; listing names under `[plugins] disabled` in `~/.grok/config.toml` disables every copy with that name.
 
-Grok's `SessionStart` and `SubagentStart` handlers still ignore stdout; the bootstrap supplies the missing instruction route. Native tool guards remain registered. See [compatibility](COMPATIBILITY.md) for the verified behavior and limits.
+Ask Grok to run [essential:install](plugins/essential/skills/install/SKILL.md). It installs this repository's agent templates into `${GROK_HOME:-~/.grok}/agents`, only from enabled, trusted plugins of this marketplace. Grok 2.0 ignores agent frontmatter `model` and `tools`; only the body applies. Start a fresh session afterward.
+
+Context reaches Grok through hooks alone: Essential refuses each session's first tool call once with a one-line reason and attaches every enabled, trusted plugin's context to the next call as PreToolUse `additionalContext`, because Grok drops `additionalContext` on a refused call; each subagent and the first call after PostCompact are held the same way. Only context over Grok's 10,000-character cap is written to a file under `GROK_PLUGIN_DATA` with a short pointer, because Grok cuts a refusal reason to about 250 characters, and that hold refuses at most three calls. Later context arrives through PostToolUse `additionalContext`. `SessionStart`, `UserPromptSubmit`, and `SubagentStart` output never reaches the model on Grok. Plugin-root resolution reads `${GROK_HOME:-~/.grok}/installed-plugins/registry.json` ([ADR-5](docs/architecture/decisions/harness/adr-5-install-record-plugin-resolution.md)).
+
+Upgrading from an earlier install: delete the old `<!-- essential:install:start -->` to `<!-- essential:install:end -->` block from `~/.grok/AGENTS.md`; the GROK.md loader and its AGENTS.md attachment no longer exist. See [compatibility](COMPATIBILITY.md) for the verified behavior and limits.
 
 ### OpenCode V2
 

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"SessionStart\" \"ALLAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SessionStart ALLAGENT"
           }
         ]
       },
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"SessionStart\" \"MAINAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SessionStart MAINAGENT"
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"SubagentStart\" \"ALLAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SubagentStart ALLAGENT"
           }
         ]
       }
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"UserPromptSubmit\" \"ALLAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" UserPromptSubmit ALLAGENT"
           }
         ]
       },
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"UserPromptSubmit\" \"MAINAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" UserPromptSubmit MAINAGENT"
           }
         ]
       }
@@ -57,15 +57,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-review-publication\" || { echo \"review publication hook unavailable\" >&2; exit 2; }"
+            "command": "[ -x \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-review-publication\" ] || exit 2; \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-review-publication\""
           },
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-close\" || { echo \"pr close hook unavailable\" >&2; exit 2; }"
+            "command": "[ -x \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-close\" ] || exit 2; \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-close\""
           },
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-skill\" || { echo \"pr skill hook unavailable\" >&2; exit 2; }"
+            "command": "[ -x \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-skill\" ] || exit 2; \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-skill\""
           }
         ]
       },
@@ -74,25 +74,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 2; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-skill\" || { echo \"pr skill hook unavailable\" >&2; exit 2; }"
-          }
-        ]
-      },
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"PreToolUse\" \"ALLAGENT\""
-          }
-        ]
-      },
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"PreToolUse\" \"MAINAGENT\""
+            "command": "[ -x \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-skill\" ] || exit 2; \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-skill\""
           }
         ]
       },
@@ -101,18 +83,36 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/publication-reminder\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/publication-reminder\""
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" PreToolUse ALLAGENT"
+          }
+        ]
+      },
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" PreToolUse MAINAGENT"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "*",
+        "matcher": "read_file|hashline_read",
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; plugin_root=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; plugin_resolver=\"$plugin_root/scripts/plugin-root\"; [ -x \"$plugin_resolver\" ] || { echo \"installed plugin resolver unavailable\" >&2; exit 1; }; essential_root=\"$(\"$plugin_resolver\" essential)\" || { echo \"essential plugin unavailable\" >&2; exit 1; }; domain_runtime=\"$essential_root/scripts/domain-context.ts\"; [ -f \"$domain_runtime\" ] || { echo \"essential domain context runtime unavailable\" >&2; exit 1; }; bun \"$domain_runtime\" \"$plugin_root\" \"PostToolUse\" \"ALLAGENT\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-skill\""
           }
         ]
       }
@@ -122,7 +122,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\" ] || { echo \"plugin root unset\" >&2; exit 1; }; \"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}/hooks/scripts/validate-pr-review-stop\""
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-pr-review-stop\""
           }
         ]
       }

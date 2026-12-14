@@ -63,7 +63,6 @@ describe("native domain context delivery", () => {
     { rootVariable: "PLUGIN_ROOT", alias: false },
     { rootVariable: "PLUGIN_ROOT", alias: true },
     { rootVariable: "GROK_PLUGIN_ROOT", alias: false },
-    { rootVariable: "GROK_PLUGIN_ROOT", alias: true },
   ])(
     "should deliver applicable context under $rootVariable with alias=$alias",
     ({ rootVariable, alias }) => {
@@ -194,13 +193,11 @@ function createSandbox(): Sandbox {
     join(pluginRoot, "scripts/plugin-root"),
   );
   chmodSync(join(pluginRoot, "scripts/plugin-root"), 0o755);
-  copyFileSync(
-    resolve(
-      import.meta.dirname,
-      "../plugins/essential/scripts/domain-context.ts",
-    ),
-    join(essentialRoot, "scripts/domain-context.ts"),
-  );
+  for (const script of ["domain-context.ts", "grok.ts"])
+    copyFileSync(
+      resolve(import.meta.dirname, "../plugins/essential/scripts", script),
+      join(essentialRoot, "scripts", script),
+    );
   writeFileSync(
     join(pluginRoot, "hooks/context.json"),
     JSON.stringify({
@@ -247,7 +244,9 @@ function runHook(sandbox: Sandbox, params: HookParams): string {
         HOME: sandbox.root,
         CLAUDE_PLUGIN_ROOT: alias
           ? join(sandbox.root, "wrong alias")
-          : undefined,
+          : rootVariable === "GROK_PLUGIN_ROOT"
+            ? sandbox.pluginRoot
+            : undefined,
         [rootVariable]: sandbox.pluginRoot,
       },
     },

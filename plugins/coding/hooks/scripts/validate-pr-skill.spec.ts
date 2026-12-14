@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import { classifyDraftState, classifyPrSkill, runsPublication } from "./validate-pr-skill.ts";
+import { classifyDraftState, classifyPrSkill, recordGrokSkillRead, runsPublication } from "./validate-pr-skill.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
 
@@ -58,6 +58,25 @@ function createRoot(): string {
  * @param root directory to write under, a fresh one by default
  * @returns the transcript path
  */
+// Grok Build 2.0 records, shaped as its Cursor-style session transcript lines
+const grokUserQuery = { role: "user", message: { content: [{ type: "text", text: "<user_query>\nOpen a pull request.\n</user_query>" }] } };
+const grokRead = (path: string) => ({ role: "assistant", message: { content: [{ type: "tool_use", id: "toolu_g", name: "Read", input: { path } }] } });
+// Grok Build 2.0 PostToolUse inputs for a read, shaped as recorded payloads
+const grokReadResult = (path: string, result: unknown) => ({
+  hook_event_name: "PostToolUse",
+  session_id: sessionId,
+  tool_name: "read_file",
+  tool_use_id: "toolu_g",
+  tool_input: { target_file: path },
+  tool_response: result,
+});
+const grokReadContent = (path: string) => ({ type: "ReadFile", FileContent: { content: "1→---\nname: pr\n", absolute_path: path, offset: null, total_lines: 2 } });
+const grokRefusal = { rejected: { reason: "Read the context file first." } };
+const grokAttached = (path: string) => ({
+  role: "user",
+  message: { content: [{ type: "text", text: `<manually_attached_skills>\nSkill: pr\nPath: ${path}\n</manually_attached_skills>\n<user_query>\nOpen a pull request.\n</user_query>` }] },
+});
+
 function transcript(records: readonly unknown[], name = "main.jsonl", root = createRoot()): string {
   const path = join(root, name);
   mkdirSync(dirname(path), { recursive: true });
@@ -80,6 +99,7 @@ function call(overrides: Partial<PublicationCall>): PublicationCall {
     transcriptPath: undefined,
     sessionId,
     agentId: undefined,
+    dataDir: undefined,
     ...overrides,
   };
 }
@@ -397,6 +417,61 @@ describe("fn:classifyPrSkill", () => {
     }
   });
 
+  it.each([
+    ["a model read with no receipt, which may have been refused", [grokUserQuery, grokRead(skillFile)], "deny"],
+    ["a skill the user attached", [grokAttached(skillFile)], "ignore"],
+    ["a read of another skill", [grokUserQuery, grokRead(join(pluginRoot, "skills/commit/SKILL.md"))], "deny"],
+    ["an assistant that only quotes the attachment", [{ role: "assistant", message: { content: [{ type: "text", text: `<manually_attached_skills>\nPath: ${skillFile}` }] } }], "deny"],
+  ])("should read a Grok load from %s", async (_, records, expected) => {
+    const decision = await classifyPrSkill(
+      call({ harness: "grok", toolName: "run_terminal_command", transcriptPath: transcript(records) }),
+      pluginRoot,
+    );
+
+    expect(decision.decision).toBe(expected);
+  });
+
+  it("should accept a Grok session's receipt of a read that returned the skill", async () => {
+    const dataDir = createRoot();
+    recordGrokSkillRead(grokReadResult(skillFile, grokReadContent(skillFile)), pluginRoot, dataDir);
+
+    const decision = await classifyPrSkill(
+      call({ harness: "grok", toolName: "run_terminal_command", dataDir, transcriptPath: transcript([grokUserQuery]) }),
+      pluginRoot,
+    );
+
+    expect(decision.decision).toBe("ignore");
+  });
+
+  it("should keep refusing a Grok publication after its first skill read was refused", async () => {
+    const dataDir = createRoot();
+    recordGrokSkillRead(grokReadResult(skillFile, grokRefusal), pluginRoot, dataDir);
+
+    const decision = await classifyPrSkill(
+      call({ harness: "grok", toolName: "run_terminal_command", dataDir, transcriptPath: transcript([grokUserQuery, grokRead(skillFile)]) }),
+      pluginRoot,
+    );
+
+    expect(decision.decision).toBe("deny");
+  });
+
+  it.each([
+    ["another file", grokReadResult(join(pluginRoot, "skills/commit/SKILL.md"), grokReadContent(join(pluginRoot, "skills/commit/SKILL.md")))],
+    ["another tool", { ...grokReadResult(skillFile, grokReadContent(skillFile)), tool_name: "run_terminal_command" }],
+    ["another session", { ...grokReadResult(skillFile, grokReadContent(skillFile)), session_id: "other-session" }],
+    ["a session id that is not one path component", { ...grokReadResult(skillFile, grokReadContent(skillFile)), session_id: "../escape" }],
+  ])("should not take a Grok read from %s as this session's load", async (_, envelope) => {
+    const dataDir = createRoot();
+    recordGrokSkillRead(envelope, pluginRoot, dataDir);
+
+    const decision = await classifyPrSkill(
+      call({ harness: "grok", toolName: "run_terminal_command", dataDir, transcriptPath: transcript([grokUserQuery]) }),
+      pluginRoot,
+    );
+
+    expect(decision.decision).toBe("deny");
+  });
+
   it("should fail closed when the transcript is a directory", async () => {
     const decision = await classifyPrSkill(call({ transcriptPath: createRoot() }), pluginRoot);
     expect(decision.decision).toBe("deny");
@@ -407,7 +482,6 @@ describe("fn:classifyPrSkill", () => {
     ["a command that publishes nothing", call({ command: "gh pr view 12" })],
     ["an MCP tool that publishes nothing", call({ toolName: "mcp__t3-code__pull_request_read", command: undefined })],
     ["a lookalike MCP tool", call({ toolName: "mcp__t3-code__pull_request_create_draft", command: undefined })],
-    ["any Grok call, whose skill record is unverified", call({ harness: "grok", toolName: "mcp__t3-code__pull_request_merge" })],
   ])("should pass %s through without reading a transcript", async (_, input) => {
     expect((await classifyPrSkill({ ...input, transcriptPath: "/nonexistent/session.jsonl" }, pluginRoot)).decision).toBe(
       "ignore",
@@ -489,11 +563,66 @@ describe("native hook registration", () => {
     });
   });
 
-  it("should leave a Grok publication unenforced", () => {
-    const input = { tool_name: "run_terminal_command", tool_input: { command: "gh pr create" } };
-    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: "/stale" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe("");
+  it("should refuse a Grok publication in Grok's top-level envelope until a read returns the skill", () => {
+    const grokRoots = { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot() };
+    const publication = JSON.stringify({
+      session_id: sessionId,
+      tool_name: "run_terminal_command",
+      tool_input: { command: "gh pr create --draft --fill" },
+      transcriptPath: transcript([grokUserQuery, grokRead(skillFile)]),
+    });
+
+    const refusedRead = runNativeHook(JSON.stringify(grokReadResult(skillFile, grokRefusal)), grokRoots, "read_file", "PostToolUse");
+    const refused = runNativeHook(publication, grokRoots);
+    const read = runNativeHook(JSON.stringify(grokReadResult(skillFile, grokReadContent(skillFile))), grokRoots, "read_file", "PostToolUse");
+    const loaded = runNativeHook(publication, grokRoots);
+
+    expect(refusedRead).toMatchObject({ status: 0, stdout: "" });
+    expect(JSON.parse(refused.stdout)).toEqual({ decision: "deny", reason: expect.stringContaining(skillFile) });
+    expect(read).toMatchObject({ status: 0, stdout: "" });
+    expect(loaded).toMatchObject({ status: 0, stdout: "" });
+  });
+
+  it("should record nothing from a read outside Grok", () => {
+    const dataDir = createRoot();
+
+    const result = runNativeHook(
+      JSON.stringify(grokReadResult(skillFile, grokReadContent(skillFile))),
+      { CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: dataDir },
+      "read_file",
+      "PostToolUse",
+    );
+
+    expect(result).toMatchObject({ status: 0, stdout: "" });
+    expect(existsSync(join(dataDir, "pr-skill-reads"))).toBe(false);
+  });
+
+  it.each([
+    ["a create that is not a draft", "t3-code__pull_request_create", { title: "t", draft: false }, "--hotfix-incident"],
+    ["a ready transition", "t3-code__pull_request_update", { number: 4, ready: true }, "gh-pr-ready.ts"],
+    ["a draft create before the skill is read", "t3-code__pull_request_create", { title: "t", draft: true }, "coding:pr"],
+  ])("should gate %s under Grok's MCP name and wrapped input", (_, name, arguments_, recovery) => {
+    const input = { session_id: sessionId, tool_name: name, tool_input: { tool_name: name, tool_input: arguments_ }, transcriptPath: transcript([grokUserQuery]) };
+
+    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot() }, "mcp__");
+
+    expect(JSON.parse(result.stdout)).toEqual({ decision: "deny", reason: expect.stringContaining(recovery) });
+  });
+
+  it("should leave a Grok MCP tool that publishes nothing alone", () => {
+    const input = { session_id: sessionId, tool_name: "t3-code__pull_request_read", tool_input: { tool_name: "t3-code__pull_request_read", tool_input: { number: 4 } } };
+
+    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot }, "mcp__");
+
+    expect(result).toMatchObject({ status: 0, stdout: "" });
+  });
+
+  it("should refuse a Grok draft-state change in Grok's top-level envelope", () => {
+    const input = { tool_name: "run_terminal_command", tool_input: { command: "gh pr ready 12" } };
+
+    const result = runNativeHook(JSON.stringify(input), { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot });
+
+    expect(JSON.parse(result.stdout)).toEqual({ decision: "deny", reason: expect.any(String) });
   });
 
   it("should stay silent on an unrelated command", () => {
@@ -521,20 +650,26 @@ describe("native hook registration", () => {
  * @param input hook input JSON
  * @param roots plugin-root variables of the harness under test
  * @param matcherPrefix selects the registration whose matcher starts with it
+ * @param event the hook event whose registrations are searched
  * @returns the hook process result
  */
-function runNativeHook(input: string, roots: Readonly<Record<string, string>>, matcherPrefix = "Bash"): SpawnSyncReturns<string> {
+function runNativeHook(
+  input: string,
+  roots: Readonly<Record<string, string>>,
+  matcherPrefix = "Bash",
+  event: "PreToolUse" | "PostToolUse" = "PreToolUse",
+): SpawnSyncReturns<string> {
   const manifest = JSON.parse(readFileSync(join(pluginRoot, "hooks/hooks.json"), "utf8")) as {
-    hooks: { PreToolUse: Array<{ matcher: string; hooks: Array<{ command: string }> }> };
+    hooks: Record<string, Array<{ matcher: string; hooks: Array<{ command: string }> }> | undefined>;
   };
-  const command = manifest.hooks.PreToolUse.filter((group) => group.matcher.startsWith(matcherPrefix))
+  const command = (manifest.hooks[event] ?? []).filter((group) => group.matcher.startsWith(matcherPrefix))
     .flatMap((group) => group.hooks)
     .map((hook) => hook.command)
     .find((candidate) => candidate.includes("/hooks/scripts/validate-pr-skill"));
   if (command === undefined) throw new Error(`missing native skill-gate command for ${matcherPrefix}`);
   return spawnSync("bash", ["-c", command], {
     encoding: "utf8",
-    env: { ...process.env, CLAUDE_PLUGIN_ROOT: "", GROK_PLUGIN_ROOT: "", PLUGIN_ROOT: "", ...roots },
+    env: { ...process.env, CLAUDE_PLUGIN_ROOT: "", GROK_PLUGIN_ROOT: "", GROK_PLUGIN_DATA: "", PLUGIN_ROOT: "", ...roots },
     input,
   });
 }
