@@ -266,6 +266,8 @@ const ENGINE_KEYS: ReadonlySet<string> = new Set([
 const COUNTS = ["open", "fixed", "acknowledged", "deferred", "skipped", "closed", "outstanding"] as const;
 
 /** kinds with many files that an op still never creates, with the reason */
+const CAUSAL_KEYS: ReadonlySet<string> = new Set(["affects", "invalidates", "preserves", "supersedes"]);
+
 const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   journal: "journal segments are opened by the tools when a journal fills",
   "evidence-log": "evidence segments and their index are opened by the tools when evidence is recorded",
@@ -1507,6 +1509,17 @@ function setStep(
     throw new Halt(
       refusedLines([
         `op ${index + 1} ${labelOf(op)}: a decision's status moves only through decide: {decide: ${slug}, status: accepted} or {decide: ${slug}, status: rejected} for a proposed one, or a successor's decide with supersedes: ${slug} to reverse an accepted one`,
+      ]),
+    );
+  }
+
+  // acceptance sweeps what affects and invalidates name, so editing them afterwards would claim a sweep that never ran
+  if (front && draft.kind === "decision" && CAUSAL_KEYS.has(key) && !call.intents.has(index) && node.attributes?.status !== "proposed") {
+    const slug = posix.basename(draft.path, ".mdcx");
+
+    throw new Halt(
+      refusedLines([
+        `op ${index + 1} ${labelOf(op)}: ${key} is fixed once ${slug} leaves proposed; record the change as a successor's decide with supersedes: ${slug}`,
       ]),
     );
   }
