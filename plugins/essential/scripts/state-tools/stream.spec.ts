@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,10 +47,10 @@ function liveOn(root: string, runtime: string): StreamSession {
  * @param source the approval source
  * @param plan the plan the record binds, or undefined for a record that binds the source only
  */
-function recordApproval(directory: string, source: string, plan: string | undefined): void {
+function recordApproval(directory: string, source: string, plan: string | undefined, session = "session-a"): void {
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-  writeFileSync(join(directory, `${sha(source)}.json`), JSON.stringify({ source, plan_sha256: plan === undefined ? null : sha(plan), session: "s", event: "PostToolUse" }), { mode: 0o600 });
+  writeFileSync(join(directory, `${sha(source)}.json`), JSON.stringify({ source, plan_sha256: plan === undefined ? null : sha(plan), session, event: "PostToolUse" }), { mode: 0o600 });
 }
 
 /** what a lease line reads on the real clock */
@@ -459,6 +459,37 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(again.text.split("\n")[0]).toBe("ok · plan already approved and journaled");
     expect(again.text).toContain("journal · already records this approval");
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+  });
+
+  it("should not take a journal that merely mentions the marker for an approval already journaled", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const digest = createHash("sha256").update(approvedPlan()).digest("hex");
+
+    appendFileSync(journal, `\nA note quoting Approved plan ${digest} and approval 0000000000000000.\n`);
+
+    const result = stateStream(session, input(), deps);
+
+    expect(result.text.split("\n")[0]).toMatch(/^ok · plan saved/);
+    expect(result.text).toMatch(/journal · appended/);
+  });
+
+  it("should refuse the same approval in a second stream, and from another session", () => {
+    const { sandbox, root, session, deps } = approval();
+
+    withJournal(sandbox);
+
+    expect(stateStream(session, input(), deps).status).toBe("ok");
+
+    const record = JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string };
+
+    expect(record.work_id).toBe("approved-hook");
+
+    const second = stateStream(session, input({ stream: "another-stream" }), deps);
+
+    expect(second.status).toBe("refused");
+    expect(second.text).toContain("already consumed by stream approved-hook");
+    expect(stateStream(liveOn(root, "session-b"), input(), deps).text).toContain("another session");
   });
 
   it("should refuse a plan missing a heading, naming it, and write nothing", () => {

@@ -9,7 +9,7 @@ import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { commitStateTransaction } from "../state-transaction.ts";
-import { approvalRecordDirectory, checkApprovalSource } from "./approval-record.ts";
+import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
 import { openSession } from "./documents.ts";
 import { buildProjections } from "./plan-projection.ts";
@@ -494,7 +494,8 @@ function approvePlan(call: Call): StreamResult {
     return refused("approve-plan needs source: the identity of the approving submission, never a payload fingerprint");
   }
 
-  const provenance = checkApprovalSource(deps.approvals ?? approvalRecordDirectory(), input.source, plan);
+  const records = deps.approvals ?? approvalRecordDirectory();
+  const provenance = checkApprovalSource(records, input.source, plan, { workId, session: session.runtime });
 
   if (provenance.status === "refused") return refused(provenance.reason);
 
@@ -522,12 +523,10 @@ function approvePlan(call: Call): StreamResult {
   if (openSession(session.root).content(`works/${workId}/state/journal.mdcx`) === undefined) return refused(`${workId} has no state/journal.mdcx to record the approval in; open the stream first`);
 
   // a redelivered approval that already landed and was journaled changes nothing: the journal event moved state.mdcx, so the helper would see new projections for an old approval
-  const marker = approvalMarker(input.source, plan);
-
-  if ((openSession(session.root).content(`works/${workId}/state/journal.mdcx`) ?? "").includes(marker)) return { status: "ok", text: `ok · plan already approved and journaled\njournal · already records this approval` };
+  if (approvalJournaled(session.root, workId, input.source, plan)) return { status: "ok", text: `ok · plan already approved and journaled\njournal · already records this approval` };
 
   // the projections are built once, from the state as it stands; the helper's check refuses an oversize or invalid set before it writes
-  const built = buildProjections({ workId, plan, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), now: stampOf(call) });
+  const built = buildProjections({ workId, plan, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), citations: citationSources(work), now: stampOf(call) });
 
   if (built.status === "refused") return refused(`${built.reason}; nothing was written`);
 
@@ -554,10 +553,77 @@ function approvePlan(call: Call): StreamResult {
     );
     const saved = planReply(call, completed.stdout, completed.status, [...built.notes, provenance.note]);
 
-    return saved.status === "ok" ? journalApproval(call, saved, plan, input.source) : saved;
+    if (saved.status !== "ok") return saved;
+
+    // the save landed: the approval now belongs to this stream and no other may use it
+    const unbound = consumeApproval(records, input.source, workId);
+
+    if (unbound !== undefined) return { status: "partial", text: `partial · the plan is saved, but the approval record could not be marked consumed: ${unbound}\n${saved.text}\nresend approve-plan with the same plan and source to finish; the save is idempotent` };
+
+    return journalApproval(call, saved, plan, input.source);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+/**
+ * reads the documents of a stream that may cite a criterion or scope id: decisions, reviews, and journal segments
+ * @param work absolute work directory
+ * @returns each Markdown file's path under the stream and its text
+ */
+function citationSources(work: string): { readonly path: string; readonly text: string }[] {
+  const found: { path: string; text: string }[] = [];
+
+  for (const directory of ["decisions", "reviews", "state"]) {
+    let names: string[];
+
+    try {
+      names = readdirSync(join(work, directory), { recursive: true, encoding: "utf8" }).sort();
+    } catch {
+      continue;
+    }
+
+    for (const name of names) {
+      const path = join(work, directory, name);
+
+      try {
+        if (/\.(md|mdcx)$/.test(name) && lstatSync(path).isFile()) found.push({ path: `${directory}/${name}`, text: readFileSync(path, "utf8") });
+      } catch {
+        // an unreadable file cites nothing this build can see
+      }
+    }
+  }
+
+  return found;
+}
+
+/**
+ * whether the journal already holds the event of this exact approval: a decoded event whose summary names the source and the plan's full SHA-256, never a substring of the journal text
+ * @param root the state root
+ * @param workId the stream
+ * @param source the approving submission
+ * @param plan the approved plan
+ * @returns true when the approval was journaled
+ */
+function approvalJournaled(root: string, workId: string, source: string, plan: string): boolean {
+  const path = `works/${workId}/state/journal.mdcx`;
+  const decoded = decodeDocument(openSession(root).content(path) ?? "", "journal", path);
+
+  if (decoded.status !== "decoded") return false;
+
+  const summary = approvalSummary(source, plan);
+
+  return decoded.document.blocks.some((block) => "type" in block && block.type === "event" && (block.attributes as { summary?: unknown }).summary === summary);
+}
+
+/**
+ * the journal summary of one approval
+ * @param source the approving submission
+ * @param plan the approved plan
+ * @returns the summary, which carries the plan's full SHA-256 and the source-and-plan marker
+ */
+function approvalSummary(source: string, plan: string): string {
+  return `Approved plan ${createHash("sha256").update(plan).digest("hex")} (${approvalMarker(source, plan)})`;
 }
 
 /**
@@ -581,11 +647,8 @@ function approvalMarker(source: string, plan: string): string {
  * @returns the reply with the journal line, or `partial` naming the resend when the append failed
  */
 function journalApproval(call: Call, saved: StreamResult, plan: string, source: string): StreamResult {
-  const digest = createHash("sha256").update(plan).digest("hex");
-  const marker = approvalMarker(source, plan);
-
   try {
-    const line = `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: `Approved plan ${digest.slice(0, 12)} (${marker})` })}`;
+    const line = `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: approvalSummary(source, plan) })}`;
 
     return { status: "ok", text: `${saved.text}\n${line}` };
   } catch (exception) {

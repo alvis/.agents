@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** the verdict on an approval source */
@@ -22,9 +23,10 @@ export function approvalRecordDirectory(env: NodeJS.ProcessEnv = process.env, ui
  * @param directory the records directory
  * @param source the source the agent presents
  * @param plan the plan the agent presents as approved
+ * @param who the stream and the runtime session presenting it: a record the hook wrote for another session, or one already consumed by another stream, is refused
  * @returns bound with a note on what was proven, or the refusal
  */
-export function checkApprovalSource(directory: string, source: string, plan: string): ApprovalCheck {
+export function checkApprovalSource(directory: string, source: string, plan: string, who: { readonly workId: string; readonly session: string }): ApprovalCheck {
   const path = join(directory, `${sha256(source)}.json`);
   const none = `no approval record names source '${source}': the source must be the one the approval hook announced for the user's submission, so a source the agent wrote is refused; nothing was written`;
 
@@ -36,7 +38,7 @@ export function checkApprovalSource(directory: string, source: string, plan: str
     return { status: "refused", reason: none };
   }
 
-  let record: { readonly source?: unknown; readonly plan_sha256?: unknown };
+  let record: { readonly source?: unknown; readonly plan_sha256?: unknown; readonly session?: unknown; readonly work_id?: unknown };
 
   try {
     record = JSON.parse(readFileSync(path, "utf8")) as typeof record;
@@ -45,6 +47,10 @@ export function checkApprovalSource(directory: string, source: string, plan: str
   }
 
   if (record.source !== source) return { status: "refused", reason: none };
+
+  if (typeof record.session === "string" && record.session !== "" && record.session !== who.session) return { status: "refused", reason: `the approval record for '${source}' was written for another session; an approval cannot be used from a session the user did not submit it in; nothing was written` };
+
+  if (typeof record.work_id === "string" && record.work_id !== who.workId) return { status: "refused", reason: `the approval record for '${source}' was already consumed by stream ${record.work_id}; one approval approves one stream, so ask the user to approve again; nothing was written` };
 
   if (record.plan_sha256 === null || record.plan_sha256 === undefined) {
     return { status: "bound", note: "approval source verified; the submission carried no plan text, so the record binds the source but not this plan's content" };
@@ -55,6 +61,32 @@ export function checkApprovalSource(directory: string, source: string, plan: str
   }
 
   return { status: "bound", note: "approval source verified against the hook's record and this plan's sha256" };
+}
+
+/**
+ * marks an approval record as consumed by a stream once its plan is saved, so the same approval cannot approve a plan in a second stream
+ * @param directory the records directory
+ * @param source the approval source
+ * @param workId the stream that consumed it
+ * @returns undefined when the record names the stream, else why it could not be marked
+ */
+export function consumeApproval(directory: string, source: string, workId: string): string | undefined {
+  const path = join(directory, `${sha256(source)}.json`);
+
+  try {
+    const record = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+
+    if (record.work_id === workId) return undefined;
+
+    const staged = join(directory, `.consumed.${randomBytes(6).toString("hex")}`);
+
+    writeFileSync(staged, `${JSON.stringify({ ...record, work_id: workId })}\n`, { mode: 0o600 });
+    renameSync(staged, path);
+
+    return undefined;
+  } catch (exception) {
+    return (exception as Error).message;
+  }
 }
 
 /**
