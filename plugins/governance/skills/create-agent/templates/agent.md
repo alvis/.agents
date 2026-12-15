@@ -49,7 +49,7 @@ Keep this object empty until Codex supports a native scalar per-agent field not 
 {}
 ```
 
-Required but empty — the same ceremony as `codex.json`. Keep this object empty until Grok Build exposes a native scalar per-agent field not already supplied by `meta.json` or `base.md`. Grok Build forbids hooks in agent frontmatter, so hook-bearing fields stay Claude-only by construction. Never define `name`, `description`, `requirements`, `model`, or `effort` here; the stitcher emits portable minimums in the body.
+Required but empty — the same ceremony as `codex.json`. Keep this object empty until Grok Build exposes a native scalar per-agent field not already supplied by `meta.json` or `base.md`. Grok Build 2.0 ignores agent frontmatter `model` and `tools` and applies only the body; hook-bearing fields stay Claude-only by construction. Never define `name`, `description`, `requirements`, `model`, or `effort` here; the stitcher emits portable minimums in the body.
 
 ### permissionMode — pick by launch scenario, not by vibe
 

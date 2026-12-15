@@ -8,8 +8,8 @@ Load this reference only when a Claude Code, Codex, or Grok Build difference aff
 - Claude Code path substitutions and frontmatter extensions have no portable meaning. Do not put them in the shared `SKILL.md`.
 - Resolve every supporting file from the skill root according to `references/authoring.md`.
 - Do not translate a Claude-only control or runtime command into another harness's equivalent by analogy. Use only behavior documented by the target harness.
-- Grok Build honors `allowed-tools`; we forbid it repo-wide for portability, so a shared skill never carries it under any harness.
-- Grok Build ignores `SessionStart` and `SubagentStart` stdout, so no skill may depend on hook-injected context under it.
+- Grok Build 2.0 ignores `allowed-tools` (its documentation: it "does not grant or restrict tools"), and accepts but does not apply `model` and `effort` in skills; we also forbid `allowed-tools` repo-wide for portability, so a shared skill never carries it under any harness.
+- Grok Build 2.0 still ignores `SessionStart`, `UserPromptSubmit`, and `SubagentStart` output, so no skill may depend on context injected by those hooks under it.
 
 ## Validation
 
@@ -20,4 +20,4 @@ After the portable checks in `references/authoring.md`, run the root `SKILL.md` 
 - [Agent Skills specification](https://agentskills.io/specification)
 - [Claude Code skills](https://code.claude.com/docs/en/slash-commands)
 - [OpenAI skill building](https://developers.openai.com/plugins/build/skills)
-- [xAI skills, plugins, and marketplaces](https://docs.x.ai/build/features/skills-plugins-marketplaces)
+- [Grok Build skills, plugins, and marketplaces](https://docs.grok.com/build/features/skills-plugins-marketplaces)
