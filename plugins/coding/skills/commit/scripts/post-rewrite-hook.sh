@@ -5,8 +5,9 @@ set -euo pipefail
 # Auto-verifies the captured checkpoint after a successful Git history rewrite.
 # Input:  JSON on stdin { tool_name, tool_input | toolInput: { command },
 #         tool_output | toolOutput, exit_code } -- Claude Code and Codex send
-#         snake_case tool_input/tool_output, Grok Build sends camelCase
-#         toolInput/toolOutput.
+#         snake_case tool_input/tool_output; Grok Build 2.0 sends camelCase
+#         toolInput and reports the shell result in toolResult (alias
+#         tool_response), whose output_for_prompt is a JSON string.
 # Output: stderr = verify results (always shown to agent)
 #
 # Grok Build loads plugin hooks only from hooks/hooks.json, so this
@@ -31,9 +32,13 @@ extract_command() {
 extract_exit_code() {
   local input="$1"
   if command -v jq >/dev/null 2>&1; then
-    # Grok documents no output field on PostToolUse payloads, so an unreadable
-    # exit code keeps today's fail-open skip.
-    printf '%s' "$input" | jq -r '(.tool_output // .toolOutput).exit_code // (.tool_output // .toolOutput).exitCode // .exit_code // empty' 2>/dev/null
+    # Grok Build 2.0 sends no toolOutput: its toolResult carries the exit code in
+    # output_for_prompt, read first, and in exit_code; an unreadable code keeps
+    # the fail-open skip.
+    printf '%s' "$input" | jq -r '(.tool_output // .toolOutput).exit_code // (.tool_output // .toolOutput).exitCode // .exit_code
+      // ((.toolResult // .tool_response) | objects | .output_for_prompt | strings | fromjson? | objects | .exitCode)
+      // ((.toolResult // .tool_response) | objects | select(has("output_for_prompt")) | .exit_code)
+      // empty' 2>/dev/null
   else
     printf '%s' "$input" | sed -n 's/.*"exit_code"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' | head -1
   fi

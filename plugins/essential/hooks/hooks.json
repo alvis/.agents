@@ -20,7 +20,7 @@
         ]
       },
       {
-        "matcher": "ExitPlanMode|update_plan|enter_plan_mode|exit_plan_mode",
+        "matcher": "ExitPlanMode|update_plan",
         "hooks": [
           {
             "type": "command",
@@ -34,15 +34,6 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-dispatch\""
-          }
-        ]
-      },
-      {
-        "matcher": ".*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/approve-plan\""
           }
         ]
       },
@@ -96,14 +87,6 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/validate-plan-stop\""
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/hooks/scripts/approve-plan\""
           }
         ]
       }

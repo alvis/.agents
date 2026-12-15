@@ -6,6 +6,8 @@ source "$SCRIPT_DIR/context.sh"
 harness="$(resolve_harness)" || { echo 'plugin root unset' >&2; exit 1; }
 plugin_root="$(cd "$SCRIPT_DIR/../.." && pwd)"
 payload="$(cat)"
+# Grok Build has no plan approval route: its CreatePlan tool is neither validated nor persisted
+[[ "$harness" != grok ]] || exit 0
 jq -e 'type == "object"' <<<"$payload" >/dev/null
 field() { jq -r "$1 // empty" <<<"$payload"; }
 hash_text() {
@@ -14,36 +16,10 @@ hash_text() {
 }
 event="$(field '.hook_event_name // .hookEventName')"
 session="$(field '.session_id // .sessionId')"
-pending=""
-if [[ "$harness" == grok && -n "$session" ]]; then
-  # The directory belongs to this OS user; hashed session IDs cannot escape it.
-  pending_dir="${TMPDIR:-/tmp}/essential-plan-approval-$UID"
-  [[ ! -L "$pending_dir" ]] || { echo 'unsafe approval queue' >&2; exit 1; }
-  if [[ ! -d "$pending_dir" ]]; then
-    (umask 077; mkdir "$pending_dir") || [[ -d "$pending_dir" ]]
-  fi
-  [[ -O "$pending_dir" && "$(find "$pending_dir" -prune -perm 0700)" == "$pending_dir" ]] || { echo 'unsafe approval queue permissions' >&2; exit 1; }
-  pending="$pending_dir/$(printf '%s' "$session" | hash_text).json"
-fi
-if [[ "$harness" == grok && ( "$event" == PreToolUse || "$event" == Stop ) ]]; then
-  [[ -n "$pending" && -f "$pending" && ! -L "$pending" ]] || exit 0
-  # Rename claims the one delivery before producing model-visible feedback.
-  claimed="$(mktemp "$pending_dir/claimed.XXXXXX")"
-  trap 'rm -f "$claimed"' EXIT
-  mv "$pending" "$claimed" 2>/dev/null || exit 0
-  reason="$(jq -er '.reason' "$claimed")"
-  decision=deny
-  [[ "$event" != Stop ]] || decision=block
-  jq -cn --arg decision "$decision" --arg reason "$reason" '{decision:$decision,reason:$reason}'
-  exit 0
-fi
-
 approved=false
 record_plan_hash=""
 plan_selector='empty'
 if [[ "$event" == UserPromptSubmit ]]; then
-  # Every new user turn supersedes a deferred directive from an older prompt.
-  [[ -z "$pending" ]] || rm -f "$pending"
   # The classifier owns which wording approves; a failure must never read as approval.
   decision="$(bun "$SCRIPT_DIR/approval-intent.ts" <<<"$payload")" || { echo 'approval classifier failed' >&2; exit 1; }
   approved="$(jq -r '.approved' <<<"$decision")"
@@ -51,7 +27,7 @@ if [[ "$event" == UserPromptSubmit ]]; then
   if [[ "$approved" == true && "$(jq -r '.plan != null' <<<"$decision")" == true ]]; then
     record_plan_hash="$(jq -j '.plan' <<<"$decision" | hash_text)"
   fi
-elif [[ "$event" == PostToolUse && "$harness" != grok ]]; then
+elif [[ "$event" == PostToolUse ]]; then
   tool="$(field '.tool_name // .toolName')"
   if [[ "$tool" == ExitPlanMode ]]; then
     approved="$(jq -r '.tool_response |
@@ -77,7 +53,7 @@ if [[ "$approval_origin" == codex && "$event" == UserPromptSubmit && -n "$sessio
   fi
 fi
 if [[ -z "$approval_reference" ]]; then
-  # Claude Code's and Grok's prompts carry no message identity: 128 random bits,
+  # Claude Code's prompts carry no message identity: 128 random bits,
   # beyond any guess, name this one submission, so no other source can claim it.
   approval_reference="session:$session:submission:$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 fi
@@ -86,13 +62,6 @@ plan_identity=""
 if [[ "$plan_selector" != empty ]]; then
   record_plan_hash="$(jq -j "$plan_selector" <<<"$payload" | hash_text)"
   plan_identity=" Approved content SHA-256: $record_plan_hash. Recover exactly the plan in this successful tool response."
-elif [[ "$harness" == grok ]]; then
-  transcript="$(field '.transcriptPath // .transcript_path')"
-  if [[ "$transcript" == /* && -f "$(dirname "$transcript")/plan.md" ]]; then
-    native_plan="$(dirname "$transcript")/plan.md"
-    record_plan_hash="$(hash_text <"$native_plan")"
-    plan_identity=" Approved candidate path: $(jq -Rn --arg path "$native_plan" '$path'); SHA-256: $(hash_text <"$native_plan"). Verify it is the plan this user approved."
-  fi
 fi
 # The stream tool accepts an approval source only when this record names it. The
 # record lives in a directory only this OS user owns, written before the agent
@@ -107,12 +76,4 @@ jq -cn --arg source "$source_id" --arg plan "$record_plan_hash" --arg session "$
   '{source: $source, plan_sha256: (if $plan == "" then null else $plan end), session: $session, event: $event}' >"$record_staged"
 mv "$record_staged" "$records/records/$(printf '%s' "$source_id" | hash_text).json"
 reason="Plan approval submission detected. Main agent: follow $plugin_root/directions/approve-plan.md and save the plan through state_stream approve-plan before implementation or goal creation. Approval source: $source_id. Pass this source verbatim; it is recorded for this session and approves one stream.$plan_identity Recover the current approved content from this submission or its immediately preceding plan; never select an older plan. Missing content must be resolved before persistence."
-if [[ "$harness" == grok ]]; then
-  [[ -n "$pending" ]] || { echo 'Grok approval delivery requires sessionId' >&2; exit 1; }
-  staged="$(mktemp "$pending_dir/pending.XXXXXX")"
-  trap 'rm -f "$staged"' EXIT
-  jq -cn --arg reason "$reason" '{reason:$reason}' >"$staged"
-  mv "$staged" "$pending"
-  exit 0
-fi
 output_hook_context "$event" "$reason"
