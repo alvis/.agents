@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { defaultWritableRoots, defaultWriteGrantPaths, planOpencodeGrant, planWriteGrant } from "./write-grant.ts";
+import { defaultWriteGrantPaths, planWriteGrant } from "./write-grant.ts";
 import type { WritableRoots } from "./write-grant.ts";
 import { commitFiles } from "./transaction.ts";
 
@@ -40,17 +40,16 @@ function read(name: string): string {
 function writable(): WritableRoots {
   return { roots: roots.map((path) => ({ path, fileTools: path === states })), refused };
 }
-function grant(harness: HarnessName | "opencode"): { planned: number; manual?: string } {
-  const plan =
-    harness === "opencode"
-      ? planOpencodeGrant(configHome, writable())
-      : planWriteGrant(harness, { configHome, writableRoots: writable() });
+function grant(harness: HarnessName): { planned: number; manual?: string } {
+  const plan = planWriteGrant(harness, { configHome, writableRoots: writable() });
   commitFiles(plan.changes);
   return { planned: plan.changes.length, manual: plan.manual };
 }
 const quoted = (members: readonly string[]): string => members.map((member) => JSON.stringify(member)).join(", ");
+// every harness resolves the same writable roots, so one harness reads them
+const defaultWritableRoots = (): WritableRoots => defaultWriteGrantPaths("codex").writableRoots;
 
-describe("fn:defaultWritableRoots", () => {
+describe("fn:defaultWriteGrantPaths writable roots", () => {
   beforeEach(() => {
     vi.stubEnv("XDG_CACHE_HOME", "");
     vi.stubEnv("XDG_CONFIG_HOME", "");
@@ -146,10 +145,9 @@ describe("fn:planWriteGrant refused roots", () => {
 
   it("should report a refused root alongside a placement it cannot make", () => {
     refused = ["XDG_CACHE_HOME=cache makes cache/qmd a root, which is relative; not granted"];
-    seed("opencode.json", "{}\n");
-    seed("opencode.jsonc", "{}\n");
-    const { manual } = grant("opencode");
-    expect(manual?.startsWith(`${refused[0]}; add permission`)).toBe(true);
+    seed("config.toml", `[sandbox_workspace_write]\nwritable_roots = [\n  "/a",\n]\n`);
+    const { manual } = grant("codex");
+    expect(manual?.startsWith(`${refused[0]}; add `)).toBe(true);
   });
 });
 
@@ -348,56 +346,5 @@ describe("fn:planWriteGrant grok", () => {
     const { manual } = grant("grok");
     expect(manual).toContain("read_write");
     expect(manual).toContain(quoted(roots));
-  });
-});
-
-describe("fn:planOpencodeGrant", () => {
-  it("should add an external_directory entry per root and keep the user's", () => {
-    seed(
-      "opencode.json",
-      `${JSON.stringify({ permission: { external_directory: { "/mine/**": "allow", "~/.cache/qmd/**": "allow" } } })}\n`,
-    );
-    grant("opencode");
-    expect(JSON.parse(read("opencode.json")).permission.external_directory).toEqual({
-      "/mine/**": "allow",
-      "~/.cache/qmd/**": "allow",
-      "~/.agents/states/**": "allow",
-      "~/.config/qmd/**": "allow",
-    });
-  });
-
-  it("should spell a root outside the home folder as an absolute pattern", () => {
-    roots = ["/srv/qmd"];
-    grant("opencode");
-    expect(JSON.parse(read("opencode.json")).permission.external_directory).toEqual({ "/srv/qmd/**": "allow" });
-  });
-
-  it("should plan nothing once every root is present", () => {
-    grant("opencode");
-    expect(grant("opencode").planned).toBe(0);
-  });
-
-  it("should plan nothing under a blanket allow", () => {
-    seed("opencode.json", `${JSON.stringify({ permission: "allow" })}\n`);
-    expect(grant("opencode").planned).toBe(0);
-  });
-
-  it("should plan nothing when every outside folder is already allowed", () => {
-    seed("opencode.json", `${JSON.stringify({ permission: { external_directory: "allow" } })}\n`);
-    expect(grant("opencode")).toEqual({ planned: 0, manual: undefined });
-  });
-
-  it("should leave a non-object permission and name every root to add by hand", () => {
-    const text = `${JSON.stringify({ permission: "ask" })}\n`;
-    seed("opencode.json", text);
-    expect(grant("opencode")).toEqual({ planned: 0, manual: expect.stringContaining('permission.external_directory["~/.agents/states/**"]') });
-    expect(read("opencode.json")).toBe(text);
-  });
-
-  it("should name every root to add by hand when both config files exist", () => {
-    seed("opencode.json", "{}\n");
-    seed("opencode.jsonc", "{}\n");
-    const { manual } = grant("opencode");
-    for (const root of tilde) expect(manual).toContain(`permission.external_directory["${root}/**"] = "allow"`);
   });
 });

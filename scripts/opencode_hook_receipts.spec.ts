@@ -66,6 +66,7 @@ describe("OpenCode hook receipt command validation", () => {
           audiences: ["root", "child"],
           enforcement_mode: "before",
           managed_resource: `alvis/plugins/coding/${gate}`,
+          permission_actions: ["shell"],
           requirements: {
             supporting_resource: `alvis/plugins/coding/${runtime}`,
             supporting_resources: templates.map(
@@ -76,7 +77,7 @@ describe("OpenCode hook receipt command validation", () => {
           source_order: 0,
           source_plugin: "coding",
           source_scope: "global",
-          tool_aliases: ["Bash", "exec_command", "shell_command", "bash"],
+          tool_aliases: ["Bash", "exec_command", "shell_command", "shell"],
         },
       ]);
       for (const missing of templates) {
@@ -93,6 +94,43 @@ describe("OpenCode hook receipt command validation", () => {
           pluginFiles: ["hooks/hooks.json", gate],
         }),
       ).toThrow(/resource is not projected/);
+    } finally {
+      await removeTemporaryDirectory(pluginRoot);
+    }
+  });
+
+  it("should bind the Stop checkpoint to its runtime and prompt so the adapter can enforce it at idle", async () => {
+    const pluginRoot = await createTemporaryDirectory("opencode-stop-receipt-");
+    const script = "hooks/scripts/stop-first";
+    const runtime = "scripts/state-checkpoint.ts";
+    const prompt = "hooks/STOP.md";
+    try {
+      await writeFixture(
+        pluginRoot,
+        "hooks/hooks.json",
+        globalHooks(`${PLUGIN_ROOT_GUARD}"${PLUGIN_ROOT_ANCHOR}/${script}" "${PLUGIN_ROOT_ANCHOR}/${prompt}"`, "Stop"),
+      );
+      for (const file of [script, runtime, prompt]) await writeFixture(pluginRoot, file, "fixture\n");
+      const params = { contract, pluginFiles: ["hooks/hooks.json", script, runtime, prompt], pluginName: "essential", pluginRoot };
+
+      expect(resolveHookReceipts(params)).toEqual([
+        {
+          audiences: ["root", "child"],
+          enforcement_mode: "stop",
+          managed_resource: `alvis/plugins/essential/${script}`,
+          permission_actions: [],
+          requirements: {
+            supporting_resource: `alvis/plugins/essential/${runtime}`,
+            supporting_resources: [`alvis/plugins/essential/${prompt}`],
+          },
+          source_event: "Stop",
+          source_order: 0,
+          source_plugin: "essential",
+          source_scope: "global",
+          tool_aliases: [],
+        },
+      ]);
+      expect(() => resolveHookReceipts({ ...params, pluginFiles: ["hooks/hooks.json", script, runtime] })).toThrow(/resource is not projected/);
     } finally {
       await removeTemporaryDirectory(pluginRoot);
     }

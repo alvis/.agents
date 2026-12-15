@@ -2,7 +2,7 @@
 
 | Authority | Owns |
 | --- | --- |
-| [Harness projections](harness-projections.md) | Native payloads, installation, harness projections, compatibility consumers, and the OpenCode V1 runtime adapter |
+| [Harness projections](harness-projections.md) | Native payloads, installation, harness projections, compatibility consumers, and the OpenCode V2 runtime adapter |
 | [Plugin content layout](content-layout.md) | Shipped artifact taxonomy, placement, naming, and mechanical path checks |
 | [Repository invariants](repository-invariants.md) | Cross-harness independence, knowledge aging, evidence validity, derived views, and supersession |
 

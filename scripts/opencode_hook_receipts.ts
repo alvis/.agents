@@ -17,6 +17,8 @@ export interface HookReceipt {
   readonly audiences: readonly string[];
   readonly enforcement_mode: string;
   readonly managed_resource: string;
+  /** OpenCode permission actions whose evaluation also runs this receipt, so a gate blocks at both points */
+  readonly permission_actions: readonly string[];
   readonly requirements: Readonly<
     Record<string, string | readonly string[]>
   >;
@@ -89,6 +91,12 @@ function matcherAliases(matcher?: string): readonly string[] {
     throw new Error(`invalid hook matcher: ${matcher}`);
   }
   return aliases;
+}
+
+function permissionActions(policy: JsonObject): readonly string[] {
+  return policy.opencode_permission_actions === undefined
+    ? []
+    : stringArray(policy.opencode_permission_actions, "OpenCode permission actions");
 }
 
 function receiptAliases(
@@ -289,6 +297,7 @@ function receiptFromGlobalRegistration(
       audiences,
       enforcement_mode: isDomain ? "domain" : "context",
       managed_resource: `${bundlePath}/hooks/${payloadName}.md`,
+      permission_actions: [],
       requirements: isDomain ? {
         supporting_resource: `${bundlePath}/hooks/context.json`,
         runtime_resource: DOMAIN_RUNTIME_BUNDLE_RESOURCE,
@@ -346,6 +355,7 @@ function receiptFromGlobalRegistration(
         `${scriptName} enforcement mode`,
       ),
       managed_resource: `${bundlePath}/${resource}`,
+      permission_actions: permissionActions(policy),
       requirements,
       source_event: registration.event,
       source_order: 0,
@@ -390,6 +400,7 @@ function receiptFromSkillRegistration(
         `${policyKey} enforcement mode`,
       ),
       managed_resource: `alvis/plugins/${pluginName}/skills/${skillName}/scripts/${scriptName}`,
+      permission_actions: permissionActions(policy),
       requirements: {
         native_scope: "skill",
         opencode_scope: "command-filtered",

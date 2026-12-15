@@ -53,7 +53,7 @@ if [[ "$event" == UserPromptSubmit ]]; then
   fi
 elif [[ "$event" == PostToolUse && "$harness" != grok ]]; then
   tool="$(field '.tool_name // .toolName')"
-  if [[ "$tool" == ExitPlanMode || "$tool" == plan_exit ]]; then
+  if [[ "$tool" == ExitPlanMode ]]; then
     approved="$(jq -r '.tool_response |
       type == "object" and .isAgent == false and .awaitingLeaderApproval != true
       and .is_error != true and .error == null and (.plan | type == "string" and test("\\S"))
@@ -65,9 +65,9 @@ fi
 # A record without a session would bind to none and pass from any session.
 [[ -n "$session" ]] || { echo 'approval requires a session id to bind its source' >&2; exit 1; }
 approval_origin="$harness"
-# The generated adapter uses native root resolution but retains its own provenance.
-if [[ "$(field '.approval_origin')" == opencode-v1 ]]; then
-  approval_origin=opencode-v1
+# The OpenCode adapter sets the native root variable but retains its own provenance.
+if [[ "$(field '.approval_origin')" == opencode ]]; then
+  approval_origin=opencode
 fi
 approval_reference="$(field '.approval_reference // .tool_use_id')"
 if [[ "$approval_origin" == codex && "$event" == UserPromptSubmit && -n "$session" ]]; then
@@ -86,11 +86,6 @@ plan_identity=""
 if [[ "$plan_selector" != empty ]]; then
   record_plan_hash="$(jq -j "$plan_selector" <<<"$payload" | hash_text)"
   plan_identity=" Approved content SHA-256: $record_plan_hash. Recover exactly the plan in this successful tool response."
-  if [[ "$approval_origin" == opencode-v1 ]]; then
-    approved_path="$(field '.tool_response.plan_file_path')"
-    [[ "$approved_path" == /* ]] || { echo 'OpenCode approved plan requires an absolute source path' >&2; exit 1; }
-    plan_identity=" Approved content SHA-256: $(jq -j "$plan_selector" <<<"$payload" | hash_text). Recover the exact approved plan from $(jq -Rn --arg path "$approved_path" '$path') and verify this hash before saving."
-  fi
 elif [[ "$harness" == grok ]]; then
   transcript="$(field '.transcriptPath // .transcript_path')"
   if [[ "$transcript" == /* && -f "$(dirname "$transcript")/plan.md" ]]; then

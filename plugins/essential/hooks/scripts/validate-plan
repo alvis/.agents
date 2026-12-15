@@ -51,7 +51,7 @@ elif [[ "$tool_name" == "ExitPlanMode" ]]; then
   if [[ "$plan_path" != /* ]]; then
     deny "Plan validation is unavailable: ExitPlanMode did not provide plan content or an absolute planFilePath. Restore the current plan before presenting it."
   fi
-elif [[ "$tool_name" == "exit_plan_mode" || "$tool_name" == "plan_exit" ]]; then
+elif [[ "$tool_name" == "exit_plan_mode" ]]; then
   deny "Plan validation is unavailable: the plan-exit event did not provide the current plan."
 else
   # progress step arrays and entering plan mode do not present plan prose

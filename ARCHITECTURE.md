@@ -1,6 +1,6 @@
 # Marketplace architecture
 
-The marketplace shares a native harness contract across Claude Code, Codex, and Grok Build; OpenCode V1 consumes a generated adapter projection. The coding plugin also provides an advisory review scanner.
+The marketplace shares a native harness contract across Claude Code, Codex, and Grok Build; OpenCode V2 consumes a generated adapter projection. The coding plugin also provides an advisory review scanner.
 
 ## Native harness resolution
 
@@ -10,7 +10,7 @@ Shell fallback expansion selects the first nonempty variable, not the first dist
 
 A path-only reorder does not repair harness identification. Keep the canonical contract, identity resolver, and derived consumers aligned. Regression coverage must exercise native-only environments and native variables alongside Claude aliases, asserting harness identity and emitted feedback—not just the resolved directory. Existing executable coverage lives in [native hook contracts](plugins/essential/hooks/pretooluse_hook_contracts.spec.ts) and [Codex Stop contracts](plugins/essential/hooks/scripts/validate-plan-stop.spec.ts).
 
-OpenCode V1 remains an adapter, not another native fallback. Its projected hook-child environment is isolated from native harness identity; support limits belong in [COMPATIBILITY.md](COMPATIBILITY.md).
+OpenCode V2 remains an adapter, not another native fallback. Its projected hook-child environment is isolated from native harness identity; support limits belong in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Advisory scanner
 

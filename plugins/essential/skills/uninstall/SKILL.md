@@ -15,7 +15,7 @@ Remove files recorded by `essential:install`. Bash and Bun must be available. Th
 ## Select the installation
 
 <installation>
-Use the active runtime's harness name: `claude`, `codex`, or `grok`. Determine it from the session rather than installed directories or inherited plugin-root variables. In OpenCode, report that its V1 projector owns the installation; do not remove adapter-managed agents with this skill.
+Use the active runtime's harness name: `claude`, `codex`, or `grok`. Determine it from the session rather than installed directories or inherited plugin-root variables. In OpenCode, report that its projector owns the installation; do not remove adapter-managed agents with this skill.
 
 Resolve `scripts/uninstall.sh` from this loaded skill's directory and run:
 

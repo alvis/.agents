@@ -10,7 +10,7 @@ Before changing how a skill records, reads, or retires anything, read [`truth.md
 
 ## Harness independence
 
-Claude Code, Codex, Grok Build, and OpenCode V1 have independent installation and capability contracts. Instruction loading or operation in one harness must not depend on another harness's files, agents, CLI, or setup. Check an optional capability only when the operation needs it; a missing specialist must not suppress unrelated instructions. Preserve OpenCode's adapter boundary and disclose unsupported behavior in [`COMPATIBILITY.md`](../../COMPATIBILITY.md).
+Claude Code, Codex, Grok Build, and OpenCode V2 have independent installation and capability contracts. Instruction loading or operation in one harness must not depend on another harness's files, agents, CLI, or setup. Check an optional capability only when the operation needs it; a missing specialist must not suppress unrelated instructions. Preserve OpenCode's adapter boundary and disclose unsupported behavior in [`COMPATIBILITY.md`](../../COMPATIBILITY.md).
 
 Claude Code, Codex, and Grok Build are one native target, not a primary plus ports. A native hook command, script, projection, installed path, configuration format, or tool name works under all three or is not shipped. Resolve each harness-specific value through one ordered chain, keep the chain in one place, and terminate unrecognized harnesses nonzero. Prove every harness in isolation; tests that inherit another harness's variables prove the wrong path.
 
