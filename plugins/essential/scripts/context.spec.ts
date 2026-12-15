@@ -17,6 +17,7 @@ interface Plugin {
   readonly name: string;
   readonly path: string;
   readonly enabled: boolean;
+  readonly trusted: boolean;
   readonly scope: string;
 }
 
@@ -128,7 +129,7 @@ describe("cmd:Grok startup context", () => {
         MAINAGENT: "alpha-main\n",
         SUBAGENT: "alpha-subagent\n",
       });
-      const disabled = { name: "disabled", path: join(sandbox.root, "absent-disabled-plugin"), enabled: false, scope: "user" };
+      const disabled = { name: "disabled", path: join(sandbox.root, "absent-disabled-plugin"), enabled: false, trusted: true, scope: "user" };
       writeFileSync(sandbox.inspection, JSON.stringify({ plugins: [zeta, disabled, alpha, essential] }));
 
       const result = runContext(sandbox, ["--audience", audience]);
@@ -223,7 +224,7 @@ describe("cmd:Grok startup context", () => {
     const sandbox = createSandbox();
     try {
       const essential = writePlugin(sandbox, "essential", { ALLAGENT: "must-stay-buffered\n" });
-      const missing = { name: "missing", path: join(sandbox.root, "missing plugin"), enabled: true, scope: "project" };
+      const missing = { name: "missing", path: join(sandbox.root, "missing plugin"), enabled: true, trusted: true, scope: "project" };
       writeFileSync(sandbox.inspection, JSON.stringify({ plugins: [essential, missing] }));
 
       const result = runContext(sandbox, ["--audience", "main"]);
@@ -314,5 +315,5 @@ function writePlugin(sandbox: Sandbox, name: string, payloads: Partial<Record<"A
   for (const [audience, content] of Object.entries(payloads)) {
     writeFileSync(join(path, "hooks", `${audience}.md`), content);
   }
-  return { name, path, enabled: true, scope: "project" };
+  return { name, path, enabled: true, trusted: true, scope: "project" };
 }

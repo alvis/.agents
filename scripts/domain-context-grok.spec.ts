@@ -314,8 +314,8 @@ function createSandbox(audience: "main" | "subagent" = "main"): Sandbox {
   const essentialRoot = dependencyRoot;
   const command = `bun --install=force run ${join(essentialRoot, "scripts/context.ts")} --audience ${audience} --prompt /fixture:build`;
   const plugins = [
-    { name: "essential", path: essentialRoot, enabled: true, scope: "project" },
-    { name: "fixture", path: pluginRoot, enabled: true, scope: "project" },
+    { name: "essential", path: essentialRoot, enabled: true, trusted: true, scope: "project" },
+    { name: "fixture", path: pluginRoot, enabled: true, trusted: true, scope: "project" },
   ];
   const delivered = resolveDomainContext({
     plugins,
