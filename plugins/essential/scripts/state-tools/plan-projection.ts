@@ -1,11 +1,8 @@
 import { decodeDocument, encodeDocument } from "../state-codec.ts";
-import { HEADINGS, isFence, REQUIRED, sectionHeading } from "./plan-headings.ts";
+import { checkpointOf, headingTitle, HEADINGS, isFence, placesSubheading, REQUIRED, sectionHeading } from "./plan-headings.ts";
 
 import type { DocumentInput } from "../state-codec.ts";
 import type { PlanHeading } from "./plan-headings.ts";
-
-/** the checkpoints `directions/plan.md` groups task rows under */
-const CHECKPOINTS = ["EXPLORE", "IMPLEMENTATION", "REVIEW", "FOLLOWUP"];
 
 /** the task states a plan row may introduce; any other needs evidence or a reason only execution can supply */
 const NEW_TASK_STATES = new Set(["planned", "working"]);
@@ -105,12 +102,14 @@ export function buildProjections(input: ProjectionInput): ProjectionOutcome {
 }
 
 /**
- * splits a plan at the canonical headings; headings inside code fences do not count
+ * splits a plan at its level-two and level-three headings; a heading inside a code fence stays in the open section, and a subheading the plan direction places inside the last canonical section, such as a Tasks checkpoint, returns to that section's body even after another heading
  * @param plan the plan
  * @returns the sections in document order
  */
 function split(plan: string): Section[] {
-  const sections: Section[] = [{ name: undefined, heading: undefined, lines: [] }];
+  let current: Section = { name: undefined, heading: undefined, lines: [] };
+  let canonical: Section | undefined;
+  const sections: Section[] = [current];
   let fenced = false;
 
   for (const line of plan.split("\n")) {
@@ -118,12 +117,16 @@ function split(plan: string): Section[] {
 
     const heading = fenced ? undefined : sectionHeading(line);
 
-    if (heading === undefined) {
-      sections.at(-1)?.lines.push(line);
+    if (heading !== undefined && heading.name === undefined && canonical?.name !== undefined && placesSubheading(canonical.name, heading.title)) {
+      current = canonical;
+    } else if (heading !== undefined) {
+      current = { name: heading.name, heading: line.trim(), lines: [] };
+      sections.push(current);
+      canonical = heading.name === undefined ? canonical : current;
       continue;
     }
 
-    sections.push({ name: heading.name, heading: line.trim(), lines: [] });
+    current.lines.push(line);
   }
 
   return sections;
@@ -184,10 +187,10 @@ function taskRows(tasks: string): TaskRow[] | string {
     const heading = /^#{3,6}\s+(.+?)\s*$/.exec(line);
 
     if (heading !== null) {
-      const name = (heading[1] as string).replace(/^[^\p{L}\p{N}]+/u, "").trim();
+      const name = headingTitle(heading[1] as string);
 
       legend = /^declare reviews/i.test(name);
-      checkpoint = CHECKPOINTS.find((candidate) => name.toUpperCase().startsWith(candidate)) ?? checkpoint;
+      checkpoint = checkpointOf(name) ?? checkpoint;
       columns = undefined;
       continue;
     }

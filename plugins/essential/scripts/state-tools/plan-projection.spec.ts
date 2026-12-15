@@ -252,3 +252,110 @@ describe("fn:buildProjections stable ids", () => {
     expect(entitiesOf("stream", state).entities.find((entity) => entity.ref === "task-HKE")?.body).toContain("from the approved plan");
   });
 });
+
+describe("fn:buildProjections subheadings", () => {
+  const TABLE = ["| ID | Description | Status | Delivery role | Agent | Model | Effort | Review | Change |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"];
+  const PLAN = [
+    "# Nightly report",
+    "",
+    "## 🎯 Goal",
+    "",
+    "Operators read one nightly report instead of three dashboards.",
+    "",
+    "## 🧭 Context",
+    "",
+    "- **Current state** — Three dashboards each show a part of the night.",
+    "",
+    "## 📋 Requirements",
+    "",
+    "- The report lists every failed job.",
+    "",
+    "### Expected Delivery",
+    "",
+    "- A report generator with its tests.",
+    "",
+    "## 🚧 Boundary",
+    "",
+    "- The report generator.",
+    "",
+    "### Rollout notes",
+    "",
+    "Ship behind the existing nightly schedule.",
+    "",
+    "## ✂️ Out of Scope",
+    "",
+    "- Alerting — declined.",
+    "",
+    "## 📍 Working environment",
+    "",
+    "Working directory: /Users/example/report, a jj workspace.",
+    "",
+    "## 🗂️ Tasks",
+    "",
+    "Rows group by checkpoint.",
+    "",
+    "### EXPLORE",
+    "",
+    ...TABLE,
+    "| QRY | Survey the job outcome sources. | planned | Data architect | Nia | opus | high | — | new |",
+    "",
+    "### Dependencies",
+    "",
+    "The job outcome store must stay readable.",
+    "",
+    "### IMPLEMENTATION",
+    "",
+    ...TABLE,
+    "| GEN | Generate the report from job outcomes. | planned | Generalist engineer | Max | sonnet | medium | 🧪 | new |",
+    "| FMT | Format failed jobs first. | planned | Generalist engineer | Max | sonnet | medium | — | new |",
+    "",
+    "### REVIEW",
+    "",
+    ...TABLE,
+    "| AUD | Review the generator against the requirements. | planned | Code quality critic | Vic | opus | high | — | new |",
+    "",
+    "## Followups",
+    "",
+    "Retire the three dashboards.",
+    "",
+    "## 🧪 Verification",
+    "",
+    "Compare a single report with the dashboards.",
+    "",
+    "## 🛠️ Direction",
+    "",
+    "Survey with QRY, build GEN then FMT, and close with AUD.",
+    "",
+  ].join("\n");
+
+  describe.each([
+    ["level-two", PLAN],
+    ["level-three", PLAN.replaceAll(/^## /gm, "### ")],
+  ])("with %s sections", (_, plan) => {
+    const outcome = built(inputOf({}, { plan, goal: undefined, remainder: undefined }));
+
+    it("should project every row of every checkpoint table under its checkpoint and keep the checkpoints out of plan.mdcx", () => {
+      const tasks = entitiesOf("stream", outcome.state).entities;
+      const checkpointOf = (ref: string) => (tasks.find((entity) => entity.ref === ref)?.attributes.owner as { readonly checkpoint?: string } | undefined)?.checkpoint;
+
+      expect(["task-QRY", "task-GEN", "task-FMT", "task-AUD"].map(checkpointOf)).toEqual(["EXPLORE", "IMPLEMENTATION", "IMPLEMENTATION", "REVIEW"]);
+
+      for (const text of ["EXPLORE", "IMPLEMENTATION", "REVIEW", "Rows group by checkpoint", "Survey the job outcome sources", "Generate the report", "Format failed jobs", "Review the generator", "| ID |"]) expect(outcome.remainder).not.toContain(text);
+    });
+
+    it("should keep Expected Delivery under Requirements in the charter and out of plan.mdcx", () => {
+      const criteria = entitiesOf("charter", outcome.goal).entities.filter((entity) => entity.type === "criterion").map((entity) => entity.body?.trim());
+
+      expect(criteria).toEqual(["The report lists every failed job.", "A report generator with its tests."]);
+      expect(outcome.remainder).not.toContain("Expected Delivery");
+    });
+
+    it("should save a subheading the plan direction does not place in its section, and every section it does not name, in plan.mdcx", () => {
+      const scope = entitiesOf("charter", outcome.goal).entities.filter((entity) => entity.type === "scope").map((entity) => entity.body?.trim());
+
+      expect(scope).toEqual(["The report generator.", "Alerting — declined."]);
+
+      for (const text of ["Rollout notes", "Ship behind the existing nightly schedule.", "Dependencies", "The job outcome store must stay readable.", "🧪 Verification", "Compare a single report with the dashboards.", "Followups", "Retire the three dashboards.", "Survey with QRY"]) expect(outcome.remainder).toContain(text);
+    });
+  });
+});
