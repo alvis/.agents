@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +30,8 @@ function cleanEnvironment(): NodeJS.ProcessEnv {
   const environment = { ...process.env };
   for (const variable of harnessVariables) delete environment[variable];
   delete environment.CLAUDE_CONFIG_DIR;
+  // never read the machine's own Grok Build install record
+  environment.GROK_HOME = join(tmpdir(), "plugin-root-absent-grok-home");
   return environment;
 }
 
@@ -126,12 +129,12 @@ describe("installed plugin root resolution", () => {
       const coding = createPlugin(
         join(root, "plugins/coding"),
         "coding",
-        "grok",
+        "claude",
       );
       const essential = createPlugin(
         join(root, "plugins/essential"),
         "essential",
-        "grok",
+        "claude",
       );
 
       expect(
@@ -159,11 +162,11 @@ describe("installed plugin root resolution", () => {
         "essential",
         "codex",
       );
-      const grok = createPlugin(join(root, "plugins/coding"), "coding", "grok");
+      const grok = createPlugin(join(root, "plugins/coding"), "coding", "claude");
       const grokEssential = createPlugin(
         join(root, "plugins/essential"),
         "essential",
-        "grok",
+        "claude",
       );
 
       expect(
@@ -373,13 +376,13 @@ describe("installed plugin root resolution", () => {
         `${JSON.stringify({ name: "alvis" })}\n`,
       );
       const core = declareDependencies(
-        createPlugin(join(root, "plugins/core"), "core", "grok"),
+        createPlugin(join(root, "plugins/core"), "core", "claude"),
         [{ name: "essential", marketplace: "alvis" }],
       );
       const essential = createPlugin(
         join(root, "plugins/essential"),
         "essential",
-        "grok",
+        "claude",
       );
 
       expect(
@@ -398,10 +401,10 @@ describe("installed plugin root resolution", () => {
     const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-declared-"));
     try {
       const core = declareDependencies(
-        createPlugin(join(root, "plugins/core"), "core", "grok"),
+        createPlugin(join(root, "plugins/core"), "core", "claude"),
         [{ name: "essential", marketplace: "alvis" }],
       );
-      createPlugin(join(root, "plugins/essential"), "essential", "grok");
+      createPlugin(join(root, "plugins/essential"), "essential", "claude");
 
       expect(
         runResolver("essential", { GROK_PLUGIN_ROOT: core }),
@@ -502,6 +505,370 @@ describe("installed plugin root resolution", () => {
       stdout: "",
       stderr: "",
     });
+  });
+});
+
+describe("Grok Build install record resolution", () => {
+  interface GrokCopy {
+    readonly name: string;
+    readonly source: string;
+    readonly dependencies?: unknown[];
+  }
+
+  /** installs each copy under installed-plugins and records it as Grok Build 2.0 does */
+  function installGrok(home: string, copies: readonly GrokCopy[]): string[] {
+    const repos: Record<string, unknown> = {};
+    const paths = copies.map((copy, index) => {
+      const key = `${copy.name}-${String(index).padStart(8, "0")}`;
+      const path = join(home, "installed-plugins", key);
+      mkdirSync(join(path, ".claude-plugin"), { recursive: true });
+      writeFileSync(
+        join(path, ".claude-plugin/plugin.json"),
+        `${JSON.stringify({ name: copy.name, dependencies: copy.dependencies ?? [] })}\n`,
+      );
+      repos[key] = {
+        kind: copy.source.startsWith("/")
+          ? { type: "Local", source_path: join(copy.source, "plugins", copy.name) }
+          : { type: "Git", url: copy.source, subdir: `plugins/${copy.name}` },
+        path,
+        plugins: { [copy.name]: { version: "1.0.0" } },
+        marketplace: {
+          source_url_or_path: copy.source,
+          source_display_name: copy.source,
+          plugin_subdir: `plugins/${copy.name}`,
+        },
+      };
+      return path;
+    });
+    writeFileSync(
+      join(home, "installed-plugins/registry.json"),
+      `${JSON.stringify({ version: 1, repos })}\n`,
+    );
+    return paths;
+  }
+
+  function createMarketplace(root: string, name: string): string {
+    mkdirSync(join(root, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(root, ".claude-plugin/marketplace.json"),
+      `${JSON.stringify({ name, plugins: [] })}\n`,
+    );
+    return root;
+  }
+
+  function runGrok(
+    home: string,
+    invoking: string,
+    args: readonly string[] = ["essential"],
+  ): ReturnType<typeof spawnSync> {
+    return spawnSync("/bin/bash", [resolver, ...args], {
+      encoding: "utf8",
+      env: {
+        ...cleanEnvironment(),
+        GROK_HOME: home,
+        GROK_PLUGIN_ROOT: invoking,
+        CLAUDE_PLUGIN_ROOT: invoking,
+      },
+    });
+  }
+
+  it("should resolve the copy installed from the invoking plugin's marketplace source", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-registry-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const other = createMarketplace(join(root, "other"), "other");
+      const [coding, , essential] = installGrok(join(root, "grok"), [
+        { name: "coding", source: alvis },
+        { name: "essential", source: other },
+        { name: "essential", source: alvis },
+      ]);
+
+      expect(runGrok(join(root, "grok"), coding!)).toMatchObject({
+        status: 0,
+        stdout: `${realpathSync(essential!)}\n`,
+        stderr: "",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("should not resolve a same-named plugin installed from another marketplace source", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-foreign-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const company = createMarketplace(join(root, "company"), "alvis");
+      const [core] = installGrok(join(root, "grok"), [
+        { name: "core", source: company },
+        { name: "essential", source: alvis },
+      ]);
+
+      expect(runGrok(join(root, "grok"), core!)).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: "",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["names the invoking marketplace", "alvis", 0],
+    ["names another marketplace", "company", 1],
+  ])("should honor a declared marketplace only when it %s", (_case, marketplace, status) => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-declared-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const [core, essential] = installGrok(join(root, "grok"), [
+        { name: "core", source: alvis, dependencies: [{ name: "essential", marketplace }] },
+        { name: "essential", source: alvis },
+      ]);
+
+      expect(runGrok(join(root, "grok"), core!)).toMatchObject({
+        status,
+        stdout: status === 0 ? `${realpathSync(essential!)}\n` : "",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  /** clones a remote marketplace into marketplace-cache as Grok Build 2.0 does */
+  function cacheMarketplace(home: string, key: string, origin: string, name: string): void {
+    const clone = join(home, "marketplace-cache", key);
+    mkdirSync(join(clone, ".git"), { recursive: true });
+    writeFileSync(
+      join(clone, ".git/config"),
+      `[remote "origin"]\n\turl = ${origin}\n\tfetch = +refs/heads/main:refs/remotes/origin/main\n`,
+    );
+    createMarketplace(clone, name);
+  }
+
+  const remote = "https://github.com/example/plugins.git";
+
+  it.each([
+    ["names its cached catalog", "alvis", 0],
+    ["names another marketplace", "company", 1],
+  ])(
+    "should honor a remote source's declared marketplace only when it %s",
+    (_case, marketplace, status) => {
+      const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-remote-"));
+      try {
+        const home = join(root, "grok");
+        cacheMarketplace(home, "0123456789abcdef", "https://github.com/example/other.git", marketplace);
+        cacheMarketplace(home, "fedcba9876543210", remote, "alvis");
+        const [core, essential] = installGrok(home, [
+          { name: "core", source: remote, dependencies: [{ name: "essential", marketplace }] },
+          { name: "essential", source: remote },
+        ]);
+
+        expect(runGrok(home, core!)).toMatchObject({
+          status,
+          stdout: status === 0 ? `${realpathSync(essential!)}\n` : "",
+          stderr: "",
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["has no cached catalog", []],
+    ["has cached catalogs naming different marketplaces", ["alvis", "company"]],
+  ])(
+    "should fail a declared marketplace when the remote source %s",
+    (_case, names) => {
+      const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-uncached-"));
+      try {
+        const home = join(root, "grok");
+        names.forEach((name, index) =>
+          cacheMarketplace(home, `cache-${index}`, remote, name),
+        );
+        const [core] = installGrok(home, [
+          { name: "core", source: remote, dependencies: [{ name: "essential", marketplace: "alvis" }] },
+          { name: "essential", source: remote },
+        ]);
+
+        expect(runGrok(home, core!)).toMatchObject({ status: 1, stdout: "", stderr: "" });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("should resolve an undeclared dependency from a remote source without its catalog", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-remote-plain-"));
+    try {
+      const home = join(root, "grok");
+      const [coding, essential] = installGrok(home, [
+        { name: "coding", source: remote, dependencies: ["essential"] },
+        { name: "essential", source: remote },
+      ]);
+
+      expect(runGrok(home, coding!)).toMatchObject({
+        status: 0,
+        stdout: `${realpathSync(essential!)}\n`,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("should fail when a recorded copy names a different plugin in its manifest", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-manifest-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const [coding, essential] = installGrok(join(root, "grok"), [
+        { name: "coding", source: alvis },
+        { name: "essential", source: alvis },
+      ]);
+      writeFileSync(
+        join(essential!, ".claude-plugin/plugin.json"),
+        `${JSON.stringify({ name: "impostor" })}\n`,
+      );
+
+      expect(runGrok(join(root, "grok"), coding!)).toMatchObject({ status: 1, stdout: "" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["a missing", undefined],
+    ["a malformed", "{"],
+    ["an unrecognised", JSON.stringify({ version: 1, repos: [] })],
+  ])("should fail for %s install record", (_case, registry) => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-unreadable-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const [coding] = installGrok(join(root, "grok"), [
+        { name: "coding", source: alvis },
+        { name: "essential", source: alvis },
+      ]);
+      const record = join(root, "grok/installed-plugins/registry.json");
+      if (registry === undefined) rmSync(record);
+      else writeFileSync(record, registry);
+
+      expect(runGrok(join(root, "grok"), coding!)).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: "",
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("should resolve a plugin imported from Claude Code through its source neighbor", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-imported-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      installGrok(join(root, "grok"), [{ name: "essential", source: alvis }]);
+      const coding = createPlugin(join(root, "claude/plugins/coding"), "coding", "claude");
+      const essential = createPlugin(
+        join(root, "claude/plugins/essential"),
+        "essential",
+        "claude",
+      );
+
+      expect(runGrok(join(root, "grok"), coding)).toMatchObject({
+        status: 0,
+        stdout: `${realpathSync(essential)}\n`,
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("should run the recorded copy's resource in exec mode", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-exec-"));
+    try {
+      const alvis = createMarketplace(join(root, "alvis"), "alvis");
+      const [coding, essential] = installGrok(join(root, "grok"), [
+        { name: "coding", source: alvis },
+        { name: "essential", source: alvis },
+      ]);
+      mkdirSync(join(essential!, "scripts"));
+      writeFileSync(
+        join(essential!, "scripts/echo.ts"),
+        "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+      );
+
+      const result = runGrok(join(root, "grok"), coding!, [
+        "essential",
+        "--exec",
+        "scripts/echo.ts",
+        "PreToolUse",
+      ]);
+
+      expect(result).toMatchObject({ status: 0, stdout: JSON.stringify(["PreToolUse"]) });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("resolved resource execution", () => {
+  function createSourcePlugins(root: string): string {
+    const coding = createPlugin(join(root, "plugins/coding"), "coding", "claude");
+    const essential = createPlugin(
+      join(root, "plugins/essential"),
+      "essential",
+      "claude",
+    );
+    mkdirSync(join(essential, "scripts"));
+    writeFileSync(
+      join(essential, "scripts/echo.ts"),
+      "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+    );
+    writeFileSync(join(root, "outside.ts"), "process.stdout.write('escaped');\n");
+    symlinkSync(join(root, "outside.ts"), join(essential, "scripts/link.ts"));
+    return coding;
+  }
+
+  it("should run the resolved plugin's resource with the remaining arguments", () => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-exec-"));
+    try {
+      const coding = createSourcePlugins(root);
+
+      const result = spawnSync(
+        "/bin/bash",
+        [resolver, "essential", "--exec", "scripts/echo.ts", coding, "SessionStart"],
+        { encoding: "utf8", env: { ...cleanEnvironment(), CLAUDE_PLUGIN_ROOT: coding } },
+      );
+
+      expect(result).toMatchObject({
+        status: 0,
+        stdout: JSON.stringify([coding, "SessionStart"]),
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["a parent segment", "../outside.ts"],
+    ["an absolute path", "/bin/sh"],
+    ["a symlink out of the plugin", "scripts/link.ts"],
+    ["a missing resource", "scripts/missing.ts"],
+  ])("should refuse %s without running it", (_case, resource) => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-exec-refusal-"));
+    try {
+      const coding = createSourcePlugins(root);
+
+      const result = spawnSync(
+        "/bin/bash",
+        [resolver, "essential", "--exec", resource],
+        { encoding: "utf8", env: { ...cleanEnvironment(), CLAUDE_PLUGIN_ROOT: coding } },
+      );
+
+      expect(result).toMatchObject({ status: 1, stdout: "" });
+      expect(result.stderr).toMatch(/^plugin-root: /u);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
