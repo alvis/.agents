@@ -7,6 +7,8 @@ import {
 } from "node:fs";
 import { basename, dirname, relative, resolve, sep } from "node:path";
 
+import { ensureAscii, openCodeAgentPermissions } from "./opencode_policy.ts";
+
 type JsonObject = Record<string, unknown>;
 type ModelTier = "routine" | "capable" | "expert";
 type Effort = "instinctive" | "deliberate" | "exhaustive";
@@ -617,6 +619,82 @@ export function stitchGrokAgentDefinition(
   };
   const yaml = JSON.stringify(projected, undefined, 2);
   return `---\n${yaml}\n---\n\n${resolveEssentialReferences(stripClaudeOnlyBehavior(body), templateDirectory, options.essentialRoot, options.referenceRoot)}`;
+}
+
+/**
+ * V2 drops an agent color that is not `#rrggbb`, so each Claude color name maps
+ * to its Tailwind 500 shade, a mid-tone that stays legible on light and dark themes
+ */
+const openCodeColors: Readonly<Record<string, string>> = {
+  blue: "#3b82f6",
+  cyan: "#06b6d4",
+  green: "#22c55e",
+  magenta: "#d946ef",
+  orange: "#f97316",
+  purple: "#a855f7",
+  red: "#ef4444",
+  yellow: "#eab308",
+};
+
+/**
+ * stitches one split template into the OpenCode Markdown agent file
+ *
+ * the file is a subagent whose `steps` come from the Claude `maxTurns`, whose color is the
+ * hex shade of the Claude color, and whose body opens with the Claude `initialPrompt`. A
+ * hook-fenced reviewer carries the permission fence derived from its hooks
+ *
+ * @essential references resolve to the checkout's own essential plugin, not to a copy
+ * under the agents folder, because the fence lets a reviewer read the checkout's plugins
+ * @param templateDirectory directory holding base.md and frontmatter/
+ * @param options marketplaceRoot is the checkout the agents are installed from
+ * @returns full OpenCode agent file including frontmatter
+ */
+export function stitchOpenCodeAgentDefinition(
+  templateDirectory: string,
+  options: { readonly marketplaceRoot: string },
+): string {
+  const essentialRoot = resolve(options.marketplaceRoot, "plugins", "essential");
+  const { sources, body } = template(templateDirectory, { essentialRoot });
+  const name = String(sources.metadata.name);
+  const { maxTurns, initialPrompt, color, hooks } = sources.claude;
+  if (typeof maxTurns !== "number" || !Number.isInteger(maxTurns) || maxTurns < 1)
+    throw new AgentTemplateError(`agent ${name} requires a positive maxTurns`);
+  if (typeof initialPrompt !== "string" || initialPrompt.trim() === "")
+    throw new AgentTemplateError(`agent ${name} requires initialPrompt`);
+  let permissions: ReturnType<typeof openCodeAgentPermissions>;
+  try {
+    permissions = openCodeAgentPermissions(name, hooks, options.marketplaceRoot);
+  } catch (error) {
+    // the fence only ever refuses with its own policy error
+    throw new AgentTemplateError((error as Error).message, { cause: error });
+  }
+  const projectedColor =
+    typeof color === "string" ? openCodeColors[color] : undefined;
+  const frontmatter = [
+    "---",
+    `description: ${ensureAscii(JSON.stringify(sources.metadata.description))}`,
+    "mode: subagent",
+    `steps: ${maxTurns}`,
+  ];
+  // quoted because YAML reads an unquoted `#` as a comment
+  if (projectedColor !== undefined)
+    frontmatter.push(`color: ${JSON.stringify(projectedColor)}`);
+  if (permissions !== undefined)
+    frontmatter.push(
+      "permissions:",
+      ...permissions.flatMap(({ action, effect, resource }) => [
+        `  - action: ${JSON.stringify(action)}`,
+        `    resource: ${ensureAscii(JSON.stringify(resource))}`,
+        `    effect: ${effect}`,
+      ]),
+    );
+  frontmatter.push("---", "");
+  return `${[
+    ...frontmatter,
+    initialPrompt.trim(),
+    "",
+    resolveEssentialReferences(body.trimEnd(), templateDirectory, essentialRoot),
+  ].join("\n")}\n`;
 }
 
 const program = basename(import.meta.url);

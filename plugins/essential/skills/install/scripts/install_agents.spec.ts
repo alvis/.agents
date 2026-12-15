@@ -480,11 +480,35 @@ describe("agent discovery and installation", () => {
 });
 
 describe("installer command-line handling", () => {
+  it("should discover a claude install's agents from the plugin list the claude command prints", () => {
+    const root = temporaryRoot();
+    const plugins = Object.fromEntries(["essential", "coding"].map((name) => [name, resolve(root, "cache", `${name}@fixture`)]));
+    mkdirSync(resolve(plugins.essential!, "directions"), { recursive: true });
+    writeFileSync(resolve(plugins.essential!, "directions/lead.md"), "Lead direction.\n");
+    mkdirSync(resolve(plugins.essential!, "references"), { recursive: true });
+    writeFileSync(resolve(plugins.essential!, "references/state-systems.md"), "State systems.\n");
+    writeTemplate(plugins.essential!, "first-agent", true);
+    writeTemplate(plugins.coding!, "second-agent");
+    const records = Object.entries(plugins).map(([name, installPath]) => ({ id: `${name}@fixture`, enabled: true, installPath }));
+    const bin = resolve(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(resolve(bin, "claude"), `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify(records)}\nJSON\n`);
+    chmodSync(resolve(bin, "claude"), 0o755);
+    const home = resolve(root, "home");
+    const destination = resolve(root, "agents");
+    const result = spawnSync("bun", ["run", script, "--plugin-root", plugins.essential!, "--harness", "claude", "--destination", destination], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, HOME: home, CLAUDE_CONFIG_DIR: resolve(home, ".claude") },
+    });
+
+    expect([result.status, result.stderr, readdirSync(destination).filter((name) => name.endsWith("-agent.md")).sort()]).toEqual([0, "", ["first-agent.md", "second-agent.md"]]);
+  });
+
   it("preserves help and parser errors", () => {
     const shown = run("--help");
     expect(shown).toMatchObject({ exitCode: 0, stderr: "" });
     expect(shown.stdout).toContain("usage: install_agents.ts");
-    expect(shown.stdout).toContain("--harness {claude,codex,grok}");
+    expect(shown.stdout).toContain("--harness {claude,codex,grok,opencode}");
     expect(shown.stdout).toContain("--include-marketplace");
 
     const missing = run("--destination");
@@ -501,7 +525,7 @@ describe("installer command-line handling", () => {
     const invalid = run("--harness=other");
     expect(invalid.exitCode).toBe(2);
     expect(invalid.stderr).toContain(
-      "invalid choice: 'other' (choose from 'claude', 'codex', 'grok')",
+      "invalid choice: 'other' (choose from 'claude', 'codex', 'grok', 'opencode')",
     );
   });
 

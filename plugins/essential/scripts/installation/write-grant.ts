@@ -83,7 +83,7 @@ function defaultWritableRoots(): WritableRoots {
  * @param harness target harness
  * @returns absolute configuration directory and writable roots
  */
-export function defaultWriteGrantPaths(harness: HarnessName): WriteGrantPaths {
+export function defaultWriteGrantPaths(harness: Exclude<HarnessName, "opencode">): WriteGrantPaths {
   const home = userHome();
   const configHome =
     harness === "claude"
@@ -104,7 +104,10 @@ export function defaultWriteGrantPaths(harness: HarnessName): WriteGrantPaths {
  * @param paths configuration directory and writable roots
  * @returns the edit, and the lines to add by hand or refused roots when there are any
  */
-export function planWriteGrant(harness: HarnessName, paths: WriteGrantPaths): WriteGrant {
+export function planWriteGrant(
+  harness: Exclude<HarnessName, "opencode">,
+  paths: WriteGrantPaths,
+): WriteGrant {
   // resolved like the agent destination, so a symlinked home never reaches the
   // transaction's symlink refusal
   const configHome = canonicalDirectory(paths.configHome);

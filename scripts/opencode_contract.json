@@ -1,13 +1,6 @@
 {
   "manager": "alvis-opencode",
-  "schema_version": 1,
-  "skill_separator": "-",
-  "canonical_skill": "plugin:skill",
-  "canonical_command": "/plugin:skill",
-  "projected_skill": "plugin-skill",
-  "projected_command": "/plugin-skill",
-  "canonical_bundle_path": "@plugin:path",
-  "projected_bundle_path": "alvis/plugins/<plugin>/<path>",
+  "plugin_path_notation": "@plugin:path",
   "opencode_mcp_environment": {
     "state": {
       "ESSENTIAL_STATE_GUARD": "advisory"

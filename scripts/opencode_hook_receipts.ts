@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  DOMAIN_RUNTIME_BUNDLE_RESOURCE,
+  DOMAIN_RUNTIME_PLUGIN_RESOURCE,
   DOMAIN_RUNTIME_RESOURCE,
   nativeDomainPayloadCommand,
   nativePayloadCommand,
@@ -268,7 +268,8 @@ function receiptFromGlobalRegistration(
   pluginName: string,
   registration: HookRegistration,
 ): HookReceipt {
-  const bundlePath = `alvis/plugins/${pluginName}`;
+  // resources are relative to <repo>/plugins/, where the adapter loads each plugin in place
+  const bundlePath = pluginName;
   const payloadPolicies = objectValue(
     hookContract(contract).payloads,
     "payload policies",
@@ -300,7 +301,7 @@ function receiptFromGlobalRegistration(
       permission_actions: [],
       requirements: isDomain ? {
         supporting_resource: `${bundlePath}/hooks/context.json`,
-        runtime_resource: DOMAIN_RUNTIME_BUNDLE_RESOURCE,
+        runtime_resource: DOMAIN_RUNTIME_PLUGIN_RESOURCE,
       } : {},
       source_event: registration.event,
       source_order: 0,
@@ -399,7 +400,7 @@ function receiptFromSkillRegistration(
         policy.enforcement_mode,
         `${policyKey} enforcement mode`,
       ),
-      managed_resource: `alvis/plugins/${pluginName}/skills/${skillName}/scripts/${scriptName}`,
+      managed_resource: `${pluginName}/skills/${skillName}/scripts/${scriptName}`,
       permission_actions: permissionActions(policy),
       requirements: {
         native_scope: "skill",
@@ -421,14 +422,14 @@ function validateReceiptResources(
   pluginName: string,
   receipts: readonly HookReceipt[],
 ): void {
-  const bundlePrefix = `alvis/plugins/${pluginName}/`;
+  const bundlePrefix = `${pluginName}/`;
   for (const receipt of receipts) {
     const relativePath = receipt.managed_resource.slice(bundlePrefix.length);
     if (
       !receipt.managed_resource.startsWith(bundlePrefix) ||
       !pluginFiles.has(relativePath)
     ) {
-      throw new Error(`hook resource is not projected: ${receipt.managed_resource}`);
+      throw new Error(`hook resource is not in its plugin: ${receipt.managed_resource}`);
     }
     const supportingResource = receipt.requirements.supporting_resource;
     if (
@@ -437,7 +438,7 @@ function validateReceiptResources(
         !supportingResource.startsWith(bundlePrefix) ||
         !pluginFiles.has(supportingResource.slice(bundlePrefix.length)))
     ) {
-      throw new Error(`hook resource is not projected: ${supportingResource}`);
+      throw new Error(`hook resource is not in its plugin: ${supportingResource}`);
     }
     const supportingResources = receipt.requirements.supporting_resources ?? [];
     if (
@@ -448,17 +449,17 @@ function validateReceiptResources(
           !pluginFiles.has(resource.slice(bundlePrefix.length)),
       )
     ) {
-      throw new Error("hook supporting resource is not projected");
+      throw new Error("hook supporting resource is not in its plugin");
     }
     const runtimeResource = receipt.requirements.runtime_resource;
     if (runtimeResource !== undefined) {
       const projected = typeof runtimeResource === "string" &&
-        (runtimeResource === DOMAIN_RUNTIME_BUNDLE_RESOURCE
+        (runtimeResource === DOMAIN_RUNTIME_PLUGIN_RESOURCE
         ? pluginFilesByName?.essential?.includes(DOMAIN_RUNTIME_RESOURCE)
         : runtimeResource.startsWith(bundlePrefix)
           && pluginFiles.has(runtimeResource.slice(bundlePrefix.length)));
       if (!projected) {
-        throw new Error(`hook resource is not projected: ${runtimeResource}`);
+        throw new Error(`hook resource is not in its plugin: ${runtimeResource}`);
       }
     }
   }

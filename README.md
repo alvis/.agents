@@ -1,6 +1,6 @@
 # Claude Code, Codex, and Grok Build Plugin Marketplace
 
-Composable plugins for Claude Code, Codex, and Grok Build, with a best-effort OpenCode V2 projection: specifications with real provenance, plans with stable task identity, execution state that survives crashes and machine moves, and decisions that never silently rewrite history. Claude Code, Codex, and Grok Build are native targets whose harness-specific manifests are thin adapters. OpenCode V2 uses a generated best-effort projection; see the emoji-qualified [compatibility matrix](COMPATIBILITY.md) before relying on a harness-specific feature. This README explains how the system thinks and how to get the most out of it; each plugin's own `README.md` documents its skills in depth.
+Composable plugins for Claude Code, Codex, and Grok Build, with a best-effort OpenCode V2 adapter: specifications with real provenance, plans with stable task identity, execution state that survives crashes and machine moves, and decisions that never silently rewrite history. Claude Code, Codex, and Grok Build are native targets whose harness-specific manifests are thin adapters. OpenCode V2 loads the plugins in place from a source checkout; see the emoji-qualified [compatibility matrix](COMPATIBILITY.md) before relying on a harness-specific feature. This README explains how the system thinks and how to get the most out of it; each plugin's own `README.md` documents its skills in depth.
 
 ## How the system thinks
 
@@ -79,28 +79,26 @@ Grok's `SessionStart` and `SubagentStart` handlers still ignore stdout; the boot
 
 ### OpenCode V2
 
-Project a selected plugin and its recursive dependencies into a target Git worktree:
+OpenCode loads the plugins in place from this source checkout, so keep the checkout where it is and outside any folder a harness manages. Install the agents first; the installer finds the checkout from its own location and prints the entry to add:
 
 ```bash
-bun /path/to/.agents/scripts/install_opencode.ts \
-  --scope project \
-  --project-root /path/to/target-project \
-  --plugin specification
+cd /path/to/.agents
+bash plugins/essential/skills/install/scripts/install.sh --harness opencode --plugin specification
 ```
 
-Install selected plugins for the current user, or project every marketplace plugin:
+Repeat `--plugin` to choose plugins, or omit it for every marketplace plugin. Then add the printed entry to the `plugins` list of `${XDG_CONFIG_HOME:-~/.config}/opencode/opencode.json`:
 
-```bash
-bun scripts/install_opencode.ts --scope user --plugin essential --plugin coding
-bun /path/to/.agents/scripts/install_opencode.ts \
-  --scope project --project-root /path/to/target-project --all
+```json
+{
+  "plugins": [
+    { "package": "/path/to/.agents/scripts/opencode", "options": { "plugins": ["specification"] } }
+  ]
+}
 ```
 
-The installer projects the current Git worktree's tracked and non-ignored untracked regular files. It rejects source symlinks before target mutation, so ignored environments, caches, and build output do not leak into the projection and every managed output remains a regular file. Repeating the same install is byte-stable.
+`options.plugins` loads the named plugins with their dependencies and `essential`; without it, every marketplace plugin loads. Nothing edits `opencode.json` or `opencode.jsonc` for you. Skills and commands keep their canonical names, so `coding:pr` is the `coding:pr` skill and the `/coding:pr` command. The adapter rereads the checkout each time OpenCode sets it up, with no checksum, so a pull or an edit takes effect without a reinstall and OpenCode runs whatever the checkout holds. A copy-based installation from an earlier installer is never migrated: the installer refuses and the adapter registers nothing until you remove the paths they list ([fail-closed boundaries](docs/architecture/harness-projections.md#fail-closed-boundaries)).
 
-Only managed paths beneath `.opencode/` or `${XDG_CONFIG_HOME:-~/.config}/opencode/` are written; `opencode.json` and `opencode.jsonc` are never edited. Receipts record source hashes and resolved hook mappings in `alvis/manifest.json`. <!-- doc-path-gate: ignore --> An external target-bound ownership and recovery record under `${XDG_STATE_HOME:-~/.local/state}/alvis-opencode/` prevents a copied or forged project receipt from claiming user files and lets the next non-dry run roll back a hard-interrupted install. Modified, unowned, non-regular, and genuinely colliding paths remain fatal. The installer refuses a target that still holds a projection from the earlier OpenCode V1 installer and prints the paths to remove ([fail-closed boundaries](docs/architecture/harness-projections.md#fail-closed-boundaries)). OpenCode names are hyphenated to satisfy its skill and command rules: `coding:pr` becomes the `coding-pr` skill and `/coding-pr` command. Rerun the installer after updating this source checkout.
-
-OpenCode support targets V2 (`@opencode/cli` 2.5.1). The adapter executes receipt-bound hooks with a child-only `PLUGIN_ROOT`; it neither changes the parent environment nor alters Claude, Codex, or Grok's native root-variable precedence. The [compatibility matrix](COMPATIBILITY.md) states which guards block in OpenCode, which rely on its experimental idle hook, and which are proven only by specs because they run during a model turn.
+OpenCode support targets V2 (`@opencode/cli` 2.5.1). The adapter runs hooks with a child-only `PLUGIN_ROOT`; it neither changes the parent environment nor alters Claude, Codex, or Grok's native root-variable precedence. The [compatibility matrix](COMPATIBILITY.md) states which guards block in OpenCode, which rely on its experimental idle hook, and which are proven only by specs because they run during a model turn.
 
 The core lifecycle expects Claude Code, Codex, or Grok Build, Bash, `jq`, Git, and Bun, plus the target project's own build and test tools. The publication path additionally expects an authenticated `gh`; it prefers `jj` where the repository is jj-colocated and uses Git directly everywhere else. Notion synchronization is optional — see [the specification plugin README](plugins/specification/README.md) for its transport-profile requirements.
 
@@ -180,7 +178,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 
 A cross-harness agent team is organized into a main-session Project Manager, domain leads, and their teammates. Shared operation lives in `plugins/essential/hooks/ALLAGENT.md` and `plugins/essential/hooks/MAINAGENT.md`, subagent conduct lives in `plugins/essential/directions/subagent.md`, a subagent's one mandated pre-read from `plugins/essential/hooks/SUBAGENT.md`, the scripted-execution proxy protocol lives in `plugins/essential/references/scripted-execution.md`, owner-specific routing lives in each contributing plugin's `plugins/<owner>/hooks/ALLAGENT.md`, and per-agent delegation topology lives in each agent definition. A plugin that owns an injected domain policy carries a `plugins/<owner>/hooks/MAINAGENT.md`, injected at `SessionStart` only: `coding` selects topology by semantic risk and `web` binds design initiatives to `design-lead`. Each lead wraps its `## Collaboration` map in an `<IMPORTANT>` tag, marking it as the map the lead routes from.
 
-Use [essential:install](plugins/essential/skills/install/SKILL.md) to install or refresh agents in Claude Code, Codex, or Grok Build. It stages definitions from the canonical split templates, protects conflicting files, and records ownership for [essential:uninstall](plugins/essential/skills/uninstall/SKILL.md). Uninstall preserves edited and unrelated files. Grok installation also manages its startup attachment; the other harnesses never touch Grok configuration. OpenCode V2 retains its own projector. Changes take effect in the next session.
+Use [essential:install](plugins/essential/skills/install/SKILL.md) to install or refresh agents in Claude Code, Codex, Grok Build, or OpenCode V2. It stages definitions from the canonical split templates, protects conflicting files, and records ownership for [essential:uninstall](plugins/essential/skills/uninstall/SKILL.md). Uninstall preserves edited and unrelated files. Grok installation also manages its startup attachment; the other harnesses never touch Grok configuration. OpenCode installation writes only agents and prints the `opencode.json` entry that loads the plugins. Changes take effect in the next session.
 
 ### Roster
 
