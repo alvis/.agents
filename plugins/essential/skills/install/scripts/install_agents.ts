@@ -16,12 +16,30 @@ import {
   stitchAgentDefinition,
   stitchCodexAgentDefinition,
   stitchGrokAgentDefinition,
+  stitchOpenCodeAgentDefinition,
 } from "./stitch_agent.ts";
+import {
+  MarketplaceRepoNotFoundError,
+  resolveMarketplaceRepo,
+} from "./marketplace_repo.ts";
 
 import { GrokPluginError, readGrokPlugins } from "../../../scripts/grok.ts";
 import {
+  MarketplaceError,
+  selectMarketplacePlugins,
+} from "../../../scripts/marketplace.ts";
+import type { Marketplace } from "../../../scripts/marketplace.ts";
+import {
+  describeCopiedOpenCodeInstalls,
+  findCopiedOpenCodeInstalls,
+  openCodeConfigDirectory,
+  openCodePluginEntry,
+} from "../../../scripts/opencode-entry.ts";
+import {
   defaultAgentDestination,
+  harnessNames,
   installManagedFiles,
+  isHarnessName,
 } from "../../../scripts/installation.ts";
 import { defaultWriteGrantPaths } from "../../../scripts/installation/write-grant.ts";
 import {
@@ -39,7 +57,14 @@ type PluginRecord = Record<string, unknown>;
 export interface InstallOptions extends InstallationOptions {
   readonly pluginRecords?: readonly PluginRecord[];
   readonly includeMarketplaces?: readonly string[];
+  /** OpenCode only: marketplace checkout, required unless essential runs from one */
+  readonly repo?: string;
+  /** OpenCode only: plugins to install with their dependencies; none selects every plugin */
+  readonly plugins?: readonly string[];
 }
+
+/** harnesses whose plugin manager lists installed plugins */
+type ListedHarness = Exclude<HarnessName, "opencode">;
 
 /** a discovered agent template directory and its owning plugin */
 export interface AgentTemplate {
@@ -103,7 +128,7 @@ function pluginTemplates(owner: string, pluginRoot: string): AgentTemplate[] {
  * @param harness plugin manager whose list command runs
  * @returns normalized plugin records as plain objects
  */
-export function readPluginRecords(harness: HarnessName): PluginRecord[] {
+export function readPluginRecords(harness: ListedHarness): PluginRecord[] {
   if (harness === "grok") return readGrokPluginRecords();
   const command = [harness, "plugin", "list", "--json"];
   let completed: Bun.SyncSubprocess<"pipe", "pipe">;
@@ -334,7 +359,7 @@ export function codexCachePluginRoot(
 export function installedPluginRoots(
   essentialRoot: string,
   records: readonly PluginRecord[],
-  harness: HarnessName,
+  harness: ListedHarness,
   includeMarketplaces: readonly string[] = [],
 ): Array<readonly [string, string]> {
   const resolvedEssential = realpathSync(essentialRoot);
@@ -419,11 +444,23 @@ export function installedPluginRoots(
     .sort(([left], [right]) => left.localeCompare(right));
 }
 
+function opencodePluginRoots(
+  marketplace: Marketplace | undefined,
+  requested: readonly string[] | undefined,
+): Array<readonly [string, string]> {
+  if (marketplace === undefined)
+    throw new AgentTemplateError("opencode discovery needs a marketplace checkout");
+  return selectMarketplacePlugins(marketplace, requested)
+    .map((name) => [name, marketplace.plugins.get(name)!] as const)
+    .sort(([left], [right]) => left.localeCompare(right));
+}
+
 /**
  * discovers agent template directories across source checkout or installed roots
  * @param essentialRoot path of the essential plugin
  * @param options pluginRecords supply harness records directly; harness selects
- *   the plugin manager; includeMarketplaces adds trusted marketplaces
+ *   the plugin manager; includeMarketplaces adds trusted marketplaces; marketplace
+ *   and plugins give OpenCode's validated checkout and the plugins to select
  * @returns templates sorted by owner then directory name
  */
 export function discoverAgentTemplates(
@@ -432,34 +469,45 @@ export function discoverAgentTemplates(
     readonly pluginRecords?: readonly PluginRecord[];
     readonly harness?: HarnessName;
     readonly includeMarketplaces?: readonly string[];
+    readonly marketplace?: Marketplace;
+    readonly plugins?: readonly string[];
   } = {},
 ): AgentTemplate[] {
   const harness = options.harness ?? "claude";
   const parent = dirname(essentialRoot);
   const roots: Array<readonly [string, string]> =
-    harness !== "grok" && basename(parent) === "plugins"
-      ? readdirSync(parent, { withFileTypes: true })
-          .filter((entry) => entry.isDirectory())
-          .sort((left, right) => left.name.localeCompare(right.name))
-          .map((entry) => [entry.name, resolve(parent, entry.name)] as const)
-      : installedPluginRoots(
-          essentialRoot,
-          options.pluginRecords ?? readPluginRecords(harness),
-          harness,
-          options.includeMarketplaces,
-        );
+    harness === "opencode"
+      ? opencodePluginRoots(options.marketplace, options.plugins)
+      : harness !== "grok" && basename(parent) === "plugins"
+        ? readdirSync(parent, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .sort((left, right) => left.name.localeCompare(right.name))
+            .map((entry) => [entry.name, resolve(parent, entry.name)] as const)
+        : installedPluginRoots(
+            essentialRoot,
+            options.pluginRecords ?? readPluginRecords(harness),
+            harness,
+            options.includeMarketplaces,
+          );
   return roots.flatMap(([owner, root]) => pluginTemplates(owner, root));
 }
 
+/** what the agents are stitched for; OpenCode agents also need the checkout they are installed from */
+type Projection =
+  | { readonly harness: "claude" }
+  | { readonly harness: "codex" }
+  | { readonly harness: "grok" }
+  | { readonly harness: "opencode"; readonly marketplaceRoot: string };
+
 function preflight(
   templates: readonly AgentTemplate[],
-  harness: HarnessName,
+  projection: Projection,
   options: {
     readonly essentialRoot: string;
     readonly referenceRoot: string;
   },
 ): Array<readonly [string, string]> {
-  if (templates.length === 0 && harness !== "grok")
+  if (templates.length === 0 && projection.harness !== "grok")
     throw new AgentTemplateError("no agent templates discovered");
   const seen = new Map<string, AgentTemplate>();
   return templates.map((template) => {
@@ -477,11 +525,15 @@ function preflight(
     };
     return [
       name,
-      harness === "claude"
+      projection.harness === "claude"
         ? stitchAgentDefinition(template.path, stitchOptions)
-        : harness === "codex"
+        : projection.harness === "codex"
           ? stitchCodexAgentDefinition(template.path, stitchOptions)
-          : stitchGrokAgentDefinition(template.path, stitchOptions),
+          : projection.harness === "grok"
+            ? stitchGrokAgentDefinition(template.path, stitchOptions)
+            : stitchOpenCodeAgentDefinition(template.path, {
+                marketplaceRoot: projection.marketplaceRoot,
+              }),
     ] as const;
   });
 }
@@ -490,7 +542,9 @@ function preflight(
  * stages every discovered template and installs it atomically into the destination
  * @param essentialRoot path of the essential plugin
  * @param destination directory receiving the stitched agent files
- * @param options pluginRecords, harness, and includeMarketplaces feed discovery;
+ * @param options pluginRecords, harness, includeMarketplaces, repo and plugins feed
+ *   discovery; for OpenCode the marketplace checkout's essential plugin supplies the
+ *   references the agents cite, and no plugins selects every marketplace plugin;
  *   stdout overrides progress reporting
  * @returns number of agents installed
  */
@@ -499,12 +553,24 @@ export function installAgents(
   destination: string,
   options: InstallOptions = {},
 ): number {
-  const root = realpathSync(essentialRoot);
   const harness = options.harness ?? "claude";
+  if (harness === "opencode") refuseLegacyCopies();
+  let marketplace: Marketplace | undefined;
+  let projection: Projection;
+  if (harness === "opencode") {
+    marketplace = resolveMarketplaceRepo(essentialRoot, options.repo);
+    projection = { harness, marketplaceRoot: marketplace.root };
+  } else projection = { harness };
+  const root =
+    marketplace === undefined
+      ? realpathSync(essentialRoot)
+      : marketplace.plugins.get("essential")!;
   const templates = discoverAgentTemplates(root, {
     pluginRecords: options.pluginRecords,
     harness,
     includeMarketplaces: options.includeMarketplaces,
+    marketplace,
+    plugins: options.plugins,
   });
   const installsDirection = templates.some((template) =>
     readFileSync(resolve(template.path, "base.md"), "utf8").includes(
@@ -523,7 +589,7 @@ export function installAgents(
     );
   const canonicalDestination = canonicalDirectory(destination);
   const installedEssential = resolve(canonicalDestination, ".essential");
-  const staged = preflight(templates, harness, {
+  const staged = preflight(templates, projection, {
     essentialRoot: root,
     referenceRoot: installedEssential,
   });
@@ -538,13 +604,15 @@ export function installAgents(
     content,
     kind: "agent",
   }));
-  if (staged.length > 0)
+  // OpenCode agents cite the checkout's own essential plugin, so they need no copies
+  const supportCopies = harness !== "opencode";
+  if (supportCopies && staged.length > 0)
     files.unshift({
       path: `.essential/${stateSystemsReferencePath}`,
       content: readFileSync(sourceStateSystems),
       kind: "support",
     });
-  if (installsDirection)
+  if (supportCopies && installsDirection)
     files.push({
       path: `.essential/${leadAgentDirectionPath}`,
       content: readFileSync(sourceDirection),
@@ -557,15 +625,47 @@ export function installAgents(
     resolve(root, "directions/GROK.md"),
   );
   write(`done — installed ${staged.length} agent(s) into ${destination}\n`);
+  if (marketplace !== undefined)
+    write(
+      `OpenCode loads skills, hooks and MCP from this marketplace checkout; keep it in place and not in a folder a harness manages: ${marketplace.root}\nadd this entry to the "plugins" list of opencode.json, which essential never edits:\n${openCodePluginEntry(marketplace.root, options.plugins)}\n`,
+    );
   return staged.length;
 }
 
+// the copy-based installation registers the same plugin id, so OpenCode would refuse the repo-loaded plugin
+function refuseLegacyCopies(): void {
+  const copies = findCopiedOpenCodeInstalls([openCodeConfigDirectory()]);
+  if (copies.length > 0)
+    throw new InstallationError(
+      `an earlier copy-based OpenCode installation blocks the repo-loaded plugin; nothing was written. Remove these paths, then rerun:\n${describeCopiedOpenCodeInstalls(copies)}`,
+    );
+}
+
 const program = basename(import.meta.url);
-const usage = `usage: ${program} [-h] [--plugin-root PLUGIN_ROOT]\n${" ".repeat(program.length + 7)}[--harness {claude,codex,grok}]\n${" ".repeat(program.length + 7)}[--destination DESTINATION]\n${" ".repeat(program.length + 7)}[--include-marketplace INCLUDE_MARKETPLACE]`;
-const help = `${usage}\n\nDiscover, preflight, stitch, and install enabled plugin agent templates.\n\noptions:\n  -h, --help            show this help message and exit\n  --plugin-root PLUGIN_ROOT\n  --harness {claude,codex,grok}\n  --destination DESTINATION\n  --include-marketplace INCLUDE_MARKETPLACE\n                        also discover enabled agent templates from this\n                        trusted marketplace\n`;
+const harnessChoices = harnessNames.join(",");
+const usage = `usage: ${program} [-h] [--plugin-root PLUGIN_ROOT]\n${" ".repeat(program.length + 7)}[--harness {${harnessChoices}}]\n${" ".repeat(program.length + 7)}[--destination DESTINATION]\n${" ".repeat(program.length + 7)}[--include-marketplace INCLUDE_MARKETPLACE]\n${" ".repeat(program.length + 7)}[--repo REPO] [--plugin PLUGIN]`;
+const help = `${usage}\n\nDiscover, preflight, stitch, and install enabled plugin agent templates.\n\noptions:\n  -h, --help            show this help message and exit\n  --plugin-root PLUGIN_ROOT\n  --harness {${harnessChoices}}\n  --destination DESTINATION\n  --include-marketplace INCLUDE_MARKETPLACE\n                        also discover enabled agent templates from this\n                        trusted marketplace\n  --repo REPO           opencode only: marketplace checkout; required unless\n                        essential runs from one\n  --plugin PLUGIN       opencode only: plugin to install with its dependencies;\n                        repeatable; none installs every marketplace plugin\n`;
 function cliError(message: string): never {
   process.stderr.write(`${usage}\n${program}: error: ${message}\n`);
   process.exit(2);
+}
+function nonEmpty(argument: string, prefix: string): string {
+  const text = argument.slice(prefix.length);
+  if (text === "")
+    cliError(`argument ${prefix.slice(0, -1)}: expected one argument`);
+  return text;
+}
+function parseHarness(selected: string): HarnessName {
+  if (!isHarnessName(selected))
+    cliError(
+      `argument --harness: invalid choice: '${selected}' (choose from ${harnessNames.map((name) => `'${name}'`).join(", ")})`,
+    );
+  return selected;
+}
+function shellQuote(text: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(text)
+    ? text
+    : `'${text.replaceAll("'", "'\\''")}'`;
 }
 /**
  * parses installer flags and drives installAgents for one harness
@@ -576,12 +676,14 @@ export function main(argv = process.argv.slice(2)): number {
   let pluginRoot = resolve(scriptDirectory, "../../..");
   let harness: HarnessName = "claude";
   let destination: string | undefined;
+  let repo: string | undefined;
   const includeMarketplaces: string[] = [];
+  const plugins: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]!;
     const value = (): string => {
       const next = argv[index + 1];
-      if (next === undefined || next.startsWith("-"))
+      if (next === undefined || next === "" || next.startsWith("-"))
         cliError(`argument ${argument}: expected one argument`);
       index += 1;
       return next;
@@ -593,42 +695,50 @@ export function main(argv = process.argv.slice(2)): number {
     if (argument === "--plugin-root") pluginRoot = value();
     else if (argument.startsWith("--plugin-root="))
       pluginRoot = argument.slice("--plugin-root=".length);
-    else if (argument === "--harness") {
-      const selected = value();
-      if (selected !== "claude" && selected !== "codex" && selected !== "grok")
-        cliError(
-          `argument --harness: invalid choice: '${selected}' (choose from 'claude', 'codex', 'grok')`,
-        );
-      harness = selected;
-    } else if (argument.startsWith("--harness=")) {
-      const selected = argument.slice("--harness=".length);
-      if (selected !== "claude" && selected !== "codex" && selected !== "grok")
-        cliError(
-          `argument --harness: invalid choice: '${selected}' (choose from 'claude', 'codex', 'grok')`,
-        );
-      harness = selected;
-    } else if (argument === "--destination") destination = value();
+    else if (argument === "--harness") harness = parseHarness(value());
+    else if (argument.startsWith("--harness="))
+      harness = parseHarness(argument.slice("--harness=".length));
+    else if (argument === "--destination") destination = value();
     else if (argument.startsWith("--destination="))
       destination = argument.slice("--destination=".length);
     else if (argument === "--include-marketplace")
       includeMarketplaces.push(value());
     else if (argument.startsWith("--include-marketplace="))
       includeMarketplaces.push(argument.slice("--include-marketplace=".length));
+    else if (argument === "--repo") repo = value();
+    else if (argument.startsWith("--repo="))
+      repo = nonEmpty(argument, "--repo=");
+    else if (argument === "--plugin") plugins.push(value());
+    else if (argument.startsWith("--plugin="))
+      plugins.push(nonEmpty(argument, "--plugin="));
     else cliError(`unrecognized arguments: ${argument}`);
   }
+  if (harness !== "opencode") {
+    if (repo !== undefined || plugins.length > 0)
+      cliError("arguments --repo and --plugin require --harness opencode");
+  } else if (includeMarketplaces.length > 0)
+    cliError("argument --include-marketplace does not apply to --harness opencode");
   destination ??= defaultAgentDestination(harness);
   try {
     installAgents(pluginRoot, destination, {
       harness,
       includeMarketplaces,
-      writeGrant: defaultWriteGrantPaths(harness),
+      repo,
+      plugins: plugins.length > 0 ? plugins : undefined,
+      writeGrant:
+        harness === "opencode" ? undefined : defaultWriteGrantPaths(harness),
     });
     return 0;
   } catch (error) {
+    if (error instanceof MarketplaceRepoNotFoundError)
+      cliError(
+        `${error.message}\nrerun with the marketplace checkout: ${["bash", resolve(scriptDirectory, "install.sh"), ...argv, "--repo", "<marketplace-checkout>"].map(shellQuote).join(" ")}`,
+      );
     if (
       error instanceof AgentTemplateError ||
       error instanceof InstallationError ||
-      error instanceof GrokPluginError
+      error instanceof GrokPluginError ||
+      error instanceof MarketplaceError
     )
       cliError(error.message);
     throw error;

@@ -24,8 +24,8 @@ export const DOMAIN_RUNTIME_RESOURCE = "scripts/domain-context.ts";
 /** generated installed-plugin resolver local to every plugin */
 export const PLUGIN_ROOT_RESOLVER_RESOURCE = "scripts/plugin-root";
 
-/** OpenCode bundle location of Essential's canonical domain runtime */
-export const DOMAIN_RUNTIME_BUNDLE_RESOURCE = `alvis/plugins/essential/${DOMAIN_RUNTIME_RESOURCE}`;
+/** location of Essential's canonical domain runtime, relative to the marketplace plugins folder */
+export const DOMAIN_RUNTIME_PLUGIN_RESOURCE = `essential/${DOMAIN_RUNTIME_RESOURCE}`;
 
 /**
  * builds static hook commands shared by native registrations and projection receipts

@@ -4,7 +4,7 @@ Keep every line load-bearing. If deleting a word would not change what someone d
 
 ## Repository contract
 
-This repository is the source of one plugin marketplace for Claude Code, Codex, and Grok Build. OpenCode V2 consumes a generated compatibility projection. This is a greenfield project: breaking changes are accepted, no legacy compatibility is required, and deprecated symbols must be removed.
+This repository is the source of one plugin marketplace for Claude Code, Codex, and Grok Build. OpenCode V2 loads it in place from a checkout through a compatibility adapter. This is a greenfield project: breaking changes are accepted, no legacy compatibility is required, and deprecated symbols must be removed.
 
 <IMPORTANT>
 Edit plugin sources here, never `~/.claude/plugins/`. That directory is a downstream cache; refresh it with `claude plugin update`.
@@ -33,7 +33,7 @@ Start with [project documentation](docs/README.md), then read the authority for 
 | Claude marketplace manifest | `.claude-plugin/marketplace.json` |
 | Codex marketplace projection | `.agents/plugins/marketplace.json` |
 | Grok marketplace projection | `.grok-plugin/marketplace.json` |
-| OpenCode V2 projector | `scripts/install_opencode.ts` + `scripts/opencode_adapter.js` + `scripts/opencode_contract.json` |
+| OpenCode V2 adapter | `scripts/opencode/` + `scripts/opencode_contract.json` + `scripts/opencode_hook_receipts.ts` |
 | Harness compatibility matrix | `COMPATIBILITY.md` |
 | Plugin manifests | `plugins/<p>/.{claude,codex,grok}-plugin/plugin.json` |
 | Skill | `plugins/<p>/skills/<name>/SKILL.md` plus its content directories |
@@ -45,4 +45,4 @@ Start with [project documentation](docs/README.md), then read the authority for 
 | Workflow entry point | `plugins/<p>/directions/WORKFLOW.md` |
 | Shared executables | `essential:scripts/` |
 
-There are no source `commands/` directories. Agents ship from `agents/` as templates that `essential:install` projects into each native harness. Every plugin depends on `essential`; `web` and `react` also depend on `coding`.
+There are no source `commands/` directories. Agents ship from `agents/` as templates that `essential:install` projects into each native harness and OpenCode V2. Every plugin depends on `essential`; `web` and `react` also depend on `coding`.

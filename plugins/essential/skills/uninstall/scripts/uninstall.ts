@@ -1,12 +1,17 @@
 import {
   defaultAgentDestination,
+  harnessNames,
+  isHarnessName,
   uninstallAgents,
 } from "../../../scripts/installation.ts";
 import { InstallationError } from "../../../scripts/installation/transaction.ts";
+import {
+  openCodePluginEntry,
+  unknownCheckout,
+} from "../../../scripts/opencode-entry.ts";
 import type { HarnessName } from "../../../scripts/installation.ts";
 
-const usage =
-  "usage: uninstall.sh [--harness {claude,codex,grok}] [--destination DESTINATION]";
+const usage = `usage: uninstall.sh [--harness {${harnessNames.join(",")}}] [--destination DESTINATION]`;
 
 /**
  * removes recorded native-harness installation files
@@ -32,7 +37,7 @@ export function main(argv = process.argv.slice(2)): number {
       if (value === undefined || value === "" || value.startsWith("-"))
         throw new InstallationError(`argument ${flag}: expected one argument`);
       if (flag === "--harness") {
-        if (value !== "claude" && value !== "codex" && value !== "grok")
+        if (!isHarnessName(value))
           throw new InstallationError(`invalid harness: ${value}`);
         harness = value;
       } else destination = value;
@@ -41,6 +46,11 @@ export function main(argv = process.argv.slice(2)): number {
       destination ?? defaultAgentDestination(harness),
       { harness },
     );
+    // the receipt records no checkout, so the entry carries a placeholder
+    if (harness === "opencode")
+      process.stdout.write(
+        `remove this entry from the "plugins" list of opencode.json, which essential never edits; replace ${unknownCheckout} with the checkout it was installed from and match any options you set:\n${openCodePluginEntry(unknownCheckout)}\n`,
+      );
     return result.preserved > 0 ? 1 : 0;
   } catch (error) {
     process.stderr.write(`${usage}\nuninstall: ${(error as Error).message}\n`);

@@ -10,11 +10,24 @@ import {
   readSnapshot,
 } from "./installation/transaction.ts";
 import type { FileChange, FileSnapshot } from "./installation/transaction.ts";
+import { openCodeConfigDirectory } from "./opencode-entry.ts";
 import { planWriteGrant } from "./installation/write-grant.ts";
 import type { WriteGrantPaths } from "./installation/write-grant.ts";
 
+/** every harness native agent installation supports */
+export const harnessNames = ["claude", "codex", "grok", "opencode"] as const;
+
 /** harnesses supported by native agent installation */
-export type HarnessName = "claude" | "codex" | "grok";
+export type HarnessName = (typeof harnessNames)[number];
+
+/**
+ * narrows text to a supported harness name
+ * @param value text to test
+ * @returns whether the text names a supported harness
+ */
+export function isHarnessName(value: string): value is HarnessName {
+  return (harnessNames as readonly string[]).includes(value);
+}
 
 /** a generated file relative to the agent destination */
 export interface InstallationFile {
@@ -151,8 +164,9 @@ export function installManagedFiles(
         )
       : undefined;
   if (attachment?.change !== undefined) changes.push(attachment.change);
+  // OpenCode allows external directories by default, so it never needs a grant
   const grant =
-    options.writeGrant === undefined
+    harness === "opencode" || options.writeGrant === undefined
       ? { changes: [] }
       : planWriteGrant(harness, options.writeGrant);
   changes.push(...grant.changes);
@@ -251,6 +265,7 @@ export function uninstallAgents(
  * @returns absolute destination directory
  */
 export function defaultAgentDestination(harness: HarnessName): string {
+  if (harness === "opencode") return resolve(openCodeConfigDirectory(), "agents");
   const home =
     harness === "claude"
       ? resolve(homedir(), ".claude")

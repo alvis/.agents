@@ -16,6 +16,29 @@ export interface FakeSyntheticInput {
 /** an MCP server entry as the host's editor holds it */
 export type FakeServerConfig = Record<string, unknown>;
 
+/** a skill as the host's skill editor holds it */
+export interface FakeSkill {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly path: string;
+  readonly content: string;
+}
+
+/** how a command is invoked, as the host passes it to `execute` */
+export interface FakeCommandInvocation {
+  readonly sessionID: string;
+  readonly prompt: { readonly text: string };
+  readonly delivery: "steer" | "queue";
+}
+
+/** a command as the host's command editor holds it */
+export interface FakeCommandDefinition {
+  readonly name: string;
+  readonly description?: string;
+  readonly execute: (input: FakeCommandInvocation) => Promise<void>;
+}
+
 /** a host event delivered to `event.subscribe` iterators */
 export interface FakeEvent {
   readonly data: Record<string, unknown>;
@@ -36,6 +59,12 @@ export interface FakeOpenCodeContextParams {
   readonly mcp?: Readonly<Record<string, FakeServerConfig>>;
   /** whether an admitted synthetic message appears in the transcript under the id it was admitted with, defaulting to true */
   readonly echoSynthetic?: boolean;
+  /** skills already registered by the host or another plugin */
+  readonly skills?: readonly FakeSkill[];
+  /** commands already registered by the host or another plugin */
+  readonly commands?: readonly FakeCommandDefinition[];
+  /** the plugin options the host passes to setup */
+  readonly options?: Readonly<Record<string, unknown>>;
 }
 
 type Callback = (input: never) => Promise<void> | void;
@@ -52,6 +81,12 @@ export interface FakeOpenCodeContext {
   readonly invoke: (domain: string, name: string, input: unknown) => Promise<void>;
   /** runs every MCP transform over the seeded servers and returns the resulting configuration */
   readonly configureMcp: () => Record<string, FakeServerConfig>;
+  /** runs every skill transform over the seeded skills, as the host does at setup and reload, and returns the result by id */
+  readonly configureSkills: () => Record<string, FakeSkill>;
+  /** runs every command transform over the seeded commands, as the host does at setup and reload, and returns the result by name */
+  readonly configureCommands: () => Record<string, FakeCommandDefinition>;
+  /** runs a configured command as the host's command endpoint does */
+  readonly runCommand: (name: string, input: FakeCommandInvocation) => Promise<void>;
   /** delivers an event to every open subscription whose type filter admits it */
   readonly emit: (event: FakeEvent) => void;
   /** ends every open subscription with an error, as a failing host event stream does */
@@ -90,7 +125,43 @@ export function createFakeOpenCodeContext(params: FakeOpenCodeContextParams): Fa
     transcripts.set(sessionID, [...(transcripts.get(sessionID) ?? []), message]);
   };
 
+  const skillTransforms: ((editor: unknown) => void)[] = [];
+  const commandTransforms: ((editor: unknown) => void)[] = [];
+  // the host answers `list` from what its transforms last produced, with its own entries seeded
+  let appliedSkills = new Map((params.skills ?? []).map((skill) => [skill.id, skill] as const));
+  let appliedCommands = new Map((params.commands ?? []).map((command) => [command.name, command] as const));
+  const location = { directory: params.directory };
+  // a throw inside a transform kills the plugin's registrations in the host: its hooks and contributions are gone and its hook callbacks never run
+  let failed = false;
+  const failPlugin = (): void => {
+    failed = true;
+    hooks.clear();
+    order.length = 0;
+    transforms.length = 0;
+    skillTransforms.length = 0;
+    commandTransforms.length = 0;
+    appliedSkills = new Map((params.skills ?? []).map((skill) => [skill.id, skill] as const));
+    appliedCommands = new Map((params.commands ?? []).map((command) => [command.name, command] as const));
+  };
+  const runTransforms = (list: readonly ((editor: unknown) => void)[], editor: unknown): void => {
+    try {
+      for (const transform of list) transform(editor);
+    } catch (error) {
+      failPlugin();
+      throw error;
+    }
+  };
+
   const context = {
+    options: params.options ?? {},
+    skill: {
+      list: async () => ({ location, data: [...appliedSkills.values()] }),
+      transform: async (callback: (editor: unknown) => void) => { skillTransforms.push(callback); return { dispose: async () => {} }; },
+    },
+    command: {
+      list: async () => ({ location, data: [...appliedCommands.values()].map(({ name, description }) => ({ name, description })) }),
+      transform: async (callback: (editor: unknown) => void) => { commandTransforms.push(callback); return { dispose: async () => {} }; },
+    },
     location: {
       directory: params.directory,
       project: { id: "project", directory: params.projectDirectory ?? params.directory, canonical: params.projectDirectory ?? params.directory },
@@ -153,6 +224,7 @@ export function createFakeOpenCodeContext(params: FakeOpenCodeContextParams): Fa
     synthetic,
     registered: () => [...order],
     invoke: async (domain, name, input) => {
+      if (failed) return;
       const callback = hooks.get(`${domain}:${name}`);
       if (callback === undefined) throw new Error(`no ${domain} ${name} hook registered`);
       await callback(input as never);
@@ -164,8 +236,40 @@ export function createFakeOpenCodeContext(params: FakeOpenCodeContextParams): Fa
         list: () => [...servers.entries()],
         set: (name: string, config: FakeServerConfig) => { servers.set(name, config); },
       };
-      for (const transform of transforms) transform(editor);
+      runTransforms(transforms, editor);
       return Object.fromEntries(servers);
+    },
+    configureSkills: () => {
+      const skills = new Map((params.skills ?? []).map((skill) => [skill.id, skill] as const));
+      const editor = {
+        list: () => [...skills.values()],
+        get: (id: string) => skills.get(id),
+        // the host replaces a skill added under an id it already holds, without an error
+        add: (skill: FakeSkill) => { skills.set(skill.id, skill); },
+        update: (id: string, update: (skill: { -readonly [Key in keyof FakeSkill]: FakeSkill[Key] }) => void) => {
+          const held = skills.get(id);
+          if (held === undefined) return;
+          const copy = { ...held };
+          update(copy);
+          skills.set(id, copy);
+        },
+        remove: (id: string) => { skills.delete(id); },
+      };
+      runTransforms(skillTransforms, editor);
+      appliedSkills = skills;
+      return Object.fromEntries(skills);
+    },
+    configureCommands: () => {
+      const commands = new Map((params.commands ?? []).map((command) => [command.name, command] as const));
+      const editor = { add: (command: FakeCommandDefinition) => { commands.set(command.name, command); } };
+      runTransforms(commandTransforms, editor);
+      appliedCommands = commands;
+      return Object.fromEntries(commands);
+    },
+    runCommand: async (name, input) => {
+      const command = appliedCommands.get(name);
+      if (command === undefined) throw new Error(`no command ${name} configured`);
+      await command.execute(input);
     },
     emit: (event) => {
       for (const subscriber of subscribers) {

@@ -3,13 +3,21 @@
 /** @import { PermissionEvaluation } from "@opencode/plugin/dist/promise/permission.js" */
 /** @import { SessionContext, SessionIdle, SessionPrompt } from "@opencode/plugin/dist/promise/session.js" */
 /** @import { ToolHooks } from "@opencode/plugin/dist/promise/tool.js" */
+/** @import { PluginFileReader } from "./plugin-files.js" */
+/** @import { PluginModel } from "./plugin-selection.js" */
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
-import { lstat, readFile, realpath } from "node:fs/promises"
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { findCopiedOpenCodeInstalls, openCodeConfigDirectory } from "../../plugins/essential/scripts/opencode-entry.ts"
+import { createPluginFileReader } from "./plugin-files.js"
+import { loadPlugins } from "./plugin-selection.js"
+import { loadSkills, registerSkills } from "./plugin-skills.js"
 
 const enforcementModes = ["after", "before", "context", "domain", "prompt", "stop", "unavailable"]
+// every file under a domain plugin's hooks/ that the domain runtime reads, which is the plugin's policy and the three payloads
+const domainPluginFiles = ["context.json", "ALLAGENT.md", "MAINAGENT.md", "SUBAGENT.md"]
 const sourceEvents = ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]
 // OpenCode V2 renamed these tool input fields; guards read the canonical Claude-shaped names
 const canonicalToolFields = {
@@ -21,39 +29,54 @@ const canonicalToolFields = {
 }
 
 /**
- * OpenCode V2 plugin entry for the projection this file sits in; `Plugin.define` is identity, so the plain object needs no npm import
+ * OpenCode V2 plugin entry for the marketplace checkout this file sits in; `Plugin.define` is identity, so the plain object needs no npm import
  * @type {Plugin.Plugin}
  */
-export default createPlugin(resolve(dirname(fileURLToPath(import.meta.url)), ".."))
+export default createPlugin(resolve(dirname(fileURLToPath(import.meta.url)), "../.."))
 
 /**
- * creates the plugin bound to one projected config root; the host loads only the default export
- * @param {string} configRoot the OpenCode config directory holding the projection
- * @returns {Plugin.Plugin} the plugin whose setup reads that projection
+ * creates the plugin bound to one marketplace checkout; the host loads only the default export
+ * @param {string} repoRoot the marketplace checkout holding `plugins/`
+ * @returns {Plugin.Plugin} the plugin whose setup loads that checkout's plugins in place
  */
-export function createPlugin(configRoot) {
-  // the host refuses a second plugin with an id already loaded, so the project copy, which the user copy defers to, needs its own
-  const id = basename(configRoot) === ".opencode" ? "alvis-marketplace-project" : "alvis-marketplace"
-  return { id, setup: (context) => setup(configRoot, context) }
+export function createPlugin(repoRoot) {
+  return { id: "alvis-marketplace", setup: (context) => setup(repoRoot, context) }
 }
 
 /**
- * registers the projection's hooks against one OpenCode location
- * @param {string} configRoot the OpenCode config directory holding the projection
+ * registers the selected plugins' hooks against one OpenCode location
+ * @param {string} repoRoot the marketplace checkout holding `plugins/`
  * @param {Plugin.Context} context the host plugin context
  * @returns {Promise<Plugin.Cleanup>} cleanup ending the session-event subscription
  */
-async function setup(configRoot, context) {
-  const { contract, manifest } = await loadProjection(configRoot)
+async function setup(repoRoot, context) {
+  const contract = await readContract(repoRoot)
   const directory = context.location.directory
-  const log = createLogger(manifest.manager)
-  if (await isSuppressedByProjectProjection(manifest, contract, context.location.project.directory)) {
-    log("info", "skipped user projection because the project has its own", { directory })
+  const log = createLogger(contract.manager)
+  // the same finder as the installer's refusal, which checks only the user config folder; the adapter also checks the project's `.opencode`
+  const copies = findCopiedOpenCodeInstalls([openCodeConfigDirectory(), join(context.location.project.directory, ".opencode")])
+  if (copies.length > 0) {
+    // the host refuses a second plugin with this id, and a copy's own adapter would double every hook, so nothing registers beside a copy
+    log("warn", "stood down because a copied Alvis OpenCode install exists; remove these paths to load from the checkout", {
+      directory,
+      remove: copies.flatMap(({ paths }) => paths),
+      check: copies.flatMap(({ unlisted }) => unlisted),
+    })
     return () => {}
   }
-  const adapter = createAdapter({ configRoot, context, contract, directory, log, manifest })
-  const modelContextProtocolServers = await readModelContextProtocolServers(configRoot, manifest, contract.opencode_mcp_environment)
+  const reader = createPluginFileReader(repoRoot)
+  const plugins = await loadPlugins({ contract, reader, repoRoot, requested: context.options?.plugins })
+  for (const plugin of plugins) for (const receipt of plugin.hooks) validateHookReceipt(receipt, plugin)
+  // every file a receipt names must read now, so an unreadable or escaping one refuses setup instead of failing a later call
+  const resources = new Set(plugins.flatMap((plugin) => plugin.hooks.flatMap(receiptResources)))
+  await Promise.all([...resources].map((resource) => reader.read(resource)))
+  const adapter = createAdapter({ context, contract, directory, log, plugins, reader, repoRoot })
+  await adapter.preflightDomainResources()
+  const modelContextProtocolServers = await readModelContextProtocolServers(reader, plugins, contract.opencode_mcp_environment)
+  // skills and commands register first: a name collision refuses setup before any hook is live
+  const skillRegistrations = await registerSkills({ context, skills: await loadSkills({ plugins, reader }) })
   const registrations = await Promise.all([
+    ...skillRegistrations,
     context.mcp.transform((editor) => addModelContextProtocolServers(editor, modelContextProtocolServers, log)),
     context.session.hook("context", adapter.injectContext),
     context.session.hook("prompt", adapter.submitPrompt),
@@ -64,7 +87,7 @@ async function setup(configRoot, context) {
   ])
   const subscription = new AbortController()
   void adapter.retireDeletedSessions(subscription.signal)
-  log("info", "registered hooks", { directory, registrations: registrations.length })
+  log("info", "registered hooks", { directory, plugins: plugins.map((plugin) => plugin.name), registrations: registrations.length })
   return () => {
     subscription.abort()
     adapter.clear()
@@ -72,14 +95,14 @@ async function setup(configRoot, context) {
 }
 
 /**
- * binds hook handlers to one loaded projection and location
- * @param {{ configRoot: string, context: Plugin.Context, contract: Record<string, any>, directory: string, log: Logger, manifest: Record<string, any> }} params adapter inputs
+ * binds hook handlers to the loaded plugins and one location
+ * @param {{ context: Plugin.Context, contract: Record<string, any>, directory: string, log: Logger, plugins: PluginModel[], reader: PluginFileReader, repoRoot: string }} params adapter inputs
  * @returns the hook handlers and their state reset
  */
-function createAdapter({ configRoot, context, contract, directory, log, manifest }) {
-  const hookBindings = manifest.plugins.flatMap((plugin) => plugin.hooks.map((receipt) => ({ plugin, receipt })))
+function createAdapter({ context, contract, directory, log, plugins, reader, repoRoot }) {
+  const hookBindings = plugins.flatMap((plugin) => plugin.hooks.map((receipt) => ({ plugin, receipt })))
   const domainRuntimeResource = resolveDomainRuntimeResource(hookBindings)
-  const domainPlugins = manifest.plugins.filter((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))
+  const domainPlugins = plugins.filter((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))
   // one deduplicated note set per session, reset by each prompt so hook output lasts exactly one turn
   const turnNotes = new Map()
   const transientDomainReceipts = new Map()
@@ -88,10 +111,11 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
   const guardedCalls = new Map()
   // each session's current Stop episode, held in memory so a drifting transcript cannot admit a second correction in one turn
   const stopEpisodes = new Map()
-  const projectionIdentity = createHash("sha256").update(JSON.stringify(manifest.file_digests)).digest("hex")
-  const domainIdentity = (sessionID, audience) => ["opencode", sessionID, configRoot, directory, audience, projectionIdentity]
+  // the domain runtime hashes each payload and policy into the receipt it keeps under this identity, so an edit refreshes delivery
+  // without the identity changing; a changing identity would discard the domains the session has already activated
+  const domainIdentity = (sessionID, audience) => ["opencode", sessionID, repoRoot, directory, audience]
   const audienceOf = (sessionID) => resolveSessionAudience(context.session, sessionID)
-  const run = (plugin, receipt, input) => runHookReceipt(configRoot, manifest, plugin, receipt, input, directory)
+  const run = (plugin, receipt, input) => runHookReceipt(reader, plugin, receipt, input, directory)
   // a V2 shell call may name its own working directory, which the host resolves against the location
   const workingDirectoryOf = (toolInput) => isRecord(toolInput) && typeof toolInput.cwd === "string" ? resolve(directory, toolInput.cwd) : directory
 
@@ -109,9 +133,18 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
   }
 
   const domainRuntime = async () => {
-    if (domainRuntimeResource === undefined) throw new Error("Alvis domain runtime is unavailable")
-    const runtime = await readManagedFile(configRoot, manifest, domainRuntimeResource)
+    const runtime = await reader.read(domainRuntimeResource)
     return import(pathToFileURL(runtime.path).href)
+  }
+
+  // the domain runtime reads each domain plugin's policy and every payload itself, with no regard for which ones a receipt names, so
+  // each is read through the contained reader first and an unreadable or escaping one refuses; an absent payload is simply not delivered
+  const preflightDomainResources = async () => {
+    if (domainPlugins.length === 0) return
+    await Promise.all([
+      reader.read(domainRuntimeResource),
+      ...domainPlugins.flatMap((plugin) => domainPluginFiles.map((file) => reader.readIfPresent(`${plugin.name}/hooks/${file}`))),
+    ])
   }
 
   const domainContext = async (sessionID, evidence, reconstruct) => {
@@ -123,22 +156,13 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
       log("warn", "could not resolve domain audience", { error: /** @type {Error} */ (error).message, sessionID })
       return ""
     }
-    for (const plugin of domainPlugins) {
-      const resources = new Set(plugin.hooks.filter((receipt) => receipt.enforcement_mode === "domain")
-        .flatMap((receipt) => [
-          receipt.managed_resource,
-          receipt.requirements.supporting_resource,
-          ...(receipt.requirements.supporting_resources ?? []),
-          receipt.requirements.runtime_resource,
-        ].filter((resource) => resource !== undefined)))
-      for (const resource of resources) await readManagedFile(configRoot, manifest, resource)
-    }
+    await preflightDomainResources()
     const { resolveDomainContext, readDomainReceipt, writeDomainReceipt } = await domainRuntime()
     const identity = domainIdentity(sessionID, audience)
     const receiptKey = JSON.stringify(identity)
     const transientReceipt = transientDomainReceipts.get(receiptKey)
     const result = resolveDomainContext({
-      plugins: domainPlugins.map((plugin) => ({ name: plugin.name, path: join(configRoot, plugin.bundle_path) })),
+      plugins: domainPlugins.map((plugin) => ({ name: plugin.name, path: plugin.root })),
       audience: audience === "root" ? "main" : "subagent",
       cwd: directory,
       evidence,
@@ -170,6 +194,8 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
   }
 
   return {
+    preflightDomainResources,
+
     clear() {
       turnNotes.clear()
       transientDomainReceipts.clear()
@@ -179,7 +205,7 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
 
     /** @param {SessionContext} request model request receiving the system context */
     async injectContext(request) {
-      const system = await buildSystemContext({ audienceOf, configRoot, contract, directory, log, manifest, sessionID: request.sessionID })
+      const system = await buildSystemContext({ audienceOf, contract, directory, log, plugins, reader, repoRoot, sessionID: request.sessionID })
       request.system.push({ type: "text", text: system })
       const activeContext = await domainContext(request.sessionID, {}, true)
       if (activeContext) request.system.push({ type: "text", text: activeContext })
@@ -307,11 +333,16 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
           const sessionID = event.data.sessionID
           forgetSession(sessionID)
           if (domainPlugins.length === 0) continue
-          const { deleteDomainReceipt } = await domainRuntime()
-          for (const audience of ["root", "child"]) {
-            const identity = domainIdentity(sessionID, audience)
-            transientDomainReceipts.delete(JSON.stringify(identity))
-            deleteDomainReceipt(identity)
+          // a failed retirement is logged and the next event still runs, so one bad event never ends the subscription
+          try {
+            const { deleteDomainReceipt } = await domainRuntime()
+            for (const audience of ["root", "child"]) {
+              const identity = domainIdentity(sessionID, audience)
+              transientDomainReceipts.delete(JSON.stringify(identity))
+              deleteDomainReceipt(identity)
+            }
+          } catch (error) {
+            log("error", "could not retire domain receipts", { error: /** @type {Error} */ (error).message, sessionID })
           }
         }
       } catch (error) {
@@ -389,6 +420,7 @@ function createAdapter({ configRoot, context, contract, directory, log, manifest
   }
 }
 
+// receipts come from scripts/opencode_hook_receipts.ts, which another harness's work also edits, so the adapter re-checks them before it imports or spawns anything; delete this guard and its adapter.seams.spec.ts cases once that resolver's validation becomes the single authority
 function resolveDomainRuntimeResource(hookBindings) {
   const resources = new Set(hookBindings
     .filter(({ receipt }) => receipt.enforcement_mode === "domain")
@@ -440,20 +472,21 @@ function validMcpEnvironment(environments) {
   )
 }
 
+/**
+ * reads the projection contract that sits beside the adapter in the checkout
+ * @param {string} repoRoot the marketplace checkout
+ * @returns {Promise<Record<string, any>>} the validated contract
+ */
+async function readContract(repoRoot) {
+  const contract = await readJson(join(repoRoot, "scripts", "opencode_contract.json"))
+  validateContract(contract)
+  return contract
+}
+
 function validateContract(contract) {
-  const stringKeys = [
-    "manager",
-    "canonical_skill",
-    "canonical_command",
-    "projected_skill",
-    "projected_command",
-    "canonical_bundle_path",
-    "projected_bundle_path",
-  ]
+  const stringKeys = ["manager", "plugin_path_notation"]
   if (
     stringKeys.some((key) => typeof contract?.[key] !== "string") ||
-    !Number.isInteger(contract?.schema_version) ||
-    contract?.skill_separator !== "-" ||
     !isRecord(contract?.opencode_hooks) ||
     !validMcpEnvironment(contract?.opencode_mcp_environment)
   ) {
@@ -467,20 +500,20 @@ function isStringSet(value) {
     new Set(value).size === value.length
 }
 
-function isBundleResource(resource, plugin, manifest) {
-  return typeof resource === "string" &&
-    resource.startsWith(`${plugin.bundle_path}/`) &&
-    Object.hasOwn(manifest.file_digests, resource)
+// a receipt resource is relative to `<repo>/plugins/`, so it starts with the owning plugin's name
+function isPluginResource(resource, plugin) {
+  return typeof resource === "string" && resource.startsWith(`${plugin.name}/`)
 }
 
-function validateHookReceipt(receipt, plugin, manifest) {
+// receipts come from scripts/opencode_hook_receipts.ts, which another harness's work also edits, so the adapter re-checks them before it imports or spawns anything; delete this guard and its adapter.seams.spec.ts cases once that resolver's validation becomes the single authority
+function validateHookReceipt(receipt, plugin) {
   const requirements = receipt?.requirements
   if (
     !isStringSet(receipt?.audiences) ||
     receipt.audiences.length === 0 ||
     receipt.audiences.some((audience) => !["root", "child"].includes(audience)) ||
     !enforcementModes.includes(receipt?.enforcement_mode) ||
-    !isBundleResource(receipt?.managed_resource, plugin, manifest) ||
+    !isPluginResource(receipt?.managed_resource, plugin) ||
     !isStringSet(receipt?.permission_actions) ||
     !isRecord(requirements) ||
     Object.entries(requirements).some(([key, value]) =>
@@ -493,101 +526,14 @@ function validateHookReceipt(receipt, plugin, manifest) {
     receipt?.source_plugin !== plugin.name ||
     typeof receipt?.source_scope !== "string" ||
     !isStringSet(receipt?.tool_aliases) ||
-    (requirements.supporting_resource !== undefined && !isBundleResource(requirements.supporting_resource, plugin, manifest)) ||
-    (requirements.supporting_resources ?? []).some((resource) => !isBundleResource(resource, plugin, manifest))
+    (requirements.supporting_resource !== undefined && !isPluginResource(requirements.supporting_resource, plugin)) ||
+    (requirements.supporting_resources ?? []).some((resource) => !isPluginResource(resource, plugin)) ||
+    // only a domain receipt may name another plugin's runtime, and only Essential's, which every plugin declares as a dependency
+    (requirements.runtime_resource !== undefined &&
+      !(receipt.enforcement_mode === "domain" ? requirements.runtime_resource.startsWith("essential/") : isPluginResource(requirements.runtime_resource, plugin)))
   ) {
     throw new Error("invalid Alvis OpenCode hook receipt")
   }
-  const runtimeResource = requirements.runtime_resource
-  if (runtimeResource !== undefined && (!Object.hasOwn(manifest.file_digests, runtimeResource) ||
-    (receipt.enforcement_mode !== "domain" && !runtimeResource.startsWith(`${plugin.bundle_path}/`)))) {
-    throw new Error("invalid Alvis OpenCode hook receipt")
-  }
-}
-
-function validateManifest(manifest, contract) {
-  if (
-    manifest?.manager !== contract.manager ||
-    manifest?.schema_version !== contract.schema_version ||
-    !["project", "user"].includes(manifest?.scope) ||
-    !Array.isArray(manifest?.plugins) ||
-    !isRecord(manifest?.file_digests)
-  ) {
-    throw new Error("invalid Alvis OpenCode manifest")
-  }
-  const names = new Set()
-  for (const plugin of manifest.plugins) {
-    if (
-      typeof plugin?.name !== "string" ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(plugin.name) ||
-      plugin.bundle_path !== `alvis/plugins/${plugin.name}` ||
-      !Array.isArray(plugin.hooks) ||
-      names.has(plugin.name)
-    ) {
-      throw new Error("invalid Alvis OpenCode plugin receipt")
-    }
-    for (const receipt of plugin.hooks) validateHookReceipt(receipt, plugin, manifest)
-    names.add(plugin.name)
-  }
-  if (!names.has("essential")) {
-    throw new Error("Alvis OpenCode projection requires essential")
-  }
-}
-
-async function readManagedFile(root, manifest, relativePath) {
-  if (isAbsolute(relativePath) || relativePath.split("/").includes("..")) {
-    throw new Error(`unsafe managed path ${relativePath}`)
-  }
-  const expectedDigest = manifest.file_digests[relativePath]
-  if (!/^[0-9a-f]{64}$/.test(expectedDigest ?? "")) {
-    throw new Error(`unmanaged runtime file ${relativePath}`)
-  }
-  let current = root
-  for (const segment of relativePath.split("/")) {
-    current = join(current, segment)
-    const status = await lstat(current)
-    if (status.isSymbolicLink()) {
-      throw new Error(`symlinked runtime path ${relativePath}`)
-    }
-  }
-  const [resolvedRoot, resolvedFile] = await Promise.all([realpath(root), realpath(current)])
-  const containment = relative(resolvedRoot, resolvedFile)
-  if (containment.startsWith("..") || isAbsolute(containment)) {
-    throw new Error(`runtime path escapes projection ${relativePath}`)
-  }
-  const content = await readFile(resolvedFile)
-  const digest = createHash("sha256").update(content).digest("hex")
-  if (digest !== expectedDigest) {
-    throw new Error(`managed runtime file was modified ${relativePath}`)
-  }
-  return { path: resolvedFile, text: content.toString("utf8") }
-}
-
-async function loadProjection(root, expectedContract) {
-  const manifestFile = join(root, "alvis", "manifest.json")
-  const manifestStatus = await lstat(manifestFile)
-  if (manifestStatus.isSymbolicLink() || !manifestStatus.isFile()) {
-    throw new Error("projection manifest is not a regular file")
-  }
-  const [contract, manifest] = await Promise.all([
-    readJson(join(root, "alvis", "contract.json")),
-    readJson(manifestFile),
-  ])
-  validateContract(contract)
-  if (
-    expectedContract &&
-    (contract.manager !== expectedContract.manager ||
-      contract.schema_version !== expectedContract.schema_version ||
-      contract.skill_separator !== expectedContract.skill_separator)
-  ) {
-    throw new Error("project projection contract differs from user projection")
-  }
-  validateManifest(manifest, contract)
-  await Promise.all([
-    readManagedFile(root, manifest, "alvis/contract.json"),
-    readManagedFile(root, manifest, "plugins/alvis-marketplace.js"),
-  ])
-  return { contract, manifest }
 }
 
 function openCodeChildEnvironment(pluginRoot) {
@@ -669,19 +615,26 @@ function parseStopOutput(result) {
     : undefined
 }
 
-async function runHookReceipt(projectionRoot, manifest, plugin, receipt, input, workingDirectory) {
-  const resources = [
+/**
+ * lists every plugin file a receipt names, with the executable or payload first
+ * @param {Record<string, any>} receipt a hook receipt
+ * @returns {string[]} paths relative to `<repo>/plugins/`
+ */
+function receiptResources(receipt) {
+  return [
     receipt.managed_resource,
     receipt.requirements.supporting_resource,
     ...(receipt.requirements.supporting_resources ?? []),
+    receipt.requirements.runtime_resource,
   ].filter((value) => typeof value === "string")
-  const managedFiles = await Promise.all(
-    resources.map((relativePath) => readManagedFile(projectionRoot, manifest, relativePath)),
-  )
-  const executable = managedFiles[0]
+}
+
+async function runHookReceipt(reader, plugin, receipt, input, workingDirectory) {
+  const pluginFiles = await Promise.all(receiptResources(receipt).map((relativePath) => reader.read(relativePath)))
+  const executable = pluginFiles[0]
   return runProcess({
     command: executable.path.endsWith(".sh") ? ["bash", executable.path] : [executable.path],
-    environment: openCodeChildEnvironment(join(projectionRoot, plugin.bundle_path)),
+    environment: openCodeChildEnvironment(plugin.root),
     input: JSON.stringify(input),
     workingDirectory,
   })
@@ -693,7 +646,7 @@ function expandPluginRoot(value, pluginRoot) {
     : value
 }
 
-// OpenCode expands no plugin root in a local MCP server's command, so the projection substitutes the projected bundle path, as Claude Code does for ${CLAUDE_PLUGIN_ROOT}
+// OpenCode expands no plugin root in a local MCP server's command, so the adapter substitutes the plugin's repo path, as Claude Code does for ${CLAUDE_PLUGIN_ROOT}
 function translateModelContextProtocolServer(server, pluginRoot, environment = {}) {
   if (server?.type === "http" && typeof server.url === "string") {
     // the host schema rejects an explicit undefined, so a server without headers omits the key
@@ -717,16 +670,27 @@ function translateModelContextProtocolServer(server, pluginRoot, environment = {
   throw new Error("unsupported Claude MCP server definition")
 }
 
-// the transform callback is synchronous, so every digest-checked definition is read during setup
-async function readModelContextProtocolServers(projectionRoot, manifest, environments = {}) {
+function parseModelContextProtocolDefinition(text, source) {
+  let definition
+  try {
+    definition = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`invalid MCP definition ${source}: ${/** @type {Error} */ (error).message}`, { cause: error })
+  }
+  if (!isRecord(definition)) throw new Error(`invalid MCP definition ${source}: not an object`)
+  return definition
+}
+
+// the transform callback is synchronous, so every definition is read during setup
+async function readModelContextProtocolServers(reader, plugins, environments = {}) {
   const servers = []
-  for (const plugin of manifest.plugins) {
-    const relativePath = `${plugin.bundle_path}/.mcp.json`
-    if (!Object.hasOwn(manifest.file_digests, relativePath)) continue
-    const source = JSON.parse((await readManagedFile(projectionRoot, manifest, relativePath)).text)
+  for (const plugin of plugins) {
+    const definition = await reader.readIfPresent(`${plugin.name}/.mcp.json`)
+    if (definition === undefined) continue
+    const source = parseModelContextProtocolDefinition(definition.text, `${plugin.name}/.mcp.json`)
     for (const [name, server] of Object.entries(source.mcpServers ?? {})) {
       servers.push({
-        config: translateModelContextProtocolServer(server, join(projectionRoot, plugin.bundle_path), environments[name]),
+        config: translateModelContextProtocolServer(server, plugin.root, environments[name]),
         name,
         plugin: plugin.name,
       })
@@ -751,9 +715,9 @@ function addModelContextProtocolServers(editor, servers, log) {
   }
 }
 
-async function readReceiptPayload(projectionRoot, manifest, plugin, receipt) {
-  const payload = await readManagedFile(projectionRoot, manifest, receipt.managed_resource)
-  return payload.text.replaceAll("{{PLUGIN_DIR}}", join(projectionRoot, plugin.bundle_path))
+async function readReceiptPayload(reader, plugin, receipt) {
+  const payload = await reader.read(receipt.managed_resource)
+  return payload.text.replaceAll("{{PLUGIN_DIR}}", plugin.root)
 }
 
 async function resolveSessionAudience(sessions, sessionID) {
@@ -765,17 +729,16 @@ async function resolveSessionAudience(sessions, sessionID) {
   return session.parentID ? "child" : "root"
 }
 
-function buildIdentifierContext(contract) {
+function buildIdentifierContext(contract, repoRoot) {
   return [
     "## Alvis OpenCode projection",
     "",
-    `- \`${contract.canonical_skill}\` and \`${contract.canonical_command}\` map to \`${contract.projected_skill}\` and \`${contract.projected_command}\`.`,
-    `- \`${contract.canonical_bundle_path}\` maps to \`${contract.projected_bundle_path}\` under this OpenCode config root.`,
+    `- \`${contract.plugin_path_notation}\` maps to \`${join(repoRoot, "plugins")}/<plugin>/<path>\`.`,
     "- OpenCode child sessions are subagent-tool sessions; persistent teammate identities and direct peer messaging are unavailable.",
   ].join("\n")
 }
 
-async function buildSystemContext({ audienceOf, configRoot, contract, directory, log, manifest, sessionID }) {
+async function buildSystemContext({ audienceOf, contract, directory, log, plugins, reader, repoRoot, sessionID }) {
   let sessionAudience
   try {
     sessionAudience = await audienceOf(sessionID)
@@ -783,20 +746,19 @@ async function buildSystemContext({ audienceOf, configRoot, contract, directory,
     log("warn", "could not resolve session audience", { error: /** @type {Error} */ (error).message, sessionID })
   }
   // an unresolved session never receives root or child payloads
-  if (!sessionAudience) return buildIdentifierContext(contract)
+  if (!sessionAudience) return buildIdentifierContext(contract, repoRoot)
   const payloads = []
-  for (const plugin of manifest.plugins) {
+  for (const plugin of plugins) {
     const receipts = plugin.hooks
       .filter((receipt) => receipt.enforcement_mode === "context" && receipt.audiences.includes(sessionAudience))
       .sort((left, right) => left.source_order - right.source_order)
     for (const receipt of receipts) {
       if (receipt.managed_resource.endsWith(".md")) {
-        payloads.push(await readReceiptPayload(configRoot, manifest, plugin, receipt))
+        payloads.push(await readReceiptPayload(reader, plugin, receipt))
         continue
       }
       const result = await runHookReceipt(
-        configRoot,
-        manifest,
+        reader,
         plugin,
         receipt,
         receipt.source_event === "SessionStart" ? { source: "unknown" } : {},
@@ -806,28 +768,6 @@ async function buildSystemContext({ audienceOf, configRoot, contract, directory,
       if (context) payloads.push(context)
     }
   }
-  payloads.push(buildIdentifierContext(contract))
+  payloads.push(buildIdentifierContext(contract, repoRoot))
   return payloads.join("\n\n")
-}
-
-async function isSuppressedByProjectProjection(manifest, contract, projectDirectory) {
-  if (manifest.scope !== "user") return false
-  try {
-    const projectRoot = resolve(projectDirectory, ".opencode")
-    const project = await loadProjection(projectRoot, contract)
-    if (project.manifest.scope !== "project") return false
-    await Promise.all(
-      project.manifest.plugins.flatMap((plugin) =>
-        plugin.hooks.flatMap((receipt) =>
-          [receipt.managed_resource, receipt.requirements.supporting_resource]
-            .filter((value) => typeof value === "string")
-            .map((relativePath) => readManagedFile(projectRoot, project.manifest, relativePath)),
-        ),
-      ),
-    )
-    return true
-  } catch {
-    // an absent or invalid project projection leaves the user projection active
-    return false
-  }
 }

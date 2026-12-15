@@ -15,7 +15,7 @@ Remove files recorded by `essential:install`. Bash and Bun must be available. Th
 ## Select the installation
 
 <installation>
-Use the active runtime's harness name: `claude`, `codex`, or `grok`. Determine it from the session rather than installed directories or inherited plugin-root variables. In OpenCode, report that its projector owns the installation; do not remove adapter-managed agents with this skill.
+Use the active runtime's harness name: `claude`, `codex`, `grok`, or `opencode`. Determine it from the session rather than installed directories or inherited plugin-root variables.
 
 Resolve `scripts/uninstall.sh` from this loaded skill's directory and run:
 
@@ -23,7 +23,9 @@ Resolve `scripts/uninstall.sh` from this loaded skill's directory and run:
 bash "<loaded skill directory>/scripts/uninstall.sh" --harness grok
 ```
 
-Replace `grok` with `claude` or `codex` for those runtimes. Pass `--destination <absolute-agent-directory>` when uninstalling a custom agent destination. Defaults match installation: `~/.claude/agents`, `${CODEX_HOME:-$HOME/.codex}/agents`, or `${GROK_HOME:-$HOME/.grok}/agents`.
+Replace `grok` with `claude`, `codex`, or `opencode` for those runtimes. Pass `--destination <absolute-agent-directory>` when uninstalling a custom agent destination. Defaults match installation: `~/.claude/agents`, `${CODEX_HOME:-$HOME/.codex}/agents`, `${GROK_HOME:-$HOME/.grok}/agents`, or `${XDG_CONFIG_HOME:-~/.config}/opencode/agents`.
+
+For `opencode`, uninstall removes only the recorded agents and prints the `plugins` entry to delete from `opencode.json`, with `<marketplace-checkout>` in place of the checkout, which the ownership record does not hold. Give it to the user: OpenCode keeps loading the plugins from the checkout until they delete that entry, because Essential never edits that file.
 </installation>
 
 ## Preserve ownership boundaries

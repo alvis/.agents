@@ -65,12 +65,12 @@ describe("OpenCode hook receipt command validation", () => {
         {
           audiences: ["root", "child"],
           enforcement_mode: "before",
-          managed_resource: `alvis/plugins/coding/${gate}`,
+          managed_resource: `coding/${gate}`,
           permission_actions: ["shell"],
           requirements: {
-            supporting_resource: `alvis/plugins/coding/${runtime}`,
+            supporting_resource: `coding/${runtime}`,
             supporting_resources: templates.map(
-              (template) => `alvis/plugins/coding/${template}`,
+              (template) => `coding/${template}`,
             ),
           },
           source_event: "PreToolUse",
@@ -86,14 +86,14 @@ describe("OpenCode hook receipt command validation", () => {
             ...params,
             pluginFiles: params.pluginFiles.filter((path) => path !== missing),
           }),
-        ).toThrow(/resource is not projected/);
+        ).toThrow(/resource is not in its plugin/);
       }
       expect(() =>
         resolveHookReceipts({
           ...params,
           pluginFiles: ["hooks/hooks.json", gate],
         }),
-      ).toThrow(/resource is not projected/);
+      ).toThrow(/resource is not in its plugin/);
     } finally {
       await removeTemporaryDirectory(pluginRoot);
     }
@@ -117,11 +117,11 @@ describe("OpenCode hook receipt command validation", () => {
         {
           audiences: ["root", "child"],
           enforcement_mode: "stop",
-          managed_resource: `alvis/plugins/essential/${script}`,
+          managed_resource: `essential/${script}`,
           permission_actions: [],
           requirements: {
-            supporting_resource: `alvis/plugins/essential/${runtime}`,
-            supporting_resources: [`alvis/plugins/essential/${prompt}`],
+            supporting_resource: `essential/${runtime}`,
+            supporting_resources: [`essential/${prompt}`],
           },
           source_event: "Stop",
           source_order: 0,
@@ -130,7 +130,7 @@ describe("OpenCode hook receipt command validation", () => {
           tool_aliases: [],
         },
       ]);
-      expect(() => resolveHookReceipts({ ...params, pluginFiles: ["hooks/hooks.json", script, runtime] })).toThrow(/resource is not projected/);
+      expect(() => resolveHookReceipts({ ...params, pluginFiles: ["hooks/hooks.json", script, runtime] })).toThrow(/resource is not in its plugin/);
     } finally {
       await removeTemporaryDirectory(pluginRoot);
     }
