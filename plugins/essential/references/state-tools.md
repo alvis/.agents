@@ -71,7 +71,7 @@ Intents state what happened and leave the derived writes, roll-ups, events, over
 | Intent | Effect |
 | --- | --- |
 | `{ finish: '<task>', evidence, summary, next? }` | Marks a planned or working leaf done with at least one proof: an evidence ref the stream holds, or `{ uri, summary?, revision? }` |
-| `{ start: '<task>' }` | Marks a planned leaf whose dependencies are done as working |
+| `{ start: '<task>' }` | Marks a planned leaf whose dependencies are done as working; the first start of a `planned` stream also moves the stream and its overview row to `working` |
 | `{ record: '<eventType>', subject, summary, evidence? }` | Appends one journal event; a wrong type is refused with the valid types |
 | `{ decide: '<slug>', headline, decision, rationale, provenance, status?, … }` | Writes `decisions/<slug>.mdcx` in the decision template's fields; `accepted` runs the blast-radius sweep of [decisions.md](../directions/decisions.md), and `supersedes` retires the decision it replaces |
 | `{ review: '<area>', findings, round?, reviewer?, tasks? }` | Adds or updates the findings of one review area of [reviews.md](reviews.md); a finding naming a held `ref` updates it, and `reviewer` is required for a new area |
@@ -105,8 +105,13 @@ Runs the lifecycle of a stream; `stream` defaults to the session's open one. The
 | `approve-plan` | `plan`, `source` | Splits the plan exactly as approved into its three projections, saves them, then journals the approval |
 | `checkpoint` | `op`: `track`, `dirty` (`reason`, `eventId`), `complete` (`generation?`, `files?`) | Runs the checkpoint protocol of [checkpoint.md](../directions/checkpoint.md) |
 | `handover` | `summary`, `next` (at most 200 characters), `skip?` | Writes the journal event, overview row, and checkpoint, then releases the lease, reporting each step |
+| `submit` | `submission`, `blockedOn?`, `summary`, `next?` | Moves a `planned` or `working` stream whose required leaves are all done to `reviewing`, recording the `state:submission` attributes as given; a `reviewing` stream submitting again replaces its submission; `blockedOn` names the landing or acceptance wait, and without it a blocker the stream already carries stays |
+| `complete` | `landing`, `promotion`, `pullRequests?`, `outlives?`, `decisionDispositions?`, `completedAt?`, `blockedOn?`, `summary`, `next?` | Moves a `reviewing` stream with a submission and every required leaf done to `completed`, writing the completion receipt; `pullRequests` updates the recorded pull requests matched by `number`, a recorded one left out keeping its status, and every recorded one must then be `merged`; `completedAt` defaults to now and is never in the future; `blockedOn` keeps only a separate unresolved blocker |
+| `reopen` | `summary`, `next?` | Moves a `reviewing` stream back to `working` when a verdict sends the work back, keeping its submission and clearing its submission wait |
 | `check` | | Runs the doctor's structural check, read-only |
 | `archive` | | Archives the stream once its gates pass |
+
+A stream's `phase`, `submission`, and `completion` change only through `submit`, `complete`, and `reopen`, and the first `start` of a `planned` stream, which moves it to `working`; `state_update` refuses every other op on them (SEC-7). Each holds the lease and writes the stream root, its journal `status` event, and its overview row in one write, all or none; a refusal names the gate, such as a required leaf not done or a pull request not merged, or the schema message.
 
 `takeover: true` takes only an expired lease, and only when the user asked; a live lease held elsewhere is reported, never taken. Statuses: `ok`, `refused`, `not_found`, `lease_lost`, `failed`, `legacy_stream`, and `partial`, after which `handover` is resent with `skip` naming the steps the reply says landed.
 
@@ -134,6 +139,13 @@ Finish a task, then see what can run next:
 
 ```json
 { "tool": "state_update", "stream": "mdcx-tools", "ops": [{ "finish": "task-SRV", "evidence": [{ "uri": "https://github.com/alvis/.agents/pull/492" }], "summary": "Server merged." }], "read": [{ "view": "runnable" }] }
+```
+
+Submit a finished coding stream, then complete it once the pull request merges:
+
+```json
+{ "tool": "state_stream", "action": "submit", "stream": "mdcx-tools", "submission": { "delivery": "coding", "pullRequests": [{ "number": 511, "url": "https://github.com/alvis/.agents/pull/511", "repository": "alvis/.agents", "head": "feat/mdcx-tools", "status": "open" }] }, "blockedOn": "the user's review and merge of #511", "summary": "Opened #511." }
+{ "tool": "state_stream", "action": "complete", "stream": "mdcx-tools", "pullRequests": [{ "number": 511, "url": "https://github.com/alvis/.agents/pull/511", "repository": "alvis/.agents", "head": "feat/mdcx-tools", "status": "merged", "mergedRevision": "5393cf87" }], "landing": ["#ev-merge"], "promotion": { "mode": "not-required", "evidence": "#ev-merge" }, "summary": "Merged #511." }
 ```
 
 Check what cites a node before changing it, then change it only if it still holds what was read:

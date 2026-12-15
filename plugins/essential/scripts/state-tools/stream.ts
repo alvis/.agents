@@ -8,22 +8,29 @@ import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
 import { decodeDocument } from "../state-codec.ts";
+import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
 import { commitStateTransaction } from "../state-transaction.ts";
 import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
 import { READ_ONLY as SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
 import { openSession } from "./documents.ts";
+import { listsStream, outlook } from "./intents.ts";
 import { buildProjections } from "./plan-projection.ts";
+import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StateWriter } from "../state-transaction.ts";
+import type { TaskNode } from "./presets.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { Caller, StateUpdateResult, UpdateOp } from "./update.ts";
+import type { Caller, NodeInput, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
-/** the actions of `state_stream` */
-export type StreamAction = "open" | "resume" | "status" | "lease" | "approve-plan" | "checkpoint" | "handover" | "check" | "archive";
+/** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
+export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "check", "archive"] as const;
+
+/** an action of `state_stream` */
+export type StreamAction = (typeof STREAM_ACTIONS)[number];
 
 /** how an action ended */
 export type StreamStatus = "ok" | "refused" | "not_found" | "lease_lost" | "partial" | "failed" | "legacy_stream";
@@ -47,10 +54,26 @@ export interface StreamInput {
   readonly plan?: string;
   /** `approve-plan`: the identity of the approving submission */
   readonly source?: string;
-  /** `handover`: what happened, for the journal event */
+  /** `handover`, `submit`, `complete`, `reopen`: what happened, for the journal event */
   readonly summary?: string;
-  /** `handover`: the next action for the overview row, at most 200 characters */
+  /** `handover`: the next action for the overview row, at most 200 characters; `submit`, `complete`, `reopen`: replaces the next action the move derives */
   readonly next?: string;
+  /** `submit`: the `state:submission` attributes, `{ delivery: "coding", pullRequests }` or `{ delivery: "non-coding", deliverables, accepter }` */
+  readonly submission?: Readonly<Record<string, StateValue>>;
+  /** `submit`: the landing or acceptance wait; `complete`: a separate blocker that is still unresolved */
+  readonly blockedOn?: string;
+  /** `complete`: links to the evidence nodes showing the work landed */
+  readonly landing?: readonly StateValue[];
+  /** `complete`: the coding submission's pull requests as they landed, replacing the recorded ones */
+  readonly pullRequests?: readonly StateValue[];
+  /** `complete`: the promotion receipt, `{ mode: "paths", paths }` or `{ mode: "not-required", evidence }` */
+  readonly promotion?: Readonly<Record<string, StateValue>>;
+  /** `complete`: every outlives-me item with the owner that took it; default none */
+  readonly outlives?: readonly StateValue[];
+  /** `complete`: each decision's disposition; default none */
+  readonly decisionDispositions?: readonly StateValue[];
+  /** `complete`: when the work landed, never in the future; default now */
+  readonly completedAt?: string;
   /** `handover`: steps an earlier partial reply says landed: `journal`, `overview`, `checkpoint` */
   readonly skip?: readonly string[];
   /** `open`, `resume`, and `lease` with op `ensure`: take the lease when its holder's has expired; an unexpired lease is never taken */
@@ -167,12 +190,18 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
         return checkpoint(call);
       case "handover":
         return handover(call);
+      case "submit":
+        return submit(call);
+      case "complete":
+        return complete(call);
+      case "reopen":
+        return reopen(call);
       case "check":
         return check(call);
       case "archive":
         return archive(call);
       default:
-        return refused(`unknown action '${String(input.action)}'; the actions are open, resume, status, lease, approve-plan, checkpoint, handover, check, archive`);
+        return refused(`unknown action '${String(input.action)}'; the actions are ${STREAM_ACTIONS.join(", ")}`);
     }
   } catch (exception) {
     if (exception instanceof LegacyStream) return { status: "legacy_stream", text: `legacy_stream · ${exception.issue.message}` };
@@ -462,10 +491,10 @@ function accessOf(call: Call): ReturnType<SessionLeases["access"]> {
  * @param call the call
  * @param ops the ops
  * @param doc the document they edit, default the stream
- * @param approval whether approve-plan journals the approval it saved
+ * @param route the internal route sending the ops: approve-plan journaling the approval it saved, or a phase move writing the lifecycle keys
  * @returns the engine's reply
  */
-function update(call: Call, ops: readonly UpdateOp[], doc?: string, approval = false): StateUpdateResult {
+function update(call: Call, ops: readonly UpdateOp[], doc?: string, route: { readonly approval?: true; readonly lifecycle?: true } = {}): StateUpdateResult {
   return stateUpdate(
     call.session.root,
     { stream: call.workId, ...(doc === undefined ? {} : { doc }), ops },
@@ -475,7 +504,7 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string, approval = f
       citing: (session, refs, depth) => citingNodes(session, refs, depth),
       ...(call.deps.writer === undefined ? {} : { writer: call.deps.writer }),
       ...(call.deps.now === undefined ? {} : { now: call.deps.now }),
-      ...(approval ? { approval: true } : {}),
+      ...route,
     },
   );
 }
@@ -830,14 +859,35 @@ function journalStep(call: Call): string {
   return appendEvent(call, { eventType: "status", summary: (call.input.summary as string).slice(0, 200), capability: "essential:handover" });
 }
 
+/** one journal event an action writes */
+interface StreamEvent {
+  readonly eventType: "status" | "decision" | "revision" | "sync" | "sweep" | "lease";
+  readonly summary: string;
+  readonly capability?: string;
+}
+
 /**
- * appends one event to the stream's journal under the held lease, numbered after the events of the revision it will carry
+ * appends one event to the stream's journal under the held lease
  * @param call the call
  * @param event what happened
  * @returns the step's report naming the event
  * @throws when the journal is missing or the engine refuses the append
  */
-function appendEvent(call: Call, event: { readonly eventType: "status" | "decision" | "revision" | "sync" | "sweep" | "lease"; readonly summary: string; readonly capability?: string }): string {
+function appendEvent(call: Call, event: StreamEvent): string {
+  const op = eventOp(call, event);
+  const reply = update(call, [op], undefined, event.capability === "essential:approve-plan" ? { approval: true } : {});
+
+  return expectOk(reply, `appended ${(op as { readonly append: NodeInput }).append.ref} to the journal`);
+}
+
+/**
+ * plans one journal event, numbered after the events of the revision the call writing it will carry
+ * @param call the call
+ * @param event what happened
+ * @returns the append op
+ * @throws when the journal is missing
+ */
+function eventOp(call: Call, event: StreamEvent): UpdateOp {
   const { session, workId } = call;
   const opened = openSession(session.root);
   const journal = opened.load(`works/${workId}/state/journal.mdcx`);
@@ -852,18 +902,15 @@ function appendEvent(call: Call, event: { readonly eventType: "status" | "decisi
   const used = events.status === "decoded" ? events.document.blocks.flatMap((block) => ("ref" in block && typeof block.ref === "string" ? [block.ref] : [])) : [];
   const ordinals = used.flatMap((ref) => (ref.startsWith(`event-${revision}-`) ? [Number(ref.slice(`event-${revision}-`.length))] : [])).filter(Number.isInteger);
   const ordinal = Math.max(0, ...ordinals) + 1;
-  const reply = update(call, [
-    {
-      doc: "journal",
-      append: {
-        type: "event",
-        ref: `event-${revision}-${ordinal}`,
-        attrs: { at: stampOf(call), actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
-      },
-    },
-  ], undefined, event.capability === "essential:approve-plan");
 
-  return expectOk(reply, `appended event-${revision}-${ordinal} to the journal`);
+  return {
+    doc: "journal",
+    append: {
+      type: "event",
+      ref: `event-${revision}-${ordinal}`,
+      attrs: { at: stampOf(call), actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
+    },
+  };
 }
 
 /**
@@ -890,30 +937,62 @@ function stampOf(call: Pick<Call, "deps">): string {
  * @returns the step's report
  */
 function overviewStep(call: Call): string {
+  const { input } = call;
+  const row = overviewOps(call, { next: input.next ?? (input.summary as string).slice(0, NEXT_ACTION_LIMIT) });
+  const reply = update(call, row.ops, "overview");
+
+  return expectOk(reply, `${row.has ? "updated" : "added"} the overview row stream-${call.workId}`);
+}
+
+/** what an action writes to the stream's overview row */
+interface RowFields {
+  readonly next: string;
+  /** the phase a move sets; a handover leaves an existing row's phase as it stands */
+  readonly phase?: string;
+  /** the blocker the stream root carries after a move, which the row copies; undefined clears it */
+  readonly blockedOn?: string;
+}
+
+/**
+ * plans the stream's overview row: the fields on the row it has, or a new row in the Streams section
+ * @param call the call, whose summary heads a new row
+ * @param fields what the row records
+ * @returns the ops, and whether the row existed
+ * @throws when the overview is missing or does not parse
+ */
+function overviewOps(call: Call, fields: RowFields): { readonly ops: readonly UpdateOp[]; readonly has: boolean } {
   const { session, workId, input } = call;
   const overview = openSession(session.root).load("overview.mdcx");
 
   if (overview === undefined || "error" in overview) throw new Error("overview.mdcx is missing or does not parse");
 
   const row = `stream-${workId}`;
-  const next = input.next ?? (input.summary as string).slice(0, NEXT_ACTION_LIMIT);
-  const has = (openSession(session.root).content("overview.mdcx") ?? "").includes(`#${row}`);
-  const ops: UpdateOp[] = has
-    ? [{ doc: "overview", set: `${row}.nextAction`, to: next }]
+  const has = listsStream(openSession(session.root).content("overview.mdcx"), workId);
+  const moved = fields.phase === undefined ? [] : [
+    { doc: "overview", set: `${row}.phase`, to: fields.phase },
+    { doc: "overview", set: `${row}.blockedOn`, to: fields.blockedOn ?? null },
+  ] as const;
+  const ops: readonly UpdateOp[] = has
+    ? [{ doc: "overview", set: `${row}.nextAction`, to: fields.next }, ...moved]
     : [
         {
           doc: "overview",
           append: {
             type: "stream-row",
             ref: row,
-            attrs: { phase: "working", headline: (input.summary as string).slice(0, 120), nextAction: next, state: `works/${workId}/state.mdcx` },
+            attrs: {
+              phase: fields.phase ?? "working",
+              ...(fields.blockedOn === undefined ? {} : { blockedOn: fields.blockedOn }),
+              headline: (input.summary as string).slice(0, 120),
+              nextAction: fields.next,
+              state: `works/${workId}/state.mdcx`,
+            },
           },
           section: "Streams",
         },
       ];
-  const reply = update(call, ops, "overview");
 
-  return expectOk(reply, `${has ? "updated" : "added"} the overview row ${row}`);
+  return { ops, has };
 }
 
 /**
@@ -950,6 +1029,288 @@ function expectOk(reply: StateUpdateResult, report: string): string {
   return `${report} (${reply.text.split("\n")[0]})`;
 }
 
+/** a decoded block as the phase moves and the archive gates read it */
+type Node = { readonly type: string; readonly ref: string; readonly attributes: Readonly<Record<string, unknown>> };
+
+/** the stream root as the phase moves and the archive gates read it */
+interface StreamView {
+  readonly attributes: { readonly phase?: string; readonly blockedOn?: string };
+  readonly nodes: readonly Node[];
+}
+
+/** the schema a submission node's attributes meet */
+const SUBMISSION = streamModel.nodes["state:submission"].attributes;
+
+/** the schema a recorded completion receipt meets; the other member of the union only quotes a migrated legacy file */
+const COMPLETION = CompletionAttributes.options[0];
+
+/**
+ * reads the stream root through the codec
+ * @param call the call
+ * @returns its front matter and nodes, or the refusal when it is missing or does not parse
+ */
+function streamOf(call: Call): StreamView | StreamResult {
+  const { session, workId } = call;
+  const path = `works/${workId}/state.mdcx`;
+  const text = openSession(session.root).content(path);
+  const decoded = text === undefined ? undefined : decodeDocument(text, "stream", path);
+
+  if (decoded === undefined || decoded.status !== "decoded") return refused(`${workId}'s state.mdcx is missing or does not parse; run check first`);
+
+  return {
+    attributes: decoded.document.attributes as unknown as StreamView["attributes"],
+    nodes: decoded.document.blocks.filter((block): block is typeof block & Node => "type" in block) as readonly Node[],
+  };
+}
+
+/** what a phase move writes beside its journal event, the root's phase, blocker and next action, and the overview row */
+interface Move {
+  readonly phase: "reviewing" | "completed" | "working";
+  /** the stream document's own ops, such as the submission it records */
+  readonly ops: readonly UpdateOp[];
+  /** the blocker the stream carries after the move; undefined clears it */
+  readonly blockedOn?: string;
+  /** the next action the move derives, which `next` replaces */
+  readonly next: string;
+}
+
+/**
+ * moves a stream to `reviewing` on its recorded submission, or replaces the submission of a stream already reviewing
+ * @param call the call
+ * @returns the reply listing every write, or the gate that failed
+ */
+function submit(call: Call): StreamResult {
+  const { input, workId } = call;
+
+  if (input.submission === undefined) return refused("submit needs submission: { delivery: \"coding\", pullRequests } or { delivery: \"non-coding\", deliverables, accepter }");
+
+  const checked = SUBMISSION.safeParse(input.submission);
+
+  if (!checked.success) return refused(`submission does not meet the schema: ${schemaMessage(checked.error)}; nothing was written`);
+
+  return moveStream(call, (stream) => {
+    const { phase } = stream.attributes;
+
+    if (phase !== "planned" && phase !== "working" && phase !== "reviewing") return refused(`${workId} is ${phase}; submit takes a planned or working stream, or a reviewing one whose submission it replaces`);
+
+    const pending = pendingRefusal(stream, "submitting");
+
+    if (pending !== undefined) return pending;
+
+    const wait = input.blockedOn ?? "the submission's landing";
+    // a blocker the caller names is the submission's wait; without one, a blocker the stream already carries stands
+    const blockedOn = input.blockedOn ?? stream.attributes.blockedOn;
+
+    return {
+      phase: "reviewing",
+      ops: singletonOps(stream, "submission", input.submission as Readonly<Record<string, StateValue>>),
+      ...(blockedOn === undefined ? {} : { blockedOn }),
+      next: fitted(`Await ${wait}, then state_stream complete with the landing evidence, or reopen if the verdict sends the work back.`, "Await the landing that blockedOn names, then state_stream complete, or reopen if the verdict sends the work back."),
+    };
+  });
+}
+
+/**
+ * moves a reviewing stream to `completed` on its landing evidence, recording the completion receipt
+ * @param call the call
+ * @returns the reply listing every write, or the gate that failed
+ */
+function complete(call: Call): StreamResult {
+  const { input, workId } = call;
+
+  if (input.landing === undefined) return refused("complete needs landing: links to the evidence nodes showing the work landed");
+
+  if (input.promotion === undefined) return refused("complete needs promotion: { mode: \"paths\", paths } or { mode: \"not-required\", evidence }");
+
+  const completion = {
+    completedAt: input.completedAt ?? stampOf(call),
+    landing: input.landing,
+    promotion: input.promotion,
+    outlives: input.outlives ?? [],
+    decisionDispositions: input.decisionDispositions ?? [],
+  };
+  const checked = COMPLETION.safeParse(completion);
+
+  if (!checked.success) return refused(`the completion receipt does not meet the schema: ${schemaMessage(checked.error)}; nothing was written`);
+
+  // a landing time ahead of the clock is no landing yet; a backdated one shortens archive's rest, but a stream submitted after its merge lands earlier than it completes, so no lower bound holds
+  if (Date.parse(completion.completedAt) > nowOf(call).getTime()) return refused(`completedAt ${completion.completedAt} is in the future; give the time the work landed`);
+
+  return moveStream(call, (stream) => {
+    if (stream.attributes.phase !== "reviewing") return refused(`${workId} is ${stream.attributes.phase}; complete takes a reviewing stream, which submit makes`);
+
+    const pending = pendingRefusal(stream, "completing");
+
+    if (pending !== undefined) return pending;
+
+    const recorded = stream.nodes.find((node) => node.type === "submission")?.attributes;
+
+    if (recorded === undefined) return refused(`${workId} records no submission; submit it first`);
+
+    const pulls = landedPulls(call, recorded);
+
+    if ("status" in pulls) return pulls;
+
+    const unmerged = pulls.list.find((pull) => pull.status !== "merged");
+
+    if (unmerged !== undefined) return refused(`pull request #${unmerged.number} is ${unmerged.status}, not merged; coding work completes only once every recorded pull request merged, so pass each one in pullRequests as merged with its mergedRevision`);
+
+    return {
+      phase: "completed",
+      ops: [
+        ...(pulls.written === undefined ? [] : [{ doc: "stream", set: "submission.pullRequests", to: pulls.written } as UpdateOp]),
+        ...singletonOps(stream, "completion", completion as Readonly<Record<string, StateValue>>),
+      ],
+      ...(input.blockedOn === undefined ? {} : { blockedOn: input.blockedOn }),
+      next: `Triage the backlog and publish the retrospective, then state_stream archive once ${ARCHIVE_DAYS} days have passed since landing.`,
+    };
+  });
+}
+
+/** a recorded pull request as the completion gate reads it */
+type Pull = { readonly number: number; readonly status: string } & Readonly<Record<string, unknown>>;
+
+/**
+ * merges the pull requests a complete passes into the recorded ones by number: a recorded one the input leaves out keeps
+ * its status, so leaving a stack member out never drops it from the merge gate
+ * @param call the call, whose `pullRequests` update the recorded ones
+ * @param recorded the submission's attributes
+ * @returns every recorded pull request with its update, none for a non-coding submission, or the refusal
+ */
+function landedPulls(call: Call, recorded: Readonly<Record<string, unknown>>): { readonly list: readonly Pull[]; readonly written?: StateValue } | StreamResult {
+  const { input, workId } = call;
+  const list = recorded.delivery === "coding" ? (recorded.pullRequests as readonly Pull[]) : [];
+
+  if (input.pullRequests === undefined) return { list };
+
+  if (recorded.delivery !== "coding") return refused(`pullRequests updates a coding submission, and ${workId}'s is ${String(recorded.delivery)}`);
+
+  if (!Array.isArray(input.pullRequests)) return refused("pullRequests is a list of pull requests, each naming the recorded one it updates by number");
+
+  const given = input.pullRequests as readonly (Partial<Pull> | null)[];
+  const unknown = given.find((pull) => !list.some((held) => held.number === pull?.number));
+
+  if (unknown !== undefined) return refused(`pull request #${String(unknown?.number)} is not in ${workId}'s submission; pullRequests updates the recorded ones by number, so submit again to change which it records`);
+
+  const merged = list.map((held) => (given.find((pull) => pull?.number === held.number) as Pull | undefined) ?? held);
+  const updated = SUBMISSION.safeParse({ ...recorded, pullRequests: merged });
+
+  if (!updated.success) return refused(`pullRequests do not meet the schema: ${schemaMessage(updated.error)}; nothing was written`);
+
+  return { list: merged, written: updated.data.delivery === "coding" ? updated.data.pullRequests : [] };
+}
+
+/**
+ * refuses a move while a required executable leaf is not done, naming each one
+ * @param stream the stream as it stands
+ * @param doing what the move is, in words
+ * @returns the refusal, or undefined when every required leaf is done
+ */
+function pendingRefusal(stream: StreamView, doing: string): StreamResult | undefined {
+  const { pending } = outlook(stream.nodes.filter((node) => node.type === "task") as readonly TaskNode[]);
+
+  return pending.length === 0 ? undefined : refused(`required tasks are not done: ${pending.map((task) => `${task.ref} (${fieldText(task, "status")})`).join(", ")}; finish them, or revise the plan, before ${doing}`);
+}
+
+/**
+ * moves a reviewing stream back to `working` when a review verdict sends the work back, keeping its submission
+ * @param call the call
+ * @returns the reply listing every write, or the gate that failed
+ */
+function reopen(call: Call): StreamResult {
+  const { workId } = call;
+
+  return moveStream(call, (stream) => {
+    if (stream.attributes.phase !== "reviewing") return refused(`${workId} is ${stream.attributes.phase}; reopen takes a reviewing stream whose verdict sent the work back`);
+
+    // a reviewing stream's blocker is the submission's wait, which the verdict answered
+    return { phase: "working", ops: [], next: "Plan the work the review sent back, then state_stream submit again." };
+  });
+}
+
+/**
+ * runs a phase move in one engine call under the held lease: the move's own ops, the root's phase, blocker and next
+ * action, the journal event, and the overview row, all or none
+ * @param call the call
+ * @param gate checks the move against the stream as it stands and plans it, or refuses
+ * @returns the reply listing every write, or why nothing was written
+ */
+function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResult): StreamResult {
+  const { session, workId, work, input } = call;
+
+  if (input.summary === undefined || input.summary.trim() === "") return refused(`${input.action} needs summary: what happened, for the journal event`);
+
+  if (input.next !== undefined && input.next.length > NEXT_ACTION_LIMIT) return refused(`next is ${input.next.length} characters; an overview row takes at most ${NEXT_ACTION_LIMIT}`);
+
+  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+
+  const held = session.leases.renew(work, workId);
+
+  if (held.status !== "held") return leaseRefusal(call, held);
+
+  const stream = streamOf(call);
+
+  if ("status" in stream) return stream;
+
+  const move = gate(stream);
+
+  if ("status" in move) return move;
+
+  const next = input.next ?? move.next;
+  const reply = update(
+    call,
+    [
+      ...move.ops,
+      { doc: "stream", set: "@phase", to: move.phase },
+      ...(move.blockedOn === undefined && stream.attributes.blockedOn === undefined ? [] : [{ doc: "stream", set: "@blockedOn", to: move.blockedOn ?? null } as UpdateOp]),
+      { doc: "stream", set: "@nextAction", to: next },
+      eventOp(call, { eventType: "status", summary: input.summary.slice(0, 200) }),
+      ...overviewOps(call, { next, phase: move.phase, ...(move.blockedOn === undefined ? {} : { blockedOn: move.blockedOn }) }).ops,
+    ],
+    undefined,
+    { lifecycle: true },
+  );
+
+  if (reply.status !== "ok") return { status: STREAM_STATUS[reply.status] ?? "failed", text: reply.text };
+
+  return { status: "ok", text: [`ok · ${workId} is ${move.phase}`, ...reply.text.split("\n")].join("\n") };
+}
+
+/** the engine statuses a phase move passes on as they are; any other is a failure */
+const STREAM_STATUS: Partial<Record<StateUpdateResult["status"], StreamStatus>> = { refused: "refused", not_found: "not_found", lease_lost: "lease_lost", legacy_stream: "legacy_stream" };
+
+/**
+ * plans a singleton node's write: the node replaces the one the stream holds, or is added
+ * @param stream the stream as it stands
+ * @param type the node's type, which is also its ref
+ * @param attrs its attributes
+ * @returns the ops
+ */
+function singletonOps(stream: StreamView, type: "submission" | "completion", attrs: Readonly<Record<string, StateValue>>): readonly UpdateOp[] {
+  const held = stream.nodes.some((node) => node.type === type);
+
+  return [...(held ? [{ doc: "stream", remove: type } as UpdateOp] : []), { doc: "stream", append: { type, ref: type, attrs } }];
+}
+
+/**
+ * keeps a derived next action within an overview row's limit
+ * @param text the action
+ * @param fallback a shorter one, used when the action is too long
+ * @returns the action that fits
+ */
+function fitted(text: string, fallback: string): string {
+  return text.length <= NEXT_ACTION_LIMIT ? text : fallback;
+}
+
+/**
+ * words a schema failure as one line
+ * @param error the failure
+ * @returns each issue as `<path>: <message>`
+ */
+function schemaMessage(error: { readonly issues: readonly { readonly path: readonly PropertyKey[]; readonly message: string }[] }): string {
+  return error.issues.map((issue) => `${issue.path.length === 0 ? "(root)" : issue.path.map(String).join(".")}: ${issue.message}`).join("; ");
+}
+
 /**
  * runs the doctor's structural check, read-only
  * @param call the call
@@ -969,9 +1330,6 @@ function check(call: Call): StreamResult {
   return { status: "ok", text: [`${workId} has ${report.findings.length} structural finding(s)`, ...report.findings.map((finding) => `${finding.severity}: ${finding.check}: ${finding.message}`)].join("\n") };
 }
 
-/** a decoded block as the archive gates read it */
-type Node = { readonly type: string; readonly ref: string; readonly attributes: Readonly<Record<string, unknown>> };
-
 /**
  * moves a landed stream out of `works/` once every gate of `directions/retirement.md` that can be checked mechanically holds
  * @param call the call
@@ -982,14 +1340,11 @@ function archive(call: Call): StreamResult {
 
   if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId} in works/` };
 
-  const path = `works/${workId}/state.mdcx`;
-  const text = openSession(session.root).content(path);
-  const decoded = text === undefined ? undefined : decodeDocument(text, "stream", path);
+  const stream = streamOf(call);
 
-  if (decoded === undefined || decoded.status !== "decoded") return refused(`${workId}'s state.mdcx is missing or does not parse; run check first`);
+  if ("status" in stream) return stream;
 
-  const attributes = decoded.document.attributes as unknown as { readonly phase?: string; readonly blockedOn?: string };
-  const nodes = decoded.document.blocks.filter((block): block is typeof block & Node => "type" in block) as readonly Node[];
+  const { attributes, nodes } = stream;
 
   if (attributes.phase !== "completed") return refused(`${workId} is ${attributes.phase ?? "of unknown phase"}; only a completed stream archives, and completion needs landing evidence`);
 

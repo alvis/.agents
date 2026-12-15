@@ -284,7 +284,7 @@ describe("fn:stateStream roles", () => {
   it("should refuse every write action to a subagent session and still let it read", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "sub-1", { role: "subagent" });
-    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "archive"];
+    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "archive"];
 
     for (const action of actions) {
       const result = stateStream(session, { action, stream: WORK });
@@ -821,6 +821,13 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     expect(stateStream(session, { action: "handover", stream: "no-such", summary: "x" }).status).toBe("not_found");
   });
 
+  it("should take a handover's summary as its next action when it names none", () => {
+    const { tree, session } = working();
+
+    expect(stateStream(session, { action: "handover", summary: "Paused before the review." }).status).toBe("ok");
+    expect(tree.read("overview.mdcx")).toContain("nextAction: Paused before the review.");
+  });
+
   it("should add an overview row when the stream has none", () => {
     const { tree, session } = working();
 
@@ -830,6 +837,335 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
 
     expect(result.text).toMatch(/\noverview · added the overview row stream-atlas-billing/);
     expect(tree.read("overview.mdcx")).toContain("#stream-atlas-billing");
+  });
+});
+
+/** these specs write through `state-write`, as the handover specs do */
+describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
+  const statePath = `works/${WORK}/state.mdcx`;
+  const journalPath = `works/${WORK}/state/journal.mdcx`;
+  const pull = { number: 511, url: "https://github.com/example/repository/pull/511", repository: "example/repository", head: "feat/atlas-billing/02-moves" };
+  const coding = { delivery: "coding", pullRequests: [{ ...pull, status: "open" }] };
+  const merged = [{ ...pull, status: "merged", mergedRevision: "9e94cf12" }];
+  const receipt = { landing: ["#ev-contract-tests"], promotion: { mode: "not-required", evidence: "#ev-contract-tests" } };
+  const wait = "the user's review and merge of #511";
+
+  /**
+   * a tree whose stream sits at a phase with every required task done, holding no submission or completion, and a session holding its lease
+   * @param phase the phase
+   * @param edit changes the stream's source further
+   * @returns the tree and the session
+   */
+  function at(phase: string, edit: (source: string) => string = (source) => source) {
+    const tree = createStateTree();
+    const source = example("stream").replace("phase: completed", `phase: ${phase}`).replace(/:: state:submission[^\n]*\n?/, "").replace(/:: state:completion[^\n]*\n?/, "");
+
+    tree.write(statePath, edit(source));
+
+    const session = liveOn(tree.root, "session-a");
+
+    stateStream(session, { action: "open", stream: WORK });
+
+    return { tree, session };
+  }
+
+  /**
+   * reads the stream root as the codec decodes it
+   * @param tree the tree
+   * @returns its front matter, and each node's attributes by type
+   */
+  function stateOf(tree: { read: (path: string) => string }) {
+    const decoded = decodeDocument(tree.read(statePath), "stream", statePath);
+
+    if (decoded.status !== "decoded") throw new Error("the stream does not decode");
+
+    const nodes = decoded.document.blocks.filter((block) => "type" in block) as unknown as readonly { type: string; attributes: Record<string, unknown> }[];
+
+    return { root: decoded.document.attributes as unknown as Record<string, unknown>, nodes: (type: string) => nodes.filter((node) => node.type === type).map((node) => node.attributes) };
+  }
+
+  /**
+   * reads the stream's overview row
+   * @param tree the tree
+   * @returns its attributes
+   */
+  function rowOf(tree: { read: (path: string) => string }): Record<string, unknown> | undefined {
+    const decoded = decodeDocument(tree.read("overview.mdcx"), "overview", "overview.mdcx");
+
+    if (decoded.status !== "decoded") throw new Error("the overview does not decode");
+
+    return (decoded.document.blocks.find((block) => "ref" in block && block.ref === `stream-${WORK}`) as { attributes: Record<string, unknown> } | undefined)?.attributes;
+  }
+
+  /**
+   * submits the stream for review
+   * @param session the session
+   * @param extra inputs beside the summary
+   * @returns the reply
+   */
+  const submitted = (session: StreamSession, extra: Partial<StreamInput> = {}) => stateStream(session, { action: "submit", submission: coding, blockedOn: wait, summary: "Opened #511.", ...extra });
+
+  it("should submit a working stream for review: submission, phase, blocker, journal event, and overview row in one write", () => {
+    const { tree, session } = at("working");
+
+    const result = submitted(session);
+    const { root, nodes } = stateOf(tree);
+
+    expect(result.status).toBe("ok");
+    expect(result.text.split("\n")[0]).toBe(`ok · ${WORK} is reviewing`);
+    expect(root).toMatchObject({ phase: "reviewing", blockedOn: wait, nextAction: `Await ${wait}, then state_stream complete with the landing evidence, or reopen if the verdict sends the work back.` });
+    expect(nodes("submission")).toEqual([coding]);
+    expect(tree.read(journalPath)).toContain("Opened #511.");
+    expect(rowOf(tree)).toMatchObject({ phase: "reviewing", blockedOn: wait, nextAction: root.nextAction });
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
+  });
+
+  it("should submit a planned stream whose tasks are done, and replace the submission when a reviewing stream submits again", () => {
+    const { tree, session } = at("planned");
+
+    const first = stateStream(session, { action: "submit", submission: coding, summary: "Opened #511." });
+    const again = stateStream(session, { action: "submit", submission: { delivery: "coding", pullRequests: [{ ...pull, number: 512, status: "open" }] }, summary: "Replaced #511 with #512." });
+    const { root, nodes } = stateOf(tree);
+
+    expect([first.status, again.status]).toEqual(["ok", "ok"]);
+    expect(root.blockedOn).toBeUndefined();
+    expect(root.nextAction).toBe("Await the submission's landing, then state_stream complete with the landing evidence, or reopen if the verdict sends the work back.");
+    expect(nodes("submission").map((submission) => (submission.pullRequests as { number: number }[])[0]?.number)).toEqual([512]);
+  });
+
+  it("should record a non-coding submission and add the overview row a stream lacks, even beside a row whose ref shares its prefix", () => {
+    const { tree, session } = at("working");
+    const submission = { delivery: "non-coding", deliverables: [{ title: "Runbook", locator: { uri: "https://example.com/runbook" }, reviewed: true }], accepter: "the user" };
+
+    tree.write("overview.mdcx", tree.read("overview.mdcx").replace(`#stream-${WORK}`, `#stream-${WORK}-two`));
+
+    const result = submitted(session, { submission, blockedOn: "the user's acceptance of the runbook" });
+
+    expect(result.status).toBe("ok");
+    expect(stateOf(tree).nodes("submission")).toEqual([submission]);
+    expect(rowOf(tree)).toMatchObject({ phase: "reviewing", blockedOn: "the user's acceptance of the runbook", headline: "Opened #511." });
+  });
+
+  it("should take an explicit next action, and a shorter derived one when the blocker is long", () => {
+    const { tree, session } = at("working");
+
+    expect(submitted(session, { next: "Ping the reviewer." }).status).toBe("ok");
+    expect(stateOf(tree).root.nextAction).toBe("Ping the reviewer.");
+    expect(submitted(session, { blockedOn: `the review of ${"every module ".repeat(15)}` }).status).toBe("ok");
+    expect(rowOf(tree)?.nextAction).toBe("Await the landing that blockedOn names, then state_stream complete, or reopen if the verdict sends the work back.");
+  });
+
+  const task = ":: state:task {status: planned, summary: Write the docs, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Tech lead}} #task-DOC\n  Docs.\n\n";
+
+  it.each([
+    ["no submission", "working", { submission: undefined }, "refused · submit needs submission"],
+    ["a submission the schema refuses", "working", { submission: { delivery: "coding", pullRequests: [] } }, "refused · submission does not meet the schema: pullRequests:"],
+    ["a submission that is not an object", "working", { submission: "coding" }, "refused · submission does not meet the schema: (root):"],
+    ["no summary", "working", { summary: " " }, "refused · submit needs summary"],
+    ["a next action over 200 characters", "working", { next: "x".repeat(201) }, "refused · next is 201 characters"],
+    ["a completed stream", "completed", {}, `refused · ${WORK} is completed; submit takes a planned or working stream`],
+    ["a placeholder blocker", "working", { blockedOn: "none" }, "refused · nothing written"],
+  ] as const)("should refuse a submit with %s, writing nothing", (_, phase, extra, reply) => {
+    const { tree, session } = at(phase, (source) => (phase === "completed" ? example("stream") : source));
+    const before = tree.read(statePath);
+
+    const result = submitted(session, extra as Partial<StreamInput>);
+
+    expect(result.status).toBe("refused");
+    expect(result.text).toContain(reply);
+    expect(tree.read(statePath)).toBe(before);
+  });
+
+  it("should refuse a submit while a required task is not done, naming it", () => {
+    const { tree, session } = at("working", (source) => source.replace(":: state:note", `${task}:: state:note`));
+    const before = tree.read(statePath);
+
+    expect(submitted(session).text).toBe("refused · required tasks are not done: task-DOC (planned); finish them, or revise the plan, before submitting");
+    expect(tree.read(statePath)).toBe(before);
+  });
+
+  it("should refuse a move without the lease, and for a stream that does not exist", () => {
+    const { tree } = at("working");
+    const other = liveOn(tree.root, "session-b");
+
+    expect(submitted(other, { stream: WORK }).status).toBe("lease_lost");
+    expect(stateStream(other, { action: "reopen", stream: "no-such-work", summary: "Back." }).status).toBe("not_found");
+  });
+
+  it("should refuse a move on a stream whose state.mdcx is missing", () => {
+    const { tree, session } = at("working");
+
+    rmSync(join(tree.root, statePath));
+
+    expect(submitted(session).text).toBe(`refused · ${WORK}'s state.mdcx is missing or does not parse; run check first`);
+  });
+
+  it("should write nothing when the overview is missing or a write fails", () => {
+    const { tree, session } = at("working");
+    const before = tree.read(statePath);
+
+    rmSync(join(tree.root, "overview.mdcx"));
+
+    const missing = submitted(session);
+
+    tree.write("overview.mdcx", example("overview"));
+
+    const broken = stateStream(session, { action: "submit", submission: coding, summary: "Opened #511." }, { writer: () => () => ({ status: "failed", detail: "disk full" }) });
+
+    expect([missing.status, missing.text]).toEqual(["failed", "failed · overview.mdcx is missing or does not parse"]);
+    expect(broken.status).toBe("failed");
+    expect(tree.read(statePath)).toBe(before);
+    expect(tree.read("overview.mdcx")).toBe(example("overview"));
+  });
+
+  it("should complete a reviewing stream on its merged pull requests, clearing the submission wait, so archive waits only for the rest", () => {
+    const { tree, session } = at("working");
+
+    submitted(session);
+
+    const result = stateStream(session, { action: "complete", ...receipt, pullRequests: merged, summary: "Merged #511." });
+    const { root, nodes } = stateOf(tree);
+
+    expect(result.status).toBe("ok");
+    expect(result.text.split("\n")[0]).toBe(`ok · ${WORK} is completed`);
+    expect(root.phase).toBe("completed");
+    expect(root.blockedOn).toBeUndefined();
+    expect(nodes("submission")).toEqual([{ delivery: "coding", pullRequests: merged }]);
+    expect(nodes("completion")).toEqual([{ completedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/), ...receipt, outlives: [], decisionDispositions: [] }]);
+    expect(tree.read(journalPath)).toContain("Merged #511.");
+    expect(rowOf(tree)).toMatchObject({ phase: "completed" });
+    expect(rowOf(tree)?.blockedOn).toBeUndefined();
+    expect(stateStream(session, { action: "archive" }).text).toMatch(/landed 0\.0 days ago; it rests 3 days/);
+  });
+
+  it("should keep a separate unresolved blocker and the landing time it is given", () => {
+    const { tree, session } = at("working");
+    const submission = { delivery: "non-coding", deliverables: [{ title: "Runbook", locator: { uri: "https://example.com/runbook" }, reviewed: true }], accepter: "the user" };
+
+    submitted(session, { submission });
+
+    const result = stateStream(session, { action: "complete", ...receipt, completedAt: "2026-12-01T00:00:00Z", blockedOn: "the user's call on backlog item 12", summary: "Accepted." });
+
+    expect(result.status).toBe("ok");
+    expect(stateOf(tree).root.blockedOn).toBe("the user's call on backlog item 12");
+    expect(stateOf(tree).nodes("completion")[0]?.completedAt).toBe("2026-12-01T00:00:00Z");
+    expect(rowOf(tree)?.blockedOn).toBe("the user's call on backlog item 12");
+  });
+
+  it.each([
+    ["no landing", { landing: undefined }, "refused · complete needs landing"],
+    ["no promotion", { promotion: undefined }, "refused · complete needs promotion"],
+    ["an empty landing", { landing: [] }, "refused · the completion receipt does not meet the schema: landing:"],
+    ["a landing time in the future", { completedAt: "2999-01-01T00:00:00Z" }, "refused · completedAt 2999-01-01T00:00:00Z is in the future"],
+    ["a pull request still open", { pullRequests: undefined }, "refused · pull request #511 is open, not merged"],
+    ["a merged pull request without its revision", { pullRequests: [{ ...pull, status: "merged" }] }, "refused · pullRequests do not meet the schema: pullRequests.0.mergedRevision:"],
+    ["no summary", { summary: "" }, "refused · complete needs summary"],
+  ] as const)("should refuse a complete with %s, writing nothing", (_, extra, reply) => {
+    const { tree, session } = at("working");
+
+    submitted(session);
+
+    const before = tree.read(statePath);
+    const result = stateStream(session, { action: "complete", ...receipt, pullRequests: merged, summary: "Merged #511.", ...(extra as Partial<StreamInput>) });
+
+    expect(result.status).toBe("refused");
+    expect(result.text).toContain(reply);
+    expect(tree.read(statePath)).toBe(before);
+  });
+
+  it("should update the recorded pull requests by number, and refuse while one left out is still open", () => {
+    const { tree, session } = at("working");
+    const second = { ...pull, number: 512, url: "https://github.com/example/repository/pull/512", head: "feat/atlas-billing/03-docs" };
+
+    submitted(session, { submission: { delivery: "coding", pullRequests: [{ ...pull, status: "open" }, { ...second, status: "open" }] } });
+
+    const before = tree.read(statePath);
+    const partial = stateStream(session, { action: "complete", ...receipt, pullRequests: merged, summary: "Merged #511." });
+
+    expect(partial.text).toBe("refused · pull request #512 is open, not merged; coding work completes only once every recorded pull request merged, so pass each one in pullRequests as merged with its mergedRevision");
+    expect(tree.read(statePath)).toBe(before);
+
+    const unknown = stateStream(session, { action: "complete", ...receipt, pullRequests: [{ ...pull, number: 513, status: "merged", mergedRevision: "9e94cf12" }], summary: "Merged #513." });
+
+    expect(unknown.text).toBe(`refused · pull request #513 is not in ${WORK}'s submission; pullRequests updates the recorded ones by number, so submit again to change which it records`);
+
+    // an MCP client passes the input unshaped, so a single pull request can arrive in place of the list
+    const single = stateStream(session, { action: "complete", ...receipt, pullRequests: merged[0] as never, summary: "Merged #511." });
+
+    expect(single.text).toBe("refused · pullRequests is a list of pull requests, each naming the recorded one it updates by number");
+    expect(tree.read(statePath)).toBe(before);
+
+    const landed = stateStream(session, { action: "complete", ...receipt, pullRequests: [{ ...second, status: "merged", mergedRevision: "0a1b2c3d" }, ...merged], summary: "Merged the stack." });
+
+    expect(landed.status).toBe("ok");
+    expect(stateOf(tree).nodes("submission")[0]?.pullRequests).toEqual([merged[0], { ...second, status: "merged", mergedRevision: "0a1b2c3d" }]);
+  });
+
+  it("should complete on pull requests already recorded as merged when it passes none", () => {
+    const { tree, session } = at("working");
+
+    submitted(session, { submission: { delivery: "coding", pullRequests: merged } });
+
+    expect(stateStream(session, { action: "complete", ...receipt, summary: "Merged before submission." }).status).toBe("ok");
+    expect(stateOf(tree).nodes("submission")).toEqual([{ delivery: "coding", pullRequests: merged }]);
+  });
+
+  it("should refuse to complete while a required task is not done, naming it", () => {
+    const { tree, session } = at("working");
+
+    submitted(session);
+    tree.write(statePath, tree.read(statePath).replace(":: state:note", `${task}:: state:note`));
+
+    expect(stateStream(session, { action: "complete", ...receipt, pullRequests: merged, summary: "Merged #511." }).text).toBe("refused · required tasks are not done: task-DOC (planned); finish them, or revise the plan, before completing");
+  });
+
+  it("should keep a blocker the stream carries when submit names none, and reopen should clear it", () => {
+    const { tree, session } = at("working", (source) => source.replace("phase: working", "phase: working\nblockedOn: the user's call on backlog item 12"));
+
+    expect(stateStream(session, { action: "submit", submission: coding, summary: "Opened #511." }).status).toBe("ok");
+    expect([stateOf(tree).root.blockedOn, rowOf(tree)?.blockedOn]).toEqual(["the user's call on backlog item 12", "the user's call on backlog item 12"]);
+    expect(stateStream(session, { action: "reopen", summary: "Back." }).status).toBe("ok");
+    expect(stateOf(tree).root.blockedOn).toBeUndefined();
+  });
+
+  it("should refuse to complete a stream that is not reviewing, has no submission, or updates pull requests of a non-coding one", () => {
+    const working = at("working");
+    const bare = at("reviewing");
+    const accepted = at("working");
+
+    submitted(accepted.session, { submission: { delivery: "non-coding", deliverables: [{ title: "Runbook", locator: { uri: "https://example.com/runbook" }, reviewed: true }], accepter: "the user" } });
+
+    const input = { action: "complete", ...receipt, pullRequests: merged, summary: "Merged." } as StreamInput;
+
+    expect(stateStream(working.session, input).text).toBe(`refused · ${WORK} is working; complete takes a reviewing stream, which submit makes`);
+    expect(stateStream(bare.session, input).text).toBe(`refused · ${WORK} records no submission; submit it first`);
+    expect(stateStream(accepted.session, input).text).toBe(`refused · pullRequests updates a coding submission, and ${WORK}'s is non-coding`);
+  });
+
+  it("should reopen a reviewing stream to working, keeping its submission and clearing the submission wait", () => {
+    const { tree, session } = at("working");
+
+    submitted(session);
+
+    const result = stateStream(session, { action: "reopen", summary: "Review asked for a migration test." });
+    const { root, nodes } = stateOf(tree);
+
+    expect(result.status).toBe("ok");
+    expect(root).toMatchObject({ phase: "working", nextAction: "Plan the work the review sent back, then state_stream submit again." });
+    expect(root.blockedOn).toBeUndefined();
+    expect(nodes("submission")).toEqual([coding]);
+    expect(tree.read(journalPath)).toContain("Review asked for a migration test.");
+    expect(rowOf(tree)).toMatchObject({ phase: "working" });
+    expect(rowOf(tree)?.blockedOn).toBeUndefined();
+  });
+
+  it("should refuse to reopen a stream that is not reviewing, or without a summary", () => {
+    const { tree, session } = at("working");
+    const before = tree.read(statePath);
+
+    expect(stateStream(session, { action: "reopen", summary: "Back." }).text).toBe(`refused · ${WORK} is working; reopen takes a reviewing stream whose verdict sent the work back`);
+    expect(stateStream(session, { action: "reopen" }).text).toBe("refused · reopen needs summary: what happened, for the journal event");
+    expect(tree.read(statePath)).toBe(before);
   });
 });
 

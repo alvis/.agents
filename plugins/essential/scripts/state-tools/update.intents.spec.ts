@@ -1,5 +1,5 @@
 import { parse, select } from "contextual-markdown@1.1.0";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -413,10 +413,10 @@ describe("fn:stateUpdate intents", () => {
       expect(attributesOf(source, "task-REL")).toMatchObject({ status: "done", evidence: ["state/001-evidence.mdcx#ev-rel01", "state/001-evidence.mdcx#ev-rel02"] });
       expect(source).toContain("phase: working");
       expect(source).toContain("stateRevision: 8");
-      expect(source).toContain('nextAction: "Record the submission, then move the stream to reviewing (stream-completion.md)."');
+      expect(frontOf(source, "stream").nextAction).toBe("Submit the work for review: state_stream submit with the pull requests, or the deliverables and their accepter.");
       // the main agent records the submission
       expect(source).toContain("nextOwner: main-agent");
-      expect(result.text).toContain("next · Record the submission, then move the stream to reviewing (stream-completion.md).");
+      expect(result.text).toContain("next · Submit the work for review: state_stream submit with the pull requests, or the deliverables and their accepter.");
       expect(result.text).not.toContain("## next runnable");
     });
 
@@ -571,6 +571,60 @@ describe("fn:stateUpdate intents", () => {
       expect(result.text.split("\n")[1]).toContain("task-REL02.status → working · journal +event-8-2");
       expect(result.text).not.toContain("cited by");
       expect(result.text.split("\n").filter((line) => line.startsWith("task-REL02"))).toEqual([expect.not.stringContaining("Status:")]);
+    });
+
+    it("should move a planned stream and its overview row to working on its first start", () => {
+      const tree = releaseTree();
+
+      tree.write(state, workingStream().replace("phase: working", "phase: planned"));
+      tree.write("overview.mdcx", tree.read("overview.mdcx").replace("{phase: working, headline: Typed state contract", "{phase: planned, headline: Typed state contract"));
+
+      const result = run(tree, [{ start: "task-REL01" }]);
+
+      expect(result.status).toBe("ok");
+      expect(frontOf(tree.read(state), "stream").phase).toBe("working");
+      expect(attributesOf(tree.read("overview.mdcx"), `stream-${WORK}`)).toMatchObject({ phase: "working" });
+      expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ status: "working" });
+      expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "status", subject: "task-REL01" });
+    });
+
+    it("should leave a stream that is already working as it stands, and write no overview where there is none", () => {
+      const tree = releaseTree();
+
+      tree.write(state, workingStream().replace("phase: working", "phase: planned"));
+      rmSync(join(tree.root, "overview.mdcx"));
+
+      const first = run(tree, [{ start: "task-REL01" }]);
+      const again = run(tree, [{ finish: "task-REL01", evidence: [{ uri: "https://ci.example.com/runs/1" }], summary: "Notes written" }, { start: "task-REL02" }]);
+
+      expect([first.status, again.status]).toEqual(["ok", "ok"]);
+      expect(frontOf(tree.read(state), "stream").phase).toBe("working");
+      expect(existsSync(join(tree.root, "overview.mdcx"))).toBe(false);
+      expect(again.text).not.toContain("phase →");
+    });
+
+    it("should leave an overview without the stream's row as it stands, even beside a row whose ref shares its prefix", () => {
+      const tree = releaseTree();
+
+      tree.write(state, workingStream().replace("phase: working", "phase: planned"));
+      tree.write("overview.mdcx", tree.read("overview.mdcx").replace(`#stream-${WORK}`, `#stream-${WORK}-two`));
+
+      const overview = tree.read("overview.mdcx");
+
+      expect(run(tree, [{ start: "task-REL01" }]).status).toBe("ok");
+      expect(tree.read("overview.mdcx")).toBe(overview);
+    });
+
+    it("should still refuse a phase the call sets itself beside a start, writing nothing", () => {
+      const tree = releaseTree();
+
+      tree.write(state, workingStream().replace("phase: working", "phase: planned"));
+
+      const before = tree.read(state);
+      const result = run(tree, [{ start: "task-REL01" }, { set: "@phase", to: "working" }]);
+
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 2 set @phase: a stream's phase moves only through state_stream submit, complete, or reopen, or the first start of a planned stream" });
+      expect(tree.read(state)).toBe(before);
     });
 
     it("should roll the parent up when its first subtask starts", () => {

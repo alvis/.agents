@@ -14,7 +14,7 @@ import { citingNodes } from "./state-tools/backlinks.ts";
 import { takeCallerRecord, UNIDENTIFIED } from "./state-tools/caller-record.ts";
 import { stateFind } from "./state-tools/find.ts";
 import { stateRead } from "./state-tools/read.ts";
-import { newStreamSession, READ_ONLY, stateStream } from "./state-tools/stream.ts";
+import { newStreamSession, READ_ONLY, stateStream, STREAM_ACTIONS } from "./state-tools/stream.ts";
 import { stateUpdate } from "./state-tools/update.ts";
 
 import type { CallerRecord } from "./state-tools/caller-record.ts";
@@ -163,7 +163,33 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
   server.registerTool(
     "state_stream",
-    { description: `Run a work stream's lifecycle. ${REFERENCE}`, inputSchema: z.looseObject({ action: z.string(), stream: z.string().optional() }) },
+    {
+      description: `Run a work stream's lifecycle and move its phase. ${REFERENCE}`,
+      // the action enum lists the actions to the client, which refuses any other; every other input is declared without a shape, so the engine, not the client, checks it
+      inputSchema: z.looseObject({
+        action: z.enum(STREAM_ACTIONS),
+        stream: z.unknown().optional(),
+        op: z.unknown().optional(),
+        reason: z.unknown().optional(),
+        eventId: z.unknown().optional(),
+        generation: z.unknown().optional(),
+        files: z.unknown().optional(),
+        plan: z.unknown().optional(),
+        source: z.unknown().optional(),
+        summary: z.unknown().optional(),
+        next: z.unknown().optional(),
+        skip: z.unknown().optional(),
+        takeover: z.unknown().optional(),
+        submission: z.unknown().optional(),
+        blockedOn: z.unknown().optional(),
+        landing: z.unknown().optional(),
+        pullRequests: z.unknown().optional(),
+        promotion: z.unknown().optional(),
+        outlives: z.unknown().optional(),
+        decisionDispositions: z.unknown().optional(),
+        completedAt: z.unknown().optional(),
+      }),
+    },
     (args, ctx) => {
       const record = takeCallerRecord("state_stream", args, { ...records, ...toolUse(ctx) });
 

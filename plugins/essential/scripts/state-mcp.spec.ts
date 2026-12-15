@@ -226,6 +226,25 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect([status.content[0]?.text, check.content[0]?.text]).not.toContain(`refused · ${UNIDENTIFIED}`);
   });
 
+  it("should refuse an unidentified phase move", async () => {
+    const { call } = await inProcess(fixture());
+
+    for (const action of ["submit", "complete", "reopen"]) {
+      expect(await call("state_stream", { action, stream: WORK, summary: "Moved." })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
+    }
+  });
+
+  it("should declare the phase moves and their inputs in the state_stream schema", async () => {
+    const { request } = await inProcess(fixture());
+
+    const listed = await request("tools/list", {});
+    const tool = (listed.result.tools as { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[]).find((candidate) => candidate.name === "state_stream");
+
+    expect(tool?.inputSchema.properties.action?.enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "archive"]));
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
+    expect(tool?.inputSchema.properties.submission).toEqual({});
+  });
+
   it("should hold the lease under the record's session rather than a stale environment one", async () => {
     const where = fixture();
     const { call } = await inProcess(where);
