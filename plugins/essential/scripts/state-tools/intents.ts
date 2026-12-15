@@ -121,6 +121,8 @@ export interface IntentState {
   readonly now: string;
   /** the stream's revision before the call */
   readonly revision: number;
+  /** the stream's phase as the ops before the intent left it */
+  readonly phase: unknown;
   /** a document's text as the call's earlier ops left it, or undefined when there is none */
   readonly read: (path: string) => string | undefined;
   /** the state-root-relative paths of every document under a folder, as the call's earlier ops left them */
@@ -146,7 +148,7 @@ const CAPABILITY = "essential:main";
 export const EVENT_TYPES: readonly string[] = journal.nodes["state:event"].attributes.shape.eventType.options;
 
 /** what the next action says once every required task is done, per `essential:directions/stream-completion.md` */
-const SUBMISSION_NEXT = "Record the submission, then move the stream to reviewing (stream-completion.md).";
+const SUBMISSION_NEXT = "Submit the work for review: state_stream submit with the pull requests, or the deliverables and their accepter.";
 
 /**
  * tells whether an op is an intent
@@ -207,7 +209,8 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
 }
 
 /**
- * plans a start: the task's status, the roll-up, and the event
+ * plans a start: the task's status, the roll-up, and the event; the first start of a planned stream also moves it to
+ * working, in its root and its overview row, since a leaf with an owner is now running (`essential:references/state-format.md`)
  * @param state the stream
  * @param op the start
  * @returns the plan
@@ -223,9 +226,32 @@ function planStart(state: IntentState, op: Extract<IntentOp, { readonly start: s
     ops: [
       { doc: "stream", set: `${op.start}.status`, to: "working" },
       ...rollUpOps(after, op.start),
+      ...(state.phase === "planned" ? workingOps(state) : []),
       eventOp(state, "status", op.start, `Started: ${fieldText(checked.task, "summary")}`, []),
     ],
   };
+}
+
+/**
+ * plans a planned stream's move to working: its root's phase, and its overview row's when the overview lists it
+ * @param state the stream
+ * @returns the ops
+ */
+function workingOps(state: IntentState): readonly UpdateOp[] {
+  const workId = posix.basename(posix.dirname(state.streamPath));
+  const listed = listsStream(state.read("overview.mdcx"), workId);
+
+  return [{ doc: "stream", set: "@phase", to: "working" }, ...(listed ? [{ doc: "overview", set: `stream-${workId}.phase`, to: "working" } as UpdateOp] : [])];
+}
+
+/**
+ * tells whether an overview holds a stream's row: its exact ref, never one that only shares the ref as a prefix
+ * @param overview the overview's text, undefined when there is none
+ * @param workId the stream, a Work ID, which holds no character a pattern reads specially
+ * @returns true when the overview holds `#stream-<workId>`
+ */
+export function listsStream(overview: string | undefined, workId: string): boolean {
+  return new RegExp(`#stream-${workId}(?![a-z0-9-])`).test(overview ?? "");
 }
 
 /**
@@ -473,8 +499,7 @@ function blockedNext(tasks: readonly TaskNode[]): string {
 
     return task === undefined ? "missing" : fieldText(task, "status");
   };
-  const remaining = tasks.filter((task) => task.attributes?.required === true && !graph.parents.has(task.ref) && fieldText(task, "status") !== "done");
-  const waited = [...new Set(remaining.flatMap((task) => (["planned", "working"].includes(fieldText(task, "status")) ? waitingOn(graph, task) : [task.ref])))];
+  const waited = [...new Set(outlook(tasks).pending.flatMap((task) => (["planned", "working"].includes(fieldText(task, "status")) ? waitingOn(graph, task) : [task.ref])))];
   const named = waited.slice(0, WAITING_LIMIT).map((ref) => `${ref} (${statusOf(ref)})`);
 
   return `No task can start; waiting on ${named.join(", ")}${waited.length > WAITING_LIMIT ? ", …" : ""}`;
@@ -490,10 +515,10 @@ function blockedNext(tasks: readonly TaskNode[]): string {
  * @returns the ops for the values that change
  */
 export function nextOps(root: Readonly<Record<string, unknown>>, tasks: readonly TaskNode[], next: { readonly action?: string; readonly owner?: string } | undefined): readonly UpdateOp[] {
-  const { runnable, remaining } = outlook(tasks);
+  const { runnable, pending } = outlook(tasks);
   const [first] = runnable;
   const owner = first?.attributes?.owner as { readonly agent?: string; readonly role: string } | undefined;
-  const action = next?.action ?? (first === undefined ? (remaining ? blockedNext(tasks) : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
+  const action = next?.action ?? (first === undefined ? (pending.length > 0 ? blockedNext(tasks) : SUBMISSION_NEXT) : `${first.ref}: ${fieldText(first, "summary")}`);
   const nextOwner = next?.owner ?? (owner === undefined ? ACTOR : (owner.agent ?? owner.role));
 
   return [
@@ -503,16 +528,16 @@ export function nextOps(root: Readonly<Record<string, unknown>>, tasks: readonly
 }
 
 /**
- * reads where a stream stands for its next step: the tasks that can start now, and whether a required task remains
+ * reads where a stream stands for its next step: the tasks that can start now, and the required tasks still to finish
  * @param tasks every task of the stream
- * @returns the runnable tasks and whether any required executable task is not done
+ * @returns the runnable tasks and every required executable task that is not done
  */
-export function outlook(tasks: readonly TaskNode[]): { readonly runnable: readonly TaskNode[]; readonly remaining: boolean } {
+export function outlook(tasks: readonly TaskNode[]): { readonly runnable: readonly TaskNode[]; readonly pending: readonly TaskNode[] } {
   const graph = graphOf(tasks);
 
   return {
     runnable: runnableTasks(graph),
-    remaining: tasks.some((task) => task.attributes?.required === true && !graph.parents.has(task.ref) && fieldText(task, "status") !== "done"),
+    pending: tasks.filter((task) => task.attributes?.required === true && !graph.parents.has(task.ref) && fieldText(task, "status") !== "done"),
   };
 }
 

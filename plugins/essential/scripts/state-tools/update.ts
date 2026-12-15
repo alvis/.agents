@@ -195,6 +195,8 @@ export interface UpdateDeps {
   readonly read?: StateReadOptions;
   /** set only by `state_stream` approve-plan, whose journal event records the approval it saved; the server never passes it, so no generic write carries an approval summary */
   readonly approval?: true;
+  /** set only by `state_stream` submit, complete, and reopen, which check a phase move's gates before they write it; the server never passes it, so no generic write moves a lifecycle key (SEC-7) */
+  readonly lifecycle?: true;
 }
 
 /** how a write ended */
@@ -263,7 +265,7 @@ const LEDGER_KINDS: ReadonlySet<DocumentKind> = new Set(["approvals", "actors"])
 /** kinds whose approval only `state_stream approve-plan` records, since nothing checks an appended node for the user's receipt */
 const ROUTED_SUBJECTS: ReadonlySet<DocumentKind> = new Set(["plan", "charter"]);
 
-/** a stream's lifecycle, as a front-matter key or a node type: only `state_stream` moves it (SEC-7) */
+/** a stream's lifecycle, as a front-matter key or a node type, which no generic op writes (SEC-7); `essential:references/state-tools.md` names the routes that move it */
 const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission"]);
 
 /** the summary approve-plan journals, `Approved plan <sha256> (approval <marker>)`, which marks an approval as journaled */
@@ -394,6 +396,8 @@ interface Call {
   readonly memory?: string;
   /** whether approve-plan sends the call, so its journal event may carry the approval summary */
   readonly approval: boolean;
+  /** whether a `state_stream` phase move sends the call, so its ops may write the lifecycle keys */
+  readonly lifecycle: boolean;
 }
 
 /** attributes an op wrote whose locators need receipt hashes */
@@ -686,6 +690,7 @@ function callOf(session: StateSession, scope: string, deps: UpdateDeps): Call {
     intents: new Map(),
     now: deps.now?.() ?? new Date(),
     approval: deps.approval === true,
+    lifecycle: deps.lifecycle === true,
   };
 }
 
@@ -1117,6 +1122,7 @@ function intentState(call: Call, stream: Draft, op: IntentOp, index: number): In
     evidenceHome: (node) => evidenceHome(call, nodeBytes(call, node, op as UpdateOp, index), pending).path,
     now: timestamp(call.now),
     revision: typeof root.stateRevision === "number" ? root.stateRevision : 0,
+    phase: root.phase,
     read: (path) => call.drafts.get(path)?.source ?? call.session.content(path),
     list: (folder) => [...new Set([...call.session.documents(call.scope), ...call.drafts.keys()])].filter((path) => path.startsWith(`${folder}/`)),
   };
@@ -1736,8 +1742,8 @@ interface Step {
 function stepOf(call: Call, draft: Draft, document: Mdcx<ParsedNamespace>, op: UpdateOp, index: number): Step {
   if (LEDGER_KINDS.has(draft.kind)) refuseLedgerEdit(draft, op, index);
 
-  // no intent owns a lifecycle key either, so the check holds for every op, an intent's own included
-  if (draft.kind === "stream") refuseLifecycleEdit(document, op, index);
+  // only state_stream's phase moves and the start that moves a planned stream to working write a lifecycle key
+  if (draft.kind === "stream" && !call.lifecycle && !startsWorking(call, op, index)) refuseLifecycleEdit(document, op, index);
 
   if (draft.kind === "journal" && !call.approval) refuseApprovalSummary(op, index);
 
@@ -1816,6 +1822,18 @@ function refuseLedgerNode(draft: Pick<Draft, "kind" | "path">, node: NodeInput, 
 }
 
 /**
+ * tells whether an op is the phase move a start intent plans for a planned stream: an op the call sent itself never is,
+ * since only an intent's own ops carry its position in `call.intents`
+ * @param call the working set
+ * @param op the op
+ * @param index its position
+ * @returns true for the intent's `@phase` → working
+ */
+function startsWorking(call: Call, op: UpdateOp, index: number): boolean {
+  return call.intents.get(index)?.startsWith("start ") === true && "set" in op && op.set === "@phase" && op.to === "working";
+}
+
+/**
  * refuses a generic op on a stream's lifecycle: its phase, completion, and submission move only through `state_stream` (SEC-7)
  * @param document the stream document's parse
  * @param op the op
@@ -1839,7 +1857,7 @@ function refuseLifecycleEdit(document: Mdcx<ParsedNamespace>, op: UpdateOp, inde
     : undefined;
 
   if (touched !== undefined && LIFECYCLE_KEYS.has(touched)) {
-    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream`]));
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream submit, complete, or reopen, or the first start of a planned stream`]));
   }
 }
 
