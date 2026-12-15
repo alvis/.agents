@@ -7,8 +7,8 @@
  * review's start from the transcript the harness supplies and holds each creation
  * for one continuation at most, so an opt-out stated in prose costs one reply.
  * Claude Code and Codex are enforced, each through its own transcript format;
- * Grok Build is not, because its transcript record of a subagent dispatch is
- * unverified
+ * Grok Build is not: its transcript records no tool outcomes, so a creation it
+ * refused reads the same as one that succeeded
  */
 
 import { createHash } from "node:crypto";
@@ -117,7 +117,8 @@ type StepReader = (record: unknown, reviewers: ReadonlySet<string>) => readonly 
  * @returns allow, block with the reason the agent reads, or warn with a message the user reads
  */
 export async function classifyReviewStop(event: StopEvent, pluginRoot: string, holdDir: string): Promise<StopDecision> {
-  // a session that keeps no transcript, as Codex allows, has no creation to hold
+  // a session that keeps no transcript, as Codex allows, has no creation to hold, and a Grok
+  // transcript records no tool outcomes, so it cannot tell a refused creation from a successful one
   if (event.harness === "grok" || event.isContinuation || event.transcriptPath === undefined) return { action: "allow" };
   let creation: string | undefined;
   try {

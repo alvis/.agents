@@ -5,8 +5,7 @@
  * passes its root; its `hooks/scripts/publication-match.ts` groups the changed
  * files it governs under the scans that apply, and its `hooks/PUBLICATION.md`
  * holds the reminder. The hook never blocks: it adds context for the main agent
- * only, and when the governed files cannot be derived it reminds anyway. Grok
- * Build is skipped because its PreToolUse context arrives only through a denial
+ * only, and when the governed files cannot be derived it reminds anyway
  */
 
 import { spawnSync } from "node:child_process";
@@ -51,10 +50,12 @@ const STACK_CREATE = ["submit"];
 const STACK_SCRIPT = "sync-pr-stack.sh";
 const CREATE_TEXT = [ghCommandText("pr", PR_CREATE), ghCommandText("stack", STACK_CREATE), new RegExp(STACK_SCRIPT, "u")];
 const CREATE_AT_COMMAND = [ghCommandAtPosition("pr", PR_CREATE), ghCommandAtPosition("stack", STACK_CREATE)];
-const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command"]);
+const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command", "run_terminal_command"]);
 const SHELLS = new Set(["bash", "sh", "zsh"]);
 const SKILL_CREATE = /^\s*(?:create|update)\b/u;
 const MCP_CREATE = /^mcp__.+__pull_request_create$/u;
+// Grok Build names an MCP tool `<server>__<tool>` where Claude Code and Codex name it `mcp__<server>__<tool>`
+const GROK_MCP_TOOL = /^(?!mcp__)[^_].*__/u;
 const HELP = /^(?:-h|--help)$/u;
 const MATCHER = "hooks/scripts/publication-match.ts";
 const REMINDER = "hooks/PUBLICATION.md";
@@ -175,11 +176,12 @@ async function loadMatch(pluginRoot: string): Promise<PublicationMatch> {
 }
 
 async function main(pluginRoot: string): Promise<void> {
-  if (hookHarness() === "grok") return;
   const envelope = JSON.parse(readFileSync(0, "utf8")) as Record<string, unknown>;
-  // the reminder is for the main agent, which owns publication and staffs the reviewer
-  if (envelope.agent_id ?? envelope.agentId) return;
-  const toolName = String(envelope.tool_name ?? envelope.toolName ?? "");
+  // the reminder is for the main agent, which owns publication and staffs the reviewer;
+  // Grok Build names no child agent id, only a child's subagent type
+  if (envelope.agent_id ?? envelope.agentId ?? envelope.subagentType) return;
+  const rawName = String(envelope.tool_name ?? envelope.toolName ?? "");
+  const toolName = hookHarness() === "grok" && GROK_MCP_TOOL.test(rawName) ? `mcp__${rawName}` : rawName;
   const toolInput = (envelope.tool_input ?? envelope.toolInput) as Record<string, unknown> | undefined;
   if (!createsPullRequest(toolName, toolInput)) return;
   const cwd = typeof envelope.cwd === "string" && envelope.cwd !== "" ? envelope.cwd : process.cwd();

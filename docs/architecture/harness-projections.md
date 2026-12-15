@@ -52,7 +52,7 @@ Essential's `state` MCP server ([state-tools.md](../../plugins/essential/referen
 
 - Claude Code reads the server from the Claude manifest's `.mcp.json`, whose launcher receives `${CLAUDE_PLUGIN_ROOT}` and sets `ESSENTIAL_STATE_GUARD=enforced`. The guard writes a caller record for each state tool call, keyed by the `tool_use_id` the server receives as `claudecode/toolUseId`.
 - Codex reads `.codex-mcp.json`, named by the Codex manifest, because Codex starts a plugin's server in the plugin folder and passes no plugin-root variable; the launcher takes that folder, the server resolves the state root from the directory the guard records with each call, and `default_tools_approval_mode: "approve"` keeps Codex from prompting between the record and the call. Codex runs the guard only once the user trusts Essential's hooks.
-- Grok Build loads the Claude manifest's `.mcp.json`, falling back to `GROK_PLUGIN_ROOT`. Its PreToolUse validators run, but its MCP tool names do not match the guard's registrations, so no caller is recorded and the enforced server refuses every write.
+- Grok Build loads the Claude manifest's `.mcp.json` and names the tools `state__<tool>`. The guard accepts those names and unwraps their input, but state-tool writes stay refused there by the user's decision.
 - OpenCode V2's adapter adds the server through `ctx.mcp.transform`, substitutes the plugin's checkout folder for the plugin root, and applies `opencode_mcp_environment` from `scripts/opencode_contract.json`, which sets `ESSENTIAL_STATE_GUARD=advisory`; it projects no guard, so the server treats every call as the main agent's.
 
 ## Conditional domain context
