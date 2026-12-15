@@ -7,19 +7,56 @@ export type PlanHeading = (typeof HEADINGS)[number];
 /** the headings every approved plan carries; Working environment is presentation metadata the saved projections omit */
 export const REQUIRED: readonly PlanHeading[] = HEADINGS.filter((heading) => heading !== "working environment");
 
+/** the checkpoints `directions/plan.md` groups task rows under, each a heading over its own table inside Tasks */
+const CHECKPOINTS = ["EXPLORE", "IMPLEMENTATION", "REVIEW", "FOLLOWUP"] as const;
+
+/** the subheadings `directions/plan.md` places inside a canonical section, by that section */
+const SUBHEADINGS: Readonly<Partial<Record<PlanHeading, (title: string) => boolean>>> = {
+  requirements: (title) => title.toLowerCase() === "expected delivery",
+  tasks: (title) => checkpointOf(title) !== undefined,
+};
+
 /**
  * reads a line as a section heading; a level-one title opens the plan itself, so only levels two and three open sections
  * @param line one line outside code fences
- * @returns the section it opens, naming the canonical heading when it is one, or undefined when the line opens no section
+ * @returns the heading's text without its emoji prefix and the canonical heading it names, if any, or undefined when the line is no level-two or level-three heading
  */
-export function sectionHeading(line: string): { readonly name: PlanHeading | undefined } | undefined {
+export function sectionHeading(line: string): { readonly name: PlanHeading | undefined; readonly title: string } | undefined {
   const heading = /^#{2,3}\s+(.+?)\s*$/.exec(line);
 
   if (heading === null) return undefined;
 
-  const name = (heading[1] as string).replace(/^[^\p{L}\p{N}]+/u, "").trim().toLowerCase();
+  const title = headingTitle(heading[1] as string);
 
-  return { name: HEADINGS.find((candidate) => candidate === name) };
+  return { name: HEADINGS.find((candidate) => candidate === title.toLowerCase()), title };
+}
+
+/**
+ * tells whether the plan direction places a subheading inside a canonical section, such as a checkpoint inside Tasks
+ * @param section the canonical section
+ * @param title the subheading's text without its emoji prefix
+ * @returns true when the subheading belongs to the section's body
+ */
+export function placesSubheading(section: PlanHeading, title: string): boolean {
+  return SUBHEADINGS[section]?.(title) === true;
+}
+
+/**
+ * names the checkpoint a Tasks subheading opens: the checkpoint's whole name, alone or followed by punctuation such as `Review — after GEN`
+ * @param title the heading's text without its emoji prefix
+ * @returns the checkpoint, or undefined when the heading names none
+ */
+export function checkpointOf(title: string): (typeof CHECKPOINTS)[number] | undefined {
+  return CHECKPOINTS.find((candidate) => new RegExp(`^${candidate}(?:\\s*[^\\p{L}\\p{N}\\s].*)?$`, "iu").test(title));
+}
+
+/**
+ * the text of a heading without its emoji or other symbol prefix
+ * @param text what follows the heading's hashes
+ * @returns the trimmed text
+ */
+export function headingTitle(text: string): string {
+  return text.replace(/^[^\p{L}\p{N}]+/u, "").trim();
 }
 
 /**
