@@ -5,11 +5,14 @@
  * the `coding:pr` skill, so publication always runs under that skill's
  * directions. It reads the load from the transcript the harness
  * supplies, never from the agent's own claim, and refuses when that transcript
- * cannot be read. Grok Build is not enforced because its transcript record of a
- * loaded skill is unverified; raw REST or GraphQL publication is outside its reach
+ * cannot be read. Grok Build records no tool results in its transcript, so on
+ * Grok the same script also runs at PostToolUse and leaves a session receipt
+ * for a read of the skill file that returned its content; only that receipt,
+ * or a user-attached skill, counts there. Raw REST or GraphQL publication is
+ * outside its reach
  */
 
-import { realpathSync, statSync, createReadStream, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync, createReadStream, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
@@ -46,6 +49,8 @@ export interface PublicationCall {
   readonly sessionId: string | undefined;
   /** the subagent making the call, when the harness names one */
   readonly agentId: string | undefined;
+  /** the plugin's data directory, where Grok Build skill-read receipts live */
+  readonly dataDir: string | undefined;
 }
 
 /** what one Claude transcript record says about `coding:pr` `Skill` calls */
@@ -99,7 +104,17 @@ const STACK_EDITOR =
 const UNREADABLE =
   "Pull-request command refused: it creates a pull request, marks one ready, or publishes a stack in a form this guard cannot read (a comment, heredoc, subshell, or command substitution), so its draft state cannot be checked. Run it as a plain command.";
 // shell tools whose input carries a command; anything else reaching this guard is an MCP tool it does not govern
-const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command"]);
+const SHELL_TOOLS = new Set(["Bash", "exec_command", "shell_command", "run_terminal_command"]);
+
+// Grok Build's file-reading tools as its hooks name them
+const GROK_READS = new Set(["read_file", "hashline_read"]);
+// Grok Build names an MCP tool `<server>__<tool>` where Claude Code and Codex name it `mcp__<server>__<tool>`
+const GROK_MCP_TOOL = /^(?!mcp__)[^_].*__/u;
+// where a Grok session's successful read of the skill file is recorded, one file per session
+const GROK_RECEIPTS = "pr-skill-reads";
+
+// a skill the user attached with a slash command, as Grok Build writes it into the user turn
+const GROK_ATTACHED_SKILL = /<manually_attached_skills>[\s\S]*?^Path: (.+)$/mu;
 // a host-supplied identifier that is safe as one path component
 const IDENTIFIER = /^[\w-]+$/u;
 // Claude's record of a user running `/coding:pr`, which begins the user message
@@ -336,7 +351,6 @@ function refuseUnreadable(text: string, context: DropInContext): GuardDecision {
  */
 export async function classifyPrSkill(call: PublicationCall, pluginRoot: string): Promise<GuardDecision> {
   const ignore: GuardDecision = { decision: "ignore", reason: `no pull-request publication, or ${SKILL} is loaded` };
-  if (call.harness === "grok") return ignore;
   // an MCP publication carries no shell command to parse
   if (!MCP_PUBLISH.test(call.toolName)) {
     if (!SHELL_TOOLS.has(call.toolName)) return ignore;
@@ -345,6 +359,7 @@ export async function classifyPrSkill(call: PublicationCall, pluginRoot: string)
     if (!runsPublication(call.command)) return ignore;
   }
   const skillFile = join(pluginRoot, "skills/pr/SKILL.md");
+  if (call.harness === "grok" && hasGrokReceipt(call)) return ignore;
   const sources = [call.transcriptPath];
   if (call.harness === "claude" && call.agentId !== undefined) sources.push(locateSubagentTranscript(call));
   for (const source of sources) {
@@ -369,6 +384,45 @@ export async function classifyPrSkill(call: PublicationCall, pluginRoot: string)
  */
 export function runsPublication(command: string): boolean {
   return runsGhCommand(command, PUBLISH);
+}
+
+/**
+ * locates the receipt of a Grok session's successful read of the skill file
+ * @param dataDir the plugin's data directory, or undefined when the harness set none
+ * @param sessionId the session, or undefined when the harness named none
+ * @returns the receipt path, or undefined when either is unusable
+ */
+function grokReceipt(dataDir: string | undefined, sessionId: string | undefined): string | undefined {
+  if (dataDir === undefined || !isAbsolute(dataDir) || !IDENTIFIER.test(sessionId ?? "")) return undefined;
+  return join(dataDir, GROK_RECEIPTS, sessionId!);
+}
+
+/**
+ * tells whether this Grok session has read the skill file and got its content back
+ * @param call the PreToolUse call
+ * @returns whether its receipt exists
+ */
+function hasGrokReceipt(call: PublicationCall): boolean {
+  const receipt = grokReceipt(call.dataDir, call.sessionId);
+  return receipt !== undefined && existsSync(receipt);
+}
+
+/**
+ * records a Grok PostToolUse that shows a read of the skill file returning its content; a refused or failed read carries no content, so it records nothing
+ * @param envelope the PostToolUse hook input
+ * @param pluginRoot the coding plugin root, which holds the skill file
+ * @param dataDir the plugin's data directory
+ */
+export function recordGrokSkillRead(envelope: Readonly<Record<string, unknown>>, pluginRoot: string, dataDir: string | undefined): void {
+  if (!GROK_READS.has(String(envelope.tool_name ?? envelope.toolName))) return;
+  const result = (envelope.tool_response ?? envelope.toolResult) as { type?: unknown; FileContent?: { absolute_path?: unknown; content?: unknown } } | null | undefined;
+  if (result?.type !== "ReadFile" || typeof result.FileContent?.content !== "string") return;
+  const path = result.FileContent.absolute_path;
+  if (typeof path !== "string" || !isAbsolute(path) || resolveRealPath(path) !== resolveRealPath(join(pluginRoot, "skills/pr/SKILL.md"))) return;
+  const receipt = grokReceipt(dataDir, (envelope.session_id ?? envelope.sessionId) as string | undefined);
+  if (receipt === undefined) return;
+  mkdirSync(dirname(receipt), { recursive: true });
+  writeFileSync(receipt, `${JSON.stringify({ toolUseId: envelope.tool_use_id ?? envelope.toolUseId, path })}\n`);
 }
 
 /**
@@ -407,13 +461,20 @@ async function transcriptLoadsSkill(
     const isRelevant =
       harness === "claude"
         ? line.includes(SKILL) || [...pending].some((id) => line.includes(id))
-        : line.includes("SKILL.md") || line.includes("<skill>");
+        : line.includes("SKILL.md") || (harness === "codex" && line.includes("<skill>"));
     if (!isRelevant) continue;
     let record: unknown;
     try {
       record = JSON.parse(line);
     } catch {
       // a partly flushed final line holds no complete record
+      continue;
+    }
+    if (harness === "grok") {
+      if (isGrokAttachment(record, target)) {
+        lines.close();
+        return true;
+      }
       continue;
     }
     if (harness === "codex") {
@@ -504,6 +565,24 @@ function isCodexLoad(record: unknown, target: string): boolean {
 }
 
 /**
+ * recognizes Grok Build's record of the user attaching a skill, which loads it without a tool call
+ *
+ * Grok transcripts record no tool results, so a model's read there may have been refused and never counts; its receipt does.
+ * @param record one transcript record
+ * @param target canonical path of the `coding:pr` SKILL.md
+ * @returns whether it attaches `coding:pr`
+ */
+function isGrokAttachment(record: unknown, target: string): boolean {
+  const { role, message } = (record ?? {}) as { role?: unknown; message?: { content?: unknown } | null };
+  if (!Array.isArray(message?.content)) return false;
+  return message.content.some((item: { type?: unknown; text?: unknown } | null) => {
+    if (role !== "user" || item?.type !== "text" || typeof item.text !== "string") return false;
+    const [, path] = GROK_ATTACHED_SKILL.exec(item.text) ?? [];
+    return path !== undefined && isAbsolute(path.trim()) && resolveRealPath(path.trim()) === target;
+  });
+}
+
+/**
  * tells whether any simple command of a shell command prints the target file
  * @param command the shell command
  * @param workdir directory the command starts in
@@ -564,7 +643,9 @@ function explainMissingLoad(harness: Harness, skillFile: string): string {
   const load =
     harness === "claude"
       ? `invoke the Skill tool with \`${SKILL}\``
-      : `read the whole skill with \`cat '${skillFile}'\` (or mention \`$${SKILL}\`)`;
+      : harness === "grok"
+        ? `read the whole skill file \`${skillFile}\` with \`read_file\` (a read that was refused or failed does not count)`
+        : `read the whole skill with \`cat '${skillFile}'\` (or mention \`$${SKILL}\`)`;
   return `Pull-request publication refused: create and merge run only under the \`${SKILL}\` skill, and this session has not loaded it. First ${load}, follow its create, update, or merge direction, then retry.`;
 }
 
@@ -574,19 +655,33 @@ function explainMissingLoad(harness: Harness, skillFile: string): string {
  */
 async function main(pluginRoot: string): Promise<void> {
   let call: PublicationCall;
+  const harness = hookHarness();
+  const dataDir = harness === "grok" ? process.env.GROK_PLUGIN_DATA || undefined : undefined;
   try {
     const envelope = JSON.parse(readFileSync(0, "utf8")) as Record<string, unknown>;
-    const toolInput = (envelope.tool_input ?? envelope.toolInput) as Record<string, unknown> | undefined;
+    // only Grok Build registers this script at PostToolUse, to record a read of the skill file that returned its content
+    if (envelope.hook_event_name === "PostToolUse") {
+      if (harness === "grok") recordGrokSkillRead(envelope, pluginRoot, dataDir);
+      return;
+    }
     const text = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+    const rawName = text(envelope.tool_name ?? envelope.toolName) ?? "";
+    const isGrokMcp = harness === "grok" && GROK_MCP_TOOL.test(rawName);
+    const rawInput = (envelope.tool_input ?? envelope.toolInput) as Record<string, unknown> | undefined;
+    // Grok Build wraps an MCP call's input as `{ tool_name, tool_input }`
+    const toolInput = isGrokMcp && rawInput?.tool_name === rawName && typeof rawInput.tool_input === "object" && rawInput.tool_input !== null
+      ? (rawInput.tool_input as Record<string, unknown>)
+      : rawInput;
     call = {
-      harness: hookHarness(),
-      toolName: text(envelope.tool_name ?? envelope.toolName) ?? "",
+      harness,
+      toolName: isGrokMcp ? `mcp__${rawName}` : rawName,
       command: [toolInput?.command, toolInput?.cmd].find((value): value is string => typeof value === "string"),
       toolInput,
       cwd: text(envelope.cwd),
       transcriptPath: text(envelope.transcript_path ?? envelope.transcriptPath),
       sessionId: text(envelope.session_id ?? envelope.sessionId),
       agentId: text(envelope.agent_id ?? envelope.agentId),
+      dataDir,
     };
   } catch (error) {
     process.stdout.write(

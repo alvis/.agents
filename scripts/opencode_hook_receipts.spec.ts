@@ -4,9 +4,11 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  GROK_DELIVERY_PAYLOAD,
+  nativeDomainPayloadCommand,
   nativePayloadCommand,
-  PLUGIN_ROOT_ANCHOR,
-  PLUGIN_ROOT_GUARD,
+  nativeScriptCommand,
+  nativeSkillScriptCommand,
 } from "./harness_contract.ts";
 import { resolveHookReceipts } from "./opencode_hook_receipts.ts";
 import {
@@ -45,7 +47,7 @@ describe("OpenCode hook receipt command validation", () => {
         pluginRoot,
         "hooks/hooks.json",
         globalHooks(
-          `${PLUGIN_ROOT_GUARD.replace("exit 1", "exit 2")}"${PLUGIN_ROOT_ANCHOR}/${gate}" || { echo "review publication hook unavailable" >&2; exit 2; }`,
+          nativeScriptCommand(gate.replace("hooks/scripts/", ""), { failClosed: true }),
           "PreToolUse",
           "Bash|exec_command|shell_command",
         ),
@@ -108,7 +110,7 @@ describe("OpenCode hook receipt command validation", () => {
       await writeFixture(
         pluginRoot,
         "hooks/hooks.json",
-        globalHooks(`${PLUGIN_ROOT_GUARD}"${PLUGIN_ROOT_ANCHOR}/${script}" "${PLUGIN_ROOT_ANCHOR}/${prompt}"`, "Stop"),
+        globalHooks(nativeScriptCommand(script.replace("hooks/scripts/", ""), { pluginPaths: [prompt] }), "Stop"),
       );
       for (const file of [script, runtime, prompt]) await writeFixture(pluginRoot, file, "fixture\n");
       const params = { contract, pluginFiles: ["hooks/hooks.json", script, runtime, prompt], pluginName: "essential", pluginRoot };
@@ -222,7 +224,7 @@ describe("OpenCode hook receipt command validation", () => {
   it("should reject a recognized global script with a suffix mutation", async () => {
     const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
     try {
-      const command = `${PLUGIN_ROOT_GUARD}"${PLUGIN_ROOT_ANCHOR}/hooks/scripts/validate-question"`;
+      const command = nativeScriptCommand("validate-question");
       await writeFixture(
         pluginRoot,
         "hooks/hooks.json",
@@ -259,7 +261,7 @@ describe("OpenCode hook receipt command validation", () => {
   it("should reject a recognized skill script with an argument mutation", async () => {
     const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
     try {
-      const command = `bash "${PLUGIN_ROOT_ANCHOR}/skills/commit/scripts/pre-commit-hook.sh" --extra`;
+      const command = `${nativeSkillScriptCommand("commit", "pre-commit-hook.sh")} --extra`;
       await writeFixture(
         pluginRoot,
         "skills/commit/SKILL.md",
@@ -298,10 +300,35 @@ describe("OpenCode hook receipt command validation", () => {
     }
   });
 
+  it.each(["PreToolUse", "PostToolUse", "PostCompact"])(
+    "should project no receipt for Essential's Grok Build %s delivery hook",
+    async (event) => {
+      const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
+      try {
+        await writeFixture(
+          pluginRoot,
+          "hooks/hooks.json",
+          globalHooks(nativeDomainPayloadCommand(event, GROK_DELIVERY_PAYLOAD), event, ".*"),
+        );
+
+        const receipts = resolveHookReceipts({
+          contract,
+          pluginFiles: ["hooks/hooks.json"],
+          pluginName: "fixture",
+          pluginRoot,
+        });
+
+        expect(receipts).toEqual([]);
+      } finally {
+        await removeTemporaryDirectory(pluginRoot);
+      }
+    },
+  );
+
   it("should reject an exact command registered under a changed matcher", async () => {
     const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
     try {
-      const command = `${PLUGIN_ROOT_GUARD}"${PLUGIN_ROOT_ANCHOR}/hooks/scripts/validate-question"`;
+      const command = nativeScriptCommand("validate-question");
       await writeFixture(
         pluginRoot,
         "hooks/hooks.json",

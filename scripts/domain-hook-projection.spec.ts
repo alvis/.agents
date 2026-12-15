@@ -91,13 +91,13 @@ describe("fn:projectDomainHooks", () => {
         const commands = hooks.hooks.SessionStart.flatMap(
           (entry) => entry.hooks,
         ).filter(({ command }) =>
-          command.includes("/scripts/domain-context.ts"),
+          command.includes("scripts/domain-context.ts"),
         );
 
         for (const registrations of Object.values(hooks.hooks)) {
           for (const registration of registrations.filter((entry) =>
             entry.hooks.some(({ command }) =>
-              command.includes("/scripts/domain-context.ts"),
+              command.includes("scripts/domain-context.ts"),
             ),
           )) {
             expect(registration.matcher).toBe("*");

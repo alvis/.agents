@@ -38,7 +38,7 @@ const harnessCases = [
     harness: "grok",
     tool: "shell_command",
     field: "command",
-    roots: { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: "/stale-claude" },
+    roots: { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot },
   },
 ] as const;
 

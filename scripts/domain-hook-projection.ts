@@ -32,6 +32,7 @@ export function projectDomainHooks(repositoryRoot: string): readonly string[] {
         readFileSync(path, "utf8"),
       );
       const hooks = { ...configuration.hooks };
+      // PostToolUse delivers no domain payload in any harness, so a registration left from before is removed
       for (const event of [
         "SessionStart",
         "SubagentStart",
@@ -50,10 +51,16 @@ export function projectDomainHooks(repositoryRoot: string): readonly string[] {
             ),
         );
         const payloadNames = (
-          ["SubagentStart", "PostToolUse"].includes(event)
-            ? ["ALLAGENT"]
-            : ["ALLAGENT", "MAINAGENT"]
+          event === "PostToolUse"
+            ? []
+            : event === "SubagentStart"
+              ? ["ALLAGENT"]
+              : ["ALLAGENT", "MAINAGENT"]
         ).filter((name) => existsSync(join(root, "hooks", `${name}.md`)));
+        if (retained.length === 0 && payloadNames.length === 0) {
+          delete hooks[event];
+          continue;
+        }
         hooks[event] = [
           ...retained,
           ...payloadNames.map((name) => ({

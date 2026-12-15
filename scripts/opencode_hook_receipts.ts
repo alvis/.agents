@@ -4,10 +4,11 @@ import { join } from "node:path";
 import {
   DOMAIN_RUNTIME_PLUGIN_RESOURCE,
   DOMAIN_RUNTIME_RESOURCE,
+  isGrokDeliveryCommand,
   nativeDomainPayloadCommand,
   nativePayloadCommand,
-  PLUGIN_ROOT_ANCHOR,
-  PLUGIN_ROOT_GUARD,
+  nativeScriptCommand as renderScriptCommand,
+  nativeSkillScriptCommand,
 } from "./harness_contract.ts";
 
 type JsonObject = Record<string, unknown>;
@@ -212,38 +213,28 @@ function parseSkillRegistrations(
   return registrations;
 }
 
+/**
+ * renders the native command a script policy stands for, so a registration matches it byte for byte
+ * @param scriptName hook script basename under hooks/scripts
+ * @param policy the script's OpenCode policy, carrying its plugin-path arguments and failure mode
+ * @returns the native hook command, a single script call
+ */
 function nativeScriptCommand(scriptName: string, policy: JsonObject): string {
   const rawArguments = policy.native_arguments;
-  const argumentsList =
+  const pluginPaths =
     rawArguments === undefined
       ? []
       : stringArray(rawArguments, `${scriptName} native arguments`);
-  const argumentsText = argumentsList
-    .map((argument) => {
-      if (
-        argument.startsWith("/") ||
-        argument.split("/").includes("..") ||
-        !/^[A-Za-z0-9._/-]+$/.test(argument)
-      ) {
-        throw new Error(`invalid ${scriptName} native argument: ${argument}`);
-      }
-      return ` "${PLUGIN_ROOT_ANCHOR}/${argument}"`;
-    })
-    .join("");
   const failureMode = policy.native_failure_mode;
   if (failureMode !== undefined && failureMode !== "block") {
     throw new Error(`unsupported native failure mode: ${failureMode}`);
   }
-  const guard =
-    failureMode === "block"
-      ? PLUGIN_ROOT_GUARD.replace("exit 1", "exit 2")
-      : PLUGIN_ROOT_GUARD;
-  const command = `${guard}"${PLUGIN_ROOT_ANCHOR}/hooks/scripts/${scriptName}"${argumentsText}`;
-  // `validate-review-publication` reports "review publication hook unavailable"
-  const label = scriptName.replace(/^validate-/u, "").replaceAll("-", " ");
-  return failureMode === "block"
-    ? `${command} || { echo "${label} hook unavailable" >&2; exit 2; }`
-    : command;
+  try {
+    // a blocking script is guarded so a missing script or plugin root refuses the call
+    return renderScriptCommand(scriptName, { failClosed: failureMode === "block", pluginPaths });
+  } catch {
+    throw new Error(`invalid ${scriptName} native argument: ${pluginPaths.join(" ")}`);
+  }
 }
 
 function nativeMatcher(policy: JsonObject, description: string): string | undefined {
@@ -385,7 +376,7 @@ function receiptFromSkillRegistration(
       throw new Error(`invalid OpenCode skill hook policy: ${policyKey}`);
     }
     const [skillName, , scriptName] = parts as [string, string, string];
-    const expectedCommand = `bash "${PLUGIN_ROOT_ANCHOR}/skills/${skillName}/scripts/${scriptName}"`;
+    const expectedCommand = nativeSkillScriptCommand(skillName, scriptName);
     if (registration.command !== expectedCommand) continue;
     const policy = objectValue(rawPolicy, `skill script policy ${policyKey}`);
     if (
@@ -472,9 +463,10 @@ export function resolveHookReceipts(
   const { contract, pluginFiles, pluginFilesByName, pluginName, pluginRoot } = params;
   const receipts: HookReceipt[] = [];
   if (pluginFiles.includes("hooks/hooks.json")) {
+    // Grok Build delivery hooks act only under Grok, so OpenCode receives no receipt for them
     const registrations = parseGlobalRegistrations(
       join(pluginRoot, "hooks", "hooks.json"),
-    );
+    ).filter((registration) => !isGrokDeliveryCommand(registration.event, registration.command));
     receipts.push(
       ...registrations.map((registration) =>
         receiptFromGlobalRegistration(contract, pluginName, registration),

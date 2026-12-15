@@ -115,6 +115,8 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const stop = (variable: string, fields: Record<string, unknown>, alias?: string): SpawnSyncReturns<string> => {
       for (const name of HARNESS_ROOT_VARIABLES) delete harness.environment[name];
       harness.environment[variable] = installed;
+      // Grok Build sets its compatibility alias to the same root
+      if (variable === "GROK_PLUGIN_ROOT") harness.environment.CLAUDE_PLUGIN_ROOT = installed;
       if (alias !== undefined) harness.environment.CLAUDE_PLUGIN_ROOT = alias;
       return harness.hook("Stop", fields);
     };
@@ -130,7 +132,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     expect(stop("PLUGIN_ROOT", { turn_id: "first" })).toMatchObject({ status: 0, stdout: "" });
     for (const variable of HARNESS_ROOT_VARIABLES)
       expect(JSON.parse(stop(variable, { turn_id: `alone-${variable}` }).stdout), variable).toMatchObject({ decision: "block" });
-    for (const variable of HARNESS_ROOT_VARIABLES.filter((name) => name !== "CLAUDE_PLUGIN_ROOT"))
+    for (const variable of HARNESS_ROOT_VARIABLES.filter((name) => name === "PLUGIN_ROOT"))
       expect(JSON.parse(stop(variable, { turn_id: `native-${variable}` }, join(temporary, "unusable alias")).stdout), variable).toMatchObject({ decision: "block" });
   });
 

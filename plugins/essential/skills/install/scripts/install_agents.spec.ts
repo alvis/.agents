@@ -78,7 +78,6 @@ function sourceCheckout(): {
   const direction = resolve(essential, "directions/lead.md");
   mkdirSync(dirname(direction), { recursive: true });
   writeFileSync(direction, "Lead direction.\n");
-  writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
   mkdirSync(resolve(essential, "references"), { recursive: true });
   writeFileSync(resolve(essential, "references/state-systems.md"), "State systems.\n");
   writeTemplate(essential, "first-agent", true);
@@ -176,7 +175,6 @@ describe("agent discovery and installation", () => {
     expect(
       installAgents(essential, destination, {
         harness,
-        grokHome: resolve(destination, "../grok"),
         pluginRecords: [
           { id: "essential@fixture", enabled: true, trusted: true, installPath: essential },
           { id: "coding@fixture", enabled: true, trusted: true, installPath: resolve(essential, "../coding") },
@@ -387,7 +385,6 @@ describe("agent discovery and installation", () => {
     mkdirSync(resolve(essential, "directions"));
     mkdirSync(resolve(essential, "references"));
     writeFileSync(resolve(essential, "directions/lead.md"), "Lead fixture.\n");
-    writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
     writeFileSync(resolve(essential, "references/state-systems.md"), "State fixture.\n");
     const provides = { skills: 1, agents: 1, hooks: true, mcpServers: 0 };
     writeFileSync(resolve(root, "inspect.json"), JSON.stringify({ plugins: [
@@ -523,8 +520,6 @@ describe("agent discovery and installation", () => {
     writeTemplate(coding, "coding-agent");
     mkdirSync(resolve(essential, "references"), { recursive: true });
     writeFileSync(resolve(essential, "references/state-systems.md"), "State systems.\n");
-    mkdirSync(resolve(essential, "directions"), { recursive: true });
-    writeFileSync(resolve(essential, "directions/GROK.md"), "Bootstrap fixture.\n");
     const destination = resolve(root, "agents");
     const inspect = resolve(root, "inspect.json");
     const list = resolve(root, "list.json");

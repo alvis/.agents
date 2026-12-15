@@ -103,38 +103,7 @@ describe("Essential installation ownership", () => {
     }
   });
 
-  it("should attach once, refresh a relocated Grok bootstrap, and preserve surrounding user text", () => {
-    const sandbox = createSandbox();
-    const userText = "# Personal instructions\n\nKeep my formatting.";
-    const laterText = "\n\nAdditional user instruction.\n";
-    const attachment = join(sandbox.grokHome, "AGENTS.md");
-    mkdirSync(sandbox.grokHome, { recursive: true });
-    writeFileSync(attachment, userText);
-    try {
-      expect(runInstaller(sandbox, "install", "grok").status).toBe(0);
-      const firstInstall = readFileSync(attachment, "utf8");
-      expect(firstInstall).toContain(`@${realpathSync(join(sandbox.essential, "directions/GROK.md"))}`);
-      expect(firstInstall.startsWith(userText)).toBe(true);
-      expect(runInstaller(sandbox, "install", "grok").status).toBe(0);
-      expect(readFileSync(attachment, "utf8")).toBe(firstInstall);
-
-      const relocated = join(sandbox.root, "moved cache/plugins/essential");
-      cpSync(sandbox.essential, relocated, { recursive: true });
-      writeFileSync(attachment, `${firstInstall}${laterText}`);
-      const refreshed = runInstaller({ ...sandbox, essential: relocated }, "install", "grok");
-
-      expect(refreshed.status, refreshed.stderr).toBe(0);
-      const updated = readFileSync(attachment, "utf8");
-      expect(updated).toContain(`@${realpathSync(join(relocated, "directions/GROK.md"))}`);
-      expect(updated).not.toContain(`@${realpathSync(join(sandbox.essential, "directions/GROK.md"))}`);
-      expect(runInstaller(sandbox, "uninstall", "grok").status).toBe(0);
-      expect(readFileSync(attachment, "utf8")).toBe(`${userText}${laterText}`);
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
-
-  it.each(["claude", "codex"] as const)("should leave all Grok configuration untouched for %s", (harness) => {
+  it.each(["claude", "codex", "grok"] as const)("should leave the Grok user AGENTS.md untouched for %s", (harness) => {
     const sandbox = createSandbox();
     mkdirSync(sandbox.grokHome, { recursive: true });
     const attachment = join(sandbox.grokHome, "AGENTS.md");
@@ -172,12 +141,10 @@ describe("Essential installation ownership", () => {
     }
   });
 
-  it("should leave unowned files and an attachment alone when its ownership receipt is missing", () => {
+  it("should leave unowned files alone when the ownership receipt is missing", () => {
     const sandbox = createSandbox();
     try {
       expect(runInstaller(sandbox, "install", "grok").status).toBe(0);
-      const attachment = join(sandbox.grokHome, "AGENTS.md");
-      const attachmentBytes = readFileSync(attachment, "utf8");
       const agent = join(sandbox.destination, "first-agent.md");
       const agentBytes = readFileSync(agent, "utf8");
       rmSync(join(sandbox.destination, ".essential/installation.json"));
@@ -185,7 +152,6 @@ describe("Essential installation ownership", () => {
       const result = runInstaller(sandbox, "uninstall", "grok");
 
       expect(result.status, result.stderr).toBe(0);
-      expect(readFileSync(attachment, "utf8")).toBe(attachmentBytes);
       expect(readFileSync(agent, "utf8")).toBe(agentBytes);
     } finally {
       rmSync(sandbox.root, { recursive: true, force: true });
@@ -272,44 +238,6 @@ describe("Essential installation ownership", () => {
       expect(readFileSync(agent, "utf8")).toBe("User-owned edited agent\n");
       expect(readFileSync(support, "utf8")).toBe("Lead fixture.\n");
       expect(readFileSync(receipt, "utf8")).toBe(originalReceipt);
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
-
-  it("should preserve an edited Grok attachment while removing unchanged agents", () => {
-    const sandbox = createSandbox();
-    try {
-      expect(runInstaller(sandbox, "install", "grok").status).toBe(0);
-      const attachment = join(sandbox.grokHome, "AGENTS.md");
-      const modified = readFileSync(attachment, "utf8").replace("<!-- essential:install:start -->\n", "<!-- essential:install:start -->\nUser-edited block.\n");
-      writeFileSync(attachment, modified);
-
-      const result = runInstaller(sandbox, "uninstall", "grok");
-
-      expect(result.status).toBe(1);
-      expect(`${result.stdout}${result.stderr}`).toContain(attachment);
-      expect(readFileSync(attachment, "utf8")).toBe(modified);
-      expect(existsSync(join(sandbox.destination, "first-agent.md"))).toBe(false);
-      expect(existsSync(join(sandbox.destination, ".essential/installation.json"))).toBe(true);
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
-
-  it("should reject a second destination taking over another installation's Grok attachment", () => {
-    const sandbox = createSandbox();
-    try {
-      expect(runInstaller(sandbox, "install", "grok").status).toBe(0);
-      const attachment = join(sandbox.grokHome, "AGENTS.md");
-      const original = readFileSync(attachment, "utf8");
-      const secondDestination = join(sandbox.home, "other agents");
-
-      const result = runInstaller({ ...sandbox, destination: secondDestination }, "install", "grok");
-
-      expect(result.status).not.toBe(0);
-      expect(readFileSync(attachment, "utf8")).toBe(original);
-      expect(existsSync(secondDestination)).toBe(false);
     } finally {
       rmSync(sandbox.root, { recursive: true, force: true });
     }
@@ -424,9 +352,7 @@ describe("Essential installation ownership", () => {
       expect(existsSync(receipt)).toBe(true);
       expect(readFileSync(workingContext, "utf8")).toBe("Working-directory instructions\n");
       expect(readdirSync(workingAgents)).toEqual(["personal.md"]);
-      if (harness === "grok") {
-        expect(readFileSync(configuration, "utf8")).toContain(`@${realpathSync(join(sandbox.essential, "directions/GROK.md"))}`);
-      }
+      expect(readFileSync(configuration, "utf8")).toBe("Personal harness configuration\n");
 
       expect(runInstaller(sandbox, "uninstall", harness, { useDefaultDestination: true, homeOverride: "" }).status).toBe(0);
       expect(existsSync(receipt)).toBe(false);
@@ -438,7 +364,7 @@ describe("Essential installation ownership", () => {
     }
   });
 
-  it("should install and uninstall Grok startup context when no enabled plugin has agents", () => {
+  it("should record and remove an empty Grok installation when no enabled plugin has agents", () => {
     const sandbox = createSandbox();
     try {
       rmSync(join(sandbox.essential, "agents"), { recursive: true });
@@ -449,7 +375,6 @@ describe("Essential installation ownership", () => {
       expect(result.status, result.stderr).toBe(0);
       const receipt = JSON.parse(readFileSync(join(sandbox.destination, ".essential/installation.json"), "utf8")) as { files: unknown[] };
       expect(receipt.files).toEqual([]);
-      expect(readFileSync(join(sandbox.grokHome, "AGENTS.md"), "utf8")).toContain(`@${realpathSync(join(sandbox.essential, "directions/GROK.md"))}`);
       expect(runInstaller(sandbox, "uninstall", "grok").status).toBe(0);
       expect(existsSync(join(sandbox.grokHome, "AGENTS.md"))).toBe(false);
       expect(existsSync(join(sandbox.destination, ".essential/installation.json"))).toBe(false);
@@ -465,7 +390,7 @@ function runInstaller(sandbox: Sandbox, action: "install" | "uninstall", harness
   if (!options.useDefaultDestination) args.push("--destination", sandbox.destination);
   if (action === "install") args.push("--plugin-root", sandbox.essential);
   writeFileSync(join(sandbox.root, "inspect.json"), JSON.stringify({ plugins: [{ name: "essential", path: sandbox.essential, enabled: true, trusted: true, scope: "user" }] }));
-  writeFileSync(join(sandbox.root, "list.json"), JSON.stringify([{ name: "essential", path: sandbox.essential, marketplace: "fixture" }]));
+  writeFileSync(join(sandbox.root, "list.json"), JSON.stringify([{ status: "installed", name: "essential", path: sandbox.essential, marketplace: "fixture" }]));
   const result = spawnSync("bash", args, {
     cwd: sandbox.root,
     encoding: "utf8",
@@ -489,7 +414,6 @@ function createSandbox(): Sandbox {
   const grokHome = join(home, "custom grok");
   for (const [path, contents] of [
     ["directions/lead.md", "Lead fixture.\n"],
-    ["directions/GROK.md", "Bootstrap fixture.\n"],
     ["references/state-systems.md", "State fixture.\n"],
   ]) {
     const target = join(essential, path!);

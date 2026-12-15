@@ -1,7 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -24,19 +31,14 @@ const harnessEnvironments = [
   },
   { harness: "codex", rootVariable: "PLUGIN_ROOT", compatibilityAlias: false },
   {
-    harness: "grok",
-    rootVariable: "GROK_PLUGIN_ROOT",
-    compatibilityAlias: false,
-  },
-  {
     harness: "codex with compatibility alias",
     rootVariable: "PLUGIN_ROOT",
     compatibilityAlias: true,
   },
   {
-    harness: "grok with compatibility alias",
+    harness: "grok",
     rootVariable: "GROK_PLUGIN_ROOT",
-    compatibilityAlias: true,
+    compatibilityAlias: false,
   },
 ] as const;
 
@@ -127,8 +129,25 @@ function assertDelivery(params: DeliveryParams): void {
     params;
   const root = mkdtempSync(join(tmpdir(), "native context "));
   try {
-    const pluginRoot = join(root, "plugin root");
+    // a source-shaped essential plugin carrying the resolver and the static runtime
+    const pluginRoot = join(root, "plugins/essential");
     mkdirSync(join(pluginRoot, "hooks"), { recursive: true });
+    mkdirSync(join(pluginRoot, "scripts"), { recursive: true });
+    mkdirSync(join(pluginRoot, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(pluginRoot, ".claude-plugin/plugin.json"),
+      JSON.stringify({ name: "essential" }),
+    );
+    const repository = resolve(import.meta.dirname, "..");
+    copyFileSync(
+      join(repository, "scripts/plugin-root"),
+      join(pluginRoot, "scripts/plugin-root"),
+    );
+    chmodSync(join(pluginRoot, "scripts/plugin-root"), 0o755);
+    copyFileSync(
+      join(repository, "plugins/essential/scripts/static-context.ts"),
+      join(pluginRoot, "scripts/static-context.ts"),
+    );
     writeFileSync(
       join(pluginRoot, `hooks/${audience}.md`),
       "marker={{PLUGIN_DIR}}\n",
@@ -142,9 +161,12 @@ function assertDelivery(params: DeliveryParams): void {
         env: {
           PATH: process.env.PATH,
           HOME: join(root, "empty home"),
+          // Grok Build sets its compatibility alias to the same root
           CLAUDE_PLUGIN_ROOT: compatibilityAlias
             ? join(root, "wrong compatibility root")
-            : undefined,
+            : rootVariable === "GROK_PLUGIN_ROOT"
+              ? pluginRoot
+              : undefined,
           [rootVariable]: pluginRoot,
         },
       },

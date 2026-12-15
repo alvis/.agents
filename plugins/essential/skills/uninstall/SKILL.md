@@ -1,6 +1,6 @@
 ---
 name: uninstall
-description: "Remove agents and startup configuration owned by Essential's installer while preserving edited and unrelated user files. Use when removing this marketplace's installed agent team, detaching its Grok startup guidance, or undoing an Essential installation in the active harness."
+description: "Remove agents owned by Essential's installer while preserving edited and unrelated user files. Use when removing this marketplace's installed agent team or undoing an Essential installation in the active harness."
 requirements:
   model: routine
   effort: deliberate
@@ -33,8 +33,6 @@ For `opencode`, uninstall removes only the recorded agents and prints the `plugi
 <preservation>
 <IMPORTANT>
 The `.essential/` ownership record at the selected destination is the removal authority. Without it, remove nothing; never infer ownership from familiar agent names or regenerate a record to authorize deletion.
-
-Only Grok uninstall removes its recorded, unchanged bootstrap attachment from the user `AGENTS.md`. Other harnesses never read or write Grok configuration. Preserve all surrounding user text and any modified attachment.
 </IMPORTANT>
 
 The uninstaller leaves the `~/.agents/states` write grant in place; remove it by hand if wanted. It removes recorded files whose content still matches the installed hash, forgets already missing files, and preserves edited files. It retains shared support files while preserved agents need them and keeps unresolved ownership entries for a later retry. Repeated uninstall is harmless.
@@ -45,7 +43,7 @@ If uninstall reports modified files, conflicting ownership, or recovery failures
 ## Verify and report
 
 <verification>
-Inspect the command's removal and preservation report. Check that removed paths are absent and reported preserved paths remain. For Grok, confirm only the owned attachment was removed; existing user rules must survive.
+Inspect the command's removal and preservation report. Check that removed paths are absent and reported preserved paths remain.
 
 Report the selected harness and destination, removed files, preserved files, and whether uninstall completed. Explain that a fresh session is needed to unload agent definitions already held in memory. Keep the plugin available until this skill finishes; plugin removal is a separate user-selected action.
 </verification>

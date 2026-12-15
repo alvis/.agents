@@ -233,8 +233,10 @@ function buildGateTemplate(directory: string): void {
     for (const path of copied) copyReal(directory, path);
     for (const gate of gates) writeText(directory, join("plugins", gate), allowScript, true);
   }
-  // every resource a receipt names relative to plugins/ is copied above except the other plugin's runtime, which lives in Essential
+  // every resource a receipt names relative to plugins/ is copied above except the other plugin's runtime, which lives in Essential,
+  // and the Grok install reader that runtime imports
   copyReal(directory, "essential/scripts/domain-context.ts");
+  copyReal(directory, "essential/scripts/grok.ts");
 }
 
 function copyReal(directory: string, resource: string): void {
