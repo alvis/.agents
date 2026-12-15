@@ -68,7 +68,7 @@ export interface FakeOpenCodeContext {
  * creates a fake OpenCode V2 plugin context shaped after `@opencode/plugin` 2.5.1
  *
  * hooks and transforms are captured rather than run; a spec fires them with
- * `invoke` and `configureMcp` in the order the host would.
+ * `invoke` and `configureMcp` in the order the host would
  * @param params seeded host state
  * @returns the context and its driving handles
  */

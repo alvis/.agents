@@ -2,12 +2,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { describe, expect, inject, it, onTestFinished, vi } from "vitest";
 
 import { copyTemplate, preparedTemplate } from "#fixture-template";
 import { deleteDomainReceipt } from "../plugins/essential/scripts/domain-context.ts";
+import { createPlugin } from "./opencode_adapter.js";
 import { createFakeOpenCodeContext } from "./opencode-fake-context.ts";
 
 import type { FakeOpenCodeContext, FakeOpenCodeContextParams } from "./opencode-fake-context.ts";
@@ -80,8 +80,7 @@ const root = mkdtempSync(join(inject("fixtureCache"), "opencode-adapter-"));
 copyTemplate(template, root);
 const project = join(root, "project");
 const projection = join(project, ".opencode");
-// the adapter derives its projection root from its own URL, so only the projected copy can run
-const plugin = ((await import(pathToFileURL(join(projection, "plugins", "alvis-marketplace.js")).href)) as { default: OpenCodePlugin }).default;
+const plugin: OpenCodePlugin = createPlugin(projection);
 
 const raw = 'gh pr comment 35 --body "evidence receipt: APPROVE"';
 const failingScript = "#!/bin/sh\ncat >/dev/null\necho 'gate unavailable' >&2\nexit 2\n";
@@ -171,11 +170,8 @@ describe("opencode adapter", () => {
     ]);
   });
 
-  it("should give the project copy its own plugin id so the host loads it beside the user copy", async () => {
-    const userCopy = join(root, "config", "opencode", "plugins", "alvis-marketplace.js");
-    mkdirSync(join(userCopy, ".."), { recursive: true });
-    writeFileSync(userCopy, readFileSync(join(projection, "plugins", "alvis-marketplace.js")));
-    const userPlugin = ((await import(pathToFileURL(userCopy).href)) as { default: OpenCodePlugin }).default;
+  it("should give the project copy its own plugin id so the host loads it beside the user copy", () => {
+    const userPlugin: OpenCodePlugin = createPlugin(join(root, "config", "opencode"));
 
     expect([plugin.id, userPlugin.id]).toEqual(["alvis-marketplace-project", "alvis-marketplace"]);
   });

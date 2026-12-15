@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Project this marketplace into an OpenCode V2 config directory. */
+/** projects this marketplace into an OpenCode V2 config directory */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -302,7 +302,7 @@ function ownershipPath(target: string): string {
 }
 
 /**
- * Lists the paths of a V1 projection of the target that the user must remove.
+ * lists the paths of a V1 projection of the target that the user must remove
  *
  * @param target OpenCode config directory being projected
  * @returns absolute paths, empty when no V1 artefact is present
@@ -343,7 +343,7 @@ function v1RemovalUnit(parts: readonly string[]): string | undefined {
   return parts.join("/");
 }
 
-/** Stops before any write when a V1 projection occupies the target; V1 artefacts are never removed or migrated. */
+/** stops before any write when a V1 projection occupies the target; V1 artefacts are never removed or migrated */
 function rejectV1Projection(target: string): void {
   const paths = v1ProjectionPaths(target);
   if (paths.length > 0) {
@@ -1942,7 +1942,7 @@ export function parseArgs(argv: readonly string[]): ParsedArguments {
 }
 
 /**
- * Builds and optionally installs an OpenCode V2 projection.
+ * builds and optionally installs an OpenCode V2 projection
  *
  * @param argv - command-line arguments; defaults to `process.argv.slice(2)`
  * @returns the process exit code

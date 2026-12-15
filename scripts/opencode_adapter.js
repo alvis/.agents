@@ -9,10 +9,6 @@ import { lstat, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-const adapterDirectory = dirname(fileURLToPath(import.meta.url))
-const configRoot = resolve(adapterDirectory, "..")
-// the host refuses a second plugin with an id already loaded, so the project copy, which the user copy defers to, needs its own
-const pluginID = basename(configRoot) === ".opencode" ? "alvis-marketplace-project" : "alvis-marketplace"
 const enforcementModes = ["after", "before", "context", "domain", "prompt", "stop", "unavailable"]
 const sourceEvents = ["PostToolUse", "PreToolUse", "SessionStart", "Stop", "SubagentStart", "UserPromptSubmit"]
 // OpenCode V2 renamed these tool input fields; guards read the canonical Claude-shaped names
@@ -25,17 +21,29 @@ const canonicalToolFields = {
 }
 
 /**
- * OpenCode V2 plugin entry; `Plugin.define` is identity, so the plain object needs no npm import
+ * OpenCode V2 plugin entry for the projection this file sits in; `Plugin.define` is identity, so the plain object needs no npm import
  * @type {Plugin.Plugin}
  */
-export default { id: pluginID, setup }
+export default createPlugin(resolve(dirname(fileURLToPath(import.meta.url)), ".."))
+
+/**
+ * creates the plugin bound to one projected config root; the host loads only the default export
+ * @param {string} configRoot the OpenCode config directory holding the projection
+ * @returns {Plugin.Plugin} the plugin whose setup reads that projection
+ */
+export function createPlugin(configRoot) {
+  // the host refuses a second plugin with an id already loaded, so the project copy, which the user copy defers to, needs its own
+  const id = basename(configRoot) === ".opencode" ? "alvis-marketplace-project" : "alvis-marketplace"
+  return { id, setup: (context) => setup(configRoot, context) }
+}
 
 /**
  * registers the projection's hooks against one OpenCode location
+ * @param {string} configRoot the OpenCode config directory holding the projection
  * @param {Plugin.Context} context the host plugin context
  * @returns {Promise<Plugin.Cleanup>} cleanup ending the session-event subscription
  */
-async function setup(context) {
+async function setup(configRoot, context) {
   const { contract, manifest } = await loadProjection(configRoot)
   const directory = context.location.directory
   const log = createLogger(manifest.manager)
@@ -43,7 +51,7 @@ async function setup(context) {
     log("info", "skipped user projection because the project has its own", { directory })
     return () => {}
   }
-  const adapter = createAdapter({ context, contract, directory, log, manifest })
+  const adapter = createAdapter({ configRoot, context, contract, directory, log, manifest })
   const modelContextProtocolServers = await readModelContextProtocolServers(configRoot, manifest, contract.opencode_mcp_environment)
   const registrations = await Promise.all([
     context.mcp.transform((editor) => addModelContextProtocolServers(editor, modelContextProtocolServers, log)),
@@ -65,10 +73,10 @@ async function setup(context) {
 
 /**
  * binds hook handlers to one loaded projection and location
- * @param {{ context: Plugin.Context, contract: Record<string, any>, directory: string, log: Logger, manifest: Record<string, any> }} params adapter inputs
+ * @param {{ configRoot: string, context: Plugin.Context, contract: Record<string, any>, directory: string, log: Logger, manifest: Record<string, any> }} params adapter inputs
  * @returns the hook handlers and their state reset
  */
-function createAdapter({ context, contract, directory, log, manifest }) {
+function createAdapter({ configRoot, context, contract, directory, log, manifest }) {
   const hookBindings = manifest.plugins.flatMap((plugin) => plugin.hooks.map((receipt) => ({ plugin, receipt })))
   const domainRuntimeResource = resolveDomainRuntimeResource(hookBindings)
   const domainPlugins = manifest.plugins.filter((plugin) => plugin.hooks.some((receipt) => receipt.enforcement_mode === "domain"))
@@ -171,7 +179,7 @@ function createAdapter({ context, contract, directory, log, manifest }) {
 
     /** @param {SessionContext} request model request receiving the system context */
     async injectContext(request) {
-      const system = await buildSystemContext({ audienceOf, contract, directory, log, manifest, sessionID: request.sessionID })
+      const system = await buildSystemContext({ audienceOf, configRoot, contract, directory, log, manifest, sessionID: request.sessionID })
       request.system.push({ type: "text", text: system })
       const activeContext = await domainContext(request.sessionID, {}, true)
       if (activeContext) request.system.push({ type: "text", text: activeContext })
@@ -767,7 +775,7 @@ function buildIdentifierContext(contract) {
   ].join("\n")
 }
 
-async function buildSystemContext({ audienceOf, contract, directory, log, manifest, sessionID }) {
+async function buildSystemContext({ audienceOf, configRoot, contract, directory, log, manifest, sessionID }) {
   let sessionAudience
   try {
     sessionAudience = await audienceOf(sessionID)
