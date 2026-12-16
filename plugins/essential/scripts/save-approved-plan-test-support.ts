@@ -140,8 +140,10 @@ export function firstSave(): { readonly sandbox: Sandbox; readonly result: Recor
   return { sandbox: sandboxAt(template), result: JSON.parse(readFileSync(resolve(template, "first-save.json"), "utf8").replaceAll(rootPlaceholder, template)) as Record<string, unknown> };
 }
 
-export function save(sandbox: Sandbox, overrides: { readonly token?: string; readonly source?: string; readonly cwd?: string; readonly executable?: string; readonly environment?: NodeJS.ProcessEnv } = {}): SaveResult {
-  const result = spawnSync(overrides.executable ?? saver, ["--work-id", "approved-hook", "--token", overrides.token ?? sandbox.token, "--plan-file", sandbox.input, "--goal-file", sandbox.goal, "--state-file", sandbox.state, "--remainder-file", sandbox.remainder, "--source", overrides.source ?? defaultSource], { cwd: overrides.cwd ?? sandbox.root, env: { ...process.env, HOME: sandbox.home, ...overrides.environment }, encoding: "utf8" });
+export function save(sandbox: Sandbox, overrides: { readonly token?: string; readonly source?: string; readonly cwd?: string; readonly executable?: string; readonly environment?: NodeJS.ProcessEnv; readonly repair?: string; readonly recordOnly?: true } = {}): SaveResult {
+  const projections = overrides.recordOnly ? ["--record-only"] : ["--goal-file", sandbox.goal, "--state-file", sandbox.state, "--remainder-file", sandbox.remainder];
+  const repair = overrides.repair === undefined ? [] : ["--repair-file", overrides.repair];
+  const result = spawnSync(overrides.executable ?? saver, ["--work-id", "approved-hook", "--token", overrides.token ?? sandbox.token, "--plan-file", sandbox.input, ...projections, ...repair, "--source", overrides.source ?? defaultSource], { cwd: overrides.cwd ?? sandbox.root, env: { ...process.env, HOME: sandbox.home, ...overrides.environment }, encoding: "utf8" });
   expect(result.error).toBeUndefined();
 
   return result;
@@ -156,6 +158,15 @@ export function output(result: SaveResult): Record<string, unknown> {
 export function expectRefused(result: SaveResult, reason: RegExp): void {
   expect(result.status).not.toBe(0);
   expect(JSON.parse(String(result.stdout))).toEqual({ status: "error", error: expect.stringMatching(reason) });
+}
+
+/** asserts the save recorded the approval but returned its projections for repair, and returns that result */
+export function needsRepair(result: SaveResult): { readonly status: "needs_repair"; readonly sha256: string; readonly findings: readonly string[] } {
+  expect(result.status, String(result.stdout)).toBe(3);
+  const parsed = JSON.parse(String(result.stdout)) as { status: "needs_repair"; sha256: string; findings: string[] };
+  expect(parsed.status).toBe("needs_repair");
+
+  return parsed;
 }
 
 /** asserts a refusal by exit code and returns the projection transaction's JSON outcome */

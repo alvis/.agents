@@ -178,6 +178,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
         files: z.unknown().optional(),
         plan: z.unknown().optional(),
         source: z.unknown().optional(),
+        repaired: z.unknown().optional(),
         summary: z.unknown().optional(),
         next: z.unknown().optional(),
         skip: z.unknown().optional(),

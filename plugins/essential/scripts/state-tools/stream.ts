@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
@@ -22,6 +22,7 @@ import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StateWriter } from "../state-transaction.ts";
+import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
 import type { Caller, NodeInput, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
@@ -33,7 +34,7 @@ export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "approve-pla
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
 
 /** how an action ended */
-export type StreamStatus = "ok" | "refused" | "not_found" | "lease_lost" | "partial" | "failed" | "legacy_stream";
+export type StreamStatus = "ok" | "refused" | "not_found" | "lease_lost" | "partial" | "failed" | "legacy_stream" | "needs_repair";
 
 /** the `state_stream` input */
 export interface StreamInput {
@@ -50,8 +51,10 @@ export interface StreamInput {
   readonly generation?: number;
   /** `checkpoint complete`: work-relative tables reconciled beyond the journal and the root */
   readonly files?: readonly string[];
-  /** `approve-plan`: the approved plan, exactly as approved; the tool splits it by the plan direction's headings into the three projections */
+  /** `approve-plan`: the approved plan, exactly as approved, or the absolute path of the file holding it; the tool splits it by the plan direction's headings into the three projections */
   readonly plan?: string;
+  /** `approve-plan`: the approved plan with only its format repaired, projected in place of `plan` under the same approval; `plan` stays the approval's evidence */
+  readonly repaired?: string;
   /** `approve-plan`: the identity of the approving submission */
   readonly source?: string;
   /** `handover`, `submit`, `complete`, `reopen`: what happened, for the journal event */
@@ -510,15 +513,24 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string, route: { rea
 }
 
 /**
- * builds the three projections from the approved plan, saves them through the approval helper, and only then journals the approval
+ * records the approval, then builds the three projections from the approved plan or its format repair, saves them through the approval helper, and only then journals the approval; a projection problem keeps the recorded approval and comes back as findings
  * @param call the call
- * @returns the reply naming what was built and written
+ * @returns the reply naming what was recorded, built, and written
  */
 function approvePlan(call: Call): StreamResult {
   const { session, workId, work, input, deps } = call;
-  const plan = input.plan;
 
-  if (plan === undefined || plan.trim() === "") return refused("approve-plan needs plan: the approved plan, exactly as approved");
+  if (typeof input.plan !== "string" || input.plan.trim() === "") return refused("approve-plan needs plan: the approved plan, exactly as approved");
+
+  const plan = planText(input.plan, "plan");
+
+  if (typeof plan !== "string") return refused(plan.refusal);
+
+  if (input.repaired !== undefined && typeof input.repaired !== "string") return refused("repaired must be the repaired plan's text, or the absolute path of the file holding it");
+
+  const repaired = input.repaired === undefined || input.repaired.trim() === "" ? undefined : planText(input.repaired, "repaired");
+
+  if (repaired !== undefined && typeof repaired !== "string") return refused(repaired.refusal);
 
   if (input.source === undefined || input.source === "") return refused("approve-plan needs source: the approval source the hook announced for the approving submission");
 
@@ -553,46 +565,133 @@ function approvePlan(call: Call): StreamResult {
   // a redelivered approval that already landed and was journaled changes nothing: the journal event moved state.mdcx, so the helper would see new projections for an old approval
   if (approvalJournaled(session.root, workId, input.source, plan)) return { status: "ok", text: `ok · plan already approved and journaled\njournal · already records this approval` };
 
-  // the projections are built once, from the state as it stands; the helper's check refuses an oversize or invalid set before it writes
-  const built = buildProjections({ workId, plan, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), citations: citationSources(work), now: stampOf(call) });
-
-  if (built.status === "refused") return refused(`${built.reason}; nothing was written`);
-
-  // a private directory holds the staged files, so no other user reads them while the helper runs
-  // the record is stamped with this stream before the helper runs, so a second stream cannot spend the same approval while this save is in flight; a replay here passes the check, which accepts the stream the record names
+  // the record is stamped with this stream before anything is built or saved, so a second stream cannot spend the same approval while this save is in flight or awaits a repair; a replay here passes the check, which accepts the stream the record names
   const unbound = consumeApproval(records, input.source, workId);
 
   if (unbound !== undefined) return refused(`the approval record could not be stamped for ${workId}: ${unbound}; nothing was written`);
 
+  // a format repair replaces only the text projected; the approved plan stays the evidence the approval binds
+  const repair = repaired === plan ? undefined : repaired;
+  // the projections are built from the state as it stands; the helper's check returns an oversize or invalid set as findings before it publishes
+  const documents = { workId, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), citations: citationSources(work), now: stampOf(call) };
+  const build = (text: string): ProjectionOutcome => buildProjections({ ...documents, plan: text });
+  const chosen = chooseProjection(build, plan, repair);
+
+  if (chosen.kind === "unprojectable_repair") return { status: "refused", text: [`refused · the repaired plan cannot be projected, so nothing was published or journaled`, ...chosen.findings.map((finding) => `finding · ${finding}`), "fix the repair's format and resend with the same plan and source"].join("\n") };
+
+  // a private directory holds the staged files, so no other user reads them while the helper runs
   const staging = mkdtempSync(join(tmpdir(), "state-stream-plan-"));
 
   try {
-    const files = { "approved.txt": plan, "goal.mdcx": built.goal, "state.mdcx": built.state, "plan.mdcx": built.remainder } as const;
+    const stage = (name: string, text: string): string => {
+      writeFileSync(join(staging, name), text, { mode: 0o600 });
 
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(staging, name), text, { mode: 0o600 });
-
+      return join(staging, name);
+    };
+    const approved = ["--plan-file", stage("approved.txt", plan)];
+    // a plan that cannot be projected still records its approval, so the agent repairs the format without asking the user again
+    const args =
+      chosen.kind === "record_only"
+        ? ["--record-only", ...approved]
+        : [
+            ...approved,
+            "--goal-file", stage("goal.mdcx", chosen.built.goal),
+            "--state-file", stage("state.mdcx", chosen.built.state),
+            "--remainder-file", stage("plan.mdcx", chosen.built.remainder),
+            ...(repair === undefined ? [] : ["--repair-file", stage("repair.txt", repair)]),
+          ];
     // the token rides the environment of the one child that needs it, which only this user can read, never the argv every local `ps` shows
-    const completed = spawnSync(
-      resolve(import.meta.dirname, "../save-approved-plan"),
-      [
-        "--work-id", workId,
-        "--plan-file", join(staging, "approved.txt"),
-        "--goal-file", join(staging, "goal.mdcx"),
-        "--state-file", join(staging, "state.mdcx"),
-        "--remainder-file", join(staging, "plan.mdcx"),
-        "--source", input.source,
-      ],
-      { encoding: "utf8", cwd: deps.helper?.cwd, env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token } },
-    );
-    if (completed.error !== undefined) return { status: "failed", text: `failed · the approval helper could not start: ${completed.error.message}` };
+    const run = (helperArgs: readonly string[], build: { readonly notes: readonly string[]; readonly findings: readonly string[] }): StreamResult => {
+      const completed = spawnSync(resolve(import.meta.dirname, "../save-approved-plan"), ["--work-id", workId, ...helperArgs, "--source", input.source], {
+        encoding: "utf8",
+        cwd: deps.helper?.cwd,
+        env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token },
+      });
 
-    const saved = planReply(call, completed.stdout, completed.status, [...built.notes, provenance.note]);
+      if (completed.error !== undefined) return { status: "failed", text: `failed · the approval helper could not start: ${completed.error.message}` };
+
+      return planReply(call, { stdout: completed.stdout, code: completed.status }, build);
+    };
+    // a repair that answers the plan's own findings first records the approval those findings license, even when no earlier call did, so the approval is saved before anything else
+    const recordedFirst = chosen.kind === "projected" && chosen.recordFirst ? run(["--record-only", ...approved], { notes: [], findings: [] }) : undefined;
+
+    if (recordedFirst !== undefined && recordedFirst.status !== "needs_repair") return recordedFirst;
+
+    const notes = [...(chosen.kind === "projected" ? chosen.built.notes : []), provenance.note];
+    const saved = run(args, { notes, findings: chosen.kind === "record_only" ? chosen.findings : [] });
 
     if (saved.status !== "ok") return saved;
 
-    return journalApproval(call, saved, plan, input.source);
+    const recordedWrites = (recordedFirst?.text.split("\n") ?? []).filter((line) => line.startsWith("wrote "));
+
+    return journalApproval(call, { ...saved, text: [saved.text, ...recordedWrites].join("\n") }, { plan, source: input.source, repair });
   } finally {
     rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+/** what an approval saves: the projections built from the plan or its repair, the approval alone, or nothing when only the repair is malformed */
+type ProjectionChoice =
+  | {
+      readonly kind: "projected";
+      readonly built: Extract<ProjectionOutcome, { status: "built" }>;
+      /** whether the repair answers the approved plan's own findings, whose approval is recorded first */
+      readonly recordFirst: boolean;
+    }
+  | { readonly kind: "record_only"; readonly findings: readonly string[] }
+  | { readonly kind: "unprojectable_repair"; readonly findings: readonly string[] };
+
+/**
+ * chooses what the helper saves, judging the approved plan on its own first: only a plan that cannot itself be projected records its approval alone, so a malformed repair never stands in for findings the plan does not have
+ * @param build builds the projections of one text
+ * @param plan the approved plan
+ * @param repair its format repair, if any
+ * @returns the projections to save, the findings that record the approval alone, or the findings of a repair to refuse
+ */
+function chooseProjection(build: (text: string) => ProjectionOutcome, plan: string, repair: string | undefined): ProjectionChoice {
+  const own = build(plan);
+  const built = repair === undefined ? own : build(repair);
+
+  if (built.status === "built") return { kind: "projected", built, recordFirst: own.status === "refused" };
+
+  return own.status === "refused" ? { kind: "record_only", findings: built.findings } : { kind: "unprojectable_repair", findings: built.findings };
+}
+
+/**
+ * reads a plan input: its text, or the text of the file an absolute path names, since an approved plan is never a single line
+ * @param value the input as sent
+ * @param field the input's name, for the refusal
+ * @returns the plan text, or why it cannot be taken, leaving the approval unspent
+ */
+function planText(value: string, field: "plan" | "repaired"): string | { readonly refusal: string } {
+  const line = value.trim();
+
+  if (line.includes("\n")) return value;
+
+  const bytes = regularFileBytes(line);
+
+  if (bytes !== undefined) {
+    try {
+      // a fatal decoder refuses invalid UTF-8 rather than recording replacement characters, and a kept byte-order mark keeps the recorded bytes the file's
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+      return { refusal: `${line} is not UTF-8 text; send the approved plan's text instead; the approval is not spent, so resend with the same source` };
+    }
+  }
+
+  return { refusal: `${field} is one line, not a plan: send the plan's text, or the absolute path of the regular file holding it; the approval is not spent, so resend with the same source` };
+}
+
+/**
+ * reads the regular file an absolute path names
+ * @param line the path as sent
+ * @returns its bytes, or undefined when the line names no readable regular file
+ */
+function regularFileBytes(line: string): Buffer | undefined {
+  try {
+    return isAbsolute(line) && lstatSync(line).isFile() ? readFileSync(line) : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -628,7 +727,7 @@ function citationSources(work: string): { readonly path: string; readonly text: 
 }
 
 /**
- * whether the journal already holds the event of this exact approval: a decoded event whose summary names the source and the plan's full SHA-256, never a substring of the journal text
+ * whether the journal already holds the event of this exact approval: a decoded event whose summary names the source and the plan's full SHA-256, with or without the format repair it projected, never a substring of the journal text
  * @param root the state root
  * @param workId the stream
  * @param source the approving submission
@@ -642,18 +741,27 @@ function approvalJournaled(root: string, workId: string, source: string, plan: s
   if (decoded.status !== "decoded") return false;
 
   const summary = approvalSummary(source, plan);
+  // the marker has a fixed length, so the summary of this approval with a repair extends it only after a comma
+  const repaired = `${summary.slice(0, -1)}, format repair `;
 
-  return decoded.document.blocks.some((block) => "type" in block && block.type === "event" && (block.attributes as { summary?: unknown }).summary === summary);
+  return decoded.document.blocks.some((block) => {
+    const text = "type" in block && block.type === "event" ? (block.attributes as { summary?: unknown }).summary : undefined;
+
+    return typeof text === "string" && (text === summary || text.startsWith(repaired));
+  });
 }
 
 /**
  * the journal summary of one approval
  * @param source the approving submission
  * @param plan the approved plan
- * @returns the summary, which carries the plan's full SHA-256 and the source-and-plan marker
+ * @param repair the format repair projected in its place, if any
+ * @returns the summary, which carries the plan's full SHA-256, the source-and-plan marker, and the repair's SHA-256 when one was projected
  */
-function approvalSummary(source: string, plan: string): string {
-  return `Approved plan ${createHash("sha256").update(plan).digest("hex")} (${approvalMarker(source, plan)})`;
+function approvalSummary(source: string, plan: string, repair?: string): string {
+  const repaired = repair === undefined ? "" : `, format repair ${createHash("sha256").update(repair).digest("hex")}`;
+
+  return `Approved plan ${createHash("sha256").update(plan).digest("hex")} (${approvalMarker(source, plan)}${repaired})`;
 }
 
 /**
@@ -672,53 +780,84 @@ function approvalMarker(source: string, plan: string): string {
  * journals an approval that is already saved, once per source and plan
  * @param call the call
  * @param saved the helper's ok reply
- * @param plan the approved plan
- * @param source the approving submission
+ * @param approval the approved plan, its approving submission, and the format repair projected in its place, if any
+ * @param approval.plan the approved plan
+ * @param approval.source the approving submission
+ * @param approval.repair the format repair, if any
  * @returns the reply with the journal line, or `partial` naming the resend when the append failed
  */
-function journalApproval(call: Call, saved: StreamResult, plan: string, source: string): StreamResult {
+function journalApproval(call: Call, saved: StreamResult, approval: { readonly plan: string; readonly source: string; readonly repair: string | undefined }): StreamResult {
+  const { plan, source, repair } = approval;
+
   try {
-    const line = `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: approvalSummary(source, plan) })}`;
+    const line = `journal · ${appendEvent(call, { eventType: "revision", capability: "essential:approve-plan", summary: approvalSummary(source, plan, repair) })}`;
 
     return { status: "ok", text: `${saved.text}\n${line}` };
   } catch (exception) {
-    return { status: "partial", text: `partial · the plan is saved, but the journal event failed: ${(exception as Error).message}\n${saved.text}\nresend approve-plan with the same plan and source to append it; the save is idempotent` };
+    const resend = repair === undefined ? "the same plan and source" : "the same plan, source, and repaired";
+
+    return { status: "partial", text: `partial · the plan is saved, but the journal event failed: ${(exception as Error).message}\n${saved.text}\nresend approve-plan with ${resend} to append it; the save is idempotent` };
   }
 }
 
 /**
  * words the approval helper's JSON result
  * @param call the call
- * @param stdout what it printed
- * @param code how it exited
- * @param notes what the build and the provenance check did, which an ok reply lists
+ * @param helper what the helper printed and how it exited
+ * @param helper.stdout what it printed
+ * @param helper.code how it exited
+ * @param build what the build found
+ * @param build.notes what the build and the provenance check did, which an ok reply lists
+ * @param build.findings the build's findings, which a record-only save returns for repair
  * @returns the reply
  */
-function planReply(call: Call, stdout: string, code: number | null, notes: readonly string[]): StreamResult {
+function planReply(call: Call, helper: { readonly stdout: string; readonly code: number | null }, build: { readonly notes: readonly string[]; readonly findings: readonly string[] }): StreamResult {
+  const { stdout, code } = helper;
+  const { notes, findings } = build;
   const result = parseJson(stdout);
+  // the helper exits 3 when it recorded the approval but its projections need repair
+  const repairable = code === 3 && result?.status === "needs_repair";
 
-  if (result === undefined || (code !== 0 && result.status !== "error")) {
+  if (result === undefined || (code !== 0 && result.status !== "error" && !repairable)) {
     return { status: "failed", text: `failed · the approval helper answered nothing usable (exit ${code ?? "none"})` };
   }
 
   if (code === 6) return { status: "legacy_stream", text: `legacy_stream · ${String(result.error ?? "a legacy stream")}` };
 
+  const generated = Array.isArray(result.generated_files) ? (result.generated_files as string[]) : [];
+  const wrote = generated.map((path) => `wrote ${path.replace(`${call.session.root}/`, "")}`);
+
+  if (repairable || result.status === "recorded") {
+    const problems = repairable && Array.isArray(result.findings) ? result.findings.filter((finding): finding is string => typeof finding === "string") : findings;
+
+    return {
+      status: "needs_repair",
+      text: [
+        `needs_repair · approval recorded · approval sha256 ${String(result.sha256)}; no projection was saved`,
+        ...problems.map((problem) => `finding · ${problem}`),
+        ...notes,
+        ...wrote,
+        "resend approve-plan with the same plan and source, adding as repaired the plan with only its format fixed; a change to its scope, tasks, owners, or decisions needs the user's new approval instead",
+      ].join("\n"),
+    };
+  }
+
   if (result.status === "saved" || result.status === "unchanged") {
-    const generated = Array.isArray(result.generated_files) ? (result.generated_files as string[]) : [];
     const projections = Object.entries((result.projections ?? {}) as Record<string, { sha256?: string }>);
 
     return {
       status: "ok",
       text: [
         `ok · plan ${result.status} · approval sha256 ${String(result.sha256)}`,
+        ...(typeof result.repair_sha256 === "string" ? [`projected the format repair sha256 ${result.repair_sha256}`] : []),
         ...notes,
         ...projections.map(([name, value]) => `${name} sha256 ${String(value.sha256)}`),
-        ...generated.map((path) => `wrote ${path.replace(`${call.session.root}/`, "")}`),
+        ...wrote,
       ].join("\n"),
     };
   }
 
-  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; nothing was saved or journaled` };
+  return { status: "refused", text: `refused · ${String(result.error ?? "the approval was not saved")}; nothing was published or journaled, though the approved bytes may already be recorded and the source is bound to this stream, so resend with the same source` };
 }
 
 /**

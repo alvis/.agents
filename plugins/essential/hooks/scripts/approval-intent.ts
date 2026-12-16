@@ -239,7 +239,7 @@ function exitPlans(content: unknown): string[] {
 }
 
 /**
- * tells whether an assistant turn presents a plan: Codex's proposed-plan block, or, outside code, every section heading `approve-plan` refuses to save a plan without
+ * tells whether an assistant turn presents a plan: Codex's proposed-plan block, or, outside code, every section heading `approve-plan` needs to project a plan
  * @param turn the turn's text
  * @returns true when it presents a plan
  */

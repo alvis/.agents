@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { canonicalBytes, charter, digest, expectRefused, firstSave, originalPlan, output, padTo, pristineSandbox, projectedGoal, projectedRemainder, projectedState, save, savedSandbox, stream, transactionOutcome } from "./save-approved-plan-test-support.ts";
+import { approvalEvidence, canonicalBytes, charter, defaultSource, digest, expectRefused, firstSave, needsRepair, originalPlan, output, padTo, pristineSandbox, projectedGoal, projectedRemainder, projectedState, save, savedSandbox, stream } from "./save-approved-plan-test-support.ts";
 import { approvalOf, loadStateGraph } from "./state-codec.ts";
 
 // a save runs several seconds of subprocesses, which a loaded CI runner stretches to several times as long
@@ -184,39 +184,6 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });
 
-    it.each(["goal", "state", "remainder"] as const)("should reject oversized %s before writing any approval or canonical file", (projection) => {
-      const sandbox = pristineSandbox();
-      const before = canonicalBytes(sandbox);
-      writeFileSync(sandbox[projection], "x".repeat(16_385));
-
-      expectRefused(save(sandbox), /16384-byte/);
-      expect(canonicalBytes(sandbox)).toEqual(before);
-      expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
-    });
-
-    it("should reject every projection the state codec refuses before any write", () => {
-      const sandbox = pristineSandbox();
-      const before = canonicalBytes(sandbox);
-      for (const projection of ["goal", "state", "remainder"] as const) writeFileSync(sandbox[projection], "# Not a typed state document\n");
-
-      const transaction = transactionOutcome(save(sandbox), 2);
-
-      expect(transaction).toMatchObject({ status: "invalid" });
-      expect(new Set((transaction.issues as { path: string }[]).map((issue) => issue.path))).toEqual(new Set(["goal.mdcx", "state.mdcx", "plan.mdcx"].map((name) => `works/approved-hook/${name}`)));
-      expect(canonicalBytes(sandbox)).toEqual(before);
-      expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
-    });
-
-    it("should refuse a projection set whose current task the plan does not define before any write", () => {
-      const sandbox = pristineSandbox();
-      const before = canonicalBytes(sandbox);
-      writeFileSync(sandbox.state, stream("Implement the hook.").replace("currentTask: task-LFE", "currentTask: task-ZZZ"));
-
-      expect(transactionOutcome(save(sandbox), 2)).toMatchObject({ status: "invalid" });
-      expect(canonicalBytes(sandbox)).toEqual(before);
-      expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
-    });
-
     it("should exit 6 without writing while the stream still holds legacy Markdown state", () => {
       const sandbox = pristineSandbox();
       rmSync(resolve(sandbox.work, "state.mdcx"));
@@ -237,8 +204,119 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(external, "Unrelated content.\n");
       symlinkSync(external, resolve(sandbox.work, "plan.mdcx"));
 
-      expect(transactionOutcome(save(sandbox), 2)).toEqual({ status: "invalid", issues: [expect.objectContaining({ code: "graph_violation", path: "works/approved-hook/plan.mdcx" })] });
+      expectRefused(save(sandbox), /symlink/);
       expect(readFileSync(external, "utf8")).toBe("Unrelated content.\n");
+    });
+  });
+
+  describe("a projection that needs repair", () => {
+    it.each(["goal", "remainder"] as const)("should record the approval and return an oversized %s as a finding, publishing nothing", (projection) => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+      writeFileSync(sandbox[projection], padTo(projection === "goal" ? projectedGoal : projectedRemainder, 16_385));
+
+      const result = needsRepair(save(sandbox));
+
+      expect(result.findings).toEqual([expect.stringMatching(/^(goal|plan)\.mdcx is 16385 bytes, over the 16384-byte work-Markdown limit/)]);
+      expect(canonicalBytes(sandbox)).toEqual(before);
+      expect(approvalEvidence(sandbox)).toEqual([`${digest(originalPlan)}.json`, `${digest(originalPlan)}.txt`, `findings/${digest(defaultSource)}.json`].sort());
+    });
+
+    it("should save a task registry over the 16384-byte limit, which the work-Markdown rule exempts", () => {
+      const sandbox = pristineSandbox();
+      const registry = padTo(projectedState, 20_000);
+      writeFileSync(sandbox.state, registry);
+
+      expect(output(save(sandbox)).status).toBe("saved");
+      expect(canonicalBytes(sandbox)["state.mdcx"]).toBe(registry);
+    });
+
+    it("should record the approval and return every projection the state codec refuses as a finding", () => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+      for (const projection of ["goal", "state", "remainder"] as const) writeFileSync(sandbox[projection], "# Not a typed state document\n");
+
+      const result = needsRepair(save(sandbox));
+
+      expect(new Set(result.findings.map((finding) => finding.split(":")[0]))).toEqual(new Set(["goal.mdcx", "state.mdcx", "plan.mdcx"]));
+      expect(canonicalBytes(sandbox)).toEqual(before);
+      expect(approvalEvidence(sandbox)).toEqual([`${digest(originalPlan)}.json`, `${digest(originalPlan)}.txt`, `findings/${digest(defaultSource)}.json`].sort());
+    });
+
+    it("should return a projection set whose current task the plan does not define as a finding", () => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+      writeFileSync(sandbox.state, stream("Implement the hook.").replace("currentTask: task-LFE", "currentTask: task-ZZZ"));
+
+      expect(needsRepair(save(sandbox)).findings).toEqual([expect.stringMatching(/^state\.mdcx/)]);
+      expect(canonicalBytes(sandbox)).toEqual(before);
+    });
+
+    it("should publish repaired projections under the same approval, keeping the approved bytes and naming the repair", () => {
+      const sandbox = pristineSandbox();
+      const repair = resolve(sandbox.root, "repair.md");
+      writeFileSync(sandbox.remainder, padTo(projectedRemainder, 16_385));
+      needsRepair(save(sandbox));
+      writeFileSync(sandbox.remainder, projectedRemainder);
+      writeFileSync(repair, "# Approved plan\n\nDeliver the requested hook, reformatted.\n");
+
+      const result = output(save(sandbox, { repair }));
+      const event = JSON.parse(readFileSync(resolve(sandbox.work, "artifacts/plan-approvals/events", `${digest(defaultSource)}.json`), "utf8")) as Record<string, unknown>;
+
+      expect(result).toMatchObject({ status: "saved", sha256: digest(originalPlan), repair_sha256: digest(readFileSync(repair, "utf8")) });
+      expect(event).toMatchObject({ sha256: digest(originalPlan), repair_sha256: result.repair_sha256 });
+      expect(canonicalBytes(sandbox)).toEqual({ "goal.mdcx": projectedGoal, "state.mdcx": projectedState, "plan.mdcx": projectedRemainder });
+      expect(readFileSync(resolve(sandbox.work, "artifacts/plan-approvals", `${digest(originalPlan)}.txt`), "utf8")).toBe(originalPlan);
+      expect(readFileSync(resolve(sandbox.work, "artifacts/plan-approvals/repairs", `${String(result.repair_sha256)}.txt`), "utf8")).toBe(readFileSync(repair, "utf8"));
+    });
+
+    it("should refuse a repair for an approval no earlier save recorded, writing nothing", () => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+      const repair = resolve(sandbox.root, "repair.md");
+      writeFileSync(repair, "# Approved plan\n\nDeliver a different hook.\n");
+
+      expectRefused(save(sandbox, { repair }), /repair/);
+      expect(canonicalBytes(sandbox)).toEqual(before);
+      expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
+    });
+
+    it("should refuse a new repair once the approval is published", () => {
+      const sandbox = pristineSandbox();
+      const repair = resolve(sandbox.root, "repair.md");
+      output(save(sandbox));
+      writeFileSync(repair, "# Approved plan\n\nDeliver a different hook.\n");
+
+      expectRefused(save(sandbox, { repair }), /repair/);
+    });
+
+    it("should repair a published plan reapproved under a new source whose projections need repair", () => {
+      const sandbox = savedSandbox();
+      const source = "codex:turn-reapproved";
+      const repair = resolve(sandbox.root, "repair.md");
+      writeFileSync(sandbox.remainder, padTo(projectedRemainder, 16_385));
+      needsRepair(save(sandbox, { source }));
+      writeFileSync(sandbox.remainder, projectedRemainder);
+      writeFileSync(repair, "# Approved plan\n\nDeliver the requested hook, reformatted.\n");
+
+      expect(output(save(sandbox, { source, repair }))).toMatchObject({ status: "saved", sha256: digest(originalPlan), repair_sha256: digest(readFileSync(repair, "utf8")) });
+    });
+  });
+
+  describe("a record-only save", () => {
+    it("should record the approved bytes and receipt alone, then let a full save under the same source publish them", () => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+
+      const recorded = output(save(sandbox, { recordOnly: true }));
+
+      expect(recorded).toEqual({ status: "recorded", sha256: digest(originalPlan), generated_files: [`${sandbox.work}/artifacts/plan-approvals/${digest(originalPlan)}.txt`, `${sandbox.work}/artifacts/plan-approvals/${digest(originalPlan)}.json`, `${sandbox.work}/artifacts/plan-approvals/findings/${digest(defaultSource)}.json`] });
+      expect(JSON.parse(readFileSync(resolve(sandbox.work, "artifacts/plan-approvals", `${digest(originalPlan)}.json`), "utf8"))).toMatchObject({ source: defaultSource, approved_by: "user" });
+      expect(canonicalBytes(sandbox)).toEqual(before);
+      expect(approvalEvidence(sandbox)).toEqual([`${digest(originalPlan)}.json`, `${digest(originalPlan)}.txt`, `findings/${digest(defaultSource)}.json`].sort());
+
+      expect(output(save(sandbox))).toMatchObject({ status: "saved", sha256: digest(originalPlan) });
+      expect(canonicalBytes(sandbox)).toEqual({ "goal.mdcx": projectedGoal, "state.mdcx": projectedState, "plan.mdcx": projectedRemainder });
     });
   });
 });

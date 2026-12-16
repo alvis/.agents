@@ -102,7 +102,7 @@ Runs the lifecycle of a stream; `stream` defaults to the session's open one. The
 | `resume` | `takeover?` | Takes the lease and answers everything the next step needs |
 | `status` | | Answers what `resume` would, taking no lease |
 | `lease` | `op`: `ensure`, `renew`, `release`; `takeover?` | Manages the lease |
-| `approve-plan` | `plan`, `source` | Splits the plan exactly as approved into its three projections, saves them, then journals the approval |
+| `approve-plan` | `plan` (text or absolute file path), `source`, `repaired?` | Records the approval, splits the plan exactly as approved, or its format-only `repaired` text, into its three projections, saves them, then journals the approval; a projection problem returns `needs_repair` with findings and keeps the approval |
 | `checkpoint` | `op`: `track`, `dirty` (`reason`, `eventId`), `complete` (`generation?`, `files?`) | Runs the checkpoint protocol of [checkpoint.md](../directions/checkpoint.md) |
 | `handover` | `summary`, `next` (at most 200 characters), `skip?` | Writes the journal event, overview row, and checkpoint, then releases the lease, reporting each step |
 | `submit` | `submission`, `blockedOn?`, `summary`, `next?` | Moves a `planned` or `working` stream whose required leaves are all done to `reviewing`, recording the `state:submission` attributes as given; a `reviewing` stream submitting again replaces its submission; `blockedOn` names the landing or acceptance wait, and without it a blocker the stream already carries stays |
@@ -113,7 +113,7 @@ Runs the lifecycle of a stream; `stream` defaults to the session's open one. The
 
 A stream's `phase`, `submission`, and `completion` change only through `submit`, `complete`, and `reopen`, and the first `start` of a `planned` stream, which moves it to `working`; `state_update` refuses every other op on them (SEC-7). Each holds the lease and writes the stream root, its journal `status` event, and its overview row in one write, all or none; a refusal names the gate, such as a required leaf not done or a pull request not merged, or the schema message.
 
-`takeover: true` takes only an expired lease, and only when the user asked; a live lease held elsewhere is reported, never taken. Statuses: `ok`, `refused`, `not_found`, `lease_lost`, `failed`, `legacy_stream`, and `partial`, after which `handover` is resent with `skip` naming the steps the reply says landed.
+`takeover: true` takes only an expired lease, and only when the user asked; a live lease held elsewhere is reported, never taken. Statuses: `ok`, `refused`, `not_found`, `lease_lost`, `failed`, `legacy_stream`, `needs_repair`, after which `approve-plan` is resent with `repaired`, and `partial`, after which `handover` is resent with `skip` naming the steps the reply says landed.
 
 ## Callers
 

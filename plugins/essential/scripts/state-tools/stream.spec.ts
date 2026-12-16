@@ -517,21 +517,36 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(liveOn(root, "session-b"), input(), deps).text).toContain("another session");
   });
 
-  it("should refuse a plan missing a heading, naming it, and write nothing", () => {
+  /**
+   * the approval evidence a save recorded for a plan
+   * @param sandbox the sandbox
+   * @param plan the approved plan
+   * @returns the recorded approved bytes, or undefined when none were recorded
+   */
+  function recorded(sandbox: { readonly work: string }, plan: string): string | undefined {
+    const path = join(sandbox.work, "artifacts/plan-approvals", `${createHash("sha256").update(plan).digest("hex")}.txt`);
+
+    return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+  }
+
+  it("should record the approval of a plan missing a heading, return the heading as a finding, and publish nothing", () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
-    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan({ without: "boundary" }));
+    const plan = approvedPlan({ without: "boundary" });
+    recordApproval(deps.approvals, "codex:turn-approved", plan);
 
-    const result = stateStream(session, input({ plan: approvedPlan({ without: "boundary" }) }), deps);
+    const result = stateStream(session, input({ plan }), deps);
 
-    expect(result.status).toBe("refused");
-    expect(result.text).toContain("no 'Boundary' heading");
+    expect(result.status).toBe("needs_repair");
+    expect(result.text.split("\n")[0]).toMatch(/^needs_repair · approval recorded · approval sha256 [0-9a-f]{64}; no projection was saved$/);
+    expect(result.text).toContain("finding · the plan has no 'Boundary' heading");
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
-    expect(existsSync(join(sandbox.work, "artifacts"))).toBe(false);
+    expect(recorded(sandbox, plan)).toBe(plan);
+    expect(existsSync(join(sandbox.work, "artifacts/plan-approvals/events"))).toBe(false);
   });
 
-  it("should refuse a task with no owner and write nothing", () => {
+  it("should record the approval of a task with no owner and return it as a finding, journaling nothing", () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = readFileSync(journal, "utf8");
@@ -539,9 +554,114 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     const result = stateStream(session, input({ plan: approvedPlan({ role: "" }) }), deps);
 
-    expect(result.status).toBe("refused");
-    expect(result.text).toContain("task-HKE has no owner");
+    expect(result.status).toBe("needs_repair");
+    expect(result.text).toContain("finding · task-HKE has no owner");
     expect(readFileSync(journal, "utf8")).toBe(before);
+  });
+
+  it("should persist an approved plan whose new task is marked done after one approval and a format repair", () => {
+    const { sandbox, root, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const plan = approvedPlan({ status: "done" });
+    recordApproval(deps.approvals, "codex:turn-approved", plan);
+
+    const first = stateStream(session, input({ plan }), deps);
+
+    expect(first.status).toBe("needs_repair");
+    expect(first.text).toContain("finding · task-HKE is new and marked 'done'");
+    expect(recorded(sandbox, plan)).toBe(plan);
+
+    const repaired = stateStream(session, input({ plan, repaired: approvedPlan() }), deps);
+    const event = JSON.parse(readFileSync(join(root, "works/approved-hook/artifacts/plan-approvals/events", `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as Record<string, unknown>;
+
+    expect(repaired.status).toBe("ok");
+    expect(repaired.text.split("\n")[0]).toBe(`ok · plan saved · approval sha256 ${createHash("sha256").update(plan).digest("hex")}`);
+    expect(repaired.text).toContain(`projected the format repair sha256 ${createHash("sha256").update(approvedPlan()).digest("hex")}`);
+    expect(event).toMatchObject({ sha256: createHash("sha256").update(plan).digest("hex"), repair_sha256: createHash("sha256").update(approvedPlan()).digest("hex") });
+    const saved = decodeDocument(readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), "stream", "works/approved-hook/state.mdcx");
+    const blocks = saved.status === "decoded" ? (saved.document.blocks as readonly { readonly ref?: string; readonly attributes?: { readonly status?: string } }[]) : [];
+
+    expect(blocks.find((block) => block.ref === "task-HKE")?.attributes?.status).toBe("planned");
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+    expect(readFileSync(journal, "utf8")).toContain(`format repair ${createHash("sha256").update(approvedPlan()).digest("hex")}`);
+    expect(stateStream(session, input({ plan, repaired: approvedPlan() }), deps).text.split("\n")[0]).toBe("ok · plan already approved and journaled");
+  });
+
+  it("should record the approval and publish its repair in one call when the repair arrives with a plan that cannot be projected", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const plan = approvedPlan({ status: "done" });
+    recordApproval(deps.approvals, "codex:turn-approved", plan);
+
+    const result = stateStream(session, input({ plan, repaired: approvedPlan() }), deps);
+
+    expect(result.status).toBe("ok");
+    expect(recorded(sandbox, plan)).toBe(plan);
+    expect(existsSync(join(sandbox.work, "artifacts/plan-approvals/findings", `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`))).toBe(true);
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+  });
+
+  it("should refuse a repair sent with a plan that needs none, publishing and journaling nothing", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan());
+
+    const result = stateStream(session, input({ plan: approvedPlan(), repaired: approvedPlan({ role: "Reviewer" }) }), deps);
+
+    expect(result.status).toBe("refused");
+    expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
+    expect(stateStream(session, input({ plan: approvedPlan() }), deps).status).toBe("ok");
+  });
+
+  it("should refuse a malformed repair of a plan that needs none without recording it, so no later repair publishes under it", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan());
+
+    const malformed = stateStream(session, input({ plan: approvedPlan(), repaired: "# Not a plan\n\nNothing here.\n" }), deps);
+    const changed = stateStream(session, input({ plan: approvedPlan(), repaired: approvedPlan({ role: "Reviewer" }) }), deps);
+
+    expect([malformed.status, changed.status]).toEqual(["refused", "refused"]);
+    expect(recorded(sandbox, approvedPlan())).toBeUndefined();
+    expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
+  });
+
+  it("should persist an approved plan whose Context pushes the task registry past 16384 bytes in one call", () => {
+    const { sandbox, session, deps } = approval();
+    withJournal(sandbox);
+    const plan = approvedPlan().replace("- **Assumptions** — None.", `- **Assumptions** — None.\n- **Background** — ${"A long account of how the stream reached this point. ".repeat(400)}`);
+    recordApproval(deps.approvals, "codex:turn-approved", plan);
+
+    const result = stateStream(session, input({ plan }), deps);
+
+    expect(result.status).toBe("ok");
+    expect(Buffer.byteLength(readFileSync(join(sandbox.work, "state.mdcx"), "utf8"))).toBeGreaterThan(16_384);
+  });
+
+  it("should take the plan from the file an absolute path names", () => {
+    const { sandbox, session, deps } = approval();
+    withJournal(sandbox);
+    const path = join(sandbox.root, "approved-plan.md");
+    writeFileSync(path, approvedPlan());
+
+    const result = stateStream(session, input({ plan: path }), deps);
+
+    expect(result.status).toBe("ok");
+    expect(recorded(sandbox, approvedPlan())).toBe(approvedPlan());
+  });
+
+  it("should refuse a one-line plan that names no file, leaving the approval unspent", () => {
+    const { sandbox, session, deps } = approval();
+    withJournal(sandbox);
+
+    const result = stateStream(session, input({ plan: "plans/approved-plan.md" }), deps);
+    const record = JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string };
+
+    expect(result.status).toBe("refused");
+    expect(record.work_id).toBeUndefined();
+    expect(existsSync(join(sandbox.work, "artifacts"))).toBe(false);
   });
 
   it("should refuse at the gates before writing anything", () => {
@@ -616,7 +736,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input(), deps).text).toContain("not a private regular file");
   });
 
-  it("should journal nothing when the helper refuses the save", () => {
+  it("should record the approval of a plan whose remainder is over the limit, journal nothing, and save its condensed repair", () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = readFileSync(journal, "utf8");
@@ -626,9 +746,15 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     const result = stateStream(session, input({ plan: long }), deps);
 
-    expect(result.status).toBe("refused");
-    expect(result.text).toContain("nothing was saved or journaled");
+    expect(result.status).toBe("needs_repair");
+    expect(result.text).toMatch(/finding · plan\.mdcx is \d+ bytes, over the 16384-byte work-Markdown limit/);
     expect(readFileSync(journal, "utf8")).toBe(before);
+    expect(recorded(sandbox, long)).toBe(long);
+
+    const condensed = `${approvedPlan()}\n\nA long paragraph of direction text.\n`;
+
+    expect(stateStream(session, input({ plan: long, repaired: condensed }), deps).status).toBe("ok");
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
   it("should return partial with the resend when the journal append fails after the save, and journal once on the resend", () => {
