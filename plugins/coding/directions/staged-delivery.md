@@ -30,7 +30,7 @@ Publish exactly one draft PR from that bookmark through `coding:pr create`. A `d
 ## Approve the direction
 
 <approval>
-Give one independent reviewer only the charter, the draft diff, and the demo evidence: the floor's test output or walkthrough. The reviewer judges direction, architecture, major misbehavior, and scope fit; style, lint, and coverage belong to finalization. The reviewer also recounts the units and risk class and may only raise the zone.
+Give one independent reviewer only the charter, the draft diff, and the demo evidence: the floor's test output or walkthrough. The reviewer judges direction, architecture, major misbehavior, and scope fit; style, lint, and coverage belong to finalization. The reviewer also recounts the units and risk class and may only raise the zone. It raises no finding, risk item, or question for a transient window the [transient-window rule](../standards/code-review/write.md#transient-windows) (`CRV-FDBK-03`) excludes.
 
 Read the authority from the zone computed by `classify-pr-size.ts`, then applied after any recount:
 
@@ -75,7 +75,7 @@ Never copy draft content into new branches by hand; `jj split` and bookmarks kee
 ## Check for drift
 
 <drift>
-Before any layer is marked ready, diff the commit the approving gate record binds against the current draft head, which holds the approved tree plus every finalization edit in the layers below it. The difference may contain only tests, hardening, reviewer-requested fixes, and `TODO(draft):` removal. Any other hunk is a new direction: return that delta to direction review under the same authority table before readiness.
+Before any layer is marked ready, diff the commit the approving gate record binds against the current draft head, which holds the approved tree plus every finalization edit in the layers below it. The difference may contain only tests, hardening, reviewer-requested fixes, and `TODO(draft):` removal. Any other hunk is a new direction: return that delta to direction review under the same authority table before readiness. If the draft head moves while the check runs, rerun against the settled head; a hunk is drift only when it persists in the settled diff, never for the transient window the [transient-window rule](../standards/code-review/write.md#transient-windows) (`CRV-FDBK-03`) excludes.
 
 Record each run as one comment on the draft PR from the [drift check template](../skills/pr/templates/drift-check.md); its marker binds both full commits and the result. A finalization edit to any layer moves the draft head, so a record holds only for the head it names: a layer becomes ready only on a clean record naming the draft's current head, including when the user asks for it to be marked ready or review was skipped. A zero residual plus a clean drift record proves the stack is the approved direction, fully distributed.
 </drift>

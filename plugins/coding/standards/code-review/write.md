@@ -5,7 +5,7 @@
 - Verify correctness and security before lower-impact concerns.
 - Treat every correction as evidence that improves the result, not as personal criticism.
 - Separate code quality from personal worth while holding the quality bar.
-- Qualify blockers against approved requirements, applicable standards, or evidenced likely production failures; a race or edge-case claim must also be realistic under `GEN-SAFE-04`; label speculation as non-blocking.
+- Qualify blockers against approved requirements, applicable standards, or evidenced likely production failures; a race or edge-case claim must also be realistic under `GEN-SAFE-04`; label speculation as non-blocking; omit transient windows unless evidence shows they can crash the system or cause irreversible damage (`CRV-FDBK-03`).
 - Support each claim with appropriate evidence; blockers need a governing source, applicability proof, impact, and practical next action.
 - Match review depth to change size and risk; stop when required checks pass and evidenced defects are resolved.
 - Apply `GEN-SAFE-01` exactly when a suppression appears.
@@ -27,6 +27,7 @@
 
 - **CRV-FDBK-01**: Qualify blockers under the evidence threshold below; make all feedback specific, respectful, and clear about its evidence and uncertainty.
 - **CRV-FDBK-02**: Incorporate contrary evidence and reopen a settled finding only when new evidence invalidates its disposition.
+- **CRV-FDBK-03**: Omit transient mis-sync windows and one-off deployment or rollout races at every priority, and as a thought, question, or note, unless evidence shows they can crash the system or cause irreversible damage.
 
 ## Patterns
 
@@ -45,8 +46,24 @@ Every blocker carries all three:
 
 Support comes from the approved contract, actual callers or producers, or established production use. Parser permissiveness and a reproduction using an invented input establish possible behavior, not support. Malicious inputs at a real trust boundary remain reviewable under applicable security standards. Never expand scope or demand tests for unsupported hypothetical inputs. A conclusive source trace is sufficient evidence; a runtime reproduction is not mandatory for every finding. A trace showing that an interleaving or edge case can occur proves possibility, not realistic occurrence.
 
-Specific speculation, including a race or edge case below the `GEN-SAFE-04` bar, may appear as an explicitly non-blocking thought, with its assumptions stated and no request attached. Questions, thoughts, notes, praise, and optional suggestions need context and evidence appropriate to their claims, not proof of a violation or failure impact. They never become blockers, mandatory chores, required tests, or approval caps merely because uncertainty remains. Whenever feedback cites a rule ID, briefly explain the rule.
+Specific speculation, including a race or edge case below the `GEN-SAFE-04` bar but not a [transient window](#transient-windows), may appear as an explicitly non-blocking thought, with its assumptions stated and no request attached. Questions, thoughts, notes, praise, and optional suggestions need context and evidence appropriate to their claims, not proof of a violation or failure impact. They never become blockers, mandatory chores, required tests, or approval caps merely because uncertainty remains. Whenever feedback cites a rule ID, briefly explain the rule.
 </IMPORTANT>
+
+### Transient Windows
+
+A transient mis-sync window is a bounded period in which two views of the same state disagree — a cache, replica, search index, client copy, or per-node configuration — and then converge without manual intervention. A one-off deployment race is an interleaving reachable only while a deploy, schema migration, or version-skewed rollout is in progress or a feature flag's new value propagates, never in steady state. Neither is a finding at any priority, nor a thought, question, or note, even when `GEN-SAFE-04` would rate it realistic (`CRV-FDBK-03`): the window closes on its own and a rollout race ends with the rollout, so the stale read or retryable error it causes costs less than handling it.
+
+Raise one only with evidence that the window can:
+
+- **Crash the system:** terminate a process or service, or leave it needing a restart, rollback, or manual repair to recover. A failed request that succeeds on retry does not qualify.
+- **Cause irreversible damage:** a result no retry, reconciliation, or re-run can correct ([`GEN-SAFE-04`](../universal/rules/gen-safe-04.md) item 3), including data exposed to an unauthorized party.
+
+That finding must then meet the evidence threshold, with the crash or irreversible outcome as its concrete impact. A mis-sync that persists until manual repair is not transient and stays reviewable under `CRV-CORR-01`.
+
+| Candidate | Decision |
+|---|---|
+| A replica shows a just-saved profile stale for two seconds | Omit |
+| During a rolling deploy, old pods rewrite rows in the old format and silently drop the field new pods added | Finding: irreversible damage |
 
 ### Review Focus
 
@@ -112,8 +129,9 @@ Stop when required checks pass and evidenced defects are resolved. Revalidate on
 
 ## Quick Decision Tree
 
-1. Does a proposed blocker meet the evidence threshold? Block demonstrated violations with a concrete remedy; otherwise omit it or give specific, explicitly non-blocking feedback without requiring work (`CRV-FDBK-01`, evidence-based feedback; `CRV-CORR-01` and `CRV-CORR-02`, correctness and security).
-2. Is there a suppression? Apply `GEN-SAFE-01` before proceeding (`CRV-CORR-03`).
-3. How large and risky is the change? Select the corresponding review depth (`CRV-PRIO-02`).
-4. Are important concerns resolved? Then cover maintainability, testing, and optional style (`CRV-PRIO-01`).
-5. Are required checks passing and evidenced defects resolved? Stop; reopen settled findings only on new invalidating evidence (`CRV-PRIO-02`, `CRV-FDBK-02`).
+1. Is the candidate a transient mis-sync window or one-off rollout race? Omit it unless evidence shows it can crash the system or cause irreversible damage (`CRV-FDBK-03`).
+2. Does a proposed blocker meet the evidence threshold? Block demonstrated violations with a concrete remedy; otherwise omit it or give specific, explicitly non-blocking feedback without requiring work (`CRV-FDBK-01`, evidence-based feedback; `CRV-CORR-01` and `CRV-CORR-02`, correctness and security).
+3. Is there a suppression? Apply `GEN-SAFE-01` before proceeding (`CRV-CORR-03`).
+4. How large and risky is the change? Select the corresponding review depth (`CRV-PRIO-02`).
+5. Are important concerns resolved? Then cover maintainability, testing, and optional style (`CRV-PRIO-01`).
+6. Are required checks passing and evidenced defects resolved? Stop; reopen settled findings only on new invalidating evidence (`CRV-PRIO-02`, `CRV-FDBK-02`).

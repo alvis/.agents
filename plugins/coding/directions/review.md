@@ -17,7 +17,7 @@ Find architecture decision records (ADRs) governing the reviewed scope through t
 ## Semantic errors belong to correctness
 
 <correctness>
-Trace supported behavior rather than trusting code shape. Wrong control flow/operators, swapped arguments, silent errors, races, unhandled async work, leaks, and boundary validation defects belong in `correctness.mdcx` unless security-specific. Apply the standard's evidence threshold even without a feature-specific requirement; a merely plausible failure path is insufficient, and a race or edge case must be realistic under [GEN-SAFE-04](../standards/universal/rules/gen-safe-04.md).
+Trace supported behavior rather than trusting code shape. Wrong control flow/operators, swapped arguments, silent errors, races, unhandled async work, leaks, and boundary validation defects belong in `correctness.mdcx` unless security-specific. Apply the standard's evidence threshold even without a feature-specific requirement; a merely plausible failure path is insufficient, and a race or edge case must be realistic under [GEN-SAFE-04](../standards/universal/rules/gen-safe-04.md) and not a [transient window](../standards/code-review/write.md#transient-windows) the code review standard excludes.
 </correctness>
 
 ## Simplification, redundancy, and sibling consistency belong to quality
