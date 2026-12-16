@@ -166,6 +166,58 @@ const protectedCommands = [
   "grep 'gh pr comment' f; g\\\nh pr comment 1",
 ];
 
+describe("native review publication guard", () => {
+  it.each([
+    ["pull_request_review", { verdict: "approve" }],
+    ["mcp__t3_code__pull_request_review", { verdict: "comment", comments: [{ body: "Fix this" }] }],
+    ["mcp__t3_code__pull_request_respond", { body: "Looks good" }],
+    ["mcp__other__pull_request_respond", { reviewThreadId: "thread", resolved: true }],
+    ["mcp__codex_apps__github_add_review_to_pr", { body: "Looks good" }],
+    ["mcp__codex_apps__github_reply_to_review_comment", { body: "Fixed" }],
+    ["mcp__codex_apps__github_dismiss_pull_request_review", { review_id: "PRR_123", message: "Obsolete" }],
+    ["functions.exec", "await tools.mcp__codex_apps__github_dismiss_pull_request_review(args)"],
+    ["functions.exec", "tools?.mcp__t3_code__pull_request_review(args)"],
+    ["functions.exec", 'tools?.["mcp__t3_code__pull_request_respond"]?.(args)'],
+    ["functions.exec", "tools[`mcp__codex_apps__github_dismiss_pull_request_review`](args)"],
+    ["functions.exec", "tools /* comment */ .pull_request_review(args)"],
+    ["functions.exec", "`result: ${tools.mcp__t3_code__pull_request_review(args)}`"],
+    ["functions.exec", { input: 'await tools["mcp__t3_code__pull_request_respond"](reply)' }],
+    ["functions__exec", "await tools.mcp__t3_code__pull_request_review({})"],
+  ])("should deny %s without approval", (tool_name, tool_input) => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(JSON.parse(hook.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("t3 --approval"),
+    });
+  });
+
+  it.each([
+    'text("tools.mcp__t3_code__pull_request_review")',
+    '// tools.pull_request_review(args)\ntext("read")',
+    'text(`tools.pull_request_respond(args)`)',
+    'text(/tools.pull_request_review/.test(name))',
+    'await tools.mcp__t3_code__pull_request_read({ number: 35 })',
+  ])("should ignore unrelated wrapper source %s", (code) => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name: "functions.exec", tool_input: { code } }),
+      roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(hook.stdout).toBe("");
+  });
+
+  it("should ignore unrelated native reads", () => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name: "mcp__t3_code__pull_request_read", tool_input: { number: 35 } }),
+      roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(hook.stdout).toBe("");
+  });
+});
+
 describe("review publication shell guard", () => {
   it.each(protectedCommands)("should deny before execution: %s", (command) => {
     expect(classifyReviewPublicationCommand(command, pluginRoot).decision).toBe(
