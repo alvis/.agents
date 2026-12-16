@@ -7,6 +7,7 @@ import { createInterface } from "node:readline";
 import { InMemoryTransport } from "@modelcontextprotocol/server@2.4.0";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { codexPayload } from "../hooks/scripts/state-guard-test-support.ts";
 import { createStateTree, example, WORK } from "./state-codec/test-support.ts";
 import { UNIDENTIFIED, writeCallerRecord } from "./state-tools/caller-record.ts";
 import { createStateServer, guardEnforced, TOOL_USE_META } from "./state-mcp.ts";
@@ -32,9 +33,17 @@ interface Fixture {
 /** a connected server */
 interface Served {
   readonly request: (method: string, params: unknown) => Promise<Record<string, any>>;
-  readonly call: (name: string, args: Record<string, unknown>, caller?: CallerIdentity) => Promise<ToolResult>;
+  readonly call: (input: {
+    readonly name: string;
+    readonly args: Record<string, unknown>;
+    readonly caller?: CallerIdentity;
+    readonly toolUseId?: string;
+  }) => Promise<ToolResult>;
 }
 
+const plugin = resolve(import.meta.dirname, "..");
+const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
+const codex = (JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: { state: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv } } }).mcpServers.state;
 const server = resolve(import.meta.dirname, "state-mcp.ts");
 const children: ChildProcessWithoutNullStreams[] = [];
 const sandboxes: string[] = [];
@@ -95,7 +104,7 @@ async function client(send: (message: unknown) => void, listen: (handler: (messa
 
     return answered;
   };
-  const call = async (name: string, args: Record<string, unknown>, caller?: CallerIdentity, toolUseId?: string): Promise<ToolResult> => {
+  const call: Served["call"] = async ({ name, args, caller, toolUseId }) => {
     if (caller !== undefined) writeCallerRecord(name, args, caller, records === undefined ? {} : { base: records });
 
     return (await request("tools/call", { name, arguments: args, ...(toolUseId === undefined ? {} : { _meta: { [TOOL_USE_META]: toolUseId } }) })).result as ToolResult;
@@ -133,14 +142,16 @@ async function inProcess(where: Fixture, overrides: { readonly env?: NodeJS.Proc
 
 /**
  * starts the server as the harness does, over stdio in a Bun child process
- * @param where the fixture
+ * @param options the fixture and host configuration
+ * @param options.where the fixture
+ * @param options.launcher the Codex launch configuration, when testing that host
  * @returns the connected server
  */
-async function overStdio(where: Fixture): Promise<Served> {
+async function overStdio({ where, launcher }: { readonly where: Fixture; readonly launcher?: typeof codex }): Promise<Served> {
   // the test runner is Bun, so its own executable starts the server on every platform; the shared install cache spares the fixture's empty home a cold download
-  const child = spawn(process.execPath, ["--install=force", server], {
-    cwd: where.repository,
-    env: { PATH: process.env.PATH, HOME: where.home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"), TMPDIR: join(where.home, "server-tmp"), ESSENTIAL_STATE_CALLER_BASE: where.records, ESSENTIAL_STATE_GUARD: "enforced", CLAUDE_CODE_SESSION_ID: "stale-session" },
+  const child = spawn(launcher?.command ?? process.execPath, launcher?.args ?? ["--install=force", server], {
+    cwd: launcher ? resolve(plugin, launcher.cwd) : where.repository,
+    env: { PATH: process.env.PATH, HOME: where.home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"), TMPDIR: join(where.home, "server-tmp"), ESSENTIAL_STATE_CALLER_BASE: where.records, ...(launcher?.env ?? { ESSENTIAL_STATE_GUARD: "enforced", CLAUDE_CODE_SESSION_ID: "stale-session" }) },
   });
 
   children.push(child);
@@ -161,18 +172,14 @@ function leaseElsewhere(where: Fixture): void {
 }
 
 describe("manifest:state server", () => {
-  const plugin = resolve(import.meta.dirname, "..");
-
   it("should launch Codex's state server from the plugin folder it starts in when no plugin root reaches it", () => {
-    const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
-    const server = (JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: { state: { args: string[]; cwd: string } } }).mcpServers.state;
-    const launcher = server.args[1] ?? "";
+    const launcher = codex.args[1] ?? "";
     const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
 
     sandboxes.push(impostor);
 
     // a PATH without bun stops the launch at `exec`, after every check of the root has passed
-    const own = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: resolve(plugin, server.cwd), encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+    const own = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: resolve(plugin, codex.cwd), encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
     const other = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: impostor, encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
 
     expect([own.status, own.stderr]).toEqual([127, expect.stringContaining("bun")]);
@@ -205,13 +212,13 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should refuse a write without a caller record in an empty environment", async () => {
     const { call } = await inProcess(fixture());
 
-    expect(await call("state_update", update)).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
+    expect(await call({ name: "state_update", args: update })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
   });
 
   it("should run a write without a caller record as the main agent's in advisory mode", async () => {
     const { call } = await inProcess(fixture(), { env: { ESSENTIAL_STATE_GUARD: "advisory" } });
 
-    const result = await call("state_update", update);
+    const result = await call({ name: "state_update", args: update });
 
     expect([result.isError, result.content[0]?.text.split("\n")[0]]).toEqual([undefined, "dry run · would write · atlas-billing state r8 · state.mdcx 2,007 bytes"]);
   });
@@ -219,7 +226,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should refuse an unidentified state_stream write while status and check run", async () => {
     const { call } = await inProcess(fixture());
 
-    const [open, status, check] = [await call("state_stream", { action: "open", stream: WORK }), await call("state_stream", { action: "status", stream: WORK }), await call("state_stream", { action: "check", stream: WORK })];
+    const [open, status, check] = [await call({ name: "state_stream", args: { action: "open", stream: WORK } }), await call({ name: "state_stream", args: { action: "status", stream: WORK } }), await call({ name: "state_stream", args: { action: "check", stream: WORK } })];
 
     expect(open).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
     expect([status.isError, check.isError, status.content[0]?.text, check.content[0]?.text]).toEqual([undefined, undefined, expect.stringContaining(WORK), expect.stringMatching(/\S/)]);
@@ -230,7 +237,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
 
     for (const action of ["submit", "complete", "reopen"]) {
-      expect(await call("state_stream", { action, stream: WORK, summary: "Moved." })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
+      expect(await call({ name: "state_stream", args: { action, stream: WORK, summary: "Moved." } })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
     }
   });
 
@@ -249,27 +256,83 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const where = fixture();
     const { call } = await inProcess(where);
 
-    await call("state_stream", { action: "lease", op: "ensure", stream: WORK }, main);
+    await call({ name: "state_stream", args: { action: "lease", op: "ensure", stream: WORK }, caller: main });
 
     expect(readFileSync(join(work(where), "lease.json"), "utf8")).toContain('"session-a"');
   });
 
-  it("should locate the state root from the call's recorded directory when the server runs in its plugin folder", async () => {
+  it("should use the nested Codex PreToolUse workspace once and refuse a replay from the plugin folder", async () => {
     const where = fixture();
-    const { call } = await inProcess(where, { cwd: resolve(import.meta.dirname, "..") });
+    const { call } = await overStdio({ where, launcher: codex });
+    const args = { stream: WORK, doc: "stream" };
+    const guard = spawnSync(join(plugin, "hooks/scripts/state-guard"), {
+      cwd: where.repository,
+      env: { PATH: process.env.PATH, HOME: where.home, PLUGIN_ROOT: plugin, ESSENTIAL_STATE_CALLER_BASE: where.records },
+      input: JSON.stringify(codexPayload("mcp__state__state_read", { doc: "stream", stream: WORK }, { cwd: where.repository })),
+    });
 
-    const [unrecorded, recorded] = [await call("state_read", { stream: WORK, doc: "stream" }), await call("state_read", { stream: WORK, doc: "stream" }, { ...main, cwd: where.repository })];
+    const read = await call({ name: "state_read", args });
+    const replay = await call({ name: "state_read", args });
+    const write = await call({ name: "state_update", args: update });
+    const diagnostic = replay.content[0]?.text;
 
-    expect(unrecorded).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}, and this server runs in its plugin folder, so only a recorded call names the project` }], isError: true });
-    expect([recorded.isError, recorded.content[0]?.text]).toEqual([undefined, expect.stringMatching(/^stream ·/)]);
+    expect(guard.status).toBe(0);
+    expect([read.isError, read.content[0]?.text]).toEqual([undefined, expect.stringMatching(/^stream ·/)]);
+    expect({ error: replay.isError, diagnostic, writeRefusal: diagnostic?.includes(UNIDENTIFIED) }).toEqual({
+      error: true,
+      diagnostic: expect.stringMatching(/PreToolUse.*mcp__state__state_read/),
+      writeRefusal: false,
+    });
+    expect(write).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
+  });
+
+  it("should never use a Codex server's checkout when the caller record or its workspace is missing", async () => {
+    const { call } = await inProcess(fixture(), { env: codex.env });
+    const args = { stream: WORK, doc: "stream" };
+
+    const unrecorded = await call({ name: "state_read", args });
+    const missingWorkspace = await call({ name: "state_read", args, caller: main });
+
+    expect([unrecorded.isError, missingWorkspace.isError]).toEqual([true, true]);
+  });
+
+  it("should discard conflicting workspace records so neither reads nor writes can claim a leftover", async () => {
+    const where = fixture();
+    const other = fixture();
+    const { call } = await inProcess(where, { cwd: plugin });
+
+    for (const [tool, args] of [["state_read", { stream: WORK, doc: "stream" }], ["state_update", update]] as const) {
+      writeCallerRecord(tool, args, { ...main, cwd: where.repository, toolUseId: "one" }, { base: where.records });
+      writeCallerRecord(tool, args, { ...main, cwd: other.repository, toolUseId: "two" }, { base: where.records });
+
+      const conflict = await call({ name: tool, args });
+      const byId = await call({ name: tool, args, toolUseId: "one" });
+      const retry = await call({ name: tool, args });
+
+      expect([conflict.isError, byId.isError, retry.isError]).toEqual([true, true, true]);
+    }
+  });
+
+  it("should keep an open stream local to its project when a Codex session changes workspaces", async () => {
+    const where = fixture();
+    const other = fixture();
+    spawnSync("git", ["remote", "set-url", "origin", "https://github.com/example/other.git"], { cwd: other.repository });
+    cpSync(other.stateRoot, join(where.stateRoot, "..", "other"), { recursive: true });
+    const { call } = await inProcess(where, { env: codex.env });
+
+    const opened = await call({ name: "state_stream", args: { action: "open", stream: WORK }, caller: { ...main, cwd: where.repository } });
+    const crossed = await call({ name: "state_stream", args: { action: "status" }, caller: { ...main, cwd: other.repository } });
+    const original = await call({ name: "state_stream", args: { action: "status" }, caller: { ...main, cwd: where.repository } });
+
+    expect([opened.isError, crossed.isError, original.isError]).toEqual([undefined, true, undefined]);
   });
 
   it("should default stream to the session's open stream for a read and an update, but not for a memory call", async () => {
     const { call } = await inProcess(fixture());
 
-    await call("state_stream", { action: "open", stream: WORK }, main);
+    await call({ name: "state_stream", args: { action: "open", stream: WORK }, caller: main });
 
-    const [read, written, memory] = [await call("state_read", { doc: "stream" }, main), await call("state_update", { dryRun: true, ops: update.ops }, main), await call("state_read", { doc: "memory", agent: "tech-lead" }, main)];
+    const [read, written, memory] = [await call({ name: "state_read", args: { doc: "stream" }, caller: main }), await call({ name: "state_update", args: { dryRun: true, ops: update.ops }, caller: main }), await call({ name: "state_read", args: { doc: "memory", agent: "tech-lead" }, caller: main })];
 
     expect([read.content[0]?.text.split(" · ")[0], written.content[0]?.text.split(" · ").slice(0, 3)]).toEqual(["stream", ["dry run", "would write", "atlas-billing state r8"]]);
     expect([memory.isError, memory.content[0]?.text]).toEqual([undefined, expect.stringContaining("fact-versioned-imports")]);
@@ -280,9 +343,9 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
     const subagent: CallerIdentity = { role: "subagent", agent: "tech-lead", session: "session-a" };
 
-    await call("state_stream", { action: "open", stream: WORK }, main);
+    await call({ name: "state_stream", args: { action: "open", stream: WORK }, caller: main });
 
-    const [read, written] = [await call("state_read", { doc: "stream" }, subagent), await call("state_update", { dryRun: true, ops: update.ops }, subagent)];
+    const [read, written] = [await call({ name: "state_read", args: { doc: "stream" }, caller: subagent }), await call({ name: "state_update", args: { dryRun: true, ops: update.ops }, caller: subagent })];
 
     expect([read.isError, read.content[0]?.text.split(" · ")[0], written.isError, written.content[0]?.text]).toEqual([undefined, "stream", true, expect.stringMatching(/^refused · only the main agent writes/)]);
   });
@@ -291,7 +354,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const where = fixture();
     const { call } = await inProcess(where, { env: { ESSENTIAL_STATE_GUARD: "advisory", CLAUDE_CODE_SESSION_ID: undefined } });
 
-    await call("state_stream", { action: "lease", op: "ensure", stream: WORK });
+    await call({ name: "state_stream", args: { action: "lease", op: "ensure", stream: WORK } });
 
     expect(readFileSync(join(work(where), "lease.json"), "utf8")).toContain(`"pid-${process.pid}"`);
   });
@@ -301,7 +364,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(where);
     const journal = readFileSync(join(work(where), "state/journal.mdcx"), "utf8");
 
-    await call("state_update", update, main);
+    await call({ name: "state_update", args: update, caller: main });
 
     expect([existsSync(join(work(where), "lease.json")), readFileSync(join(work(where), "state/journal.mdcx"), "utf8")]).toEqual([false, journal]);
   });
@@ -313,7 +376,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     leaseElsewhere(where);
 
     const before = readFileSync(join(work(where), "lease.json"), "utf8");
-    const result = await call("state_update", { ...update, dryRun: false }, main);
+    const result = await call({ name: "state_update", args: { ...update, dryRun: false }, caller: main });
 
     expect(result.content[0]?.text).toContain("other-session");
     expect(readFileSync(join(work(where), "lease.json"), "utf8")).toBe(before);
@@ -330,21 +393,21 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const refusal = { content: [{ type: "text", text: `refused · the state root did not resolve from ${outside}; run resolve-state-workspace --path ${outside} to see why` }], isError: true };
 
     expect([
-      await call("state_find", { text: "contract" }),
-      await call("state_read", { stream: WORK }),
-      await call("state_update", update, main),
-      await call("state_stream", { action: "status", stream: WORK }),
+      await call({ name: "state_find", args: { text: "contract" } }),
+      await call({ name: "state_read", args: { stream: WORK } }),
+      await call({ name: "state_update", args: update, caller: main }),
+      await call({ name: "state_stream", args: { action: "status", stream: WORK } }),
     ]).toEqual([refusal, refusal, refusal, refusal]);
   });
 
   it("should leave isError unset for a stale write and a failed write, which are not refusals", async () => {
     const where = fixture();
     const { call } = await inProcess(where);
-    const stale = await call("state_update", { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer", expect: "nobody" }] }, main);
+    const stale = await call({ name: "state_update", args: { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer", expect: "nobody" }] }, caller: main });
 
     chmodSync(work(where), 0o500);
 
-    const failed = await call("state_update", { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] }, main);
+    const failed = await call({ name: "state_update", args: { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] }, caller: main });
 
     expect([stale.isError, failed.isError]).toEqual([undefined, undefined]);
     expect([stale.content[0]?.text, failed.content[0]?.text]).toEqual([expect.stringMatching(/^stale/), expect.stringMatching(/^write failed/)]);
@@ -354,11 +417,11 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const where = fixture();
     const { call } = await inProcess(where);
 
-    await call("state_stream", { action: "lease", op: "ensure", stream: WORK }, main);
+    await call({ name: "state_stream", args: { action: "lease", op: "ensure", stream: WORK }, caller: main });
     rmSync(join(work(where), "lease.json"));
     leaseElsewhere(where);
 
-    const result = await call("state_stream", { action: "lease", op: "renew", stream: WORK }, main);
+    const result = await call({ name: "state_stream", args: { action: "lease", op: "renew", stream: WORK }, caller: main });
 
     expect([result.isError, result.content[0]?.text.split(" ")[0]]).toEqual([undefined, "lease_lost"]);
   });
@@ -367,7 +430,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 // each case starts Bun and the state-root resolver, about 1.5 s alone; a full parallel run can triple that past the 5 s default
 describe("cmd:state-mcp", { timeout: 30_000 }, () => {
   it("should list the four state tools after initialize", async () => {
-    const { request } = await overStdio(fixture());
+    const { request } = await overStdio({ where: fixture() });
 
     const listed = await request("tools/list", {});
 
@@ -375,57 +438,57 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
   });
 
   it("should answer a read with the engine's prose as one text item", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    const result = await call("state_read", { stream: WORK, doc: "stream" });
+    const result = await call({ name: "state_read", args: { stream: WORK, doc: "stream" } });
 
     expect([result.isError, result.content.length, result.content[0]?.type]).toEqual([undefined, 1, "text"]);
     expect(result.content[0]?.text).toMatch(/^stream · phase: completed/);
   });
 
   it("should preview a main caller's update", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    const result = await call("state_update", update, main);
+    const result = await call({ name: "state_update", args: update, caller: main });
 
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toMatch(/^dry run · would write · atlas-billing/);
   });
 
   it("should take only the record bound to the tool-use id the call arrives with", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    const bound = await call("state_update", update, { ...main, toolUseId: "toolu_a" }, "toolu_a");
-    const crossed = await call("state_update", update, { ...main, toolUseId: "toolu_b" }, "toolu_c");
+    const bound = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" }, toolUseId: "toolu_a" });
+    const crossed = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_b" }, toolUseId: "toolu_c" });
 
     expect([bound.isError, crossed]).toEqual([undefined, { content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true }]);
   });
 
   it("should still take a record by its arguments when the call carries no tool-use id", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    expect((await call("state_update", update, { ...main, toolUseId: "toolu_a" })).isError).toBeUndefined();
+    expect((await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" } })).isError).toBeUndefined();
   });
 
   it("should refuse the same update when the guard recorded no caller", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    expect(await call("state_update", update)).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
+    expect(await call({ name: "state_update", args: update })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true });
   });
 
   it("should let a subagent write its own memory", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    const result = await call("state_update", { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-14" }] }, { role: "subagent", agent: "tech-lead", session: "session-a" });
+    const result = await call({ name: "state_update", args: { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-14" }] }, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
 
     expect(result.isError).toBeUndefined();
     expect(result.content[0]?.text).toMatch(/^ok/);
   });
 
   it("should refuse a subagent's update to a stream", async () => {
-    const { call } = await overStdio(fixture());
+    const { call } = await overStdio({ where: fixture() });
 
-    const result = await call("state_update", update, { role: "subagent", agent: "tech-lead", session: "session-a" });
+    const result = await call({ name: "state_update", args: update, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
 
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toMatch(/^refused · only the main agent writes/);

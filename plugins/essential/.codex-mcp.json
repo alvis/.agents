@@ -9,7 +9,8 @@
       ],
       "cwd": ".",
       "env": {
-        "ESSENTIAL_STATE_GUARD": "enforced"
+        "ESSENTIAL_STATE_GUARD": "enforced",
+        "ESSENTIAL_STATE_REQUIRE_CALLER_CWD": "1"
       },
       "default_tools_approval_mode": "approve"
     }

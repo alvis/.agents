@@ -2,7 +2,7 @@
 /**
  * the stdio MCP server for the four state tools: `state_find`, `state_read`, `state_update`, and `state_stream`, over the engines in `state-tools/`. Usage and the tools' contracts: `essential:references/state-tools.md`.
  *
- * The server never learns who calls it. The state guard, a PreToolUse hook that does, writes a caller record just before each call (`state-tools/caller-record.ts`); the server takes it when the call arrives. A call without a record is unidentified and may only read, unless the harness opts into advisory mode.
+ * the server never learns who calls it. The state guard, a PreToolUse hook that does, writes a caller record just before each call (`state-tools/caller-record.ts`); the server takes it when the call arrives. An unidentified call may only read where the harness supplies a project, unless the harness opts into advisory mode
  */
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
@@ -59,18 +59,19 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
   const enforced = guardEnforced(env);
   const sessions = new Map<string, StreamSession>();
   const roots = new Map<string, string>();
-  // a harness that starts the server in its plugin folder (Codex) gives it no project, so only a call's recorded directory locates the root
-  const ownFolder = cwd === PLUGIN_FOLDER;
+  // the Codex launch directory identifies no project, even outside the plugin folder
+  const project = cwd === PLUGIN_FOLDER || env.ESSENTIAL_STATE_REQUIRE_CALLER_CWD === "1" ? undefined : cwd;
 
   /**
-   * the state root of the call's directory, from its caller record or else the server's own, resolved through `resolve-state-workspace` once per directory
+   * resolves the state root of the call's directory through `resolve-state-workspace` once per directory
+   * @param tool the nested tool whose hook must supply the workspace
    * @param record the call's caller record, if any
    * @returns the absolute root, or the refusal when it does not resolve
    */
-  const stateRoot = (record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: ToolReply } => {
-    const from = record?.cwd ?? (ownFolder ? undefined : cwd);
+  const stateRoot = (tool: string, record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: ToolReply } => {
+    const from = record?.cwd ?? project;
 
-    if (from === undefined) return { refusal: refused(`refused · ${UNIDENTIFIED}, and this server runs in its plugin folder, so only a recorded call names the project`) };
+    if (from === undefined) return { refusal: refused(`refused · ${tool} cannot identify the project without a matching state guard caller record containing the workspace cwd. In Codex, trust Essential’s hooks and retry. If using functions.exec, verify the host sends PreToolUse for mcp__state__${tool} with the workspace cwd, session_id and matching tool_input.`) };
 
     const known = roots.get(from) ?? resolveStateRoot(from, env);
 
@@ -90,9 +91,10 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
   const sessionFor = (where: string, record: CallerRecord | undefined): StreamSession => {
     // the record's session is the harness's current one; the environment's can be stale after /clear
     const runtime = record?.session ?? env.CLAUDE_CODE_SESSION_ID ?? `pid-${process.pid}`;
-    const base = sessions.get(runtime) ?? newStreamSession(where, { runtime, caller: { role: "main" } });
+    const key = JSON.stringify([where, runtime]);
+    const base = sessions.get(key) ?? newStreamSession(where, { runtime, caller: { role: "main" } });
 
-    sessions.set(runtime, base);
+    sessions.set(key, base);
 
     const caller: Caller = record?.role === "subagent" ? { role: "subagent", ...(record.agent === undefined ? {} : { agent: record.agent }) } : { role: "main" };
 
@@ -107,7 +109,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     { description: `Search state documents across streams. ${REFERENCE}`, inputSchema: z.looseObject({ text: z.unknown().optional(), stream: z.string().optional(), searches: z.array(z.unknown()).optional() }) },
     (args, ctx) => {
       const record = takeCallerRecord("state_find", args, { ...records, ...toolUse(ctx) });
-      const located = stateRoot(record);
+      const located = stateRoot("state_find", record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -122,7 +124,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     { description: `Read state documents or nodes. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), doc: z.string().optional(), agent: z.string().optional() }) },
     (args, ctx) => {
       const record = takeCallerRecord("state_read", args, { ...records, ...toolUse(ctx) });
-      const located = stateRoot(record);
+      const located = stateRoot("state_read", record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -140,7 +142,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       if (record === undefined && enforced) return refused(`refused · ${UNIDENTIFIED}`);
 
-      const located = stateRoot(record);
+      const located = stateRoot("state_update", record);
 
       if ("refusal" in located) return located.refusal;
 
@@ -195,7 +197,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       if (record === undefined && enforced && !READ_ONLY.has(args.action as StreamAction)) return refused(`refused · ${UNIDENTIFIED}`);
 
-      const located = stateRoot(record);
+      const located = stateRoot("state_stream", record);
 
       if ("refusal" in located) return located.refusal;
 
