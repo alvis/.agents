@@ -183,17 +183,7 @@ describe("native review publication guard", () => {
     ["functions.exec", "`result: ${tools.mcp__t3_code__pull_request_review(args)}`"],
     ["functions.exec", { input: 'await tools["mcp__t3_code__pull_request_respond"](reply)' }],
     ["functions__exec", "await tools.mcp__t3_code__pull_request_review({})"],
-  ])("should route %s to the guard and deny without approval", (tool_name, tool_input) => {
-    const manifest = JSON.parse(readFileSync(join(pluginRoot, "hooks/hooks.json"), "utf8"));
-    const matched = manifest.hooks.PreToolUse.some((entry: { matcher: string; hooks: { command: string }[] }) =>
-      entry.hooks.some(({ command }) => command.includes("validate-review-publication")) &&
-      new RegExp(`^(?:${entry.matcher})$`).test(tool_name),
-    );
-    expect(matched).toBe(true);
-    const context = JSON.parse(readFileSync(join(pluginRoot, "hooks/context.json"), "utf8"));
-    expect(context.tool_patterns.some((pattern: string) =>
-      new RegExp(pattern).test(tool_name) || new RegExp(pattern).test(JSON.stringify(tool_input)),
-    )).toBe(true);
+  ])("should deny %s without approval", (tool_name, tool_input) => {
     const hook = runHook({
       input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
     });

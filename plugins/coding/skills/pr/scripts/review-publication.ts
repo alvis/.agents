@@ -3231,7 +3231,7 @@ function argumentValue(
   return value;
 }
 
-/** Project only approved fields into T3's schema. Its default connection must use the same GitHub account. */
+/** projects approved fields into T3’s schema for the same GitHub account */
 function t3Call(receipt: ReviewPublicationReceipt, executable: string): JsonObject {
   const assessment = receipt.approved_assessment;
   const { owner, repo, host, pull_number: number, head_oid } = assessment.target;
@@ -3266,8 +3266,8 @@ function t3Call(receipt: ReviewPublicationReceipt, executable: string): JsonObje
   return { tool, arguments: { ...target, reviewThreadId, ...operation } };
 }
 
-// T3 has no approval argument. Index the original file by the exact outgoing call,
-// then re-read it and repeat the live checks at PreToolUse, including CI selection.
+// index the original file by the exact outgoing call because T3 has no approval argument,
+// then repeat the live checks at PreToolUse, including CI selection
 function relayIndex(call: JsonObject): string {
   const uid = process.getuid?.();
   if (uid === undefined) throw new Error("T3 relay requires a private Unix temporary directory");
@@ -3301,9 +3301,9 @@ function guardRelay(name: string, input: unknown): void {
   process.stdout.write(hookEnvelope({ decision: "allow", reason: "Exact approved T3 review publication." }));
 }
 
-/** Inspect literal tools members, including optional chains, without evaluating wrapper code. */
+/** detects literal review tool access without evaluating wrapper code */
 function accessesReviewTool(source: string): boolean {
-  // Load the parser only for possible review wrappers. Shell guards need no packages.
+  // load the parser only for possible review wrappers so shell guards need no packages
   if (!/pull_request_|github_|\\[ux]/u.test(source)) return false;
   const { parse } = require("acorn@8.15.0") as typeof import("acorn");
   const { simple } = require("acorn-walk@8.3.4") as typeof import("acorn-walk");
@@ -3323,7 +3323,7 @@ function accessesReviewTool(source: string): boolean {
   return found;
 }
 
-/** Inspect literal tool calls only. Never execute wrapper source to discover its arguments. */
+/** validates the single generated review call in a wrapper */
 function guardWrapper(input: unknown): void {
   const fields = typeof input === "string" ? { code: input } : objectValue(input, "wrapper input");
   const source = fields.code ?? fields.input ?? fields.source ?? fields.script ?? fields.command ?? fields.cmd;

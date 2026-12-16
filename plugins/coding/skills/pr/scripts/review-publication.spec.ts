@@ -3075,8 +3075,8 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             ...(options.action === "update" ? ["--review-id", "91"] : []),
           ];
     const env = {
-      TMPDIR: root,
       ...process.env,
+      TMPDIR: root,
       REVIEW_PUBLICATION_GH_BIN: executable,
       PUBLICATION_RECORD: recordPath,
       PUBLICATION_STATUSES: JSON.stringify(options.statuses ?? []),
