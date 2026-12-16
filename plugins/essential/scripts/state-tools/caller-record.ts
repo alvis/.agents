@@ -97,7 +97,7 @@ export function writeCallerRecord(toolName: string, toolInput: unknown, caller: 
 }
 
 /**
- * takes, and so consumes, one record of a call. When the call arrives with the harness's tool-use id, only the record carrying that id is taken. Otherwise nothing tells identical pending calls apart, so while any pending record of the key is a subagent's, every take returns a subagent identity, consuming the main agent's records first, until the key's queue is empty; otherwise the oldest record. Every expired record and abandoned staging file in the directory is removed on the way.
+ * takes, and so consumes, one record of a call. When the call arrives with the harness's tool-use id, only the record carrying that id is taken. Without an id, calls pending in different directories cannot be attributed. In one directory, while any pending record of the key is a subagent's, every take returns a subagent identity, consuming the main agent's records first, until the key's queue is empty; otherwise the oldest record. Every expired record and abandoned staging file in the directory is removed on the way
  * @param toolName the tool's name
  * @param args the call's arguments, exactly as received
  * @param options the base directory, the owner, the clock, and the call's tool-use id when the harness sent one
@@ -121,6 +121,13 @@ export function takeCallerRecord(toolName: string, args: unknown, options: Calle
     const own = pending.find(({ record }) => record.toolUseId === options.toolUseId);
 
     return own !== undefined && remove(join(directory, own.name)) ? own.record : undefined;
+  }
+
+  // discard the whole conflict so a later take or expiry cannot leave another project's record looking unambiguous
+  if (pending.some(({ record }) => record.cwd !== pending[0]?.record.cwd)) {
+    for (const { name } of pending) remove(join(directory, name));
+
+    return undefined;
   }
 
   const restricted = pending.find(({ record }) => record.role === "subagent")?.record;

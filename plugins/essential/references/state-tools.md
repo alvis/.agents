@@ -121,7 +121,9 @@ The guard records who makes each call, and the server acts on that record.
 
 - **Main agent**: every tool and action.
 - **Subagent**: `state_find`, `state_read`, and `state_stream` `status` and `check`. Its one write is its own memory: `state_update` with `agent: '<own slug>'`, `doc: 'memory'`, no `stream`, in a call of its own, and only when its type is an Essential-installed agent, so `coding:tech-lead:base` writes as `tech-lead`. Any other write is refused; return the result to the main agent.
-- **Unidentified** (no record): reads run, but `state_update` and every writing `state_stream` action are refused; a server started in its plugin folder, as Codex starts it, refuses reads too, because only the record names the project. A harness configured with `ESSENTIAL_STATE_GUARD=advisory` runs every call as the main agent's instead.
+- **Unidentified** (no record): the server refuses `state_update` and every writing `state_stream` action. Reads require a project. Codex gets it only from the caller record, even if the server starts in a checkout. A harness configured with `ESSENTIAL_STATE_GUARD=advisory` runs every call as the main agent's instead.
+
+If Codex cannot identify the project, enable and trust Essential’s hooks, then retry. A `functions.exec` bridge must deliver the nested tool’s `PreToolUse` event (for example, `mcp__state__state_read`) with the workspace’s absolute `cwd`, `session_id`, and matching `tool_input`. The wrapper event alone cannot identify the call. If the bridge lacks nested events, use a host that delivers them. When identical calls from different directories are pending and the host supplies no tool-use ID, the server discards the conflicting records. Retry those calls one at a time.
 
 A legacy stream, a directory holding `state.md` and no `state.mdcx`, replies `legacy_stream` with its path; edit its `.md` files directly under the state-write lease of [lease.md](../directions/lease.md).
 
