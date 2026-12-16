@@ -7,8 +7,8 @@ Agent and skill metadata use portable `requirements.model` (`routine|capable|exp
 | Native model | Model Tier | Instinctive | Deliberate | Exhaustive |
 | --- | --- | --- | --- | --- |
 | `gpt-6-luna` | Routine | `high`, outside normal routing | `xhigh` | `max` |
-| `gpt-6-sol` | Capable | `medium` | `high` | `xhigh` |
-| `gpt-6-astra` | Expert | `medium` | `high` | `xhigh` |
+| `gpt-6.2-sol` | Capable | `medium` | `high` | `xhigh` |
+| `gpt-6.3-astra` | Expert | `medium` | `high` | `xhigh` |
 | `claude-haiku-4-5` | Routine | Outside normal routing | Extended-thinking budget | Larger extended-thinking budget |
 | `claude-sonnet-5-5` | Capable | `medium` | `high` | `xhigh` |
 | `claude-opus-5-5` | Expert | `medium` | `high` | `xhigh` |
