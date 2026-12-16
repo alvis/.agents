@@ -532,6 +532,38 @@ describe("native hook registration", () => {
     expect(result.stdout).toBe("");
   });
 
+  // Codex dispatches a Code Mode child as its own MCP call, with an exec-prefixed ID and the resolved arguments.
+  describe.each(["call_direct", "exec-746dce67-bd0b-4928-a15e-c29ff7f26f10"])("Codex create %s", (toolUseId) => {
+    it.each([
+      ["missing", {}, "deny"],
+      ["false", { draft: false }, "deny"],
+      ["string", { draft: "true" }, "deny"],
+      ["true", { draft: true }, "ignore"],
+    ] as const)("should enforce draft publication with draft %s", (_, flags, expected) => {
+      const input = {
+        hook_event_name: "PreToolUse",
+        tool_use_id: toolUseId,
+        tool_name: "mcp__t3_code__pull_request_create",
+        tool_input: { title: "Fix outage", body: "Details", ...flags },
+        transcript_path: transcript([codexSkillMessage("coding:pr", skillFile)]),
+      };
+      const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, input.tool_name);
+      expect(result.status, result.stderr).toBe(0);
+      if (expected === "ignore") expect(result.stdout).toBe("");
+      else expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
+    });
+  });
+
+  it.each([
+    ["functions.exec", { code: "await tools.mcp__t3_code__pull_request_create({title: 't', body: 'b'})" }],
+    ["mcp__t3_code__pull_request_read", { number: 4 }],
+  ])("should leave %s alone without a structured create", (toolName, toolInput) => {
+    const input = { tool_name: toolName, tool_input: toolInput };
+    const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
   it("should gate the T3 pull-request tools through the MCP registration", () => {
     const input = { tool_name: "mcp__t3-code__pull_request_create", tool_input: { title: "t", draft: true }, session_id: sessionId };
     const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot }, "mcp__");
@@ -649,7 +681,7 @@ describe("native hook registration", () => {
  * runs the coding plugin's registered skill-gate command with only the given harness roots
  * @param input hook input JSON
  * @param roots plugin-root variables of the harness under test
- * @param matcherPrefix selects the registration whose matcher starts with it
+ * @param matcherPrefix selects a registration by prefix or full tool name
  * @param event the hook event whose registrations are searched
  * @returns the hook process result
  */
@@ -662,7 +694,7 @@ function runNativeHook(
   const manifest = JSON.parse(readFileSync(join(pluginRoot, "hooks/hooks.json"), "utf8")) as {
     hooks: Record<string, Array<{ matcher: string; hooks: Array<{ command: string }> }> | undefined>;
   };
-  const command = (manifest.hooks[event] ?? []).filter((group) => group.matcher.startsWith(matcherPrefix))
+  const command = (manifest.hooks[event] ?? []).filter((group) => group.matcher.startsWith(matcherPrefix) || (group.matcher !== "*" && new RegExp(group.matcher, "u").test(matcherPrefix)))
     .flatMap((group) => group.hooks)
     .map((hook) => hook.command)
     .find((candidate) => candidate.includes("/hooks/scripts/validate-pr-skill"));
