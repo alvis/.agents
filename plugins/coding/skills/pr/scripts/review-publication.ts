@@ -2,7 +2,8 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,12 +17,13 @@ import {
 import { detectRoute } from "../../../scripts/gh/detect.ts";
 import {
   hookEnvelope,
+  hookHarness,
   parseShellWords,
   splitShellSegments,
   unwrapCommand,
 } from "../../../scripts/gh/guard.ts";
 import { REVIEW_LANGUAGE_PATTERN } from "../../../scripts/gh/review-language.ts";
-import { threadResolutionRequest } from "../../../scripts/gh/threads.ts";
+import { listReviewThreads, threadResolutionRequest } from "../../../scripts/gh/threads.ts";
 
 import type { GuardDecision, ShellSegment } from "../../../scripts/gh/guard.ts";
 
@@ -310,6 +312,7 @@ interface PublicationRequest {
 }
 
 interface PublishOptions {
+  readonly t3?: boolean;
   readonly dryRun?: boolean;
   readonly executable?: string;
 }
@@ -549,7 +552,7 @@ export function classifyReviewPublicationCommand(
  * revalidates a receipt and live PR metadata immediately before one exact GitHub write
  * @param receipt validated publication evidence
  * @param options injectable transport and dry-run behavior
- * @returns GitHub response text, or the exact outgoing body in dry-run mode
+ * @returns GitHub response text, the exact dry-run body, or a T3 call without dispatch
  */
 export function publishReviewPublication(
   receipt: ReviewPublicationReceipt,
@@ -617,16 +620,16 @@ export function publishReviewPublication(
   if (ciVariant !== null && variant === undefined) {
     throw new Error("approved CI review variant is missing");
   }
-  const request = publicationRequest(
+  const selected =
     variant === null
       ? validated
       : {
           ...validated,
           payload_sha256: variant!.payload_sha256,
           payload_utf8_base64: variant!.payload_utf8_base64,
-        },
-    executable,
-  );
+        };
+  if (options.t3) return canonicalJson(t3Call(selected, executable));
+  const request = publicationRequest(selected, executable);
   if (options.dryRun === true) return request.bytes.toString("utf8");
   const completed = spawnSync(executable, request.arguments_, {
     encoding: "utf8",
@@ -3228,16 +3231,107 @@ function argumentValue(
   return value;
 }
 
+/** Project only approved fields into T3's schema. Its default connection must use the same GitHub account. */
+function t3Call(receipt: ReviewPublicationReceipt, executable: string): JsonObject {
+  const assessment = receipt.approved_assessment;
+  const { owner, repo, host, pull_number: number, head_oid } = assessment.target;
+  if (host !== "github.com") throw new Error("T3 relay requires github.com");
+  const target = { repository: `${owner}/${repo}`, number };
+  const payload = objectValue(JSON.parse(Buffer.from(receipt.payload_utf8_base64, "base64").toString("utf8")), "approved payload");
+  if (assessment.kind === "review") {
+    const comments = (payload.comments as JsonObject[]).map(({ body, path, line, side, start_line }) => ({
+      body, path, line, side: side === "LEFT" ? "old" : "new",
+      ...(start_line === undefined ? {} : { startLine: start_line }),
+    }));
+    return {
+      tool: "mcp__t3_code__pull_request_review",
+      arguments: {
+        ...target, expectedHeadSha: head_oid, body: payload.body, comments,
+        verdict: payload.event === "REQUEST_CHANGES" ? "request-changes" : "comment",
+      },
+    };
+  }
+  const tool = "mcp__t3_code__pull_request_respond";
+  if (assessment.kind !== "discussion-reply" || assessment.operation === "reply-issue")
+    return { tool, arguments: { ...target, body: payload.body } };
+
+  const reply = assessment.operation === "reply-inline";
+  const id = reply ? assessment.comment_id : assessment.thread_comment_id;
+  const threads = listReviewThreads(
+    (args) => runGitHubRead(executable, args), "native", { host, owner, repo, number },
+  );
+  const reviewThreadId = threads.find((thread) => id !== null && thread.comment_ids.includes(id))?.node_id;
+  if (!reviewThreadId) throw new Error("approved comment has no live T3 review thread");
+  const operation = reply ? { body: payload.body } : { resolved: assessment.operation === "resolve-thread" };
+  return { tool, arguments: { ...target, reviewThreadId, ...operation } };
+}
+
+// T3 has no approval argument. Index the original file by the exact outgoing call,
+// then re-read it and repeat the live checks at PreToolUse, including CI selection.
+function relayIndex(call: JsonObject): string {
+  const uid = process.getuid?.();
+  if (uid === undefined) throw new Error("T3 relay requires a private Unix temporary directory");
+  const directory = resolve(tmpdir(), `coding-review-${uid}`);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077) !== 0)
+    throw new Error("unsafe review relay directory");
+  return resolve(directory, hashJson(call));
+}
+
+const REVIEW_TOOL = /^(?:.+__)?pull_request_(review|respond)$/u;
+const GITHUB_REVIEW_TOOL = /^mcp__.+__github_(?:add_review_to_pr|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)$/u;
+const RELAY_HELP = "Use coding:pr directions/review-publishing.md. Obtain independent approval, run review-publication.ts t3 --approval FILE and relay its exact overall body, inline comments and target or classified reply.";
+
+function guardRelay(name: string, input: unknown): void {
+  const action = REVIEW_TOOL.exec(name)?.[1];
+  if (!action || !/^(?:(?:mcp__)?t3_code__)?pull_request_(?:review|respond)$/u.test(name))
+    throw new Error("unsupported review transport");
+  const call = { tool: `mcp__t3_code__pull_request_${action}`, arguments: objectValue(input, "review arguments") };
+  const path = relayIndex(call);
+  let index: JsonObject;
+  try {
+    index = objectValue(readJsonFile(path, "T3 relay index"), "relay index");
+  } catch {
+    throw new Error("No prepared relay matches these arguments.");
+  }
+  const receipt = validateReviewPublicationReceipt(readJsonFile(nonemptyString(index.path, "approval path"), "T3 approval"));
+  if (hashJson(receipt) !== index.digest || publishReviewPublication(receipt, { t3: true }) !== canonicalJson(call))
+    throw new Error("approval or live T3 arguments changed");
+  process.stdout.write(hookEnvelope({ decision: "allow", reason: "Exact approved T3 review publication." }));
+}
+
+/** Inspect literal tool calls only. Never execute wrapper source to discover its arguments. */
+function guardWrapper(input: unknown): void {
+  const fields = typeof input === "string" ? { code: input } : objectValue(input, "wrapper input");
+  const source = fields.code ?? fields.input ?? fields.source ?? fields.script ?? fields.command ?? fields.cmd;
+  if (typeof source !== "string") return;
+  if (!/\btools\s*(?:\.\s*|\[\s*["'`])(?:[\w-]+__)?(?:pull_request_(?:review|respond)|github_(?:add_review_to_pr|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread))\b/u.test(source)) return;
+  const match = /^text\(await tools\.(mcp__t3_code__pull_request_(?:review|respond))\((\{[\s\S]*\})\)\);?$/u.exec(source.trim());
+  if (!match) throw new Error("use one text(await tools.TOOL(JSON)) call");
+  guardRelay(match[1], JSON.parse(match[2]));
+}
+
 function runGuard(): void {
   const rawInput = readFileSync(0, "utf8");
   let command: string;
   try {
     const envelope = objectValue(JSON.parse(rawInput) as unknown, "hook input");
-    const toolInput = objectValue(
-      envelope.tool_input ?? envelope.toolInput,
-      "hook tool input",
-    );
+    const name = String(envelope.tool_name ?? envelope.toolName ?? "");
+    const raw = envelope.tool_input ?? envelope.toolInput;
+    const wrapper = name === "functions.exec" || name === "functions__exec";
+    if (wrapper || REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name)) {
+      try {
+        if (wrapper) return guardWrapper(raw);
+        const input = objectValue(raw, "review tool input");
+        return guardRelay(name, hookHarness() === "grok" && input.tool_name === name ? input.tool_input : input);
+      } catch (error) {
+        throw new Error(`${RELAY_HELP} ${(error as Error).message}`);
+      }
+    }
+    const toolInput = objectValue(raw, "hook tool input");
     const candidate = toolInput.command ?? toolInput.cmd;
+    if (candidate === undefined && name && !["Bash", "exec_command", "shell_command", "shell"].includes(name)) return;
     if (typeof candidate !== "string")
       throw new Error("shell command is missing");
     command = candidate;
@@ -3265,6 +3359,7 @@ function printUsage(): never {
     [
       "usage:",
       "  review-publication.ts approve --assessment FILE [--parent-approval FILE]",
+      "  review-publication.ts t3 --approval FILE [--wrapper]",
       "  review-publication.ts validate --approval FILE",
       "  review-publication.ts publish --approval FILE [--dry-run]",
       "  review-publication.ts update --approval FILE --review-id N [--dry-run]",
@@ -3336,12 +3431,26 @@ function main(arguments_: readonly string[]): void {
     return;
   }
   if (
-    (action === "publish" || action === "validate" || action === "update") &&
+    (action === "t3" || action === "publish" || action === "validate" || action === "update") &&
     approvalPath !== undefined
   ) {
     const receipt = validateReviewPublicationReceipt(
       readJsonFile(approvalPath, "review publication approval"),
     );
+    if (action === "t3") {
+      const output = publishReviewPublication(receipt, { t3: true });
+      const call = JSON.parse(output) as JsonObject;
+      writeFileSync(
+        relayIndex(call),
+        canonicalJson({ path: resolve(approvalPath), digest: hashJson(receipt) }),
+        { mode: 0o600 },
+      );
+      const relay = options.includes("--wrapper")
+        ? `text(await tools.${call.tool}(${canonicalJson(call.arguments)}))`
+        : output;
+      process.stdout.write(`${relay}\n`);
+      return;
+    }
     if (action === "validate") {
       process.stdout.write(
         `${JSON.stringify({ valid: true, payload_sha256: receipt.payload_sha256 })}\n`,

@@ -166,6 +166,42 @@ const protectedCommands = [
   "grep 'gh pr comment' f; g\\\nh pr comment 1",
 ];
 
+describe("native review publication guard", () => {
+  it.each([
+    ["pull_request_review", { verdict: "approve" }],
+    ["mcp__t3_code__pull_request_review", { verdict: "comment", comments: [{ body: "Fix this" }] }],
+    ["mcp__t3_code__pull_request_respond", { body: "Looks good" }],
+    ["mcp__other__pull_request_respond", { reviewThreadId: "thread", resolved: true }],
+    ["mcp__codex_apps__github_add_review_to_pr", { body: "Looks good" }],
+    ["mcp__codex_apps__github_reply_to_review_comment", { body: "Fixed" }],
+    ["functions.exec", { input: 'await tools["mcp__t3_code__pull_request_respond"](reply)' }],
+    ["functions__exec", "await tools.mcp__t3_code__pull_request_review({})"],
+  ])("should route %s to the guard and deny without approval", (tool_name, tool_input) => {
+    const manifest = JSON.parse(readFileSync(join(pluginRoot, "hooks/hooks.json"), "utf8"));
+    const matched = manifest.hooks.PreToolUse.some((entry: { matcher: string; hooks: { command: string }[] }) =>
+      entry.hooks.some(({ command }) => command.includes("validate-review-publication")) &&
+      new RegExp(`^(?:${entry.matcher})$`).test(tool_name),
+    );
+    expect(matched).toBe(true);
+    const hook = runHook({
+      input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(JSON.parse(hook.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("t3 --approval"),
+    });
+  });
+
+  it("should ignore unrelated native reads", () => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name: "mcp__t3_code__pull_request_read", tool_input: { number: 35 } }),
+      roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(hook.stdout).toBe("");
+  });
+});
+
 describe("review publication shell guard", () => {
   it.each(protectedCommands)("should deny before execution: %s", (command) => {
     expect(classifyReviewPublicationCommand(command, pluginRoot).decision).toBe(

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -31,7 +31,12 @@ interface TransportRecord {
 }
 
 interface RunOptions {
-  action?: "approve" | "checks" | "publish" | "update";
+  action?: "t3" | "approve" | "checks" | "publish" | "update";
+  inspectRelay?: (
+    call: { tool: string; arguments: Record<string, unknown> },
+    guard: (name: string, input: unknown) => string,
+    wrapper: string,
+  ) => void;
   checkRunsExit?: number;
   statusesExit?: number;
   statusesBody?: string;
@@ -258,6 +263,70 @@ function reviewStructure(body: string): {
       null,
   };
 }
+
+describe("T3 review relay", () => {
+  it("should bind the live review, inline range, target and event to one receipt", async () => {
+    const result = await runCommand(receipt, {
+      action: "t3",
+      inspectRelay({ tool, arguments: args }, guard, wrapper) {
+        expect(tool).toBe("mcp__t3_code__pull_request_review");
+        const payload = JSON.parse(Buffer.from(receipt.ci_variants!.green.payload_utf8_base64, "base64").toString());
+        expect(args).toEqual({
+          repository: "example/project", number: 35, expectedHeadSha: headOid,
+          verdict: "comment", body: payload.body,
+          comments: [{ body: payload.comments[0].body, path: finding.path, line: 12, startLine: 10, side: "new" }],
+        });
+        expect(guard(tool, args)).toBe("allow");
+        for (const change of [
+          { verdict: "approve" }, { body: "LGTM" }, { number: 36 }, { expectedHeadSha: changedOid },
+          { comments: [] }, { comments: [{ ...(args.comments as object[])[0], body: "Fix this" }] },
+        ]) expect(guard(tool, { ...args, ...change })).toBe("deny");
+        const code = wrapper.trim();
+        expect(code).toBe(`text(await tools.${tool}(${JSON.stringify(args)}))`);
+        expect(guard("functions.exec", { code })).toBe("allow");
+        expect(guard("functions.exec", code + "; doSomething()")).toBe("deny");
+        expect(guard("functions.exec", "await tools.mcp__t3_code__pull_request_review(args)")).toBe("deny");
+        expect(guard("functions.exec", "await tools.mcp__t3_code__pull_request_read({})")).toBe("ignore");
+      },
+    });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    expect(result.writes).toEqual([]);
+  });
+
+  it.each(["reply-issue", "reply-inline", "resolve-thread", "unresolve-thread"])(
+    "should relay only the approved %s operation", async (operation) => {
+      const resolution = operation.endsWith("-thread");
+      const approval = createReviewPublicationReceipt({
+        ...reply, operation, ...(resolution ? { body: null, comment_id: null, thread_comment_id: 81 } : {}),
+      });
+      const result = await runCommand(approval, {
+        action: "t3",
+        inspectRelay({ tool, arguments: args }, guard) {
+          expect(tool).toBe("mcp__t3_code__pull_request_respond");
+          expect(args).toEqual({
+            repository: "example/project", number: 35,
+            ...(operation === "reply-issue" ? {} : { reviewThreadId: "PRRT_123" }),
+            ...(resolution ? { resolved: operation === "resolve-thread" } : { body: reply.body }),
+          });
+          expect(guard(tool, args)).toBe("allow");
+          expect(guard(tool, { ...args, reviewThreadId: "other" })).toBe("deny");
+          expect(guard(tool, { ...args, body: "Approved" })).toBe("deny");
+        },
+      });
+      expect(result.stderr).toBe("");
+      expect(result.status).toBe(0);
+      expect(result.writes).toEqual([]);
+    },
+  );
+
+  it("should refuse a moved revision before returning T3 arguments", async () => {
+    const result = await runCommand(receipt, { action: "t3", headOid: changedOid });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.writes).toEqual([]);
+  });
+});
 
 describe("fn:classifyReviewPublicationCommand", () => {
   it.each([
@@ -2827,6 +2896,12 @@ describe.concurrent("cmd:review-publication", () => {
         approvedBody(independentReview, "green"),
       );
       const result = await runCommand(approval, { author });
+      const relay = await runCommand(approval, { author, action: "t3" });
+      expect(relay.writes).toEqual([]);
+      expect(JSON.parse(relay.stdout).arguments).toMatchObject({
+        body: approvedBody(approval, "green"),
+        verdict: author === "publisher" ? "comment" : "request-changes",
+      });
 
       expect(approval.binding).toMatchObject({
         substantive_verdict: "REQUEST_CHANGES",
@@ -2999,7 +3074,8 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
             approvalPath,
             ...(options.action === "update" ? ["--review-id", "91"] : []),
           ];
-    const result = await spawnCommand("bun", arguments_, {
+    const env = {
+      TMPDIR: root,
       ...process.env,
       REVIEW_PUBLICATION_GH_BIN: executable,
       PUBLICATION_RECORD: recordPath,
@@ -3050,7 +3126,31 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
           },
           user: { login: options.author ?? "author" },
         }),
-    });
+    };
+    const result = await spawnCommand("bun", arguments_, env);
+    if (result.status === 0 && options.inspectRelay) {
+      const wrapper = await spawnCommand("bun", [...arguments_, "--wrapper"], env);
+      expect(wrapper.status).toBe(0);
+      const guard = (toolName: string, toolInput: unknown) => {
+        const hook = spawnSync("bun", [scriptPath, "guard"], {
+          input: JSON.stringify({ toolName, toolInput }), encoding: "utf8",
+          env: { ...env, PLUGIN_ROOT: join(import.meta.dirname, "../../..") },
+        });
+        expect(hook.status).toBe(0);
+        return hook.stdout ? JSON.parse(hook.stdout).hookSpecificOutput.permissionDecision : "ignore";
+      };
+      const call = JSON.parse(result.stdout);
+      options.inspectRelay(call, guard, wrapper.stdout);
+      env.PUBLICATION_METADATA = JSON.stringify({
+        ...JSON.parse(env.PUBLICATION_METADATA), head: { sha: changedOid },
+      });
+      expect(guard(call.tool, call.arguments)).toBe("deny");
+      env.PUBLICATION_METADATA = JSON.stringify({
+        ...JSON.parse(env.PUBLICATION_METADATA), head: { sha: headOid },
+      });
+      writeFileSync(approvalPath, "{}");
+      expect(guard(call.tool, call.arguments)).toBe("deny");
+    }
     const records: TransportRecord[] = existsSync(recordPath)
       ? readFileSync(recordPath, "utf8")
           .trim()

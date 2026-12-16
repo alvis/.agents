@@ -38,6 +38,9 @@ describe("OpenCode hook receipt command validation", () => {
     );
     const gate = "hooks/scripts/validate-review-publication";
     const runtime = "skills/pr/scripts/review-publication.ts";
+    const { matcher } = (contract.opencode_hooks as {
+      scripts: Record<string, { matcher: string }>;
+    }).scripts["validate-review-publication"];
     const templates = [
       "skills/pr/templates/inline-review.md",
       "skills/pr/templates/overall-review.md",
@@ -49,7 +52,7 @@ describe("OpenCode hook receipt command validation", () => {
         globalHooks(
           nativeScriptCommand(gate.replace("hooks/scripts/", ""), { failClosed: true }),
           "PreToolUse",
-          "Bash|exec_command|shell_command",
+          matcher,
         ),
       );
       await writeFixture(pluginRoot, gate, "#!/bin/sh\nexit 0\n");
@@ -79,7 +82,7 @@ describe("OpenCode hook receipt command validation", () => {
           source_order: 0,
           source_plugin: "coding",
           source_scope: "global",
-          tool_aliases: ["Bash", "exec_command", "shell_command", "shell"],
+          tool_aliases: [...matcher.split("|"), "shell"],
         },
       ]);
       for (const missing of templates) {
