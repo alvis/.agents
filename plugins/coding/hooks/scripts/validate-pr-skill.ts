@@ -41,7 +41,7 @@ export interface PublicationCall {
   readonly toolName: string;
   /** the shell command, or undefined for a tool that takes none */
   readonly command: string | undefined;
-  /** the tool's input, which an MCP tool's draft request is read from */
+  /** the tool's input, which an MCP tool's publication request is read from */
   readonly toolInput: Readonly<Record<string, unknown>> | undefined;
   /** the directory the harness runs the command in, which a relative drop-in path resolves from */
   readonly cwd: string | undefined;
@@ -71,7 +71,7 @@ const PUBLISH: readonly GhCommandSet[] = [
 ];
 // T3 Code's pull-request tools under any MCP server key: the key is user-chosen per harness configuration, while the tool names are T3's own
 const MCP_PUBLISH = /^mcp__.+__pull_request_(?:create|merge)$/u;
-// T3 Code's create tool, which must ask for a draft, and its update tool, which must not mark a pull request ready
+// T3 Code's create tool, which must ask for a draft, and its update tool, which carries no readiness or body-validation evidence
 const MCP_CREATE = /^mcp__.+__pull_request_create$/u;
 const MCP_UPDATE = /^mcp__.+__pull_request_update$/u;
 // `gh pr` create subcommands, with gh's alias
@@ -143,9 +143,8 @@ interface DropInContext {
 }
 
 /**
- * decides whether a tool call keeps pull requests draft until review: a create
- * must request a draft, a stack must not open ready, and only this plugin's
- * own ready drop-in, which verifies the evidence its command names, may leave draft
+ * enforces draft creation and verified readiness and refuses direct MCP body
+ * edits because they carry no proof of a revision-bound message scan
  * @param call the PreToolUse call
  * @param pluginRoot resolved coding plugin root, which holds the only trusted drop-ins
  * @returns deny with the reason, or ignore to leave the call to the next check
@@ -153,7 +152,15 @@ interface DropInContext {
 export function classifyDraftState(call: PublicationCall, pluginRoot: string): GuardDecision {
   const ignore: GuardDecision = { decision: "ignore", reason: "no pull request leaves draft" };
   if (MCP_CREATE.test(call.toolName)) return call.toolInput?.draft === true ? ignore : { decision: "deny", reason: DRAFT_CREATE };
-  if (MCP_UPDATE.test(call.toolName)) return call.toolInput?.ready === true ? { decision: "deny", reason: READY_WITHOUT_EVIDENCE } : ignore;
+  if (MCP_UPDATE.test(call.toolName)) {
+    if (call.toolInput?.ready === true) return { decision: "deny", reason: READY_WITHOUT_EVIDENCE };
+    if (call.toolInput != null && Object.hasOwn(call.toolInput, "body"))
+      return {
+        decision: "deny",
+        reason: "Direct PR body replacement refused. Use `coding:pr update` to scan the exact body with `scan-pr-message.ts` against the applicable template, zone, archetype and current head/base OIDs before editing. Omit `body` for metadata changes or a return to draft.",
+      };
+    return ignore;
+  }
   if (!SHELL_TOOLS.has(call.toolName) || call.command === undefined) return ignore;
   const command = call.command;
   if (!DRAFT_STATE_TEXT.some((pattern) => pattern.test(command))) return ignore;

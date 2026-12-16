@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { scan } from "../../skills/pr/scripts/scan-pr-message.ts";
 import { classifyDraftState, classifyPrSkill, recordGrokSkillRead, runsPublication } from "./validate-pr-skill.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
@@ -571,6 +572,59 @@ describe("native hook registration", () => {
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain(
       "Restore transcript access",
     );
+  });
+
+  const updateTool = "mcp__t3_code__pull_request_update";
+  const summary = "📌\n\nRestrict record access.";
+  const description = [
+    summary,
+    "## 🎯 Goal\n\nProtect private records.",
+    "## ✅ Requirements\n\n- Only owners can read their records.",
+    "## 🧵 Context\n\nRecords used to be public.",
+    "## 🧪 Verification\n\n- [x] Confirm a non-owner receives a denial.",
+    "## 📋 Additional Notes\n\nPublish reviews separately from the PR description.",
+  ].join("\n\n");
+  const security = "## 🔐 Security";
+  const custom = `${description.replace(summary, "📌\n\n{{summary}}")}\n\n${security}\n\n{{security}}`;
+  const bundled = readFileSync(join(pluginRoot, "skills/pr/templates/message.md"), "utf8");
+
+  it.each([
+    ["an incomplete description", summary, bundled, false],
+    ["a valid description", description, bundled, true],
+    ["a missing repository section", description, custom, false],
+    ["a valid repository description", `${description}\n\n${security}\n\nCheck ownership before reading.`, custom, true],
+  ] as const)("should require the validated update path for %s even after skill load", (_, body, template, isValid) => {
+    const input = { tool_name: updateTool, tool_input: { number: 4, body }, transcript_path: transcript([codexShell(`cat ${skillFile}`)]) };
+
+    const violations = scan({
+      body, template, zone: "green", archetype: "mechanical-refactor", generatedFiles: [],
+      forbidComments: template === bundled, headOid: "1".repeat(40), baseOid: "2".repeat(40),
+    });
+    const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+
+    expect(violations.length === 0, JSON.stringify(violations)).toBe(isValid);
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining("coding:pr update"),
+    });
+  });
+
+  it.each([
+    ["an empty body", { body: "" }],
+    ["a direction draft", { title: "wip: restrict record access", body: `${description}\n\n## 📐 Why This Size\n\nPeel off ownership checks, then reader changes.`, ready: false }],
+  ])("should refuse an unverified replacement for %s", (_, toolInput) => {
+    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: toolInput }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+
+    expect(result.status, result.stderr).toBe(0);
+    expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
+  });
+
+  it.each([{ title: "fix: restrict access", addLabels: ["security"] }, { ready: false }])("should allow a body-free update %j", (toolInput) => {
+    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: toolInput }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
   });
 
   it("should refuse a ready transition through the MCP registration", () => {
