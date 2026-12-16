@@ -7,7 +7,7 @@
     "\\.(?:[cm]?[jt]sx?|py|rs|go|java|sh)(?:[\\s\"':]|$)",
     "\\b(?:git|jj)\\s+(?:commit|push|pr|diff)\\b|\\bgh\\s+(?:api|issue|pr)\\b",
     "pull_request_(?:review|respond)\\b",
-    "github_(?:add_review_to_pr|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)\\b"
+    "github_(?:add_review_to_pr|dismiss_pull_request_review|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)\\b"
   ],
   "agent_patterns": [
     "engineer|implementer|tech-lead|test-runner|testing-evangelist|code-quality-critic|devops"

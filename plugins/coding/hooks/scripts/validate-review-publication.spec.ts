@@ -174,6 +174,13 @@ describe("native review publication guard", () => {
     ["mcp__other__pull_request_respond", { reviewThreadId: "thread", resolved: true }],
     ["mcp__codex_apps__github_add_review_to_pr", { body: "Looks good" }],
     ["mcp__codex_apps__github_reply_to_review_comment", { body: "Fixed" }],
+    ["mcp__codex_apps__github_dismiss_pull_request_review", { review_id: "PRR_123", message: "Obsolete" }],
+    ["functions.exec", "await tools.mcp__codex_apps__github_dismiss_pull_request_review(args)"],
+    ["functions.exec", "tools?.mcp__t3_code__pull_request_review(args)"],
+    ["functions.exec", 'tools?.["mcp__t3_code__pull_request_respond"]?.(args)'],
+    ["functions.exec", "tools[`mcp__codex_apps__github_dismiss_pull_request_review`](args)"],
+    ["functions.exec", "tools /* comment */ .pull_request_review(args)"],
+    ["functions.exec", "`result: ${tools.mcp__t3_code__pull_request_review(args)}`"],
     ["functions.exec", { input: 'await tools["mcp__t3_code__pull_request_respond"](reply)' }],
     ["functions__exec", "await tools.mcp__t3_code__pull_request_review({})"],
   ])("should route %s to the guard and deny without approval", (tool_name, tool_input) => {
@@ -183,6 +190,10 @@ describe("native review publication guard", () => {
       new RegExp(`^(?:${entry.matcher})$`).test(tool_name),
     );
     expect(matched).toBe(true);
+    const context = JSON.parse(readFileSync(join(pluginRoot, "hooks/context.json"), "utf8"));
+    expect(context.tool_patterns.some((pattern: string) =>
+      new RegExp(pattern).test(tool_name) || new RegExp(pattern).test(JSON.stringify(tool_input)),
+    )).toBe(true);
     const hook = runHook({
       input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
     });
@@ -190,6 +201,21 @@ describe("native review publication guard", () => {
     expect(JSON.parse(hook.stdout).hookSpecificOutput).toMatchObject({
       permissionDecision: "deny", permissionDecisionReason: expect.stringContaining("t3 --approval"),
     });
+  });
+
+  it.each([
+    'text("tools.mcp__t3_code__pull_request_review")',
+    '// tools.pull_request_review(args)\ntext("read")',
+    'text(`tools.pull_request_respond(args)`)',
+    'text(/tools.pull_request_review/.test(name))',
+    'await tools.mcp__t3_code__pull_request_read({ number: 35 })',
+  ])("should ignore unrelated wrapper source %s", (code) => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name: "functions.exec", tool_input: { code } }),
+      roots: { PLUGIN_ROOT: pluginRoot },
+    });
+    expect(hook.status).toBe(0);
+    expect(hook.stdout).toBe("");
   });
 
   it("should ignore unrelated native reads", () => {

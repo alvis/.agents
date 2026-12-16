@@ -3280,7 +3280,7 @@ function relayIndex(call: JsonObject): string {
 }
 
 const REVIEW_TOOL = /^(?:.+__)?pull_request_(review|respond)$/u;
-const GITHUB_REVIEW_TOOL = /^mcp__.+__github_(?:add_review_to_pr|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)$/u;
+const GITHUB_REVIEW_TOOL = /^mcp__.+__github_(?:add_review_to_pr|dismiss_pull_request_review|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)$/u;
 const RELAY_HELP = "Use coding:pr directions/review-publishing.md. Obtain independent approval, run review-publication.ts t3 --approval FILE and relay its exact overall body, inline comments and target or classified reply.";
 
 function guardRelay(name: string, input: unknown): void {
@@ -3301,12 +3301,33 @@ function guardRelay(name: string, input: unknown): void {
   process.stdout.write(hookEnvelope({ decision: "allow", reason: "Exact approved T3 review publication." }));
 }
 
+/** Inspect literal tools members, including optional chains, without evaluating wrapper code. */
+function accessesReviewTool(source: string): boolean {
+  // Load the parser only for possible review wrappers. Shell guards need no packages.
+  if (!/pull_request_|github_|\\[ux]/u.test(source)) return false;
+  const { parse } = require("acorn@8.15.0") as typeof import("acorn");
+  const { simple } = require("acorn-walk@8.3.4") as typeof import("acorn-walk");
+  const tree = parse(source, { ecmaVersion: "latest", sourceType: "module" });
+  let found = false;
+  simple(tree, {
+    MemberExpression({ object, property, computed }) {
+      if (object.type !== "Identifier" || object.name !== "tools") return;
+      let name: unknown;
+      if (!computed && property.type === "Identifier") name = property.name;
+      if (computed && property.type === "Literal") name = property.value;
+      if (computed && property.type === "TemplateLiteral" && property.expressions.length === 0)
+        name = property.quasis[0]?.value.cooked;
+      if (typeof name === "string" && (REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name))) found = true;
+    },
+  });
+  return found;
+}
+
 /** Inspect literal tool calls only. Never execute wrapper source to discover its arguments. */
 function guardWrapper(input: unknown): void {
   const fields = typeof input === "string" ? { code: input } : objectValue(input, "wrapper input");
   const source = fields.code ?? fields.input ?? fields.source ?? fields.script ?? fields.command ?? fields.cmd;
-  if (typeof source !== "string") return;
-  if (!/\btools\s*(?:\.\s*|\[\s*["'`])(?:[\w-]+__)?(?:pull_request_(?:review|respond)|github_(?:add_review_to_pr|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread))\b/u.test(source)) return;
+  if (typeof source !== "string" || !accessesReviewTool(source)) return;
   const match = /^text\(await tools\.(mcp__t3_code__pull_request_(?:review|respond))\((\{[\s\S]*\})\)\);?$/u.exec(source.trim());
   if (!match) throw new Error("use one text(await tools.TOOL(JSON)) call");
   guardRelay(match[1], JSON.parse(match[2]));

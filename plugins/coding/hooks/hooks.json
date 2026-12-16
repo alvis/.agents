@@ -53,7 +53,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|exec_command|shell_command|pull_request_review|pull_request_respond|.+__pull_request_review|.+__pull_request_respond|functions\\.exec|functions__exec|mcp__.+__github_add_review_to_pr|mcp__.+__github_reply_to_review_comment|mcp__.+__github_update_review_comment|mcp__.+__github_resolve_review_thread|mcp__.+__github_unresolve_review_thread",
+        "matcher": "Bash|exec_command|shell_command|pull_request_review|pull_request_respond|.+__pull_request_review|.+__pull_request_respond|functions\\.exec|functions__exec|mcp__.+__github_add_review_to_pr|mcp__.+__github_dismiss_pull_request_review|mcp__.+__github_reply_to_review_comment|mcp__.+__github_update_review_comment|mcp__.+__github_resolve_review_thread|mcp__.+__github_unresolve_review_thread",
         "hooks": [
           {
             "type": "command",
