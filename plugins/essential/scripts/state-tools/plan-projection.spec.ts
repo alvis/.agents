@@ -28,7 +28,7 @@ function inputOf(options: PlanOptions = {}, overrides: Partial<ProjectionInput> 
 function built(input: ProjectionInput) {
   const outcome = buildProjections(input);
 
-  if (outcome.status !== "built") throw new Error(`expected a build, got: ${outcome.reason}`);
+  if (outcome.status !== "built") throw new Error(`expected a build, got: ${outcome.findings.join('; ')}`);
 
   return outcome;
 }
@@ -114,7 +114,7 @@ describe("fn:buildProjections", () => {
   it.each([["goal"], ["context"], ["requirements"], ["boundary"], ["out of scope"], ["tasks"], ["direction"]])("should refuse a plan without the %s heading and name it", (heading) => {
     const outcome = buildProjections(inputOf({ without: heading }));
 
-    expect(outcome).toEqual({ status: "refused", reason: expect.stringContaining(`no '${heading.charAt(0).toUpperCase()}${heading.slice(1)}' heading`) });
+    expect(outcome).toEqual({ status: "refused", findings: [expect.stringContaining(`no '${heading.charAt(0).toUpperCase()}${heading.slice(1)}' heading`)] });
   });
 
   it("should not need the Working environment heading, which the projections omit", () => {
@@ -122,8 +122,8 @@ describe("fn:buildProjections", () => {
   });
 
   it("should refuse headings out of order or repeated", () => {
-    expect(buildProjections(inputOf({ swap: "boundary" }))).toEqual({ status: "refused", reason: expect.stringContaining("out of order") });
-    expect(buildProjections({ ...inputOf(), plan: `${approvedPlan()}\n### 🎯 Goal\n\nAgain.\n` })).toEqual({ status: "refused", reason: expect.stringContaining("'Goal' heading twice") });
+    expect(buildProjections(inputOf({ swap: "boundary" }))).toEqual({ status: "refused", findings: [expect.stringContaining("out of order")] });
+    expect(buildProjections({ ...inputOf(), plan: `${approvedPlan()}\n### 🎯 Goal\n\nAgain.\n` })).toEqual({ status: "refused", findings: [expect.stringContaining("'Goal' heading twice"), expect.stringContaining("'Goal' heading is out of order")] });
   });
 
   it("should not take a heading inside a code fence for a section", () => {
@@ -135,17 +135,26 @@ describe("fn:buildProjections", () => {
   it.each([[""], ["—"], ["unassigned"], ["TBD"]])("should refuse a task whose owner column says %j, never guessing one", (role) => {
     const outcome = buildProjections(inputOf({ role }));
 
-    expect(outcome).toEqual({ status: "refused", reason: expect.stringContaining("task-HKE has no owner") });
+    expect(outcome).toEqual({ status: "refused", findings: [expect.stringContaining("task-HKE has no owner")] });
   });
 
   it("should refuse a task ID that is not one, a duplicate, and a new task already marked done", () => {
-    expect(buildProjections(inputOf({ id: "build-it" }))).toEqual({ status: "refused", reason: expect.stringContaining("'build-it' is not a task ID") });
+    expect(buildProjections(inputOf({ id: "build-it" }))).toEqual({ status: "refused", findings: [expect.stringContaining("'build-it' is not a task ID")] });
     expect(buildProjections(inputOf({ id: "LFE", status: "planned" })).status).toBe("refused");
-    expect(buildProjections(inputOf({ status: "done" }))).toEqual({ status: "refused", reason: expect.stringContaining("task-HKE is new and marked 'done'") });
+    expect(buildProjections(inputOf({ status: "done" }))).toEqual({ status: "refused", findings: [expect.stringContaining("task-HKE is new and marked 'done'")] });
+  });
+
+  it("should report every heading and task problem at once, so one repair fixes them all", () => {
+    const plan = approvedPlan({ without: "boundary", status: "done" }).replace("| LFE | Define the contract. | done | Tech lead |", "| LFE | Define the contract. | done | TBD |");
+
+    expect(buildProjections({ ...inputOf(), plan })).toEqual({
+      status: "refused",
+      findings: [expect.stringContaining("no 'Boundary' heading"), expect.stringContaining("task-LFE has no owner"), expect.stringContaining("task-HKE is new and marked 'done'")],
+    });
   });
 
   it("should refuse a Tasks section with no table", () => {
-    expect(buildProjections(inputOf({ tasks: "Do the work." }))).toEqual({ status: "refused", reason: expect.stringContaining("no task table") });
+    expect(buildProjections(inputOf({ tasks: "Do the work." }))).toEqual({ status: "refused", findings: [expect.stringContaining("no task table")] });
   });
 
   it("should leave planned settings out when the model or effort is unavailable", () => {
@@ -158,8 +167,8 @@ describe("fn:buildProjections", () => {
   });
 
   it("should refuse a stream document that does not parse and a charter that does not", () => {
-    expect(buildProjections(inputOf({}, { state: "not a document" }))).toEqual({ status: "refused", reason: expect.stringContaining("state.mdcx does not parse") });
-    expect(buildProjections(inputOf({}, { goal: "not a charter" }))).toEqual({ status: "refused", reason: expect.stringContaining("goal.mdcx does not parse") });
+    expect(buildProjections(inputOf({}, { state: "not a document" }))).toEqual({ status: "refused", findings: [expect.stringContaining("state.mdcx does not parse")] });
+    expect(buildProjections(inputOf({}, { goal: "not a charter" }))).toEqual({ status: "refused", findings: [expect.stringContaining("goal.mdcx does not parse")] });
   });
 
   it("should start a charter on a first approval from the workspace the plan names", () => {
@@ -169,7 +178,7 @@ describe("fn:buildProjections", () => {
 
     expect(front).toMatchObject({ workId: "approved-hook", revision: 1, created: NOW, specification: { sourceKind: "none", verificationStatus: "not-applicable" }, anchors: [{ kind: "jj", locator: "/Users/example/workspace", revisionSemantics: "Change ids" }] });
     expect(outcome.notes[0]).toContain("goal.mdcx · created");
-    expect(buildProjections(inputOf({ environment: "In the repository." }, { goal: undefined }))).toEqual({ status: "refused", reason: expect.stringContaining("needs a workspace anchor") });
+    expect(buildProjections(inputOf({ environment: "In the repository." }, { goal: undefined }))).toEqual({ status: "refused", findings: [expect.stringContaining("needs a workspace anchor")] });
   });
 });
 
@@ -203,7 +212,7 @@ describe("fn:buildProjections stable ids", () => {
     const outcome = buildProjections(inputOf({}, { plan: REPLACED }));
 
     expect(outcome).toMatchObject({ status: "refused" });
-    expect((outcome as { reason: string }).reason).toMatch(/^sc-1 is cited by state\.mdcx \(\d+\)/);
+    expect((outcome as { findings: string[] }).findings).toEqual([expect.stringMatching(/^sc-1 is cited by state\.mdcx \(\d+\)/)]);
   });
 
   it("should keep the id and the evidence of a cited requirement the plan marks with its id, and drop the marker from the text", () => {
@@ -217,7 +226,7 @@ describe("fn:buildProjections stable ids", () => {
     const outcome = buildProjections(inputOf({}, { plan: REPLACED, goal: charter("Approved hook.").replaceAll("sc-1", "sc-3"), citations: [{ path: "reviews/eng.md", text: "Finding against sc-3." }] }));
 
     expect(outcome).toMatchObject({ status: "refused" });
-    expect((outcome as { reason: string }).reason).toContain("reviews/eng.md (1)");
+    expect((outcome as { findings: string[] }).findings).toEqual([expect.stringContaining("reviews/eng.md (1)")]);
   });
 
   it("should let an id nothing cites follow an edit in place", () => {

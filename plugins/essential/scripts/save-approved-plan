@@ -3,13 +3,16 @@ set -euo pipefail
 
 # main-agent-only snapshot writer; selection and approval authority stay with
 # directions/approve-plan.md, while state-write enforces every lease-bound write.
+# The approval's immutable evidence (approved bytes and receipt) is recorded first,
+# so a projection problem never discards it: --record-only stops there, and a full
+# save whose projections fail their checks exits 3 with findings to repair.
 # Projections are typed state documents committed through one state transaction,
 # which validates them with the graph invariants and writes the work root last.
 # The same transaction appends the approval's nodes to the stream's
 # approvals.mdcx (references/approvals.md), built by state-approvals.ts.
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# fail <message> [exit code]: reports the refusal as JSON; 6 is legacy_stream.
+# fail <message> [exit code]: reports the refusal as JSON; 6 is legacy_stream (3, needs_repair, is not a refusal).
 fail() {
   jq -cn --arg error "$1" '{status: "error", error: $error}'
   exit "${2:-1}"
@@ -66,10 +69,13 @@ plan_file=""
 goal_file=""
 state_file=""
 remainder_file=""
+repair_file=""
 approval_source=""
+record_only=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --work-id|--token|--plan-file|--goal-file|--state-file|--remainder-file|--source)
+    --record-only) record_only=true; shift ;;
+    --work-id|--token|--plan-file|--goal-file|--state-file|--remainder-file|--repair-file|--source)
       [[ $# -ge 2 ]] || fail "$1 requires a value"
       case "$1" in
         --work-id) work_id="$2" ;;
@@ -78,11 +84,13 @@ while [[ $# -gt 0 ]]; do
         --goal-file) goal_file="$2" ;;
         --state-file) state_file="$2" ;;
         --remainder-file) remainder_file="$2" ;;
+        --repair-file) repair_file="$2" ;;
         --source) approval_source="$2" ;;
       esac
       shift 2 ;;
     -h|--help)
-      printf '%s\n' 'usage: save-approved-plan --work-id ID --token TOKEN --plan-file ABSOLUTE_PATH --goal-file ABSOLUTE_PATH --state-file ABSOLUTE_PATH --remainder-file ABSOLUTE_PATH --source APPROVAL_ID'
+      printf '%s\n' 'usage: save-approved-plan --work-id ID --token TOKEN --plan-file ABSOLUTE_PATH --goal-file ABSOLUTE_PATH --state-file ABSOLUTE_PATH --remainder-file ABSOLUTE_PATH [--repair-file ABSOLUTE_PATH] --source APPROVAL_ID' \
+        '       save-approved-plan --record-only --work-id ID --token TOKEN --plan-file ABSOLUTE_PATH --source APPROVAL_ID'
       exit 0 ;;
     *) fail "unknown argument: $1" ;;
   esac
@@ -96,34 +104,52 @@ unset ESSENTIAL_LEASE_TOKEN
 # Freeze all external inputs before identity calculation or any state write.
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/essential-approved-plan.XXXXXX")"
 trap 'rm -rf "$staging_dir"' EXIT
-inputs=("$plan_file" "$goal_file" "$state_file" "$remainder_file")
-names=(approved.txt goal.mdcx state.mdcx plan.mdcx)
-for index in 0 1 2 3; do
+inputs=("$plan_file")
+names=(approved.txt)
+if [[ "$record_only" == false ]]; then
+  inputs+=("$goal_file" "$state_file" "$remainder_file")
+  names+=(goal.mdcx state.mdcx plan.mdcx)
+fi
+if [[ -n "$repair_file" ]]; then
+  [[ "$record_only" == false ]] || fail "--record-only records the approval alone and takes no repair"
+  inputs+=("$repair_file")
+  names+=(repair.txt)
+fi
+# projection problems the agent repairs under the same approval; they never stop its record
+findings='[]'
+for index in "${!inputs[@]}"; do
   input="${inputs[$index]}"
   name="${names[$index]}"
   [[ "$input" == /* && -f "$input" && ! -L "$input" && -r "$input" ]] || fail "$name input must be an absolute readable regular file"
   cat "$input" >"$staging_dir/$name" || fail "cannot stage $name"
   python3 -c 'import pathlib,sys; text=pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); sys.exit(0 if text.strip() else 1)' "$staging_dir/$name" >/dev/null 2>&1 || fail "$name must contain nonempty UTF-8 text"
-  if [[ "$index" -gt 0 ]]; then
-    # output-manifest.md bounds persisted work Markdown, never the presentation.
+  # output-manifest.md bounds persisted work Markdown, never the presentation, and exempts the task registry state.mdcx
+  if [[ "$name" == goal.mdcx || "$name" == plan.mdcx ]]; then
     bytes="$(wc -c <"$staging_dir/$name" | tr -d ' ')"
-    [[ "$bytes" -le 16384 ]] || fail "$name exceeds the 16384-byte work-Markdown limit; obtain a revised approved projection before saving"
+    if [[ "$bytes" -gt 16384 ]]; then
+      findings="$(jq -c --arg finding "$name is $bytes bytes, over the 16384-byte work-Markdown limit; condense its sections without changing what they commit to" '. + [$finding]' <<<"$findings")"
+    fi
   fi
 done
 plan_file="$staging_dir/approved.txt"
 
 # commit_projections <mode> <staged dir>: mode "check" validates the staged set
-# against the overlaid graph without writing; "commit" writes it root-last.
+# against the overlaid graph without writing; "probe" checks the same way but adds a
+# refused set's issues to the findings instead of failing; "commit" writes it root-last.
 commit_projections() {
   local mode="$1" staged="$2" result code=0
   local args=(--work-dir "$work_dir" --staged "$staged" --check)
-  [[ "$mode" == check ]] || args=(--work-dir "$work_dir" --staged "$staged")
+  [[ "$mode" != commit ]] || args=(--work-dir "$work_dir" --staged "$staged")
   result="$(ESSENTIAL_LEASE_TOKEN="$token" "$SCRIPTS_DIR/state-transaction.ts" "${args[@]}")" || code=$?
   case "$code" in
     0) transaction="$result" ;;
     # exit 2 is both a refused set and an unusable invocation; only the first is the projections' fault
     2)
       if [[ "$(jq -r '.status // empty' <<<"$result" 2>/dev/null || true)" == invalid ]]; then
+        if [[ "$mode" == probe ]]; then
+          findings="$(jq -c --argjson outcome "$result" '. + [$outcome.issues[] | "\(.path // "" | sub("^works/[^/]+/"; ""))\(if .ref then " \(.ref)" else "" end): \(.message)"]' <<<"$findings")"
+          return 0
+        fi
         fail_transaction "approved projections are not a valid state document set" "$result" 2
       fi
       fail_transaction "projection transaction could not run" "$result" ;;
@@ -160,11 +186,6 @@ state_root="$(dirname "$(dirname "$work_dir")")"
 # approval nodes name their approver in the state root's actors.mdcx
 [[ -f "$state_root/actors.mdcx" && ! -L "$state_root/actors.mdcx" ]] ||
   fail "the state root has no actors.mdcx naming the owner who approves; run resolve-state-workspace --bootstrap to create it"
-# The projection set must pass the transaction's checks before any approval
-# evidence is read or written; a refusal after the event intent would strand it.
-stage_projections "$staging_dir/check" goal.mdcx plan.mdcx state.mdcx
-commit_projections check "$staging_dir/check"
-
 safe_target plan.mdcx
 sha256="$(hash_file "$plan_file")"
 snapshot="artifacts/plan-approvals/$sha256.txt"
@@ -181,7 +202,9 @@ if [[ -f "$work_dir/$receipt" ]]; then
   ' "$work_dir/$receipt" >/dev/null 2>&1 || fail "immutable approval receipt is invalid"
 fi
 projections='{}'
-for name in goal.mdcx plan.mdcx state.mdcx; do
+projected_names="goal.mdcx plan.mdcx state.mdcx"
+[[ "$record_only" == false ]] || projected_names=""
+for name in $projected_names; do
   safe_target "$name"
   projection_sha256="$(hash_file "$staging_dir/$name")"
   previous_sha256=""
@@ -200,15 +223,18 @@ for name in goal.mdcx plan.mdcx state.mdcx; do
     fi
   done
 done
-old_sha256="$(jq -r '.["plan.mdcx"].previous_sha256' <<<"$projections")"
+old_sha256="$(jq -r '.["plan.mdcx"].previous_sha256 // empty' <<<"$projections")"
 
 # Immutable event records serialize approval publication independently of content
 # reuse. A pending event must finish before a later approval can publish.
 event_id="$(printf '%s' "$approval_source" | hash_file -)"
 event_intent="artifacts/plan-approvals/events/$event_id.json"
 event_complete="artifacts/plan-approvals/events/$event_id.published.json"
+# a source whose approved plan this helper answered with findings, which alone licenses a format repair
+findings_marker="artifacts/plan-approvals/findings/$event_id.json"
 safe_target "$event_intent"
 safe_target "$event_complete"
+safe_target "$findings_marker"
 latest_revision=0
 latest_plan_sha256=""
 event_count=0
@@ -261,12 +287,15 @@ if [[ "$event_count" -gt 0 ]]; then
   revisions="$(jq -s '[.[] | select(has("revision")) | .revision] | unique | length' "$work_dir"/artifacts/plan-approvals/events/*.json)"
   [[ "$revisions" -eq "$event_count" ]] || fail "approval publication revisions conflict"
 fi
-if [[ -n "$pending_event" ]]; then
+# recording the approval's own evidence publishes nothing, so only a full save answers to pending or conflicting events
+if [[ "$record_only" == false && -n "$pending_event" ]]; then
   [[ "$(jq -r '.revision' "$work_dir/$pending_event")" -eq "$latest_revision" ]] || fail "older approval publication is incomplete"
   [[ "$pending_event" == "$event_intent" ]] || fail "pending approval publication must be resolved first"
 fi
 completed_retry=false
-if [[ -f "$work_dir/$event_intent" ]]; then
+if [[ "$record_only" == true ]]; then
+  :
+elif [[ -f "$work_dir/$event_intent" ]]; then
   jq -e --arg source "$approval_source" --arg sha256 "$sha256" --argjson projections "$projections" '
     .source == $source and .sha256 == $sha256
     and (.projections | map_values(.sha256)) == ($projections | map_values(.sha256))
@@ -317,6 +346,54 @@ else
       fail "lost receipt $receipt cannot be rebuilt: the approval nodes bind sha256 $bound_hash, which the rebuilt bytes do not match; restore that file from a backup with this hash, then save again"
   fi
 fi
+# A format repair answers findings: it applies only to a source whose approved plan this helper
+# answered with findings and whose event is not yet published, or to the retry of the event that
+# published this very repair. The marker is per source, so reapproving published text can repair too.
+if [[ -f "$staging_dir/repair.txt" ]]; then
+  own_repair="$(jq -r '.repair_sha256 // empty' "$work_dir/$event_intent" 2>/dev/null || true)"
+  if [[ "$own_repair" != "$(hash_file "$staging_dir/repair.txt")" ]]; then
+    [[ ! -f "$work_dir/$event_intent" ]] &&
+      jq -e --arg source "$approval_source" --arg sha256 "$sha256" '.source == $source and .sha256 == $sha256' "$work_dir/$findings_marker" >/dev/null 2>&1 ||
+      fail "a format repair applies only to an approval recorded with findings and not yet published; send the approved plan without a repair"
+  fi
+fi
+# The approval is recorded before its projections are judged, so no projection problem discards it.
+generated_files='[]'
+if [[ ! -f "$work_dir/$snapshot" ]]; then
+  write_state "$snapshot" --content-file "$plan_file"
+fi
+if [[ ! -f "$work_dir/$receipt" ]]; then
+  write_state "$receipt" --content-file "$staging_dir/receipt.json"
+fi
+# mark_findings: records that this source's approved plan needs a format repair, once
+mark_findings() {
+  [[ ! -f "$work_dir/$findings_marker" ]] || return 0
+  jq -cn --arg source "$approval_source" --arg sha256 "$sha256" '{source: $source, sha256: $sha256}' >"$staging_dir/findings.json"
+  write_state "$findings_marker" --content-file "$staging_dir/findings.json"
+}
+# the caller records alone only when the approved plan itself cannot be projected
+if [[ "$record_only" == true ]]; then
+  mark_findings
+  jq -cn --arg sha256 "$sha256" --argjson generated_files "$generated_files" \
+    '{status: "recorded", sha256:$sha256, generated_files:$generated_files}'
+  exit 0
+fi
+# The projection set must pass the transaction's checks before the event intent; a refusal after it would strand the event.
+stage_projections "$staging_dir/check" goal.mdcx plan.mdcx state.mdcx
+commit_projections probe "$staging_dir/check"
+if [[ "$(jq 'length' <<<"$findings")" -gt 0 ]]; then
+  mark_findings
+  jq -cn --arg sha256 "$sha256" --argjson findings "$findings" --argjson generated_files "$generated_files" \
+    '{status: "needs_repair", sha256:$sha256, findings:$findings, generated_files:$generated_files}'
+  exit 3
+fi
+repair_sha256=""
+if [[ -f "$staging_dir/repair.txt" ]]; then
+  repair_sha256="$(hash_file "$staging_dir/repair.txt")"
+  repair_blob="artifacts/plan-approvals/repairs/$repair_sha256.txt"
+  safe_target "$repair_blob"
+fi
+
 safe_target approvals.mdcx
 approvals_args=(--work-id "$work_id" --revision "$approval_revision"
   --decided-at "$saved_at"
@@ -332,19 +409,17 @@ fi
 stage_projections "$staging_dir/check" approvals.mdcx
 commit_projections check "$staging_dir/check"
 
-generated_files='[]'
 if [[ ! -f "$work_dir/$event_intent" ]]; then
+  # a format repair projects other bytes than the approved ones, so the event names the repair it published
   event_body="$(jq -cn --arg work_id "$work_id" --arg source "$approval_source" \
     --arg sha256 "$sha256" --arg previous_sha256 "$old_sha256" --argjson projections "$projections" \
-    --argjson revision "$((latest_revision + 1))" \
-    '{work_id:$work_id,source:$source,sha256:$sha256,previous_sha256:$previous_sha256,projections:$projections,revision:$revision}')"
+    --argjson revision "$((latest_revision + 1))" --arg repair_sha256 "$repair_sha256" \
+    '{work_id:$work_id,source:$source,sha256:$sha256,previous_sha256:$previous_sha256,projections:$projections,revision:$revision}
+      + (if $repair_sha256 == "" then {} else {repair_sha256:$repair_sha256} end)')"
   write_state "$event_intent" <<<"$event_body"
 fi
-if [[ ! -f "$work_dir/$snapshot" ]]; then
-  write_state "$snapshot" --content-file "$plan_file"
-fi
-if [[ ! -f "$work_dir/$receipt" ]]; then
-  write_state "$receipt" --content-file "$staging_dir/receipt.json"
+if [[ -n "$repair_sha256" && ! -f "$work_dir/$repair_blob" ]]; then
+  write_state "$repair_blob" --content-file "$staging_dir/repair.txt"
 fi
 for name in goal.mdcx plan.mdcx state.mdcx; do
   projection_sha256="$(jq -r --arg name "$name" '.[$name].sha256' <<<"$projections")"
@@ -382,5 +457,6 @@ if [[ "$completed_retry" == false ]]; then
   write_state "$event_complete" --content-file "$work_dir/$event_intent"
 fi
 jq -cn --arg plan_path "$work_dir/plan.mdcx" --arg goal_path "$work_dir/goal.mdcx" --arg state_path "$work_dir/state.mdcx" \
-  --arg sha256 "$sha256" --argjson projections "$projections" --argjson generated_files "$generated_files" \
-  '{status: (if ($generated_files | length) == 0 then "unchanged" else "saved" end), plan_path:$plan_path, goal_path:$goal_path, state_path:$state_path, sha256:$sha256, projections:$projections, generated_files:$generated_files}'
+  --arg sha256 "$sha256" --argjson projections "$projections" --argjson generated_files "$generated_files" --arg repair_sha256 "$repair_sha256" \
+  '{status: (if ($generated_files | length) == 0 then "unchanged" else "saved" end), plan_path:$plan_path, goal_path:$goal_path, state_path:$state_path, sha256:$sha256, projections:$projections, generated_files:$generated_files}
+    + (if $repair_sha256 == "" then {} else {repair_sha256:$repair_sha256} end)'

@@ -41,7 +41,7 @@ Read this when creating or locating local state. `state-systems.md` owns system 
     ├── review.mdcx                     # review-area roll-up and closure status
     ├── reviews/*.mdcx                  # one area-specific review and its findings
     └── artifacts/                      # evidence, research, and generated receipts
-        ├── plan-approvals/              # immutable full text, projections/, receipts, and events/ publication history
+        ├── plan-approvals/             # immutable full text, projections/, findings/ markers, format repairs/, receipts, and events/ publication history
         ├── research/                   # briefs/<plugin>/<scope-slug>.md research briefs (templates/research-brief.md) and deep-research <topic-slug>/ runs
         ├── review/                     # gate records: checkpoint reports and verdicts, and domain gates such as coding staged-delivery direction verdicts (JSON)
         └── spec-sync/                  # immutable external synchronization evidence

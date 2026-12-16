@@ -24,7 +24,7 @@ export interface ProjectionInput {
   readonly now: string;
 }
 
-/** the three projections, or the heading, task, or document that stopped the build */
+/** the three projections, or every heading, task, or document problem that stopped the build, each one a repair the agent can make */
 export type ProjectionOutcome =
   | {
       readonly status: "built";
@@ -34,7 +34,7 @@ export type ProjectionOutcome =
       /** what the build did, one line each, for the reply */
       readonly notes: readonly string[];
     }
-  | { readonly status: "refused"; readonly reason: string };
+  | { readonly status: "refused"; readonly findings: readonly string[] };
 
 /** one block of a decoded document, loosely typed so the builder can reuse blocks it does not change */
 type Block = { readonly prose: string } | { readonly type: string; readonly ref: string; readonly attributes: Readonly<Record<string, unknown>>; readonly body?: string };
@@ -62,33 +62,28 @@ interface TaskRow {
 /**
  * splits the approved plan by the plan direction's canonical headings and builds `goal.mdcx`, `state.mdcx`, and `plan.mdcx` through the codec
  * @param input the plan and the stream's current documents
- * @returns the three documents, or the first reason the plan cannot be projected
+ * @returns the three documents, or every heading and task problem found; the goal's citation findings arrive once these are fixed, and the helper's codec and size findings once the set builds
  */
 export function buildProjections(input: ProjectionInput): ProjectionOutcome {
   const sections = split(input.plan);
-  const refusal = headingRefusal(sections);
-
-  if (refusal !== undefined) return { status: "refused", reason: refusal };
-
   const named = new Map(sections.filter((section) => section.name !== undefined).map((section) => [section.name as string, section]));
   const text = (name: string): string => bodyOf(named.get(name));
-  const rows = taskRows(text("tasks"));
-
-  if (typeof rows === "string") return { status: "refused", reason: rows };
-
   const existing = decodeDocument(input.state, "stream", `works/${input.workId}/state.mdcx`);
 
-  if (existing.status !== "decoded") return { status: "refused", reason: `works/${input.workId}/state.mdcx does not parse, so the plan cannot be merged into it; run check` };
+  if (existing.status !== "decoded") return { status: "refused", findings: [`works/${input.workId}/state.mdcx does not parse, so the plan cannot be merged into it; run check`] };
 
-  const title = titleOf(existing.document.blocks as readonly Block[], input.workId);
-  const goal = buildGoal(input, title, text, text("working environment"));
+  const blocks = existing.document.blocks as readonly Block[];
+  // a plan without its Tasks heading already has that finding, so its missing table is not reported again
+  const { rows, findings: rowFindings } = named.has("tasks") ? taskRows(text("tasks")) : { rows: [], findings: [] };
+  const findings = [...headingFindings(sections), ...rowFindings, ...statusFindings(blocks, rows)];
 
-  if (typeof goal === "string") return { status: "refused", reason: goal };
+  if (findings.length > 0) return { status: "refused", findings };
 
-  const state = buildState(input, existing.document.attributes as unknown as Readonly<Record<string, unknown>>, existing.document.blocks as readonly Block[], text("context"), rows);
+  const goal = buildGoal(input, titleOf(blocks, input.workId), text, text("working environment"));
 
-  if (typeof state === "string") return { status: "refused", reason: state };
+  if (typeof goal === "string") return { status: "refused", findings: [goal] };
 
+  const state = buildState(input, existing.document.attributes as unknown as Readonly<Record<string, unknown>>, blocks, text("context"), rows);
   const rest = sections.filter((section) => section.name === "direction" || (section.name === undefined && bodyOf(section) !== ""));
   const remainder = buildRemainder(input, rest);
 
@@ -135,23 +130,29 @@ function split(plan: string): Section[] {
 /**
  * checks the canonical headings are all present, once, and in the plan direction's order
  * @param sections the plan's sections
- * @returns why the plan is refused, or undefined
+ * @returns each heading problem, empty when there is none
  */
-function headingRefusal(sections: readonly Section[]): string | undefined {
+function headingFindings(sections: readonly Section[]): string[] {
   const found = sections.flatMap((section) => (section.name === undefined ? [] : [section.name]));
-
-  for (const heading of REQUIRED) {
-    if (!found.includes(heading)) return `the plan has no '${title(heading)}' heading; essential:directions/plan.md requires it, so add the section and approve again`;
-  }
-
-  for (const heading of HEADINGS) {
-    if (found.filter((name) => name === heading).length > 1) return `the plan has the '${title(heading)}' heading twice`;
-  }
-
+  const missing = REQUIRED.filter((heading) => !found.includes(heading)).map((heading) => `the plan has no '${title(heading)}' heading; essential:directions/plan.md requires it, so add the section`);
+  const doubled = HEADINGS.filter((heading) => found.filter((name) => name === heading).length > 1).map((heading) => `the plan has the '${title(heading)}' heading twice`);
   const order = found.map((name) => HEADINGS.indexOf(name));
   const misplaced = order.findIndex((position, index) => index > 0 && position < (order[index - 1] as number));
+  const ordered = misplaced === -1 ? [] : [`the '${title(found[misplaced] as string)}' heading is out of order; essential:directions/plan.md fixes it as ${HEADINGS.map(title).join(", ")}`];
 
-  return misplaced === -1 ? undefined : `the '${title(found[misplaced] as string)}' heading is out of order; essential:directions/plan.md fixes it as ${HEADINGS.map(title).join(", ")}`;
+  return [...missing, ...doubled, ...ordered];
+}
+
+/**
+ * checks each task row the registry does not hold yet starts in a state a plan may introduce
+ * @param blocks the stream's blocks
+ * @param rows the plan's task rows
+ * @returns each new row whose status only execution can record
+ */
+function statusFindings(blocks: readonly Block[], rows: readonly TaskRow[]): string[] {
+  const known = new Set(blocks.flatMap((block) => ("type" in block && block.type === "task" ? [block.ref] : [])));
+
+  return rows.filter((row) => !known.has(row.ref) && !NEW_TASK_STATES.has(row.status)).map((row) => `${row.ref} is new and marked '${row.status}', but only execution can record that; list it as planned or working`);
 }
 
 /**
@@ -175,10 +176,11 @@ function bodyOf(section: Section | undefined): string {
 /**
  * reads the task rows of the plan's Tasks section, with each row's checkpoint from the heading above its table
  * @param tasks the Tasks section's text
- * @returns the rows, or why a row cannot be taken
+ * @returns the rows it could take, and why each other row, or the section, cannot be taken
  */
-function taskRows(tasks: string): TaskRow[] | string {
+function taskRows(tasks: string): { readonly rows: TaskRow[]; readonly findings: string[] } {
   const rows: TaskRow[] = [];
+  const findings: string[] = [];
   let checkpoint: string | undefined;
   let columns: string[] | undefined;
   let legend = false;
@@ -221,13 +223,22 @@ function taskRows(tasks: string): TaskRow[] | string {
     const id = cell("id") ?? "";
     const ref = /^task-([A-Z]{3}(?:0[1-9]|[1-9][0-9])?)$/.exec(id)?.[0] ?? (/^[A-Z]{3}(?:0[1-9]|[1-9][0-9])?$/.test(id) ? `task-${id}` : undefined);
 
-    if (ref === undefined) return `the task id '${id}' is not a task ID such as ENG05; give each Tasks row a stable ID`;
+    if (ref === undefined) {
+      findings.push(`the task id '${id}' is not a task ID such as ENG05; give each Tasks row a stable ID`);
+      continue;
+    }
 
-    if (rows.some((row) => row.ref === ref)) return `${ref} appears twice in the Tasks tables`;
+    if (rows.some((row) => row.ref === ref)) {
+      findings.push(`${ref} appears twice in the Tasks tables`);
+      continue;
+    }
 
     const role = cell("delivery role");
 
-    if (role === undefined || /^(unassigned|tbd|unknown|none|n\/a)$/i.test(role)) return `${ref} has no owner: the Delivery role column is empty, and ownership is never guessed; name its role before approving`;
+    if (role === undefined || /^(unassigned|tbd|unknown|none|n\/a)$/i.test(role)) {
+      findings.push(`${ref} has no owner: the Delivery role column is empty, and ownership is never guessed; name the role the approved plan gives it`);
+      continue;
+    }
 
     rows.push({
       ref,
@@ -242,7 +253,7 @@ function taskRows(tasks: string): TaskRow[] | string {
     });
   }
 
-  return rows.length === 0 ? "the Tasks section has no task table with a Delivery role column" : rows;
+  return { rows, findings: rows.length === 0 && findings.length === 0 ? ["the Tasks section has no task table with a Delivery role column"] : findings };
 }
 
 /**
@@ -450,9 +461,9 @@ function newCharter(input: ProjectionInput, environment: string): Readonly<Recor
  * @param blocks the stream's blocks
  * @param context the plan's Context
  * @param rows the plan's task rows
- * @returns the document and what changed, or why it cannot be built
+ * @returns the document and what changed
  */
-function buildState(input: ProjectionInput, attributes: Readonly<Record<string, unknown>>, blocks: readonly Block[], context: string, rows: readonly TaskRow[]): { readonly text: string; readonly notes: string[] } | string {
+function buildState(input: ProjectionInput, attributes: Readonly<Record<string, unknown>>, blocks: readonly Block[], context: string, rows: readonly TaskRow[]): { readonly text: string; readonly notes: string[] } {
   const merged: Block[] = [...blocks];
   let added = 0;
   let updated = 0;
@@ -480,8 +491,6 @@ function buildState(input: ProjectionInput, attributes: Readonly<Record<string, 
       updated += 1;
       continue;
     }
-
-    if (!NEW_TASK_STATES.has(row.status)) return `${row.ref} is new and marked '${row.status}', but only execution can record that; list it as planned or working`;
 
     const last = merged.map((block, index) => ("type" in block && block.type === "task" ? index : -1)).reduce((most, index) => Math.max(most, index), -1);
     const entry: Block = { type: "task", ref: row.ref, attributes: { status: row.status, summary: row.summary, targets: [], dependsOn: [], required: true, acceptance: [], owner }, body: row.summary };
