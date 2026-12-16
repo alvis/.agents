@@ -19,6 +19,7 @@ This standard enforces requirements beyond common review practice:
 | Unstructured feedback | **Every blocker cites its governing requirement or rule, applicability evidence, concrete impact, and disposition** |
 | Evidence means runtime failure | **Minimum sufficient solutions and consistency with comparable work remain standards; structural evidence can establish their violation** |
 | Uncertainty suppresses feedback | **Specific speculation may be explicitly non-blocking; it never becomes required work or an approval cap** |
+| Every reachable interleaving is reportable | **Transient mis-sync windows and one-off deployment or rollout races are never findings at any priority unless they can crash the system or cause irreversible damage** |
 | Equal attention to all comments | **Correctness and security take priority over performance, maintainability, testing, and style** |
 | Fresh review restarts discussion | **Settled findings reopen only with new invalidating evidence; review stops when required checks pass and evidenced defects are resolved** |
 
