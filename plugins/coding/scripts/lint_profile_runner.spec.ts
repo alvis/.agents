@@ -20,6 +20,7 @@ function runBun(
   command: readonly string[],
   options: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv } = {},
 ): {
+  readonly summary: { status: string; counts: Record<string, number> };
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -36,6 +37,7 @@ function runBun(
   const report = JSON.parse(readFileSync(summary.full_output, "utf8"));
   rmSync(dirname(summary.full_output), { recursive: true, force: true });
   return {
+    summary,
     exitCode: result.status ?? 1,
     stdout: report.stdout,
     stderr: report.stderr,
@@ -179,6 +181,8 @@ describe("profile-driven scanner execution", () => {
     const report = JSON.parse(result.stdout);
     expect({
       status: report.status,
+      candidates: report.candidates_total,
+      violations: report.violations_found_total,
       files: report.files,
       scannerRuns: report.scanner_runs.map(
         (run: { label: string; exit_code: number; stdout?: string }) => ({
@@ -188,7 +192,9 @@ describe("profile-driven scanner execution", () => {
         }),
       ),
     }).toEqual({
-      status: "compliant",
+      status: "pending_review",
+      candidates: 1,
+      violations: null,
       files: [source],
       scannerRuns: [
         {
@@ -197,6 +203,47 @@ describe("profile-driven scanner execution", () => {
           stdout: expect.stringContaining("let: 1 matches in 1 files"),
         },
       ],
+    });
+  });
+  it.each([
+    ["input.ts", 0, "complete", 1],
+    ["input.ts", 2, "pending_review", 1],
+    ["input.md", 0, "no_eligible_files", 0],
+  ] as const)("should report %s with %i candidates as %s", (file, count, status, runs) => {
+    const root = temporaryRoot();
+    const profile = writeProfile(root, { eligibility: { extensions: [".ts"] } });
+    const scanner = resolve(root, "generic.ts");
+    writeFileSync(scanner, `console.log(JSON.stringify({ matches: Array(${count}).fill({ line: 1 }) }));`);
+
+    const result = runBun([runner, "--profile", profile, "--generic-scanner", scanner, file]);
+
+    expect(result.exitCode).toBe(0);
+    expect(result.summary).toMatchObject({
+      status,
+      counts: { candidates_total: count, scanner_runs: runs },
+    });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status,
+      candidates_total: count,
+      violations_found_total: null,
+    });
+  });
+  it.each([0, 7])("should aggregate candidates and preserve scanner exit %i", (exitCode) => {
+    const root = temporaryRoot();
+    const profile = writeProfile(root, { scanners: [{ path: "extra.ts" }] });
+    const source = resolve(root, "input.ts");
+    writeFileSync(source, "let value = 1;\n");
+    writeFileSync(resolve(dirname(profile), "extra.ts"),
+      `console.log(JSON.stringify({ matches: [{ line: 1 }], status: "compliant", violations_found_total: 9 })); process.exit(${exitCode});`);
+
+    const result = runBun([runner, "--profile", profile, source]);
+
+    expect(result.exitCode).toBe(exitCode);
+    expect(result.summary.status).toBe(exitCode === 0 ? "pending_review" : "failure");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      status: result.summary.status,
+      candidates_total: 2,
+      violations_found_total: null,
     });
   });
   it("should forward compiler-test context for an explicit configured file", () => {
