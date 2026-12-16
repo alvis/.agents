@@ -92,13 +92,14 @@ function preserve(report: CapturedReport, requestedPath?: string): Preservation 
 
 function render(report: CapturedReport, preservation: Preservation): { text: string; exitCode: number } {
   const source = reportObject(report.stdout);
-  const originalStatus = typeof source.status === "string" && ["complete", "compliant", "success", "failure", "pass", "fail"].includes(source.status)
+  const originalStatus = typeof source.status === "string" && ["complete", "pending_review", "no_eligible_files", "compliant", "success", "failure", "pass", "fail"].includes(source.status)
     ? source.status : report.exit_code === 0 ? "success" : "failure";
   const exitCode = preservation.status === "failed" && report.exit_code === 0 ? 1 : report.exit_code;
   const counts: Record<string, number> = { stdout_bytes: Buffer.byteLength(report.stdout), stderr_bytes: Buffer.byteLength(report.stderr) };
   for (const key of ["files", "standards", "scanner_runs", "packages", "reuse_candidates", "extraction_proposals", "error_documentation_candidates", "diagnostics"]) {
     if (Array.isArray(source[key])) counts[key] = source[key].length;
   }
+  if (typeof source.candidates_total === "number") counts.candidates_total = source.candidates_total;
   const metadata: Record<string, unknown> = {
     schema: "coding-cli-summary/v1",
     status: preservation.status === "failed" ? "preservation_error" : originalStatus,

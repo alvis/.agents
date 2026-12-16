@@ -160,8 +160,7 @@ function scannerResult(
     const stdout = result.stdout.toString();
     const stderr = result.stderr.toString();
     const exitCode = result.exitCode;
-    const run: ScannerRun = { label, args, exit_code: exitCode };
-    if (stdout !== "") run.stdout = stdout;
+    let output: ScannerRun["output"];
     const lines = stdout.split(/\r?\n/).filter(Boolean);
     if (lines.length > 0) {
       try {
@@ -171,11 +170,10 @@ function scannerResult(
           typeof emitted === "object" &&
           !Array.isArray(emitted)
         )
-          run.output = emitted as Record<string, unknown>;
+          output = emitted as Record<string, unknown>;
       } catch { /* non-JSON scanner output remains available verbatim */ }
     }
-    if (stderr !== "") run.stderr = stderr;
-    return [run, exitCode];
+    return [{ label, args, exit_code: exitCode, output, stdout: stdout || undefined, stderr: stderr || undefined }, exitCode];
   } catch (error) {
     return [
       {
@@ -192,7 +190,8 @@ function scannerResult(
 function failure(message: string, stdout: (text: string) => void): number {
   stdout(
     JSON.stringify({
-      violations_found_total: 0,
+      candidates_total: 0,
+      violations_found_total: null,
       status: "failure",
       report_label: "Coding lint",
       files: [],
@@ -371,25 +370,22 @@ export function main(argv: readonly string[] = process.argv.slice(2), sinks: Out
       : (profile.standards ?? []).map((item) =>
           resolve(dirname(profilePath), item),
         );
-  const report: {
-    violations_found_total: number;
-    status: string;
-    report_label: string;
-    files: readonly string[];
-    standards: readonly string[];
-    scanner_runs: ScannerRun[];
-  } = {
-    violations_found_total: 0,
-    status: "compliant",
-    report_label: profile.report_label ?? "Coding lint",
-    files,
-    standards,
-    scanner_runs: [],
-  };
-  if (files.length === 0) {
-    stdout(JSON.stringify(report) + "\n");
-    return 0;
+  const runs: ScannerRun[] = [];
+  function finish(exitCode: number): number {
+    const candidates = runs.reduce((total, run) => total + countCandidates(run), 0);
+    stdout(JSON.stringify({
+      status: getScanStatus(exitCode, files.length, candidates),
+      candidates_total: candidates,
+      // only the subsequent standards review can confirm violations
+      violations_found_total: null,
+      report_label: profile.report_label ?? "Coding lint",
+      files,
+      standards,
+      scanner_runs: runs,
+    }) + "\n");
+    return exitCode;
   }
+  if (files.length === 0) return finish(0);
   const common = [
     ...files,
     "--category",
@@ -414,12 +410,8 @@ export function main(argv: readonly string[] = process.argv.slice(2), sinks: Out
     "generic",
     env,
   );
-  report.scanner_runs.push(run);
-  if (exitCode !== 0) {
-    report.status = "failure";
-    stdout(JSON.stringify(report) + "\n");
-    return exitCode;
-  }
+  runs.push(run);
+  if (exitCode !== 0) return finish(exitCode);
   for (const scanner of profile.scanners ?? []) {
     if (profilePath === undefined)
       return failure("profile scanner requires --profile", stdout);
@@ -438,15 +430,26 @@ export function main(argv: readonly string[] = process.argv.slice(2), sinks: Out
             ?.replace(/\.[^.]+$/, "") ?? scannerPath),
       env,
     );
-    report.scanner_runs.push(run);
-    if (exitCode !== 0) {
-      report.status = "failure";
-      stdout(JSON.stringify(report) + "\n");
-      return exitCode;
-    }
+    runs.push(run);
+    if (exitCode !== 0) return finish(exitCode);
   }
-  stdout(JSON.stringify(report) + "\n");
-  return 0;
+  return finish(0);
+}
+
+function getScanStatus(exitCode: number, fileCount: number, candidates: number): string {
+  if (exitCode !== 0) return "failure";
+  if (fileCount === 0) return "no_eligible_files";
+  return candidates > 0 ? "pending_review" : "complete";
+}
+
+function countCandidates(run: ScannerRun): number {
+  if (Array.isArray(run.output?.matches)) return run.output.matches.length;
+  // only count scanlib's final summary because source excerpts can contain counts
+  const sections = run.stdout?.split(/^=== Summary ===\r?$/m);
+  if (!sections || sections.length < 2) return 0;
+  const summary = sections.at(-1) ?? "";
+  const rows = summary.matchAll(/^  [^:\r\n]+: (\d+) matches in \d+ files\r?$/gm);
+  return Array.from(rows).reduce((total, row) => total + Number(row[1]), 0);
 }
 
 if (import.meta.main) process.exitCode = await runBoundedCli(process.argv.slice(2), main);
