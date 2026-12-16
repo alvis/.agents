@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 /**
  * Stop guard that keeps a turn from ending once the session has created a pull
- * request without starting that pull request's AI review: `coding:pr` create
- * continues from publication into its review loop, so neither publication nor a
- * native pull-request watch hands the work back. It reads the creation and the
- * review's start from the transcript the harness supplies and holds each creation
- * for one continuation at most, so an opt-out stated in prose costs one reply.
+ * request without starting that pull request's AI review, or after starting it
+ * without publishing a review to the pull request: `coding:pr` create continues
+ * from publication into its review loop, which ends with the reviewer's approved
+ * review posted, so neither publication, a native pull-request watch, nor a
+ * verdict kept in the session hands the work back. It reads the creation, the
+ * review's start, and its publication from the transcript the harness supplies
+ * and holds each creation for one continuation per stage at most, so an opt-out
+ * stated in prose, or a wait on a reviewer still running, costs one reply.
  * Claude Code and Codex are enforced, each through its own transcript format;
  * Grok Build is not: its transcript records no tool outcomes, so a creation it
  * refused reads the same as one that succeeded
@@ -45,11 +48,16 @@ const CREATE: readonly GhCommandSet[] = [
 const CREATE_TEXT = CREATE.map(({ group, subcommands }) => ghCommandText(group, subcommands));
 // T3 Code's create tool under any MCP server key, which is user-chosen per harness configuration
 const MCP_CREATE = /^mcp__.+__pull_request_create$/u;
-// the review loop's own steps run at a command position, publishing a review or marking a pull request ready, so a search that only names them is no step
-const REVIEW_SCRIPT = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:bun\s+(?:run\s+)?)?["']?\S*(?:review-publication|gh-pr-ready)\.ts\b/u;
+// the review's own steps run at a command position, publishing a review, posting a direction review's comment, or marking a pull request ready, so a search that only names them is no step
+const REVIEW_SCRIPT = /(?:^|[\n;&|(`]|\$\()\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:bun\s+(?:run\s+)?)?["']?\S*(?<script>review-publication|gh-pr-ready|gh-pr-comment)\.ts\b["']?(?<args>[^\n;&|]*)/gu;
+// the publication subcommands that post or revise a review on the pull request; approve, validate, and a dry run post nothing
+const POSTING = /^\s+(?:publish|update)\b/u;
+const DRY_RUN = /(?:^|\s)--dry-run\b/u;
+// returning a pull request to draft is a step of a later update, not evidence of a review
+const UNDO = /(?:^|\s)--undo\b/u;
 // the independent reviewer the review loop dispatches, bare or under its plugin namespace
 const REVIEWER = /(?:^|:)code-quality-critic(?::|$)/u;
-// a direction-review draft takes its one review through this skill instead of the review loop
+// a direction-review draft takes its one review through this skill, whose verdict the main agent then posts as a PR comment
 const DIRECTION_REVIEW_SKILL = "coding:review-code";
 // the only opt-out the create workflow accepts, and only in the user's own words
 const OPT_OUT = "--no-review";
@@ -72,6 +80,7 @@ const TOKENS = [
   "review-code/SKILL.md",
   "review-publication",
   "gh-pr-ready",
+  "gh-pr-comment",
   CONTINUE_TOOL,
   "send_input",
   "send_message",
@@ -98,8 +107,10 @@ type Step =
   | { readonly kind: "create"; readonly id: string; readonly isShell: boolean }
   /** a reviewer dispatch, whose result may name the address a continuation uses */
   | { readonly kind: "dispatch"; readonly id: string; readonly address: string | undefined }
-  /** any other start of the review: a continuation, the direction-review skill, a review publication, or readiness */
+  /** any other start of the review: a reviewer's continuation, the direction-review skill, or a publication step that posts nothing */
   | { readonly kind: "review" }
+  /** the review reaching the pull request: a posted review, a direction review's comment, or readiness */
+  | { readonly kind: "published" }
   /** a call's result, with the addresses it reports */
   | { readonly kind: "result"; readonly id: string; readonly outcome: Outcome; readonly addresses: readonly string[] };
 
@@ -120,7 +131,7 @@ export async function classifyReviewStop(event: StopEvent, pluginRoot: string, h
   // a session that keeps no transcript, as Codex allows, has no creation to hold, and a Grok
   // transcript records no tool outcomes, so it cannot tell a refused creation from a successful one
   if (event.harness === "grok" || event.isContinuation || event.transcriptPath === undefined) return { action: "allow" };
-  let creation: string | undefined;
+  let creation: UnreviewedCreation | undefined;
   try {
     creation = await findUnreviewedCreation(event.transcriptPath, event.harness);
   } catch (error) {
@@ -130,34 +141,51 @@ export async function classifyReviewStop(event: StopEvent, pluginRoot: string, h
     };
   }
   if (creation === undefined) return { action: "allow" };
-  const hold = join(holdDir, `coding-pr-review-stop-${createHash("sha256").update(`${event.sessionId ?? ""}\0${creation}`).digest("hex").slice(0, 32)}`);
+  const hold = join(holdDir, `coding-pr-review-stop-${createHash("sha256").update(`${event.sessionId ?? ""}\0${creation.id}\0${creation.stage}`).digest("hex").slice(0, 32)}`);
   if (existsSync(hold)) return { action: "allow" };
   writeFileSync(hold, "");
-  const loop = join(pluginRoot, "skills/pr/directions/review-loop.md");
-  // the reason never spells the opt-out flag, so a harness that records it as a user message cannot read it as one
+  const optOut = "Only an opt-out the user typed skips review; if they asked for that, say so and quote their words.";
+  // the reasons never spell the opt-out flag, so a harness that records them as a user message cannot read one as an opt-out
+  if (creation.stage === "unstarted") {
+    const loop = join(pluginRoot, "skills/pr/directions/review-loop.md");
+    return {
+      action: "block",
+      reason: `This session created a pull request and has not started its AI review. \`coding:pr\` create continues from publication into the review loop in the same run: publication, a check skipped on a draft, and a native pull-request watch do not hand the work back. Follow ${loop} now. ${optOut}`,
+    };
+  }
+  const publishing = join(pluginRoot, "skills/pr/directions/review-publishing.md");
   return {
     action: "block",
-    reason: `This session created a pull request and has not started its AI review. \`coding:pr\` create continues from publication into the review loop in the same run: publication, a check skipped on a draft, and a native pull-request watch do not hand the work back. Follow ${loop} now. Only an opt-out the user typed skips it; if they asked for that, say so and quote their words.`,
+    reason: `This session started the AI review of a pull request it created but has published no review to it. The review loop ends on the pull request: the independent reviewer approves its assessment with \`review-publication.ts approve\`, this agent posts that approval with \`publish\`, and a passing review with green CI marks the pull request ready through \`gh-pr-ready.ts\`. A verdict kept in this session does not count. Follow ${publishing} now; if the reviewer is still running, say so and end the turn. ${optOut}`,
   };
 }
 
+/** a creation whose review the guard holds the turn for, and the stage that review stopped at */
+export interface UnreviewedCreation {
+  /** the creating tool call's id */
+  readonly id: string;
+  /** `unstarted` when no review followed the creation, `unpublished` when one started but posted nothing to the pull request */
+  readonly stage: "unstarted" | "unpublished";
+}
+
 /**
- * streams a transcript for the newest pull-request creation that no review start follows
+ * streams a transcript for the newest pull-request creation whose review has not started, else the newest whose started review has not been published
  * @param path the transcript, or undefined when the harness supplied none
  * @param harness the harness that wrote it: a Claude Code transcript or a Codex rollout
- * @returns the creating tool call's id, or undefined when every creation is under review, none succeeded, or the user opted out of it
+ * @returns that creation and its stage, or undefined when every creation's review is published, none succeeded, or the user opted out of it
  */
-export async function findUnreviewedCreation(path: string | undefined, harness: Exclude<Harness, "grok"> = "claude"): Promise<string | undefined> {
+export async function findUnreviewedCreation(path: string | undefined, harness: Exclude<Harness, "grok"> = "claude"): Promise<UnreviewedCreation | undefined> {
   if (path === undefined) throw new Error("the harness supplied no transcript path");
   if (!statSync(path).isFile()) throw new Error(`${path} is not a file`);
   const read: StepReader = harness === "codex" ? readCodexSteps : readClaudeSteps;
-  // creating calls whose result is not yet seen, each marked by whether it runs in a shell
-  const pending = new Map<string, boolean>();
+  // creating calls whose result is not yet seen, each marked by whether it runs in a shell and whether a review started beside it
+  const pending = new Map<string, { readonly isShell: boolean; isStarted: boolean }>();
   // reviewer dispatches whose result, which names the agent's address, is not yet seen
   const dispatching = new Set<string>();
   // names and ids of dispatched reviewers, which a continuation addresses
   const reviewers = new Set<string>();
-  let unreviewed: string | undefined;
+  let unstarted: string | undefined;
+  let unpublished: string | undefined;
   // whether the newest typed user message opts out, which covers only the creations that follow it in that turn
   let isOptedOut = false;
   const lines = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
@@ -182,19 +210,45 @@ export async function findUnreviewedCreation(path: string | undefined, harness: 
         if (step.address !== undefined) reviewers.add(step.address);
       }
       if (step.kind === "dispatch" || step.kind === "review") {
-        // a review started beside a creation in one message covers it
-        pending.clear();
-        unreviewed = undefined;
+        // a review started beside a creation in one message starts it too
+        for (const creating of pending.values()) creating.isStarted = true;
+        if (unstarted !== undefined) unpublished = unstarted;
+        unstarted = undefined;
       }
-      if (step.kind === "create" && !isOptedOut) pending.set(step.id, step.isShell);
+      if (step.kind === "published") {
+        pending.clear();
+        unstarted = undefined;
+        unpublished = undefined;
+      }
+      if (step.kind === "create" && !isOptedOut) pending.set(step.id, { isShell: step.isShell, isStarted: false });
       if (step.kind !== "result") continue;
       if (dispatching.delete(step.id)) for (const address of step.addresses) reviewers.add(address);
-      const isShell = pending.get(step.id);
+      const creating = pending.get(step.id);
+      if (creating === undefined) continue;
+      pending.delete(step.id);
       // a shell call succeeded only when its status says so, while a tool call fails only when its result says so
-      if (pending.delete(step.id) && (step.outcome === "succeeded" || (step.outcome === "unknown" && isShell === false))) unreviewed = step.id;
+      if (step.outcome !== "succeeded" && (step.outcome !== "unknown" || creating.isShell)) continue;
+      if (creating.isStarted) unpublished = step.id;
+      else unstarted = step.id;
     }
   }
-  return unreviewed;
+  if (unstarted !== undefined) return { id: unstarted, stage: "unstarted" };
+  return unpublished === undefined ? undefined : { id: unpublished, stage: "unpublished" };
+}
+
+/**
+ * reads the review-loop step a shell command runs
+ * @param command the command
+ * @returns `published` when it posts a review or a PR comment or marks a pull request ready, `review` for a publication step that posts nothing, or undefined when it runs none of those scripts or only returns a pull request to draft
+ */
+function reviewScriptStep(command: string): Step | undefined {
+  const steps = [...command.matchAll(REVIEW_SCRIPT)].flatMap(({ groups }) => {
+    const args = groups?.args ?? "";
+    if (groups?.script === "review-publication") return [POSTING.test(args) && !DRY_RUN.test(args) ? "published" : "review"];
+    return groups?.script === "gh-pr-ready" && UNDO.test(args) ? [] : ["published"];
+  });
+  if (steps.length === 0) return undefined;
+  return { kind: steps.includes("published") ? "published" : "review" };
 }
 
 /**
@@ -225,14 +279,12 @@ function readClaudeSteps(record: unknown, reviewers: ReadonlySet<string>): Step[
       const name = String(block.name);
       const input = (block.input ?? {}) as Record<string, unknown>;
       const command = SHELL_TOOLS.has(name) && typeof input.command === "string" ? input.command : undefined;
+      const scriptStep = command === undefined ? undefined : reviewScriptStep(command);
       if (DISPATCH_TOOLS.has(name) && typeof input.subagent_type === "string" && REVIEWER.test(input.subagent_type))
         steps.push({ kind: "dispatch", id: block.id, address: typeof input.name === "string" ? input.name : undefined });
-      else if (
-        (name === CONTINUE_TOOL && typeof input.to === "string" && reviewers.has(input.to.replace(AGENT_REF, ""))) ||
-        (name === "Skill" && input.skill === DIRECTION_REVIEW_SKILL) ||
-        (command !== undefined && REVIEW_SCRIPT.test(command))
-      )
-        steps.push({ kind: "review" });
+      else if (name === CONTINUE_TOOL && typeof input.to === "string" && reviewers.has(input.to.replace(AGENT_REF, ""))) steps.push({ kind: "review" });
+      else if (name === "Skill" && input.skill === DIRECTION_REVIEW_SKILL) steps.push({ kind: "review" });
+      else if (scriptStep !== undefined) steps.push(scriptStep);
       else if (MCP_CREATE.test(name)) steps.push({ kind: "create", id: block.id, isShell: false });
       else if (command !== undefined && runsGhCommand(command, CREATE)) steps.push({ kind: "create", id: block.id, isShell: true });
     }
@@ -296,7 +348,9 @@ function readCodexSteps(record: unknown, reviewers: ReadonlySet<string>): Step[]
     return [{ kind: "create", id: payload.call_id, isShell: false }];
   const command = SHELL_TOOLS.has(name) ? codexCommand(input) : undefined;
   if (command === undefined) return [];
-  if (REVIEW_SCRIPT.test(command) || CODEX_REVIEW_SKILL_READ.test(command)) return [{ kind: "review" }];
+  if (CODEX_REVIEW_SKILL_READ.test(command)) return [{ kind: "review" }];
+  const scriptStep = reviewScriptStep(command);
+  if (scriptStep !== undefined) return [scriptStep];
   return runsGhCommand(command, CREATE) ? [{ kind: "create", id: payload.call_id, isShell: true }] : [];
 }
 
