@@ -40,6 +40,11 @@ const codexCritic = (callId = "call_review") => codexCall(callId, "spawn_agent",
 const codexCreate = codexExec("call_create", "gh pr create --draft --fill");
 const codexCreated = codexExited("call_create");
 
+// the scan's results for a creation whose review has not started, or started without reaching the pull request
+const unstarted = (id: string) => ({ id, stage: "unstarted" });
+const unpublished = (id: string) => ({ id, stage: "unpublished" });
+const publish = bash("toolu_p", "bun run /plugins/coding/skills/pr/scripts/review-publication.ts publish --approval /tmp/a.json");
+
 /**
  * creates a temporary directory that is removed when the current test finishes
  * @returns the directory
@@ -72,7 +77,7 @@ function stop(overrides: Partial<StopEvent>): StopEvent {
 
 describe("fn:findUnreviewedCreation", () => {
   it("should report a creation that no review start follows", async () => {
-    await expect(findUnreviewedCreation(transcript([create, created]))).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(transcript([create, created]))).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it.each([
@@ -80,12 +85,12 @@ describe("fn:findUnreviewedCreation", () => {
     ["gh's alias behind a repository flag", "gh -R acme/app pr new --draft --fill"],
     ["a stack submission", "gh stack submit --draft"],
   ])("should count %s", async (_label, command) => {
-    await expect(findUnreviewedCreation(transcript([bash("toolu_c", command), toolResult("toolu_c")]))).resolves.toBe("toolu_c");
+    await expect(findUnreviewedCreation(transcript([bash("toolu_c", command), toolResult("toolu_c")]))).resolves.toEqual(unstarted("toolu_c"));
   });
 
   it("should count the T3 Code create tool under any server key", async () => {
     const path = transcript([toolUse("toolu_m", "mcp__t3__pull_request_create", { title: "t", draft: true }), toolResult("toolu_m")]);
-    await expect(findUnreviewedCreation(path)).resolves.toBe("toolu_m");
+    await expect(findUnreviewedCreation(path)).resolves.toEqual(unstarted("toolu_m"));
   });
 
   it.each([
@@ -100,45 +105,69 @@ describe("fn:findUnreviewedCreation", () => {
   });
 
   it.each([
-    ["dispatching the reviewer", critic()],
-    ["dispatching the namespaced reviewer", toolUse("toolu_review", "Task", { subagent_type: "coding:code-quality-critic:base", prompt: "review" })],
-    ["publishing a review", bash("toolu_p", "bun run /plugins/coding/skills/pr/scripts/review-publication.ts publish --approval /tmp/a.json")],
+    ["publishing a review", publish],
+    ["updating a published review", bash("toolu_u", "bun run /plugins/coding/skills/pr/scripts/review-publication.ts update --approval /tmp/a.json --review-id 9")],
     ["marking the pull request ready", bash("toolu_r", "bun /plugins/coding/scripts/gh-pr-ready.ts 7 --repo github.com/acme/app")],
-    ["loading the direction-review skill", toolUse("toolu_s", "Skill", { skill: "coding:review-code", args: "direction-review" })],
+    ["posting a direction review's comment", bash("toolu_c", "bun /plugins/coding/scripts/gh-pr-comment.ts 7 --repo github.com/acme/app --body-file /tmp/direction.md")],
   ])("should clear a creation once %s follows it", async (_label, review) => {
     await expect(findUnreviewedCreation(transcript([create, created, review]))).resolves.toBeUndefined();
   });
 
+  it.each([
+    ["dispatching the reviewer", critic()],
+    ["dispatching the namespaced reviewer", toolUse("toolu_review", "Task", { subagent_type: "coding:code-quality-critic:base", prompt: "review" })],
+    ["loading the direction-review skill", toolUse("toolu_s", "Skill", { skill: "coding:review-code", args: "direction-review" })],
+    ["approving an assessment", bash("toolu_a", "bun run /plugins/coding/skills/pr/scripts/review-publication.ts approve --assessment /tmp/a.json > /tmp/approval.json")],
+    ["a dry run of the publication", bash("toolu_d", "bun run /plugins/coding/skills/pr/scripts/review-publication.ts publish --dry-run --approval /tmp/a.json")],
+  ])("should report a creation as unpublished once only %s follows it", async (_label, review) => {
+    await expect(findUnreviewedCreation(transcript([create, created, review]))).resolves.toEqual(unpublished("toolu_create"));
+  });
+
+  it("should not take returning a pull request to draft for a review", async () => {
+    const undo = bash("toolu_u", "bun /plugins/coding/scripts/gh-pr-ready.ts 7 --undo");
+    await expect(findUnreviewedCreation(transcript([create, created, undo]))).resolves.toEqual(unstarted("toolu_create"));
+  });
+
+  it("should clear a reviewed creation once its review is published", async () => {
+    const path = transcript([create, created, critic(), dispatched("toolu_review", "a2d5a1d3aba3"), message("toolu_send", "a2d5a1d3aba3"), publish]);
+    await expect(findUnreviewedCreation(path)).resolves.toBeUndefined();
+  });
+
+  it("should report a creation that follows a published review", async () => {
+    const second = [bash("toolu_second", "gh pr create --draft --fill"), toolResult("toolu_second")];
+    await expect(findUnreviewedCreation(transcript([create, created, critic(), publish, ...second]))).resolves.toEqual(unstarted("toolu_second"));
+  });
+
   it("should not take a search that only names a review step for the step", async () => {
     const search = bash("toolu_q", "grep -n 'gh-pr-ready.ts' /plugins/coding/skills/pr/directions/create-update.md");
-    await expect(findUnreviewedCreation(transcript([create, created, search, toolResult("toolu_q")]))).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(transcript([create, created, search, toolResult("toolu_q")]))).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it("should report a creation that only an earlier review precedes", async () => {
-    await expect(findUnreviewedCreation(transcript([critic("toolu_early"), toolResult("toolu_early"), create, created]))).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(transcript([critic("toolu_early"), toolResult("toolu_early"), create, created]))).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it.each([
     ["its name", critic("toolu_early", "eli-critic-pr7"), toolResult("toolu_early"), "eli-critic-pr7"],
     ["its name and reference", critic("toolu_early", "eli-critic-pr7"), toolResult("toolu_early"), "eli-critic-pr7 [3fa9c1]"],
     ["the agent id its dispatch reported", critic("toolu_early"), dispatched("toolu_early", "a2d5a1d3aba3"), "a2d5a1d3aba3"],
-  ])("should clear a creation once an earlier reviewer is continued by %s", async (_label, dispatch, result, to) => {
-    await expect(findUnreviewedCreation(transcript([dispatch, result, create, created, message("toolu_send", to)]))).resolves.toBeUndefined();
+  ])("should start a creation's review once an earlier reviewer is continued by %s", async (_label, dispatch, result, to) => {
+    await expect(findUnreviewedCreation(transcript([dispatch, result, create, created, message("toolu_send", to)]))).resolves.toEqual(unpublished("toolu_create"));
   });
 
   it("should not take a message to another agent for a review", async () => {
     const path = transcript([critic("toolu_early", "eli-critic-pr7"), toolResult("toolu_early"), create, created, message("toolu_send", "leo-engineer-pr7")]);
-    await expect(findUnreviewedCreation(path)).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(path)).resolves.toEqual(unstarted("toolu_create"));
   });
 
-  it("should clear a creation dispatched beside its review in one message", async () => {
+  it("should start the review of a creation dispatched beside its reviewer in one message", async () => {
     const both = { type: "assistant", message: { role: "assistant", content: [create.message.content[0], critic().message.content[0]] } };
-    await expect(findUnreviewedCreation(transcript([both, created]))).resolves.toBeUndefined();
+    await expect(findUnreviewedCreation(transcript([both, created]))).resolves.toEqual(unpublished("toolu_create"));
   });
 
   it("should report the newest creation when an earlier one is under review", async () => {
     const second = [bash("toolu_second", "gh pr create --draft --fill"), toolResult("toolu_second")];
-    await expect(findUnreviewedCreation(transcript([create, created, critic(), ...second]))).resolves.toBe("toolu_second");
+    await expect(findUnreviewedCreation(transcript([create, created, critic(), ...second]))).resolves.toEqual(unstarted("toolu_second"));
   });
 
   it("should honour an opt-out the user typed for the creations it precedes", async () => {
@@ -148,11 +177,11 @@ describe("fn:findUnreviewedCreation", () => {
   it("should not carry an opt-out past the user's next message", async () => {
     const second = [bash("toolu_second", "gh pr create --draft --fill"), toolResult("toolu_second")];
     const path = transcript([userPrompt("/coding:pr create --no-review"), create, created, userPrompt("now open the next one"), ...second]);
-    await expect(findUnreviewedCreation(path)).resolves.toBe("toolu_second");
+    await expect(findUnreviewedCreation(path)).resolves.toEqual(unstarted("toolu_second"));
   });
 
   it("should not apply an opt-out to a creation that precedes it", async () => {
-    await expect(findUnreviewedCreation(transcript([create, created, userPrompt("leave it with --no-review")]))).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(transcript([create, created, userPrompt("leave it with --no-review")]))).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it("should keep an opt-out across a background task notification", async () => {
@@ -169,13 +198,13 @@ describe("fn:findUnreviewedCreation", () => {
     ["a compaction summary", { type: "user", isCompactSummary: true, message: { role: "user", content: "The user never asked for --no-review." } }],
     ["an agent's own call", bash("toolu_n", "echo --no-review")],
   ])("should not take an opt-out from %s", async (_label, record) => {
-    await expect(findUnreviewedCreation(transcript([record, create, created]))).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(transcript([record, create, created]))).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it("should skip a partly flushed final line", async () => {
     const path = transcript([create, created]);
     writeFileSync(path, `${readFileSync(path, "utf8")}{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Agent","input":{"subagent_type":"code-quality-critic"`, { flag: "w" });
-    await expect(findUnreviewedCreation(path)).resolves.toBe("toolu_create");
+    await expect(findUnreviewedCreation(path)).resolves.toEqual(unstarted("toolu_create"));
   });
 
   it("should throw when the harness supplies no transcript", async () => {
@@ -185,7 +214,7 @@ describe("fn:findUnreviewedCreation", () => {
 
 describe("fn:findUnreviewedCreation for a Codex rollout", () => {
   it("should report a creation that no review start follows", async () => {
-    await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated]), "codex")).resolves.toBe("call_create");
+    await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated]), "codex")).resolves.toEqual(unstarted("call_create"));
   });
 
   it.each([
@@ -195,7 +224,7 @@ describe("fn:findUnreviewedCreation for a Codex rollout", () => {
     ["T3 Code's tool under a qualified name", [codexCall("call_c", "mcp__t3_code__pull_request_create", { title: "fix: x" }), codexOutput("call_c", "{\"number\":7}")]],
     ["T3 Code's tool under a separate namespace", [codexCall("call_c", "pull_request_create", { title: "fix: x" }, "mcp__t3_code__"), codexOutput("call_c", [{ type: "input_text", text: "{\"number\":7}" }])]],
   ])("should report a creation through %s", async (_label, records) => {
-    await expect(findUnreviewedCreation(transcript(records), "codex")).resolves.toBe("call_c");
+    await expect(findUnreviewedCreation(transcript(records), "codex")).resolves.toEqual(unstarted("call_c"));
   });
 
   it.each([
@@ -211,10 +240,16 @@ describe("fn:findUnreviewedCreation for a Codex rollout", () => {
   it.each([
     ["spawning the reviewer", [codexCritic()]],
     ["spawning the reviewer in the multi-agent namespace", [codexCall("call_review", "spawn_agent", { agent_type: "code-quality-critic", message: "review" }, "multi_agent_v1")]],
-    ["publishing a review", [codexExec("call_r", "bun /plugins/coding/skills/pr/scripts/review-publication.ts publish --approval /tmp/a.json")]],
-    ["marking it ready", [codexExec("call_r", "bun /plugins/coding/scripts/gh-pr-ready.ts 7")]],
     ["loading the direction-review skill", [codexInjected("<skill>\n<name>coding:review-code</name>\n<path>/plugins/coding/skills/review-code/SKILL.md</path>\n# Review\n</skill>")]],
     ["reading the direction-review skill", [codexExec("call_r", "cat /plugins/coding/skills/review-code/SKILL.md")]],
+  ])("should report a creation as unpublished after %s alone", async (_label, records) => {
+    await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated, ...records]), "codex")).resolves.toEqual(unpublished("call_create"));
+  });
+
+  it.each([
+    ["publishing a review", [codexExec("call_r", "bun /plugins/coding/skills/pr/scripts/review-publication.ts publish --approval /tmp/a.json")]],
+    ["marking it ready", [codexExec("call_r", "bun /plugins/coding/scripts/gh-pr-ready.ts 7")]],
+    ["posting a direction review's comment", [codexExec("call_r", "bun /plugins/coding/scripts/gh-pr-comment.ts 7 --body-file /tmp/direction.md")]],
   ])("should accept %s after the creation", async (_label, records) => {
     await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated, ...records]), "codex")).resolves.toBeUndefined();
   });
@@ -224,9 +259,9 @@ describe("fn:findUnreviewedCreation for a Codex rollout", () => {
     ["its task name", codexCall("call_m", "send_message", { target: "reviewer", message: "recheck" })],
     ["its task name through a follow-up", codexCall("call_m", "followup_task", { target: "reviewer", message: "recheck" })],
     ["the agent path a spawn reported", codexCall("call_m", "send_message", { target: "/root/reviewer-2", message: "recheck" })],
-  ])("should accept continuing an earlier reviewer by %s", async (_label, continuation) => {
+  ])("should start the review by continuing an earlier reviewer by %s", async (_label, continuation) => {
     const spawned = codexOutput("call_review", JSON.stringify({ agent_id: "019a7c2e-agent", task_name: "/root/reviewer-2", nickname: "Marcus" }));
-    await expect(findUnreviewedCreation(transcript([codexCritic(), spawned, codexCreate, codexCreated, continuation]), "codex")).resolves.toBeUndefined();
+    await expect(findUnreviewedCreation(transcript([codexCritic(), spawned, codexCreate, codexCreated, continuation]), "codex")).resolves.toEqual(unpublished("call_create"));
   });
 
   it.each([
@@ -234,7 +269,7 @@ describe("fn:findUnreviewedCreation for a Codex rollout", () => {
     ["messaging an agent that is not a reviewer", codexCall("call_x", "send_input", { target: "019a7c2e-other", message: "go" })],
     ["a search that only names a review script", codexExec("call_x", "grep -rn review-publication.ts plugins")],
   ])("should not take %s as a review start", async (_label, record) => {
-    await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated, record]), "codex")).resolves.toBe("call_create");
+    await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated, record]), "codex")).resolves.toEqual(unstarted("call_create"));
   });
 
   it("should honour an opt-out the user typed for the creations it precedes", async () => {
@@ -243,14 +278,14 @@ describe("fn:findUnreviewedCreation for a Codex rollout", () => {
 
   it("should not carry an opt-out past the user's next message", async () => {
     const path = transcript([codexTyped("$coding:pr create --no-review"), codexTyped("now open the next one"), codexCreate, codexCreated]);
-    await expect(findUnreviewedCreation(path, "codex")).resolves.toBe("call_create");
+    await expect(findUnreviewedCreation(path, "codex")).resolves.toEqual(unstarted("call_create"));
   });
 
   it.each([
     ["an injected instruction", codexInjected("# AGENTS.md instructions\nCreate with --no-review only when asked.")],
     ["a call's output", codexOutput("call_x", "use --no-review")],
   ])("should not take an opt-out from %s", async (_label, record) => {
-    await expect(findUnreviewedCreation(transcript([record, codexCreate, codexCreated]), "codex")).resolves.toBe("call_create");
+    await expect(findUnreviewedCreation(transcript([record, codexCreate, codexCreated]), "codex")).resolves.toEqual(unstarted("call_create"));
   });
 });
 
@@ -260,6 +295,16 @@ describe("fn:classifyReviewStop", () => {
     const event = stop({ transcriptPath: transcript([create, created]) });
     const first = await classifyReviewStop(event, pluginRoot, holdDir);
     expect(first).toEqual({ action: "block", reason: expect.stringContaining(join(pluginRoot, "skills/pr/directions/review-loop.md")) });
+    await expect(classifyReviewStop(event, pluginRoot, holdDir)).resolves.toEqual({ action: "allow" });
+  });
+
+  it("should block a creation whose started review was never published once, apart from its unstarted hold", async () => {
+    const holdDir = createRoot();
+    await classifyReviewStop(stop({ transcriptPath: transcript([create, created]) }), pluginRoot, holdDir);
+    const event = stop({ transcriptPath: transcript([create, created, critic(), dispatched("toolu_review", "a2d5a1d3aba3")]) });
+    const first = await classifyReviewStop(event, pluginRoot, holdDir);
+    expect(first).toEqual({ action: "block", reason: expect.stringContaining(join(pluginRoot, "skills/pr/directions/review-publishing.md")) });
+    expect((first as { reason: string }).reason).not.toContain("--no-review");
     await expect(classifyReviewStop(event, pluginRoot, holdDir)).resolves.toEqual({ action: "allow" });
   });
 
