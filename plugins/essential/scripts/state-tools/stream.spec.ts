@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { pristineSandbox } from "../save-approved-plan-test-support.ts";
+import { fullSave, pristineSandbox } from "../save-approved-plan-test-support.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
@@ -420,7 +420,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     recordApproval(approvals, "codex:turn-approved", approvedPlan());
 
-    return { sandbox, root, session, approvals, deps: { approvals, helper: { cwd: sandbox.root, env: { HOME: sandbox.home } } } };
+    return { sandbox, root, session, approvals, deps: { approvals, helper: { cwd: sandbox.root, env: sandbox.env } } };
   }
 
   const input = (extra: Partial<StreamInput> = {}): StreamInput => ({ action: "approve-plan", stream: "approved-hook", plan: approvedPlan(), source: "codex:turn-approved", ...extra });
@@ -477,7 +477,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.text).toMatch(/plan\.mdcx is \d+ bytes/);
   });
 
-  it("should build the projections from the plan, journal the approval, and save everything in one call", () => {
+  it("should build the projections from the plan, journal the approval, and save everything in one call", fullSave, () => {
     const { sandbox, root, session, deps } = approval();
     const journal = withJournal(sandbox);
 
@@ -508,7 +508,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should not take a journal that merely mentions the marker for an approval already journaled", () => {
+  it("should not take a journal that merely mentions the marker for an approval already journaled", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const digest = createHash("sha256").update(approvedPlan()).digest("hex");
@@ -544,7 +544,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input({ stream: "another-stream" }), deps).text).toContain("already consumed by stream approved-hook");
   });
 
-  it("should refuse the same approval in a second stream, and from another session", () => {
+  it("should refuse the same approval in a second stream, and from another session", fullSave, () => {
     const { sandbox, root, session, deps } = approval();
 
     withJournal(sandbox);
@@ -604,7 +604,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8")).toBe(before);
   });
 
-  it("should persist an approved plan whose new task is marked done after one approval and a format repair", () => {
+  it("should persist an approved plan whose new task is marked done after one approval and a format repair", fullSave, () => {
     const { sandbox, root, session, deps } = approval();
     const journal = withJournal(sandbox);
     const plan = approvedPlan({ status: "done" });
@@ -632,7 +632,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input({ plan, repaired: approvedPlan() }), deps).text.split("\n")[0]).toBe("ok · plan already approved and journaled");
   });
 
-  it("should approve from absolute paths while binding only the original plan bytes", () => {
+  it("should approve from absolute paths while binding only the original plan bytes", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const plan = approvedPlan({ status: "done" });
@@ -648,7 +648,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should record the approval and publish its repair in one call when the repair arrives with a plan that cannot be projected", () => {
+  it("should record the approval and publish its repair in one call when the repair arrives with a plan that cannot be projected", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const plan = approvedPlan({ status: "done" });
@@ -662,7 +662,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should refuse a repair sent with a plan that needs none, publishing and journaling nothing", () => {
+  it("should refuse a repair sent with a plan that needs none, publishing and journaling nothing", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
@@ -689,7 +689,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
   });
 
-  it("should persist an approved plan whose Context pushes the task registry past 16384 bytes in one call", () => {
+  it("should persist an approved plan whose Context pushes the task registry past 16384 bytes in one call", fullSave, () => {
     const { sandbox, session, deps } = approval();
     withJournal(sandbox);
     const plan = approvedPlan().replace("- **Assumptions** — None.", `- **Assumptions** — None.\n- **Background** — ${"A long account of how the stream reached this point. ".repeat(400)}`);
@@ -701,7 +701,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(Buffer.byteLength(readFileSync(join(sandbox.work, "state.mdcx"), "utf8"))).toBeGreaterThan(16_384);
   });
 
-  it("should take the plan from the file an absolute path names, after a preview of the same plan", () => {
+  it("should take the plan from the file an absolute path names, after a preview of the same plan", fullSave, () => {
     const { sandbox, session, deps } = approval();
     withJournal(sandbox);
     const path = join(sandbox.root, "approved-plan.md");
@@ -778,7 +778,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.text).toContain("binds a different plan");
   });
 
-  it("should accept a record that binds the source only, and say the plan content is unbound", () => {
+  it("should accept a record that binds the source only, and say the plan content is unbound", fullSave, () => {
     const { sandbox, session, approvals, deps } = approval();
 
     withJournal(sandbox);
@@ -799,7 +799,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input(), deps).text).toContain("not a private regular file");
   });
 
-  it("should record the approval of a plan whose remainder is over the limit, journal nothing, and save its condensed repair", () => {
+  it("should record the approval of a plan whose remainder is over the limit, journal nothing, and save its condensed repair", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = readFileSync(journal, "utf8");
@@ -820,7 +820,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should return partial with the resend when the journal append fails after the save, and journal once on the resend", () => {
+  it("should return partial with the resend when the journal append fails after the save, and journal once on the resend", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const broken = stateStream(session, input(), { ...deps, writer: () => { throw new Error("disk full"); } });
@@ -836,7 +836,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should refuse the same source for a different plan, as the helper does, and journal nothing more", () => {
+  it("should refuse the same source for a different plan, as the helper does, and journal nothing more", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
 

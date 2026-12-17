@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
 import { expect, onTestFinished } from "vitest";
@@ -12,7 +12,7 @@ import { example } from "./state-codec/test-support.ts";
 
 export interface Sandbox {
   readonly root: string;
-  readonly home: string;
+  readonly env: { readonly HOME: string; readonly BUN_INSTALL_CACHE_DIR: string };
   readonly work: string;
   readonly input: string;
   readonly goal: string;
@@ -22,6 +22,9 @@ export interface Sandbox {
 }
 
 export type SaveResult = ReturnType<typeof spawnSync>;
+
+// Full saves run state-write for each artifact and reached 33 s with eight CI workers. Match the one-minute budget of the save-approved-plan specs.
+export const fullSave = { timeout: 60_000 };
 
 const scripts = import.meta.dirname;
 const saver = resolve(scripts, "save-approved-plan");
@@ -64,7 +67,8 @@ function sandboxAt(root: string): Sandbox {
 
   return {
     root,
-    home,
+    // Keep state private to this copy while the codec reuses the runner’s versioned imports.
+    env: { HOME: home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache") },
     work: resolve(home, ".agents/states/github.com/test/repo/works/approved-hook"),
     input: resolve(root, "input.md"),
     goal: resolve(root, "goal-input.md"),
@@ -143,7 +147,7 @@ export function firstSave(): { readonly sandbox: Sandbox; readonly result: Recor
 export function save(sandbox: Sandbox, overrides: { readonly token?: string; readonly source?: string; readonly cwd?: string; readonly executable?: string; readonly environment?: NodeJS.ProcessEnv; readonly repair?: string; readonly recordOnly?: true } = {}): SaveResult {
   const projections = overrides.recordOnly ? ["--record-only"] : ["--goal-file", sandbox.goal, "--state-file", sandbox.state, "--remainder-file", sandbox.remainder];
   const repair = overrides.repair === undefined ? [] : ["--repair-file", overrides.repair];
-  const result = spawnSync(overrides.executable ?? saver, ["--work-id", "approved-hook", "--token", overrides.token ?? sandbox.token, "--plan-file", sandbox.input, ...projections, ...repair, "--source", overrides.source ?? defaultSource], { cwd: overrides.cwd ?? sandbox.root, env: { ...process.env, HOME: sandbox.home, ...overrides.environment }, encoding: "utf8" });
+  const result = spawnSync(overrides.executable ?? saver, ["--work-id", "approved-hook", "--token", overrides.token ?? sandbox.token, "--plan-file", sandbox.input, ...projections, ...repair, "--source", overrides.source ?? defaultSource], { cwd: overrides.cwd ?? sandbox.root, env: { ...process.env, ...sandbox.env, ...overrides.environment }, encoding: "utf8" });
   expect(result.error).toBeUndefined();
 
   return result;
