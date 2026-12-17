@@ -55,6 +55,7 @@ describe("state wire contracts", () => {
   it("should keep signed strings byte-for-byte and rejects invalid calendar values", () => {
     const input = { stream: "demo", ops: [{ record: "sync", subject: "test", summary: "  synced  " }] };
     expect(wire(updateSchema)["~standard"].validate(input)).toEqual({ value: input });
+    expect(streamSchema.safeParse({ action: "complete", summary: " \t " }).success).toBe(false);
     for (const completedAt of ["2026-12-17", "2026-12-17T15:56:00+01:00", "2026-02-30T00:00:00Z"]) {
       expect(streamSchema.safeParse({ action: "complete", completedAt }).success).toBe(false);
     }

@@ -263,6 +263,11 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     for (const { inputSchema } of listed.result.tools) {
       const references = new Map<string, number>();
       JSON.stringify(inputSchema, (key, value) => {
+        if (value?.format === "date-time") {
+          const utc = new RegExp(value.pattern);
+          expect(utc.test("2026-12-17T15:56:00Z")).toBe(true);
+          expect(utc.test("2026-12-17T15:56:00+01:00")).toBe(false);
+        }
         if (key === "$ref") {
           expect(value).toMatch(/^#\/\$defs\/[a-zA-Z]/);
           const name = value.split("/").pop();
@@ -460,7 +465,10 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect(property("action").enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "archive"]));
     expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
     expect(property("submission").oneOf).toHaveLength(2);
-    expect(property("completedAt")).toMatchObject({ examples: ["2026-12-17T15:56:00Z"] });
+    expect(property("completedAt")).toMatchObject({ format: "date-time", examples: ["2026-12-17T15:56:00Z"] });
+    const summary = new RegExp(property("summary").pattern);
+    expect(summary.test("  synced  ")).toBe(true);
+    expect(summary.test(" \t ")).toBe(false);
     expect(property("action").enum).toContain("check-plan");
   });
 

@@ -112,7 +112,7 @@ const ops = [
   }),
   z.strictObject({
     finish: task,
-    proof: evidence.element.describe("One verified proof. Journals Finished <task>"),
+    proof: evidence.element.describe("One evidence citation. Use evidence and summary for outcome details"),
   }),
   z.strictObject({ start: task }),
   z.strictObject({
@@ -504,6 +504,9 @@ function compact(schema: z.core.JSONSchema.BaseSchema) {
     if (Array.isArray(value)) return value.map(expand);
     if (!value || typeof value !== "object") return value;
     const { $ref, ...rest } = value as Record<string, unknown>;
+    // Zod can restore inherited patterns after its override. Keep UTC explicit on the final schema.
+    if (rest.format === "date-time") rest.pattern = "Z$";
+    else if (rest.format === "date" || rest.format === "uuid") delete rest.pattern;
     if (typeof $ref === "string") {
       const definition = $defs[$ref.split("/").at(-1)!];
       if (!definition || typeof definition !== "object") throw new Error("Missing schema " + $ref);
@@ -539,7 +542,6 @@ export function wire<T extends z.ZodType>(schema: T) {
             reused: "ref",
             override({ jsonSchema, zodSchema }) {
               // Discovery shows formats and examples. Runtime Zod still checks exact syntax and integer bounds.
-              if (jsonSchema.format || jsonSchema.pattern === "\\S") delete jsonSchema.pattern;
               if (jsonSchema.propertyNames && typeof jsonSchema.propertyNames === "object" && jsonSchema.propertyNames.type === "string" && Object.keys(jsonSchema.propertyNames).length === 1)
                 delete jsonSchema.propertyNames;
               if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;

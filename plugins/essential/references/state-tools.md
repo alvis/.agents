@@ -55,7 +55,7 @@ Reads one document, or the nodes a selector picks, as prose. Defaults are narrow
 
 Applies `ops` in order, all or none. Inputs: `stream`, `doc` and `slug` as the default target of every op, `agent`, `dryRun`, `ops`, and `read`, a list of `state_read` items run after the ops against the written state, the preview under `dryRun`, or the unchanged state when nothing landed. One call carries at most 100 ops and 256 KiB of ops; [output-manifest.md](output-manifest.md) owns the document size limit the tools enforce.
 
-Batch authorized outcomes in order. Reuse verified evidence refs and let intents write their own events. Never add a duplicate `record` or infer approval from a receipt. A finish already returns what can run next. Use [a targeted read](#recipes) in the same call for specific columns or other missing context.
+Batch authorized outcomes in order. Check the outcome before citing evidence. The tool checks references and locator syntax but does not verify the outcome. Reuse existing evidence refs. Intents write their own events. A separate `record` adds another event. Never infer approval from a receipt. A finish already returns what can run next. Use [a targeted read](#recipes) in the same call for specific columns or other missing context.
 
 Before a stream write with any intent, `append` or `insert`, name the `stream` and generate a fresh `idempotencyKey` UUID. These writes require a main caller record, or [advisory mode](#callers), which runs an unrecorded call as the main agent's. Dry runs and standalone memory writes need no key. Other stream writes can opt in. Use different keys for deliberate repeats, even with identical operations.
 
@@ -84,8 +84,8 @@ Intents state what happened and leave the derived writes, roll-ups, events, over
 
 | Intent | Effect |
 | --- | --- |
-| `{ finish: '<task>', proof }` | Same finish with one verified evidence ref or proof object. Derives only `Finished <task>` for the event and any missing proof summary |
-| `{ finish: '<task>', evidence, summary, next? }` | Marks a planned or working leaf done with at least one proof: an evidence ref the stream holds, or `{ uri, summary?, revision? }` |
+| `{ finish: '<task>', proof }` | Cites one evidence ref or proof object. Derives `Finished <task>` for the event and any missing proof summary |
+| `{ finish: '<task>', evidence, summary, next? }` | Use this full form for meaningful outcome details. Both forms mark a planned or working leaf done with at least one evidence ref the stream holds or `{ uri, summary?, revision? }` |
 | `{ start: '<task>' }` | Marks a planned leaf whose dependencies are done as working; the first start of a `planned` stream also moves the stream and its overview row to `working` |
 | `{ record: '<eventType>', subject, summary, evidence? }` | Appends one journal event; a wrong type is refused with the valid types |
 | `{ decide: '<slug>', headline, decision, rationale, provenance, status?, … }` | Writes `decisions/<slug>.mdcx` in the decision template's fields; `accepted` runs the blast-radius sweep of [decisions.md](../directions/decisions.md), and `supersedes` retires the decision it replaces |
@@ -153,7 +153,7 @@ Pick up a stream:
 { "tool": "state_stream", "action": "resume", "stream": "mdcx-tools" }
 ```
 
-Finish a verified task and start its authorized successor, returning only runnable task summaries:
+Cite existing evidence, finish a task and start its authorized successor with a read of runnable summaries.
 
 ```json
 { "tool": "state_update", "stream": "mdcx-tools", "idempotencyKey": "6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7", "ops": [{ "finish": "task-REL01", "proof": "ev-tests" }, { "start": "task-REL02" }], "read": [{ "view": "runnable", "fields": ["summary"] }] }

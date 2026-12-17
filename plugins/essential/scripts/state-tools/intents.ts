@@ -25,7 +25,7 @@ export type EvidenceInput = string | { readonly uri: string; readonly summary?: 
 /** an op that states what happened and leaves the derived writes to the tools; it always writes the call's stream */
 export type IntentOp =
   | {
-      /** finish with one verified proof and a mechanical status event */
+      /** finish with one evidence citation and a mechanical status event */
       readonly finish: string;
       readonly proof: EvidenceInput;
       readonly next?: never;
