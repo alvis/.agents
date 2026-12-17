@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, realpathSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -9,17 +9,17 @@ import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
-import { commitStateTransaction } from "../state-transaction.ts";
+import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
-import { READ_ONLY as SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
+import { READ_ONLY as NON_MUTATING, SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
 import { openSession } from "./documents.ts";
 import { listsStream, outlook } from "./intents.ts";
 import { buildProjections } from "./plan-projection.ts";
 import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
-import { stateUpdate } from "./update.ts";
+import { DOCUMENT_LIMIT, stateUpdate } from "./update.ts";
 
 import type { StateWriter } from "../state-transaction.ts";
 import type { ProjectionOutcome } from "./plan-projection.ts";
@@ -28,7 +28,7 @@ import type { LeaseOutcome } from "./stream-lease.ts";
 import type { Caller, NodeInput, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
-export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "check", "archive"] as const;
+export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "check", "archive"] as const;
 
 /** an action of `state_stream` */
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
@@ -85,6 +85,8 @@ export interface StreamInput {
 
 /** what an action returns: prose, and how it ended */
 export interface StreamResult {
+  readonly unchanged?: boolean;
+  readonly leaseState?: LeaseOutcome["status"];
   readonly status: StreamStatus;
   readonly text: string;
 }
@@ -117,7 +119,7 @@ export interface StreamDeps {
 }
 
 /** the actions a subagent session may run: neither writes state */
-export const READ_ONLY: ReadonlySet<StreamAction> = SUBAGENT_ACTIONS as ReadonlySet<StreamAction>;
+export const READ_ONLY: ReadonlySet<StreamAction> = NON_MUTATING as ReadonlySet<StreamAction>;
 
 /** the shape of a Work ID, as `resolve-state-workspace` enforces it */
 const WORK_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -154,7 +156,7 @@ export function newStreamSession(
 export function stateStream(session: StreamSession, input: StreamInput, deps: StreamDeps = {}): StreamResult {
   const result = run(session, input, deps);
 
-  return { status: result.status, text: session.leases.scrub(result.text) };
+  return { ...result, text: session.leases.scrub(result.text) };
 }
 
 /**
@@ -165,7 +167,7 @@ export function stateStream(session: StreamSession, input: StreamInput, deps: St
  * @returns the reply, before the tokens are scrubbed from it
  */
 function run(session: StreamSession, input: StreamInput, deps: StreamDeps): StreamResult {
-  if (session.caller.role === "subagent" && !READ_ONLY.has(input.action)) {
+  if (session.caller.role === "subagent" && !SUBAGENT_ACTIONS.has(input.action)) {
     return refused(subagentStreamRefusal(input.action));
   }
 
@@ -187,6 +189,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
         return status(call);
       case "lease":
         return leaseAction(call);
+      case "check-plan":
+        return checkPlan(call);
       case "approve-plan":
         return approvePlan(call);
       case "checkpoint":
@@ -395,7 +399,7 @@ function leaseAction(call: Call): StreamResult {
 
     if (released.status !== "released") return leaseRefusal(call, released);
 
-    return { status: "ok", text: `ok · ${released.held ? "released the lease on" : "no lease to release on"} ${workId}` };
+    return { status: "ok", unchanged: !released.held, text: `ok · ${released.held ? "released the lease on" : "no lease to release on"} ${workId}` };
   }
 
   return refused(`lease op '${op}' is not ensure, renew, or release`);
@@ -411,27 +415,27 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
   const { workId } = call;
   const why = describeLoss(workId, outcome);
 
-  if (outcome.status === "free") return { status: "lease_lost", text: `lease_lost · ${why}; send lease with op ensure to take it` };
+  if (outcome.status === "free") return { leaseState: outcome.status, status: "lease_lost", text: `lease_lost · ${why}; send lease with op ensure to take it` };
 
   if (outcome.status === "foreign") {
     const next = outcome.expired
       ? "it has expired: resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event; never write under it before"
       : "another session is writing it: wait until it expires or ask the user; never write under it, and takeover is refused while it is live";
 
-    return { status: "lease_lost", text: `lease_lost · ${why}; ${next}` };
+    return { leaseState: outcome.status, status: "lease_lost", text: `lease_lost · ${why}; ${next}` };
   }
 
   if (outcome.status === "orphaned" || outcome.status === "expired") {
     const expired = outcome.status === "expired" || outcome.expired;
 
-    return { status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true; if this server restarted, resend with takeover: true once its process is gone and its heartbeat is over a minute old"}` };
+    return { leaseState: outcome.status, status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true; if this server restarted, resend with takeover: true once its process is gone and its heartbeat is over a minute old"}` };
   }
 
-  if (outcome.status === "corrupt") return { status: "failed", text: `failed · ${why}; ${outcome.recent === true ? "ask the user, then run essential:doctor with their approval" : "if it has not changed for 30 minutes, resend open, resume, or lease ensure with takeover: true to replace it, which journals a lease event with its hash and size; otherwise ask the user and run essential:doctor with their approval"}` };
+  if (outcome.status === "corrupt") return { leaseState: outcome.status, status: "failed", text: `failed · ${why}; ${outcome.recent === true ? "ask the user, then run essential:doctor with their approval" : "if it has not changed for 30 minutes, resend open, resume, or lease ensure with takeover: true to replace it, which journals a lease event with its hash and size; otherwise ask the user and run essential:doctor with their approval"}` };
 
-  if (outcome.status === "busy") return { status: "failed", text: `failed · ${why}; nothing changed, so resend the same call` };
+  if (outcome.status === "busy") return { leaseState: outcome.status, status: "failed", text: `failed · ${why}; nothing changed, so resend the same call` };
 
-  return { status: "failed", text: `failed · ${why}` };
+  return { leaseState: outcome.status, status: "failed", text: `failed · ${why}` };
 }
 
 /**
@@ -534,6 +538,7 @@ function approvePlan(call: Call): StreamResult {
 
   if (input.source === undefined || input.source === "") return refused("approve-plan needs source: the approval source the hook announced for the approving submission");
 
+  const source = input.source;
   const records = deps.approvals ?? approvalRecordDirectory();
   const provenance = checkApprovalSource(records, input.source, plan, { workId, session: session.runtime });
 
@@ -563,7 +568,7 @@ function approvePlan(call: Call): StreamResult {
   if (openSession(session.root).content(`works/${workId}/state/journal.mdcx`) === undefined) return refused(`${workId} has no state/journal.mdcx to record the approval in; open the stream first`);
 
   // a redelivered approval that already landed and was journaled changes nothing: the journal event moved state.mdcx, so the helper would see new projections for an old approval
-  if (approvalJournaled(session.root, workId, input.source, plan)) return { status: "ok", text: `ok · plan already approved and journaled\njournal · already records this approval` };
+  if (approvalJournaled(session.root, workId, input.source, plan)) return { status: "ok", unchanged: true, text: `ok · plan already approved and journaled\njournal · already records this approval` };
 
   // the record is stamped with this stream before anything is built or saved, so a second stream cannot spend the same approval while this save is in flight or awaits a repair; a replay here passes the check, which accepts the stream the record names
   const unbound = consumeApproval(records, input.source, workId);
@@ -602,7 +607,7 @@ function approvePlan(call: Call): StreamResult {
           ];
     // the token rides the environment of the one child that needs it, which only this user can read, never the argv every local `ps` shows
     const run = (helperArgs: readonly string[], build: { readonly notes: readonly string[]; readonly findings: readonly string[] }): StreamResult => {
-      const completed = spawnSync(resolve(import.meta.dirname, "../save-approved-plan"), ["--work-id", workId, ...helperArgs, "--source", input.source], {
+      const completed = spawnSync(resolve(import.meta.dirname, "../save-approved-plan"), ["--work-id", workId, ...helperArgs, "--source", source], {
         encoding: "utf8",
         cwd: deps.helper?.cwd,
         env: { ...process.env, ...deps.helper?.env, ESSENTIAL_LEASE_TOKEN: token },
@@ -689,7 +694,13 @@ function planText(value: string, field: "plan" | "repaired"): string | { readonl
  */
 function regularFileBytes(line: string): Buffer | undefined {
   try {
-    return isAbsolute(line) && lstatSync(line).isFile() ? readFileSync(line) : undefined;
+    if (!isAbsolute(line) || !lstatSync(line).isFile()) return;
+    const fd = openSync(line, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      return fstatSync(fd).isFile() ? readFileSync(fd) : undefined;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return undefined;
   }
@@ -1590,4 +1601,62 @@ function isLink(path: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Restrict previews to the stream's content-addressed approval snapshots. */
+export const PLAN_SNAPSHOT = /^artifacts\/plan-approvals\/([a-f0-9]{64})\.txt$/;
+
+/** Give the same recovery steps for missing, unsafe and mismatched snapshots. */
+export const PLAN_PREVIEW_HINT =
+  "check-plan needs multiline text or a stream-relative artifacts/plan-approvals/<sha256>.txt snapshot. " +
+  "Pass the multiline plan directly or verify the snapshot is a regular UTF-8 file inside the stream with no symlinks and its filename matches the SHA-256 of its bytes.";
+
+/**
+ * reads the plan a check-plan call previews, from inline text or a digest-verified snapshot inside the stream
+ * @param call the call
+ * @returns the plan text, or undefined for any missing, unsafe or mismatched snapshot
+ */
+function previewText(call: Call): string | undefined {
+  const plan = call.input.plan ?? "";
+  if (plan.trim().includes("\n")) return plan;
+  const match = PLAN_SNAPSHOT.exec(plan);
+  if (!match) return;
+  const file = join(realpathSync(call.session.root), "works", call.workId, plan);
+  try {
+    if (realpathSync(file) !== file) return;
+    const bytes = regularFileBytes(file);
+    if (bytes && createHash("sha256").update(bytes).digest("hex") === match[1])
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return;
+  }
+}
+
+/**
+ * previews a plan's projections without taking a lease or consuming approval
+ * @param call the call
+ * @returns a refusal naming every finding, or ok when the projections would save
+ */
+function checkPlan(call: Call): StreamResult {
+  const { workId, work, session } = call;
+  const plan = previewText(call);
+  if (!plan) return refused(PLAN_PREVIEW_HINT);
+  const files = openSession(session.root);
+  const prefix = "works/" + workId + "/";
+  const state = files.content(prefix + "state.mdcx");
+  if (!state) return { status: "not_found", text: "Open the stream first" };
+  const built = buildProjections({ workId, plan, state, goal: files.content(prefix + "goal.mdcx"),
+    remainder: files.content(prefix + "plan.mdcx"), citations: citationSources(work), now: stampOf(call) });
+  if (built.status === "refused") return refused(built.findings.join("\n"));
+  const documents = new Map([[prefix + "goal.mdcx", built.goal], [prefix + "state.mdcx", built.state], [prefix + "plan.mdcx", built.remainder]]);
+  const findings: string[] = [];
+  for (const [path, content] of documents) {
+    const bytes = Buffer.byteLength(content);
+    if (path !== prefix + "state.mdcx" && bytes > DOCUMENT_LIMIT)
+      findings.push(path.slice(prefix.length) + " is " + bytes + " bytes, over the " + DOCUMENT_LIMIT + "-byte work-Markdown limit");
+  }
+  const invalid = checkStateTransaction({ workDirectory: work, documents });
+  if (invalid) findings.push(...invalid.issues.map(issue => issue.message));
+  if (findings.length) return refused(findings.join("\n"));
+  return { status: "ok", text: ["Plan projections validated", ...built.notes].join("\n") };
 }

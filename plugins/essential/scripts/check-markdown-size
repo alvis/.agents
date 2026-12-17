@@ -88,6 +88,7 @@ trap 'rm -f "$counts_file"' EXIT
 # This is deliberately the only wc process in a pass.
 wc -c "${eligible[@]}" >"$counts_file"
 
+document_limit="$(<"$(dirname "${BASH_SOURCE[0]}")/document-limit.json")"
 oversized='[]'
 parsed=0
 while IFS= read -r line; do
@@ -99,7 +100,7 @@ while IFS= read -r line; do
   fi
   [[ "$measured_path" == "total" ]] && continue
   parsed=$((parsed + 1))
-  if (( bytes > 16384 )); then
+  if (( bytes > document_limit )); then
     oversized="$(jq -c --arg path "$measured_path" --argjson bytes "$bytes" \
       '. + [{path:$path, bytes:$bytes}]' <<<"$oversized")"
   fi

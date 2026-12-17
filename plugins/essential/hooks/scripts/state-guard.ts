@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join } from "node:path";
 
 import { writeCallerRecord } from "../../scripts/state-tools/caller-record.ts";
-import { READ_ONLY, subagentStreamRefusal, subagentWriteRefusal } from "../../scripts/state-tools/caller-rules.ts";
+import { READ_ONLY, SUBAGENT_ACTIONS, subagentStreamRefusal, subagentWriteRefusal } from "../../scripts/state-tools/caller-rules.ts";
 import { decideRawAccess } from "./state-guard-access.ts";
 
 import type { CallerIdentity } from "../../scripts/state-tools/caller-record.ts";
@@ -124,7 +124,7 @@ function unwrapGrokInput(payload: HookPayload): unknown {
  * @returns the refusal, or undefined
  */
 function subagentRefusal(tool: string, input: Readonly<Record<string, unknown>>, agent: string | undefined): string | undefined {
-  if (tool === "state_stream") return READ_ONLY.has(String(input.action)) ? undefined : subagentStreamRefusal(String(input.action));
+  if (tool === "state_stream") return SUBAGENT_ACTIONS.has(String(input.action)) ? undefined : subagentStreamRefusal(String(input.action));
 
   if (tool !== "state_update") return undefined;
 

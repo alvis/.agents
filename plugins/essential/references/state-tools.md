@@ -12,7 +12,7 @@ Files in the state root that are not MDCX, `artifacts/`, `spec/`, `lease.json`, 
 - **`where`**: an attribute filter; a value means equal, a list means any of, `{ not: value }` means not.
 - **`limit` and `cursor`**: a reply cut at `limit` ends with the cursor of the next hit; send it back to continue.
 
-Every reply is prose. Its first line is `<status> · <summary>`; markup, escapes, and hashes are stripped, commit ids are shortened to seven characters, and lists render as positional fields under one header line. A whole-call refusal is also flagged as a tool error. Each limit below has its reason beside its constant in `scripts/state-tools/`. A batch (`searches`, `items`) takes at most 20 items, gives each a `## <label>` section, and reports its worst item status; items left once the reply reaches 24,000 characters end `truncated`, for a later call.
+Engine replies pair prose with `structuredContent`. Check `code`, `effect` and any `recovery` before retrying. An empty read succeeds. A mixed batch lists item statuses in order. A committed `read_failed` needs only the read repeated. For `partial` or `unknown`, reconcile the journal and affected documents first. The prose starts with `<status> · <summary>`; markup, escapes, and hashes are stripped, commit ids are shortened to seven characters, and lists render as positional fields under one header line. A wholly failed call is flagged as a tool error. Each limit below has its reason beside its constant in `scripts/state-tools/`. A batch (`searches`, `items`) takes at most 20 items, gives each a `## <label>` section, and reports its worst item status; items left once the reply reaches 24,000 characters end `truncated`, for a later call.
 
 ## `state_find`
 
@@ -53,6 +53,18 @@ Reads one document, or the nodes a selector picks, as prose. Defaults are narrow
 
 Applies `ops` in order, all or none. Inputs: `stream`, `doc` and `slug` as the default target of every op, `agent`, `dryRun`, `ops`, and `read`, a list of `state_read` items run after the ops against the written state, the preview under `dryRun`, or the unchanged state when nothing landed. One call carries at most 100 ops and 256 KiB of ops; [output-manifest.md](output-manifest.md) owns the document size limit the tools enforce.
 
+Use the [finish recipe](#recipes) for a single intent with proof and its next read. Combine independent reads as `{"items":[{"view":"brief"},{"view":"runnable"},{"ref":"task-REL01","fields":["status"]}]}`.
+
+Before a stream write with any intent, `append` or `insert`, name the `stream` and generate a fresh `idempotencyKey` UUID. These writes require a main caller record, or [advisory mode](#callers), which runs an unrecorded call as the main agent's. Dry runs and standalone memory writes need no key. Other stream writes can opt in. Use different keys for deliberate repeats, even with identical operations.
+
+**No response** — Resend identical arguments with the same key from the same workspace and session, even after a server restart. Changed arguments or scope are refused. A fresh successful write returns `ok`. Both an identical resend and a lookup by replay ID return `already_committed` with `effect: committed`, `originalCode` (`ok` or `read_failed`), `replayed: true` and `historical: true` for a verified commit, even after later writes. It verifies the original outcome only. Read current state separately.
+
+**Unchanged** — After a blocked lease, wait for release and resend the identical keyed request. The server retries only if the staged inputs still match. Never take over automatically. For other refusals or changed inputs, reconcile the journal and affected files before issuing a corrected write with a fresh key.
+
+**Retention** — Keep private `~/.agents/state-requests/` receipts indefinitely. They contain hashes, affected paths and outcomes. Age cannot rule out a delayed retry. Stop writers and back up and restore the complete directory together with the matching state, preserving owner-only permissions. Missing or mismatched backups lose duplicate protection. Reconcile outstanding intents against the restored journal and files before any new write. Never delete incomplete receipts or stranded locks to force a retry.
+
+With a returned `requestId`, send only `{"stream":"atlas-billing","replay":"<requestId>"}` to inspect a keyed outcome. For unkeyed calls only, the same process can retry one blocked lease against unchanged inputs. An absent receipt (`invalid_replay`) proves only that the replay wrote nothing. For absent, evicted, interrupted or unreadable evidence, reconcile the original intent against state and journal before another write.
+
 Generic ops, each of which may name its own `doc` and `slug`:
 
 | Op | Effect |
@@ -86,7 +98,7 @@ Statuses and what to do:
 | `dry_run` | Validated and described; nothing written and no lease taken |
 | `refused` | Nothing written; the reply names the op and why. Fix the op, or stop if the rule forbids it |
 | `stale` | Nothing written: an `expect` missed, naming the current value and the event that changed it, or a document changed since the call read it. Read again, then resend |
-| `lease_lost` | The lease was lost. `nothing written`: run `state_stream` `lease` `ensure`, then resend. `incomplete write`: run `state_stream` `check`, then resend |
+| `lease_lost` | For unchanged writes follow the lease retry instructions above. For incomplete writes run `state_stream` `check` and reconcile landed changes before any further write |
 | `write_failed` | Nothing written, or a memory write landed outside the agent's `MEMORY.mdcx`, naming where; report it to the user |
 | `unverified` | The files landed but differ on disk from what the call wrote; read them again |
 | `not_found` | As in `state_read`; for an absent document `create` can start, the reply names that `create` op: send it with the node you meant to add in its `nodes` |
@@ -102,6 +114,7 @@ Runs the lifecycle of a stream; `stream` defaults to the session's open one. The
 | `resume` | `takeover?` | Takes the lease and answers everything the next step needs |
 | `status` | | Answers what `resume` would, taking no lease |
 | `lease` | `op`: `ensure`, `renew`, `release`; `takeover?` | Manages the lease |
+| `check-plan` | `plan` (multiline text or stream-relative `artifacts/plan-approvals/<sha256>.txt` snapshot) | Main agent only. Validates projections without taking a lease or spending approval |
 | `approve-plan` | `plan` (text or absolute file path), `source`, `repaired?` | Records the approval, splits the plan exactly as approved, or its format-only `repaired` text, into its three projections, saves them, then journals the approval; a projection problem returns `needs_repair` with findings and keeps the approval |
 | `checkpoint` | `op`: `track`, `dirty` (`reason`, `eventId`), `complete` (`generation?`, `files?`) | Runs the checkpoint protocol of [checkpoint.md](../directions/checkpoint.md) |
 | `handover` | `summary`, `next` (at most 200 characters), `skip?` | Writes the journal event, overview row, and checkpoint, then releases the lease, reporting each step |
@@ -121,7 +134,7 @@ The guard records who makes each call, and the server acts on that record.
 
 - **Main agent**: every tool and action.
 - **Subagent**: `state_find`, `state_read`, and `state_stream` `status` and `check`. Its one write is its own memory: `state_update` with `agent: '<own slug>'`, `doc: 'memory'`, no `stream`, in a call of its own, and only when its type is an Essential-installed agent, so `coding:tech-lead:base` writes as `tech-lead`. Any other write is refused; return the result to the main agent.
-- **Unidentified** (no record): the server refuses `state_update` and every writing `state_stream` action. Reads require a project. Codex gets it only from the caller record, even if the server starts in a checkout. A harness configured with `ESSENTIAL_STATE_GUARD=advisory` runs every call as the main agent's instead.
+- **Unidentified** (no record): the server refuses `state_update` and every writing `state_stream` action. Reads require a project. Codex gets it only from the caller record, even if the server starts in a checkout. Advisory mode treats unrecorded calls as main except for `check-plan` and replay, which require a main caller record; its keyed writes share one owner per workspace, so an identical resend recovers a lost reply even after a restart.
 
 If Codex cannot identify the project, enable and trust Essential’s hooks, then retry. A `functions.exec` bridge must deliver the nested tool’s `PreToolUse` event (for example, `mcp__state__state_read`) with the workspace’s absolute `cwd`, `session_id`, and matching `tool_input`. The wrapper event alone cannot identify the call. If the bridge lacks nested events, use a host that delivers them. When identical calls from different directories are pending and the host supplies no tool-use ID, the server discards the conflicting records. Retry those calls one at a time.
 
@@ -140,7 +153,7 @@ Pick up a stream:
 Finish a task, then see what can run next:
 
 ```json
-{ "tool": "state_update", "stream": "mdcx-tools", "ops": [{ "finish": "task-SRV", "evidence": [{ "uri": "https://github.com/alvis/.agents/pull/492" }], "summary": "Server merged." }], "read": [{ "view": "runnable" }] }
+{ "tool": "state_update", "stream": "mdcx-tools", "idempotencyKey": "6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7", "ops": [{ "finish": "task-SRV", "evidence": [{ "uri": "https://github.com/alvis/.agents/pull/492" }], "summary": "Server merged." }], "read": [{ "view": "runnable" }] }
 ```
 
 Submit a finished coding stream, then complete it once the pull request merges:

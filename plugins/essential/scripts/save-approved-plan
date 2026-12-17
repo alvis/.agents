@@ -116,6 +116,7 @@ if [[ -n "$repair_file" ]]; then
   names+=(repair.txt)
 fi
 # projection problems the agent repairs under the same approval; they never stop its record
+document_limit="$(<"$SCRIPTS_DIR/document-limit.json")"
 findings='[]'
 for index in "${!inputs[@]}"; do
   input="${inputs[$index]}"
@@ -126,8 +127,8 @@ for index in "${!inputs[@]}"; do
   # output-manifest.md bounds persisted work Markdown, never the presentation, and exempts the task registry state.mdcx
   if [[ "$name" == goal.mdcx || "$name" == plan.mdcx ]]; then
     bytes="$(wc -c <"$staging_dir/$name" | tr -d ' ')"
-    if [[ "$bytes" -gt 16384 ]]; then
-      findings="$(jq -c --arg finding "$name is $bytes bytes, over the 16384-byte work-Markdown limit; condense its sections without changing what they commit to" '. + [$finding]' <<<"$findings")"
+    if [[ "$bytes" -gt "$document_limit" ]]; then
+      findings="$(jq -c --arg finding "$name is $bytes bytes, over the $document_limit-byte work-Markdown limit; condense its sections without changing what they commit to" '. + [$finding]' <<<"$findings")"
     fi
   fi
 done

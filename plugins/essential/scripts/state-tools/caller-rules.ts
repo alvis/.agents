@@ -3,7 +3,10 @@
  */
 
 /** the `state_stream` actions a subagent may run: neither writes state */
-export const READ_ONLY: ReadonlySet<string> = new Set(["status", "check"]);
+export const SUBAGENT_ACTIONS: ReadonlySet<string> = new Set(["status", "check"]);
+
+/** Permissions are narrower than the set of non-mutating actions. */
+export const READ_ONLY = new Set([...SUBAGENT_ACTIONS, "check-plan"]);
 
 /**
  * the refusal of a subagent's `state_update`
@@ -20,5 +23,6 @@ export function subagentWriteRefusal(what: string): string {
  * @returns the reply's wording
  */
 export function subagentStreamRefusal(action: string): string {
+  if (action === "check-plan") return "only the main agent may preview a plan";
   return `'${action}' writes state, which only the main agent's session may do; return the result to the main agent`;
 }

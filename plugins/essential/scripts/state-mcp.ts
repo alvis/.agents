@@ -5,30 +5,35 @@
  * the server never learns who calls it. The state guard, a PreToolUse hook that does, writes a caller record just before each call (`state-tools/caller-record.ts`); the server takes it when the call arrives. An unidentified call may only read where the harness supplies a project, unless the harness opts into advisory mode
  */
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { McpServer } from "@modelcontextprotocol/server@2.4.0";
-import { z } from "zod@4.6.7";
+import { findSchema, readSchema, updateSchema, streamSchema, invalidAction, wire } from "./state-tools/contracts.ts";
 
 import { citingNodes } from "./state-tools/backlinks.ts";
 import { takeCallerRecord, UNIDENTIFIED } from "./state-tools/caller-record.ts";
 import { stateFind } from "./state-tools/find.ts";
+import { isIntent } from "./state-tools/intents.ts";
+import { Requests } from "./state-tools/requests.ts";
 import { stateRead } from "./state-tools/read.ts";
-import { newStreamSession, READ_ONLY, stateStream, STREAM_ACTIONS } from "./state-tools/stream.ts";
+import { newStreamSession, READ_ONLY, stateStream } from "./state-tools/stream.ts";
 import { stateUpdate } from "./state-tools/update.ts";
 
 import type { CallerRecord } from "./state-tools/caller-record.ts";
-import type { StateFindInput } from "./state-tools/find.ts";
-import type { StateReadInput } from "./state-tools/read.ts";
-import type { StreamAction, StreamInput, StreamSession } from "./state-tools/stream.ts";
-import type { Caller, StateUpdateInput } from "./state-tools/update.ts";
+import type { StateFindInput, StateFindResult } from "./state-tools/find.ts";
+import type { StateReadInput, StateReadResult } from "./state-tools/read.ts";
+import type { StreamInput, StreamSession, StreamResult } from "./state-tools/stream.ts";
+import type { Caller, StateUpdateInput, StateUpdateResult } from "./state-tools/update.ts";
 
 /** one reply of a tool: the engine's prose as one text item */
-export interface ToolReply {
+export type ToolReply = {
+  readonly structuredContent: Record<string, unknown>;
   readonly content: { readonly type: "text"; readonly text: string }[];
   /** true only when the whole call or batch was refused, never for one failed item of a batch */
   readonly isError?: true;
-}
+};
 
 /** what the server is handed rather than reading itself; a test seam */
 export interface StateServerOptions {
@@ -41,6 +46,10 @@ export interface StateServerOptions {
 
 /** the plugin folder this script ships in, two levels above it */
 const PLUGIN_FOLDER = resolve(import.meta.dirname, "..");
+
+/** Reconnecting transports share only authenticated owners within this process. */
+const owners = new Map<string, StreamSession>();
+const requests = new Requests();
 
 /** the tool descriptions point at the one reference that owns the contract */
 const REFERENCE = "Contract: essential:references/state-tools.md.";
@@ -92,9 +101,10 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     // the record's session is the harness's current one; the environment's can be stale after /clear
     const runtime = record?.session ?? env.CLAUDE_CODE_SESSION_ID ?? `pid-${process.pid}`;
     const key = JSON.stringify([where, runtime]);
-    const base = sessions.get(key) ?? newStreamSession(where, { runtime, caller: { role: "main" } });
+    const pool = record === undefined ? sessions : owners;
+    const base = pool.get(key) ?? newStreamSession(where, { runtime, caller: { role: "main" } });
 
-    sessions.set(key, base);
+    pool.set(key, base);
 
     const caller: Caller = record?.role === "subagent" ? { role: "subagent", ...(record.agent === undefined ? {} : { agent: record.agent }) } : { role: "main" };
 
@@ -106,7 +116,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
   server.registerTool(
     "state_find",
-    { description: `Search state documents across streams. ${REFERENCE}`, inputSchema: z.looseObject({ text: z.unknown().optional(), stream: z.string().optional(), searches: z.array(z.unknown()).optional() }) },
+    { description: `Search state documents across streams. ${REFERENCE}`, inputSchema: wire(findSchema) },
     (args, ctx) => {
       const record = takeCallerRecord("state_find", args, { ...records, ...toolUse(ctx) });
       const located = stateRoot("state_find", record);
@@ -115,13 +125,13 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       const result = stateFind(located.root, args as StateFindInput);
 
-      return reply(result.text, result.status === "refused");
+      return reply(result);
     },
   );
 
   server.registerTool(
     "state_read",
-    { description: `Read state documents or nodes. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), doc: z.string().optional(), agent: z.string().optional() }) },
+    { description: `Read state documents or nodes. ${REFERENCE}`, inputSchema: wire(readSchema) },
     (args, ctx) => {
       const record = takeCallerRecord("state_read", args, { ...records, ...toolUse(ctx) });
       const located = stateRoot("state_read", record);
@@ -130,13 +140,13 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       const result = stateRead(located.root, withOpenStream(args as StateReadInput, sessionFor(located.root, record)));
 
-      return reply(result.text, result.status === "refused");
+      return reply(result);
     },
   );
 
   server.registerTool(
     "state_update",
-    { description: `Apply ops to state, all or none. ${REFERENCE}`, inputSchema: z.looseObject({ stream: z.string().optional(), agent: z.string().optional(), dryRun: z.boolean().optional(), ops: z.array(z.unknown()) }) },
+    { description: `Apply ops atomically. Intents, append and insert need stream and idempotencyKey. ${REFERENCE}`, inputSchema: wire(updateSchema) },
     (args, ctx) => {
       const record = takeCallerRecord("state_update", args, { ...records, ...toolUse(ctx) });
 
@@ -148,18 +158,41 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       const session = sessionFor(located.root, record);
       const input = withOpenStream(args as unknown as StateUpdateInput, session);
-      const lease = firstWriteLease(session, input);
-
-      if (lease !== undefined) return lease;
-
-      const result = stateUpdate(located.root, input, {
-        caller: session.caller,
-        lease: session.leases.access((workId) => join(located.root, "works", workId)),
-        citing: (opened, refs, depth) => citingNodes(opened, refs, depth),
-      });
-      const text = session.leases.scrub(result.text);
-
-      return reply(text, result.status === "refused");
+      const execute = (payload: StateUpdateInput, staged?: (documents: ReadonlyMap<string, string>) => void): ToolReply => {
+        const directory = (id: string) => join(located.root, "works", id);
+        const lease = session.leases.access(directory);
+        let blocked: StreamResult | undefined;
+        const result = stateUpdate(located.root, payload, {
+          caller: session.caller, staged,
+          lease: {
+            ...lease,
+            status(workId) {
+              // The engine asks only after validation, immediately before the transaction.
+              if (session.caller.role === "main" && !session.leases.tokenFor(workId, directory(workId))) {
+                const ensured = stateStream(session, { action: "lease", op: "ensure", stream: workId });
+                if (ensured.status !== "ok") {
+                  blocked = ensured;
+                  return { status: "lost", detail: ensured.text };
+                }
+              }
+              return lease.status(workId);
+            },
+          },
+          citing: (opened, refs, depth) => citingNodes(opened, refs, depth),
+        });
+        return reply(blocked ?? { ...result, text: session.leases.scrub(result.text) }, true);
+      };
+      if (args.idempotencyKey && !args.stream) return refused("Name the stream explicitly so the request survives a restart");
+      if (!input.dryRun && input.stream && input.ops?.some(op => isIntent(op) || "append" in op || "insert" in op) && !args.idempotencyKey)
+        return refused("Supply a fresh idempotencyKey UUID before appending. Reuse it with identical arguments after a lost reply");
+      // advisory mode runs every unrecorded call as the main agent's, so its keyed writes share one restart-stable owner
+      const owner = record?.role === "main" && record.session ? [record.cwd ?? project ?? cwd, record.session] : record === undefined && !enforced && args.idempotencyKey ? [project ?? cwd, "advisory"] : undefined;
+      if (!owner || !input.stream || input.dryRun) {
+        if (args.idempotencyKey) return refused("Keyed writes require an authenticated main session and stream");
+        return args.replay ? refused("Replay requires the original authenticated main session") : execute(input);
+      }
+      return requests.run(located.root, JSON.stringify([located.root, realpathSync(owner[0]), owner[1]]), input, args.replay, execute,
+        { directory: join(env.HOME ?? homedir(), ".agents", "state-requests"), id: args.idempotencyKey, args });
     },
   );
 
@@ -167,44 +200,22 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     "state_stream",
     {
       description: `Run a work stream's lifecycle and move its phase. ${REFERENCE}`,
-      // the action enum lists the actions to the client, which refuses any other; every other input is declared without a shape, so the engine, not the client, checks it
-      inputSchema: z.looseObject({
-        action: z.enum(STREAM_ACTIONS),
-        stream: z.unknown().optional(),
-        op: z.unknown().optional(),
-        reason: z.unknown().optional(),
-        eventId: z.unknown().optional(),
-        generation: z.unknown().optional(),
-        files: z.unknown().optional(),
-        plan: z.unknown().optional(),
-        source: z.unknown().optional(),
-        repaired: z.unknown().optional(),
-        summary: z.unknown().optional(),
-        next: z.unknown().optional(),
-        skip: z.unknown().optional(),
-        takeover: z.unknown().optional(),
-        submission: z.unknown().optional(),
-        blockedOn: z.unknown().optional(),
-        landing: z.unknown().optional(),
-        pullRequests: z.unknown().optional(),
-        promotion: z.unknown().optional(),
-        outlives: z.unknown().optional(),
-        decisionDispositions: z.unknown().optional(),
-        completedAt: z.unknown().optional(),
-      }),
+      inputSchema: wire(streamSchema),
     },
     (args, ctx) => {
       const record = takeCallerRecord("state_stream", args, { ...records, ...toolUse(ctx) });
 
-      if (record === undefined && enforced && !READ_ONLY.has(args.action as StreamAction)) return refused(`refused · ${UNIDENTIFIED}`);
+      if (record === undefined && (args.action === "check-plan" || (enforced && !READ_ONLY.has(args.action)))) return refused(`refused · ${UNIDENTIFIED}`);
 
       const located = stateRoot("state_stream", record);
 
       if ("refusal" in located) return located.refusal;
 
+      const invalid = invalidAction(args);
+      if (invalid) return refused(invalid);
       const result = stateStream(sessionFor(located.root, record), args as unknown as StreamInput);
 
-      return reply(result.text, result.status === "refused");
+      return reply(result, !READ_ONLY.has(args.action), args.action === "check-plan");
     },
   );
 
@@ -249,23 +260,6 @@ function withOpenStream<T extends { readonly stream?: string; readonly agent?: s
 }
 
 /**
- * takes the stream's lease before a main caller's first write to it (R10); a dry run writes nothing and takes none, and a live lease held elsewhere is reported, never taken over
- * @param session the session
- * @param input the write
- * @returns the refusal to send, or undefined when the write may go ahead
- */
-function firstWriteLease(session: StreamSession, input: StateUpdateInput): ToolReply | undefined {
-  if (session.caller.role !== "main" || input.stream === undefined || input.dryRun === true) return undefined;
-
-  if (session.leases.tokenFor(input.stream, join(session.root, "works", input.stream)) !== undefined) return undefined;
-
-  // ensure without takeover never journals, so it ends ok or refuses; it never ends partial
-  const ensured = stateStream(session, { action: "lease", op: "ensure", stream: input.stream });
-
-  return ensured.status === "ok" ? undefined : reply(ensured.text, ensured.status === "refused");
-}
-
-/**
  * resolves the state root the way the state hooks do, through `resolve-state-workspace`
  * @param cwd the directory to resolve from
  * @param env the environment, whose HOME locates the root
@@ -283,14 +277,44 @@ function resolveStateRoot(cwd: string, env: NodeJS.ProcessEnv): string | undefin
   }
 }
 
+type Outcome = StateReadResult | StateFindResult | StreamResult | StateUpdateResult;
+
+const recovery = {
+  ok: "", empty: "", dry_run: "", stale: "Read current fields and revise expect",
+  refused: "Correct the request", not_found: "Check the stream and target ref",
+  parse_error: "Inspect document diagnostics", legacy_stream: "Migrate the stream first",
+  unsupported: "Use a literal search", truncated: "Continue omitted items",
+  lease_lost: "Check holder and expiry before retrying", write_failed: "Reconcile files before retrying",
+  unverified: "Read committed files before retrying", partial: "Reconcile landed steps only",
+  failed: "Inspect state before retrying", needs_repair: "Resend the same source and plan with a format repair",
+} satisfies Record<Outcome["status"], string>;
+
 /**
- * one reply
- * @param text the engine's prose
- * @param whole whether the whole call or batch was refused
+ * shapes an engine outcome as a tool result, preserving the mutation verdict even when an attached read failed
+ * @param result the engine outcome
+ * @param mutation whether the call could have written
+ * @param preview whether the call only previewed a write
  * @returns the tool result
  */
-function reply(text: string, whole: boolean): ToolReply {
-  return { content: [{ type: "text", text }], ...(whole ? { isError: true as const } : {}) };
+function reply(result: Outcome, mutation = false, preview = false): ToolReply {
+  const { status, text } = result;
+  const items = "results" in result ? result.results?.map(item => item.status) : undefined;
+  const reads = "readStatuses" in result ? result.readStatuses : undefined;
+  const partial = status === "partial" || ("partial" in result && result.partial);
+  const success = (code: string) => ["ok", "empty", "dry_run"].includes(code);
+  const mixed = items?.some(success) && items.some(code => !success(code));
+  const readFailed = reads?.some(code => !success(code));
+  const code = partial ? "partial" : mixed ? "mixed" : readFailed && status === "ok" ? "read_failed" : status;
+  const effect = partial || (mutation && ["unverified", "failed", "write_failed"].includes(status)) ? "unknown"
+    : status === "dry_run" || (preview && status === "ok") ? "preview"
+    : mutation && !("unchanged" in result && result.unchanged) && (status === "ok" || status === "needs_repair") ? "committed" : "unchanged";
+  const next = code === "read_failed" ? "Retry only the read" : code === "mixed" ? "Retry only failed items" : recovery[code];
+  return {
+    content: [{ type: "text", text }],
+    structuredContent: { code, effect, ...(items && { items }), ...(reads && { reads }),
+      ...("leaseState" in result && { leaseState: result.leaseState }), ...(next && { recovery: next }) },
+    ...(!mixed && !success(status) ? { isError: true as const } : {}),
+  };
 }
 
 /**
@@ -299,7 +323,7 @@ function reply(text: string, whole: boolean): ToolReply {
  * @returns the tool result, marked as an error
  */
 function refused(text: string): ToolReply {
-  return reply(text, true);
+  return reply({ status: "refused", text });
 }
 
 if (import.meta.main) {

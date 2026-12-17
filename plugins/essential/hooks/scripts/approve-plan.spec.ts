@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { pristineSandbox } from "../../scripts/save-approved-plan-test-support.ts";
+import { fullSave, pristineSandbox } from "../../scripts/save-approved-plan-test-support.ts";
 import { example } from "../../scripts/state-codec/test-support.ts";
 import { checkApprovalSource, consumeApproval } from "../../scripts/state-tools/approval-record.ts";
 import { approvedPlan } from "../../scripts/state-tools/plan-projection-test-support.ts";
@@ -192,7 +192,7 @@ describe("approved plan hook delivery", () => {
       expect(checkApprovalSource(records(root), bare, "any plan", CODEX)).toMatchObject({ status: "bound", note: expect.stringContaining("not this plan's content") });
     }));
 
-    it("should save a Claude approval whose prompt carries no message identity, and refuse a fabricated or reused source", { timeout: 30_000 }, () => withRoot((root) => {
+    it("should save a Claude approval whose prompt carries no message identity, and refuse a fabricated or reused source", fullSave, () => withRoot((root) => {
       const plan = approvedPlan();
       const sandbox = pristineSandbox();
       const transcript = join(root, "transcript.jsonl");
@@ -204,7 +204,7 @@ describe("approved plan hook delivery", () => {
 
       const source = sourceOf(runHook({ hook_event_name: "UserPromptSubmit", prompt: "approve, skip both cut items", session_id: "session-a", transcript_path: transcript }, "claude", root));
       const session = newStreamSession(join(sandbox.work, "../.."), { runtime: "session-a", caller: { role: "main" } });
-      const deps = { approvals: records(root), helper: { cwd: sandbox.root, env: { HOME: sandbox.home } } };
+      const deps = { approvals: records(root), helper: { cwd: sandbox.root, env: sandbox.env } };
       const fabricated = source.replace(/[0-9a-f]{32}/, "0".repeat(32));
 
       expect(stateStream(session, { action: "approve-plan", stream: "approved-hook", plan, source: fabricated }, deps)).toMatchObject({ status: "refused", text: expect.stringContaining("no approval record") });

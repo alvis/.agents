@@ -20,7 +20,7 @@ import type { TaskNode } from "./presets.ts";
 import type { NodeInput, StateValue, UpdateOp } from "./update.ts";
 
 /** proof an intent cites: the ref of an evidence node the stream holds, or a new node the tools write, whose uri is a URL or a path relative to the stream directory */
-export type EvidenceInput = string | { readonly uri: string; readonly summary?: string; readonly revision?: string };
+export type EvidenceInput = string | { readonly uri: string; readonly summary?: string; readonly revision?: string | number };
 
 /** an op that states what happened and leaves the derived writes to the tools; it always writes the call's stream */
 export type IntentOp =
@@ -98,7 +98,7 @@ export interface FindingInput {
   /** where the finding is, written into its body */
   readonly location?: string;
   /** proof of a fix */
-  readonly evidence?: readonly { readonly uri: string; readonly summary?: string; readonly revision?: string }[];
+  readonly evidence?: readonly { readonly uri: string; readonly summary?: string; readonly revision?: string | number }[];
   readonly rationale?: string;
   readonly owner?: string;
   readonly recheck?: string;
@@ -186,7 +186,7 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
 
   if ("refusal" in checked) return checked;
 
-  if (op.evidence.length === 0) return refused("name at least one evidence entry");
+  if (!Array.isArray(op.evidence) || op.evidence.length === 0) return refused("name at least one evidence entry");
 
   const proof = evidenceOps(state, op.evidence, op.finish, op.summary);
 
