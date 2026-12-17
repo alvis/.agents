@@ -11,7 +11,7 @@ import { approvalOf } from "../state-codec/approval.ts";
 import { entitiesOf } from "../state-codec/document.ts";
 import { loadStateGraph } from "../state-codec/graph.ts";
 import { resolveLink } from "../state-codec/links.ts";
-import { cap, fieldText, headingText, isEntity, renderEntities } from "./prose.ts";
+import { cap, fieldText, headingText, isEntity, renderEntities, unknownFields } from "./prose.ts";
 
 import type { NodeQuery } from "contextual-markdown@1.1.0";
 
@@ -236,6 +236,7 @@ export function runnableView(loaded: LoadedDocument, params: PresetParams = {}):
     ...(runnable.length > 0
       ? [renderEntities(runnable, { fields: params.fields ?? ["status", "summary", "acceptance"], context: params.context })]
       : []),
+    ...unknownFields(runnable, params.fields),
   ].join("\n");
 }
 

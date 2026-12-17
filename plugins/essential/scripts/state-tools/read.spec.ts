@@ -476,10 +476,16 @@ describe("fn:stateRead", () => {
     });
 
     it("should list the runnable tasks with status, summary, and acceptance", () => {
+      expect(readTree({ view: "runnable" }, busy).text).toMatch(/^Runnable \(1\):\ntask-B · Status: planned\n.*\nAcceptance: reads are cheaper than Markdown\.$/);
+    });
+
+    it("should project runnable tasks to the requested fields and name a field no task carries", () => {
       const fields = ["summary"];
       const projected = readTree({ view: "runnable", fields }, busy).text;
+
       expect(projected.split("\n").slice(1).join("\n")).toEqual(readTree({ ref: "task-B", fields }, busy).text);
-      expect(readTree({ view: "runnable" }, busy).text).toMatch(/^Runnable \(1\):\ntask-B · Status: planned\n.*\nAcceptance: reads are cheaper than Markdown\.$/);
+      expect(projected).not.toMatch(/unknown field/);
+      expect(readTree({ view: "runnable", fields: ["sumary"] }, busy).text).toMatch(/\nunknown field: sumary \(available: .*summary.*\)$/);
     });
 
     it("should list several runnable tasks as rows, filter them, and report none", () => {

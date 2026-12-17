@@ -212,7 +212,7 @@ describe("fn:guardEnforced", () => {
 });
 
 describe("fn:createStateServer", { timeout: 30_000 }, () => {
-  it("should compare paired release outcomes and retry without duplicate events", async () => {
+  it("should finish with one proof, start the successor, and refuse a repeated finish without new events", async () => {
     const where = fixture();
     const state = join(work(where), "state.mdcx");
     writeFileSync(state, workingStream());
