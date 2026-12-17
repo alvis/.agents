@@ -234,9 +234,11 @@ export function runnableView(loaded: LoadedDocument, params: PresetParams = {}):
   return [
     `Runnable (${runnable.length}):`,
     ...(runnable.length > 0
-      ? [renderEntities(runnable, { fields: params.fields ?? ["status", "summary", "acceptance"], context: params.context })]
+      ? [
+          renderEntities(runnable, { fields: params.fields ?? ["status", "summary", "acceptance"], context: params.context }),
+          ...unknownFields(runnable, params.fields),
+        ]
       : []),
-    ...unknownFields(runnable, params.fields),
   ].join("\n");
 }
 

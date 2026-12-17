@@ -496,6 +496,7 @@ describe("fn:stateRead", () => {
       expect(readTree({ view: "runnable", where: { summary: "Wire the server" } }, files).text).toMatch(/^Runnable \(1\):\ntask-C/);
       expect(readTree({ view: "runnable", limit: 1 }, files).text).toMatch(/^Runnable \(1\)/);
       expect(readTree({ view: "runnable", where: { status: "done" } }, files).text).toEqual("Runnable (0):");
+      expect(readTree({ view: "runnable", where: { status: "done" }, fields: ["summary"] }, files).text).toEqual(readTree({ view: "runnable", where: { status: "done" } }, files).text);
     });
   });
 
