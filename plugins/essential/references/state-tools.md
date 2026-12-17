@@ -6,6 +6,8 @@ Files in the state root that are not MDCX, `artifacts/`, `spec/`, `lease.json`, 
 
 ## Common inputs and replies
 
+Discover only the tool needed for the next operation. On resume, use the returned context first. For missing context, batch independent reads in one `state_read`, for example `{"items":[{"view":"brief"},{"view":"runnable","fields":["summary"]}]}`. Narrow further by ref and fields or include a `find` item. Reuse current receipts unless their inputs changed.
+
 - **`stream`**: the Work ID. A stream call that names none uses the stream the session opened, unless it names `agent`.
 - **`doc`**: a document kind, or a stream- or state-root-relative path with or without `.mdcx`, such as `decisions/zod-only`; default `stream`. **`slug`** picks one file of a kind that has several; **`agent`** does the same for `memory`.
 - **Ref**: a node's document-local identity, such as `task-LFE`; the tools never take a line number or a hash.
@@ -53,7 +55,7 @@ Reads one document, or the nodes a selector picks, as prose. Defaults are narrow
 
 Applies `ops` in order, all or none. Inputs: `stream`, `doc` and `slug` as the default target of every op, `agent`, `dryRun`, `ops`, and `read`, a list of `state_read` items run after the ops against the written state, the preview under `dryRun`, or the unchanged state when nothing landed. One call carries at most 100 ops and 256 KiB of ops; [output-manifest.md](output-manifest.md) owns the document size limit the tools enforce.
 
-Use the [finish recipe](#recipes) for a single intent with proof and its next read. Combine independent reads as `{"items":[{"view":"brief"},{"view":"runnable"},{"ref":"task-REL01","fields":["status"]}]}`.
+Batch authorized outcomes in order. Reuse verified evidence refs and let intents write their own events. Never add a duplicate `record` or infer approval from a receipt. A finish already returns what can run next. Use [a targeted read](#recipes) in the same call for specific columns or other missing context.
 
 Before a stream write with any intent, `append` or `insert`, name the `stream` and generate a fresh `idempotencyKey` UUID. These writes require a main caller record, or [advisory mode](#callers), which runs an unrecorded call as the main agent's. Dry runs and standalone memory writes need no key. Other stream writes can opt in. Use different keys for deliberate repeats, even with identical operations.
 
@@ -82,6 +84,7 @@ Intents state what happened and leave the derived writes, roll-ups, events, over
 
 | Intent | Effect |
 | --- | --- |
+| `{ finish: '<task>', proof }` | Same finish with one verified evidence ref or proof object. Derives only `Finished <task>` for the event and any missing proof summary |
 | `{ finish: '<task>', evidence, summary, next? }` | Marks a planned or working leaf done with at least one proof: an evidence ref the stream holds, or `{ uri, summary?, revision? }` |
 | `{ start: '<task>' }` | Marks a planned leaf whose dependencies are done as working; the first start of a `planned` stream also moves the stream and its overview row to `working` |
 | `{ record: '<eventType>', subject, summary, evidence? }` | Appends one journal event; a wrong type is refused with the valid types |
@@ -150,10 +153,10 @@ Pick up a stream:
 { "tool": "state_stream", "action": "resume", "stream": "mdcx-tools" }
 ```
 
-Finish a task, then see what can run next:
+Finish a verified task and start its authorized successor, returning only runnable task summaries:
 
 ```json
-{ "tool": "state_update", "stream": "mdcx-tools", "idempotencyKey": "6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7", "ops": [{ "finish": "task-SRV", "evidence": [{ "uri": "https://github.com/alvis/.agents/pull/492" }], "summary": "Server merged." }], "read": [{ "view": "runnable" }] }
+{ "tool": "state_update", "stream": "mdcx-tools", "idempotencyKey": "6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7", "ops": [{ "finish": "task-REL01", "proof": "ev-tests" }, { "start": "task-REL02" }], "read": [{ "view": "runnable", "fields": ["summary"] }] }
 ```
 
 Submit a finished coding stream, then complete it once the pull request merges:

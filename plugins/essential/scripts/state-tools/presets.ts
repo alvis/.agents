@@ -25,6 +25,8 @@ export interface PresetParams {
   readonly where?: NodeQuery["where"];
   /** most tasks listed */
   readonly limit?: number;
+  /** columns requested for runnable tasks */
+  readonly fields?: FieldSpec;
   /** receipt and link lookups */
   readonly context?: RenderContext;
 }
@@ -232,7 +234,7 @@ export function runnableView(loaded: LoadedDocument, params: PresetParams = {}):
   return [
     `Runnable (${runnable.length}):`,
     ...(runnable.length > 0
-      ? [renderEntities(runnable, { fields: ["status", "summary", "acceptance"], context: params.context })]
+      ? [renderEntities(runnable, { fields: params.fields ?? ["status", "summary", "acceptance"], context: params.context })]
       : []),
   ].join("\n");
 }

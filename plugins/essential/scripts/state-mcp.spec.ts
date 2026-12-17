@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 import { InMemoryTransport } from "@modelcontextprotocol/server@2.4.0";
+import { parse, select } from "contextual-markdown@1.1.0";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { codexPayload } from "../hooks/scripts/state-guard-test-support.ts";
@@ -211,6 +212,50 @@ describe("fn:guardEnforced", () => {
 });
 
 describe("fn:createStateServer", { timeout: 30_000 }, () => {
+  it("should compare paired release outcomes and retry without duplicate events", async () => {
+    const where = fixture();
+    const state = join(work(where), "state.mdcx");
+    writeFileSync(state, workingStream());
+    const { request, call } = await inProcess(where);
+    const listed = (await request("tools/list", {})).result;
+    const samples: { input: { name: string; arguments: Record<string, unknown> }; result: ToolResult }[] = [];
+    const run = async (name: string, args: Record<string, unknown>) => {
+      const result = await call({ name, args, caller: main });
+      samples.push({ input: { name, arguments: args }, result });
+      return result;
+    };
+    const key = crypto.randomUUID();
+    const proof = { uri: "goal.mdcx#sc-1", revision: "de45d685" };
+    const finish = { finish: "task-REL01", proof };
+    const narrow = { view: "runnable", fields: ["summary"] };
+    const resume = await run("state_read", { stream: WORK, items: [{ view: "brief" }, narrow] });
+    expect(resume.structuredContent).toMatchObject({ items: ["ok", "ok"] });
+    const result = await run("state_update", {
+      stream: WORK, idempotencyKey: key, ops: [finish, { start: "task-REL02" }], read: [narrow],
+    });
+    expect(result.structuredContent).toMatchObject({ effect: "committed", reads: ["ok"] });
+    expect(result.content[0]?.text).toContain("task-REL02");
+    const persisted = parse(readFileSync(state, "utf8"));
+    expect(select(persisted, { ref: finish.finish })[0]?.node).toMatchObject({ attributes: { status: "done" } });
+    expect(select(persisted, { ref: "task-REL02" })[0]?.node).toMatchObject({ attributes: { status: "working" } });
+    const journal = join(work(where), "state/journal.mdcx");
+    const after = readFileSync(journal, "utf8");
+    const events = select(parse(after), { node: "state:event", where: { subject: finish.finish } });
+    expect(events).toMatchObject([{ node: { attributes: { eventType: "status", summary: "Finished task-REL01" } } }]);
+    const replay = await run("state_update", { stream: WORK, replay: key });
+    expect(replay.structuredContent.code).toBe("already_committed");
+    const repeat = await run("state_update", { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [finish] });
+    expect(repeat.isError).toBe(true);
+    expect(readFileSync(journal, "utf8")).toBe(after);
+    if (process.env.STATE_BENCH === "1") {
+      const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+      console.info(JSON.stringify({
+        tools: Object.fromEntries(listed.tools.map((tool: { name: string }) => [tool.name, bytes(tool)])),
+        calls: samples.length, inputs: samples.map(({ input }) => bytes(input)), results: samples.map(({ result }) => bytes(result)),
+      }));
+    }
+  });
+
   it("should measure matched SDK sandbox requests without retaining payloads", async () => {
     const { request, call } = await inProcess(fixture());
     const listed = await request("tools/list", {});
@@ -324,7 +369,8 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should reject malformed operations and lease combinations before acquiring", async () => {
     const where = fixture();
     const { call } = await inProcess(where);
-    for (const op of [{ finish: "task-REL01", summary: "Done" }, { finish: "task-REL01", evidence: "ev-tests", summary: "Done" },
+    for (const op of [{ finish: "task-REL01", proof: {} },
+      { finish: "task-REL01", summary: "Done" }, { finish: "task-REL01", evidence: "ev-tests", summary: "Done" },
       { record: "invalid", subject: "test", summary: "Done" }, { decide: "a", provenance: "source", headline: "Test", decision: "A", rationale: "B" }]) {
       const result = await call({ name: "state_update", args: { stream: WORK, ops: [op] }, caller: main });
       expect(result.isError).toBe(true);

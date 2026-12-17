@@ -43,6 +43,15 @@ describe("state wire contracts", () => {
     }
   });
 
+  it("should accept a single evidence ref only in an unambiguous finish", () => {
+    const finish = { finish: "task-REL01", proof: "ev-tests" };
+    const input = { ops: [finish] };
+    expect(wire(updateSchema)["~standard"].validate(input)).toEqual({ value: input });
+    for (const extra of [{ summary: "Done" }, { evidence: ["ev-other"] }, { proof: "not-evidence" }]) {
+      expect(updateSchema.safeParse({ ops: [{ ...finish, ...extra }] }).success).toBe(false);
+    }
+  });
+
   it("should keep signed strings byte-for-byte and rejects invalid calendar values", () => {
     const input = { stream: "demo", ops: [{ record: "sync", subject: "test", summary: "  synced  " }] };
     expect(wire(updateSchema)["~standard"].validate(input)).toEqual({ value: input });

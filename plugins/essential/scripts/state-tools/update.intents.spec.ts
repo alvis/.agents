@@ -291,10 +291,13 @@ describe("fn:stateUpdate intents", () => {
       expect(tree.read(state)).toContain("nextOwner: user");
     });
 
-    it("should cite an evidence node the stream already holds by its ref", () => {
+    it.each([
+      { finish: "task-REL01", evidence: ["ev-contract-tests"], summary: "Covered by the contract run" },
+      { finish: "task-REL01", proof: "ev-contract-tests" },
+    ])("should cite an evidence node the stream already holds by its ref", (op) => {
       const tree = releaseTree();
 
-      const result = run(tree, [{ finish: "task-REL01", evidence: ["ev-contract-tests"], summary: "Covered by the contract run" }]);
+      const result = run(tree, [op]);
 
       expect(result.status).toBe("ok");
       expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ evidence: ["#ev-contract-tests"] });
@@ -364,10 +367,13 @@ describe("fn:stateUpdate intents", () => {
       expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 1 finish task-REL01: name at least one evidence entry" });
     });
 
-    it("should refuse evidence that names a node the stream does not hold", () => {
+    it.each([
+      { finish: "task-REL01", evidence: ["ev-missing"], summary: "Done" },
+      { finish: "task-REL01", proof: "ev-missing" },
+    ])("should refuse evidence that names a node the stream does not hold", (op) => {
       const tree = releaseTree();
 
-      const result = run(tree, [{ finish: "task-REL01", evidence: ["ev-missing"], summary: "Done" }]);
+      const result = run(tree, [op]);
 
       expect(result.status).toBe("refused");
       expect(result.text).toContain("op 1 finish task-REL01: no evidence node ev-missing in the stream");

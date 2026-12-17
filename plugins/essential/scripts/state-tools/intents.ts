@@ -25,6 +25,12 @@ export type EvidenceInput = string | { readonly uri: string; readonly summary?: 
 /** an op that states what happened and leaves the derived writes to the tools; it always writes the call's stream */
 export type IntentOp =
   | {
+      /** finish with one verified proof and a mechanical status event */
+      readonly finish: string;
+      readonly proof: EvidenceInput;
+      readonly next?: never;
+    }
+  | {
       /** a planned or working executable leaf, which becomes done */
       readonly finish: string;
       /** at least one proof */
@@ -186,9 +192,12 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
 
   if ("refusal" in checked) return checked;
 
-  if (!Array.isArray(op.evidence) || op.evidence.length === 0) return refused("name at least one evidence entry");
+  const entries = "proof" in op ? [op.proof] : op.evidence;
+  const summary = "proof" in op ? `Finished ${op.finish}` : op.summary;
 
-  const proof = evidenceOps(state, op.evidence, op.finish, op.summary);
+  if (!Array.isArray(entries) || entries.length === 0) return refused("name at least one evidence entry");
+
+  const proof = evidenceOps(state, entries, op.finish, summary);
 
   if ("refusal" in proof) return proof;
 
@@ -203,7 +212,7 @@ function planFinish(state: IntentState, op: Extract<IntentOp, { readonly finish:
       { doc: "stream", set: `${op.finish}.evidence`, to: evidence },
       ...rollUpOps(after, op.finish),
       ...proof.ops,
-      eventOp(state, "status", op.finish, op.summary, proof.cited),
+      eventOp(state, "status", op.finish, summary, proof.cited),
     ],
   };
 }

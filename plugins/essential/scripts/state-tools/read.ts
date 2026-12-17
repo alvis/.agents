@@ -434,7 +434,7 @@ function readDocument(
 
   if (input.view === "brief") return ok(briefView(session, loaded, { ...params, context }));
 
-  if (input.view === "runnable") return ok(runnableView(loaded, { ...params, context }));
+  if (input.view === "runnable") return ok(runnableView(loaded, { ...params, fields: input.fields, context }));
 
   if (input.view === "task") return taskRead(session, home, loaded, input, seen);
 

@@ -476,6 +476,9 @@ describe("fn:stateRead", () => {
     });
 
     it("should list the runnable tasks with status, summary, and acceptance", () => {
+      const fields = ["summary"];
+      const projected = readTree({ view: "runnable", fields }, busy).text;
+      expect(projected.split("\n").slice(1).join("\n")).toEqual(readTree({ ref: "task-B", fields }, busy).text);
       expect(readTree({ view: "runnable" }, busy).text).toMatch(/^Runnable \(1\):\ntask-B · Status: planned\n.*\nAcceptance: reads are cheaper than Markdown\.$/);
     });
 
