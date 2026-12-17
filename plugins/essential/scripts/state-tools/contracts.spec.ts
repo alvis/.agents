@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod@4.6.7";
+import { findSchema, invalidAction, readSchema, streamSchema, updateSchema, wire } from "./contracts.ts";
+
+import { PLAN_PREVIEW_HINT } from "./stream.ts";
+
+describe("state wire contracts", () => {
+  it("should keep absolute approval paths out of check-plan", () => {
+    const preview = (plan: string) => invalidAction(streamSchema.parse({ action: "check-plan", plan }));
+    expect(preview("# Goal\nShip billing")).toBeUndefined();
+    expect(preview("artifacts/plan-approvals/" + "a".repeat(64) + ".txt")).toBeUndefined();
+    expect(preview("/tmp/approved.md")).toBe(PLAN_PREVIEW_HINT);
+    expect(preview("artifacts/plan-approvals/../../approved.md")).toBeTruthy();
+    expect(invalidAction({ action: "approve-plan", plan: "/tmp/approved.md", source: "submission-1" })).toBeUndefined();
+  });
+
+  it("should parse every declared example with its owning schema", () => {
+    for (const schema of [findSchema, readSchema, updateSchema, streamSchema]) {
+      z.toJSONSchema(schema, {
+        io: "input",
+        override({ zodSchema, jsonSchema }) {
+          for (const example of jsonSchema.examples ?? []) {
+            const result = z.safeParse(zodSchema, example);
+            expect(result.success, JSON.stringify(result.error?.issues)).toBe(true);
+          }
+        },
+      });
+    }
+  });
+
+  it("should report errors on the intended transition and rejects calendar-only read boundaries", () => {
+    for (const status of ["accepted", "rejected"]) {
+      const result = wire(updateSchema)["~standard"].validate({ ops: [{ decide: "INVALID", status }] });
+      expect(result).toMatchObject({ issues: [{ path: ["ops", 0, "decide"] }] });
+    }
+    const invalid = wire(updateSchema)["~standard"].validate({ ops: [{ decide: "billing", status: "accepted", affects: 3 }] });
+    expect(invalid).toMatchObject({ issues: [{ path: ["ops", 0, "affects"] }] });
+    const rejected = wire(updateSchema)["~standard"].validate({ ops: [{ decide: "billing", status: "rejected", affects: ["task-REL01"] }] });
+    expect(rejected).toMatchObject({ issues: [{ path: ["ops", 0], message: expect.stringContaining("affects") }] });
+    for (const field of ["since", "until"]) {
+      expect(readSchema.safeParse({ [field]: "2026-12-17" }).success).toBe(false);
+      expect(readSchema.safeParse({ [field]: "event-1-1" }).success).toBe(true);
+    }
+  });
+
+  it("should keep signed strings byte-for-byte and rejects invalid calendar values", () => {
+    const input = { stream: "demo", ops: [{ record: "sync", subject: "test", summary: "  synced  " }] };
+    expect(wire(updateSchema)["~standard"].validate(input)).toEqual({ value: input });
+    for (const completedAt of ["2026-12-17", "2026-12-17T15:56:00+01:00", "2026-02-30T00:00:00Z"]) {
+      expect(streamSchema.safeParse({ action: "complete", completedAt }).success).toBe(false);
+    }
+    expect(invalidAction({ action: "status", takeover: true })).toBeTruthy();
+  });
+});

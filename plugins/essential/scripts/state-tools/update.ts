@@ -181,6 +181,8 @@ export type Caller = { readonly role: "main" } | { readonly role: "subagent"; re
 
 /** what the write engine is handed rather than owning */
 export interface UpdateDeps {
+  /** Observe transaction inputs before lease acquisition for in-process replay reconciliation. */
+  readonly staged?: (documents: ReadonlyMap<string, string>) => void;
   /** who sends the call; without one the engine writes nothing */
   readonly caller: Caller;
   /** the session's lease on a stream; the stream tool owns it */
@@ -215,12 +217,15 @@ export type StateUpdateStatus =
 
 /** what a write returns: prose for the agent, and the outcome in machine form */
 export interface StateUpdateResult {
+  readonly unchanged?: boolean;
+  readonly partial?: boolean;
+  readonly readStatuses?: readonly string[];
   readonly status: StateUpdateStatus;
   readonly text: string;
 }
 
 /** the largest state document in bytes, per `essential:references/output-manifest.md` */
-const DOCUMENT_LIMIT = 16_384;
+export const DOCUMENT_LIMIT = Number(readFileSync(join(import.meta.dirname, "../document-limit.json"), "utf8"));
 
 /** the ceiling of a size-exempt document: four times the limit leaves working memory and the root indexes room to grow while bounding what one call makes the server parse */
 const EXEMPT_CEILING = 4 * DOCUMENT_LIMIT;
@@ -422,13 +427,16 @@ export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateD
   const next = drafted && input.ops.some((op) => "finish" in op) ? guarded("next runnable", () => nextAfter(call, input, deps)) : undefined;
   const sections = next === undefined ? [] : [next];
 
+  const readStatuses: string[] = [];
   if (input.read !== undefined && input.read.length > 0) {
     const session = drafted ? overlaySession(call.session, call.drafts) : openSession(root);
 
-    sections.push(guarded("read", () => reads(session, input, suffixOf(result.status, call), deps)) as string);
+    sections.push(guarded("read", () => reads(session, input, suffixOf(result.status, call), deps, readStatuses)) as string);
   }
 
-  return sections.length === 0 ? result : { ...result, text: [result.text, ...sections].join("\n") };
+  return { ...result, ...(sections.length ? { text: [result.text, ...sections].join("\n") } : {}),
+    ...(readStatuses.length ? { readStatuses } : {}),
+    ...(call?.landed.length && result.status !== "ok" && result.status !== "unverified" ? { partial: true } : {}) };
 }
 
 /**
@@ -562,7 +570,7 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
  * @param deps the collaborators a search needs
  * @returns the sections
  */
-function reads(session: StateSession, input: StateUpdateInput, suffix: string, deps: UpdateDeps): string {
+function reads(session: StateSession, input: StateUpdateInput, suffix: string, deps: UpdateDeps, statuses: string[]): string {
   const memory = input.stream === undefined ? input.agent : undefined;
   const items = (input.read ?? []).map((item, index) => ({
     // with no stream, a read naming no document reads the memory the call wrote
@@ -575,11 +583,13 @@ function reads(session: StateSession, input: StateUpdateInput, suffix: string, d
   try {
     const batch = readBatch(session, { ...(input.stream === undefined ? {} : { stream: input.stream }), items }, deps.read ?? {});
 
+    statuses.push(...(batch.results?.map(item => item.status) ?? [batch.status]));
     // a batch of one, or one refused whole, carries no section header of its own
     return items.length === 1 || batch.results === undefined
       ? `## ${items.length === 1 ? (only?.label as string) : `read${suffix}`}${batch.status === "ok" ? "" : ` · ${batch.status}`}\n${batch.text}`
       : batch.text;
   } catch (exception) {
+    statuses.push("failed");
     return `## read${suffix} · failed\n${(exception as Error).message}`;
   }
 }
@@ -3261,9 +3271,11 @@ function citersOf(call: Call, deps: UpdateDeps): Citations {
  */
 function commit(call: Call, deps: UpdateDeps, success: string, covered: ReadonlySet<string>): StateUpdateResult {
   // a call that changes nothing writes nothing, so it needs no lease
-  if (changedDrafts(call).length === 0) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
+  if (changedDrafts(call).length === 0) return { status: "ok", unchanged: true, text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
 
   const workDirectory = join(call.session.root, call.scope);
+  const documents = stagedOf(call);
+  deps.staged?.(documents);
   const grant = leaseFor(call, deps);
 
   if (grant.status === "lost") return leaseLost(call, [], grant.detail);
@@ -3275,7 +3287,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
   const outcome: TransactionOutcome = commitStateTransaction({
     workDirectory,
     token: grant.token,
-    documents: stagedOf(call),
+    documents,
     // state-write checks each target still holds what the call read, closing the gap after the check above
     expected: new Map(changedDrafts(call).map((draft) => [draft.path, draft.read ?? "none"])),
     ...(deps.writer === undefined ? {} : { writer: deps.writer(workDirectory, grant.token) }),
@@ -3308,7 +3320,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
 function commitMemory(call: Call, success: string, covered: ReadonlySet<string>): StateUpdateResult {
   const [draft] = changedDrafts(call);
 
-  if (draft === undefined) return { status: "ok", text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
+  if (draft === undefined) return { status: "ok", unchanged: true, text: `${success}\nunchanged · ${NOTHING_WRITTEN}` };
 
   const target = join(call.session.root, draft.path);
   const refused = (hazard: string): StateUpdateResult => ({ status: "refused", text: `refused · ${NOTHING_WRITTEN}: ${hazard}` });

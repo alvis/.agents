@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { symlinkSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +10,7 @@ import { pristineSandbox } from "../save-approved-plan-test-support.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
-import { newStreamSession, stateStream } from "./stream.ts";
+import { newStreamSession, PLAN_PREVIEW_HINT, stateStream } from "./stream.ts";
 
 import type { StreamInput, StreamSession } from "./stream.ts";
 
@@ -433,6 +433,50 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     return join(sandbox.work, "state/journal.mdcx");
   }
 
+  it("should validate inline projections without a lease, file access by plan path or spending approval", () => {
+    const { sandbox, root, session, deps } = approval();
+    withJournal(sandbox);
+    const check = { action: "check-plan", stream: "approved-hook", plan: approvedPlan() } as const;
+    const before = readFileSync(join(sandbox.work, "state.mdcx"));
+    expect(stateStream(session, check, deps)).toMatchObject({ status: "ok" });
+    expect(stateStream(session, { ...check, plan: join(sandbox.work, "state.mdcx") }, deps).status).toBe("refused");
+    expect(stateStream(sessionOn(root, "sub", { role: "subagent" }), check, deps).status).toBe("refused");
+    expect(leaseOf(root, "approved-hook")).toBeUndefined();
+    expect(readFileSync(join(sandbox.work, "state.mdcx"))).toEqual(before);
+    expect((JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string }).work_id).toBeUndefined();
+    expect(existsSync(join(sandbox.work, "artifacts"))).toBe(false);
+  });
+
+  it("should preview only digest-verified snapshots inside the stream", () => {
+    const { sandbox, session, deps } = approval();
+    withJournal(sandbox);
+    const plan = approvedPlan();
+    const ref = "artifacts/plan-approvals/" + createHash("sha256").update(plan).digest("hex") + ".txt";
+    const check = () => stateStream(session, { action: "check-plan", stream: "approved-hook", plan: ref }, deps);
+    mkdirSync(join(sandbox.work, "artifacts/plan-approvals"), { recursive: true });
+    const file = join(sandbox.work, ref);
+    writeFileSync(file, plan);
+    expect(check().status).toBe("ok");
+    const refusal = { status: "refused", text: "refused · " + PLAN_PREVIEW_HINT };
+    writeFileSync(file, plan + "changed");
+    expect(check()).toMatchObject(refusal);
+    rmSync(file);
+    expect(check()).toMatchObject(refusal);
+    writeFileSync(join(sandbox.root, "outside"), plan);
+    symlinkSync(join(sandbox.root, "outside"), file);
+    expect(check()).toMatchObject(refusal);
+  });
+
+  it("should report both oversized projections in one preview", () => {
+    const { session, deps } = approval();
+    const padding = "x".repeat(16_384);
+    const plan = approvedPlan().replace("Ship the approved", padding + " Ship the approved") + padding;
+    const result = stateStream(session, { action: "check-plan", stream: "approved-hook", plan }, deps);
+    expect(result.status).toBe("refused");
+    expect(result.text).toMatch(/goal\.mdcx is \d+ bytes/);
+    expect(result.text).toMatch(/plan\.mdcx is \d+ bytes/);
+  });
+
   it("should build the projections from the plan, journal the approval, and save everything in one call", () => {
     const { sandbox, root, session, deps } = approval();
     const journal = withJournal(sandbox);
@@ -458,6 +502,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     const again = stateStream(session, input(), deps);
 
+    expect(again.unchanged).toBe(true);
     expect(again.text.split("\n")[0]).toBe("ok · plan already approved and journaled");
     expect(again.text).toContain("journal · already records this approval");
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
@@ -587,6 +632,22 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input({ plan, repaired: approvedPlan() }), deps).text.split("\n")[0]).toBe("ok · plan already approved and journaled");
   });
 
+  it("should approve from absolute paths while binding only the original plan bytes", () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const plan = approvedPlan({ status: "done" });
+    const original = join(sandbox.root, "approved.md");
+    const repaired = join(sandbox.root, "repaired.md");
+    recordApproval(deps.approvals, "codex:turn-approved", plan);
+    writeFileSync(original, plan);
+    writeFileSync(repaired, approvedPlan());
+    const call = input({ plan: original, repaired });
+    expect(stateStream(session, call, deps).status).toBe("ok");
+    expect(stateStream(session, call, deps).status).toBe("ok");
+    expect(recorded(sandbox, plan)).toBe(plan);
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+  });
+
   it("should record the approval and publish its repair in one call when the repair arrives with a plan that cannot be projected", () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
@@ -640,11 +701,13 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(Buffer.byteLength(readFileSync(join(sandbox.work, "state.mdcx"), "utf8"))).toBeGreaterThan(16_384);
   });
 
-  it("should take the plan from the file an absolute path names", () => {
+  it("should take the plan from the file an absolute path names, after a preview of the same plan", () => {
     const { sandbox, session, deps } = approval();
     withJournal(sandbox);
     const path = join(sandbox.root, "approved-plan.md");
     writeFileSync(path, approvedPlan());
+
+    expect(stateStream(session, { action: "check-plan", stream: "approved-hook", plan: approvedPlan() }, deps).status).toBe("ok");
 
     const result = stateStream(session, input({ plan: path }), deps);
 

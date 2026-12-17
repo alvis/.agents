@@ -7,7 +7,9 @@ Read this before performing main-agent state writes — the core contract carrie
 ## Holding the lease
 
 <holding>
-The lease lives at `works/<work-id>/lease.json` and is operated by `"$ESSENTIAL_ROOT/scripts/state-lease"` (see `--help` for verbs and defaults). Before the first main-agent state write in a session, run the idempotent `ensure` verb: it acquires when the lease is free, heartbeats when this session already holds it, and revives an expired lease this session still owns. `contended` means a live foreign main agent owns the stream — stop and report, never write. `takeover_required` means the lease expired under another owner: claim it only with the explicit `takeover` verb and journal the returned payload as a `lease` event; never silently replace it. Keep the returned plaintext token in session context — the file stores only its digest, so reading `lease.json` never confers the lease.
+Send the intended [state update](../references/state-tools.md#state_update) directly. The server validates it before acquiring a free lease and reuses the authenticated session’s in-process token. A preview takes no lease. Never request, copy or persist the token.
+
+On `lease_lost`, inspect `leaseState`. A foreign holder means contention. An orphaned lease means the session lacks its token, often after a process restart. Return to the original process when possible. Otherwise wait for eligibility and explicitly request `state_stream` with `action: "lease", op: "ensure", takeover: true` only when authorized. The server journals the takeover. Never write under another holder’s lease.
 
 After acquisition and any required bootstrap, register the exact runtime session through [checkpoint.md](checkpoint.md) before material work. Registration does not mark unchanged work pending.
 </holding>

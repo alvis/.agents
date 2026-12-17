@@ -203,6 +203,7 @@ export function interceptWrites(sandbox: Sandbox): string {
   mkdirSync(directory);
   const executable = resolve(directory, "save-approved-plan");
   copyFileSync(saver, executable);
+  copyFileSync(resolve(scripts, "document-limit.json"), resolve(directory, "document-limit.json"));
   for (const command of ["resolve-state-workspace", "state-lease", "state-approvals.ts"]) {
     const path = resolve(directory, command);
     writeFileSync(path, `#!/usr/bin/env bash
