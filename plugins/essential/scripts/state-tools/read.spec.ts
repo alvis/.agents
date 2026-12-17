@@ -479,6 +479,15 @@ describe("fn:stateRead", () => {
       expect(readTree({ view: "runnable" }, busy).text).toMatch(/^Runnable \(1\):\ntask-B · Status: planned\n.*\nAcceptance: reads are cheaper than Markdown\.$/);
     });
 
+    it("should project runnable tasks to the requested fields and name a field no task carries", () => {
+      const fields = ["summary"];
+      const projected = readTree({ view: "runnable", fields }, busy).text;
+
+      expect(projected.split("\n").slice(1).join("\n")).toEqual(readTree({ ref: "task-B", fields }, busy).text);
+      expect(projected).not.toMatch(/unknown field/);
+      expect(readTree({ view: "runnable", fields: ["sumary"] }, busy).text).toMatch(/\nunknown field: sumary \(available: .*summary.*\)$/);
+    });
+
     it("should list several runnable tasks as rows, filter them, and report none", () => {
       const open = BUSY_STREAM.replace("dependsOn: [task-B], required: true, acceptance: []", "dependsOn: [task-A], required: true, acceptance: []");
       const files = { ...busy, [`works/${WORK}/state.mdcx`]: open };
@@ -487,6 +496,7 @@ describe("fn:stateRead", () => {
       expect(readTree({ view: "runnable", where: { summary: "Wire the server" } }, files).text).toMatch(/^Runnable \(1\):\ntask-C/);
       expect(readTree({ view: "runnable", limit: 1 }, files).text).toMatch(/^Runnable \(1\)/);
       expect(readTree({ view: "runnable", where: { status: "done" } }, files).text).toEqual("Runnable (0):");
+      expect(readTree({ view: "runnable", where: { status: "done" }, fields: ["summary"] }, files).text).toEqual(readTree({ view: "runnable", where: { status: "done" } }, files).text);
     });
   });
 

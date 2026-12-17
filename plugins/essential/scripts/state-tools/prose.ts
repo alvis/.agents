@@ -95,6 +95,9 @@ const HIDDEN_ATTRIBUTES: ReadonlySet<string> = new Set(["schema", "origin"]);
 /** keys whose values hold receipt data a reader never sees */
 const HIDDEN_VALUE_KEYS = /^(?:hash|origin|receipt)$/i;
 
+/** fields that name no attribute but a reader may still ask for */
+const PSEUDO_FIELDS: readonly string[] = ["ref", "body", "text", "owner", "acceptance"];
+
 /** front-matter attributes a whole-document read shows when present */
 const ROOT_FIELDS: readonly string[] = [
   "status",
@@ -446,6 +449,23 @@ export function renderEntities(nodes: readonly NodeView[], params: RenderParams 
   return [...groups]
     .flatMap(([type, members]) => renderType(type, members, params, nodes.length === 1))
     .join("\n");
+}
+
+/**
+ * notes the requested fields no node carries, so a typo does not read as an empty value
+ * @param nodes the nodes rendered
+ * @param fields the fields requested
+ * @returns one line per unknown field, with what is available
+ */
+export function unknownFields(nodes: readonly NodeView[], fields: FieldSpec | undefined): readonly string[] {
+  if (fields === undefined) return [];
+
+  const requested = Array.isArray(fields) ? (fields as readonly string[]) : Object.values(fields as Record<string, readonly string[]>).flat();
+  const available = [...new Set(nodes.flatMap((node) => Object.keys({ ...node.attributes })))];
+
+  return requested
+    .filter((field) => !PSEUDO_FIELDS.includes(field) && !available.includes(field))
+    .map((field) => `unknown field: ${field} (available: ${[...available, ...PSEUDO_FIELDS].join(", ")})`);
 }
 
 /**
