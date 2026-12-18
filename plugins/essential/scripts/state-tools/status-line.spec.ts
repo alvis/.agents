@@ -42,6 +42,12 @@ const examples: readonly { readonly name: string; readonly reply: Reply; readonl
     text: "lease_lost · unchanged · lease=expired · recovery=Check holder and expiry before retrying\nmessage-notifications's lease names this session as owner but expired\nsecond line · kept",
     parsed: { code: "lease_lost", effect: "unchanged", lease: "expired", recovery: "Check holder and expiry before retrying" },
   },
+  {
+    name: "an overview write past its soft limit with stale rows",
+    reply: { status: { code: "ok", effect: "committed", stale: ["atlas-billing", "ledger-sync"], warning: "overview.mdcx is 17,000 bytes, over its 16,384-byte soft limit" }, text: "ok · overview r3" },
+    text: "ok · committed · stale=atlas-billing,ledger-sync · warning=overview.mdcx is 17,000 bytes, over its 16,384-byte soft limit\noverview r3",
+    parsed: { code: "ok", effect: "committed", stale: ["atlas-billing", "ledger-sync"], warning: "overview.mdcx is 17,000 bytes, over its 16,384-byte soft limit" },
+  },
 ];
 
 describe("fn:serializeReply", () => {

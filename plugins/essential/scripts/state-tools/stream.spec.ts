@@ -901,6 +901,29 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     expect(result.text).not.toMatch(TOKEN_SHAPE);
   });
 
+  it("should date the stream's overview row as it hands over", () => {
+    const { tree, session } = working();
+
+    tree.write("overview.mdcx", tree.read("overview.mdcx").replace("{phase: working, headline: Typed state contract", "{phase: working, lastProgress: 2026-11-20, headline: Typed state contract"));
+
+    const result = stateStream(session, { action: "handover", summary: "Picked the stream back up.", next: "Write the per-kind fixtures." });
+
+    expect(result.status, result.text).toBe("ok");
+    expect(tree.read("overview.mdcx").split("\n").find((line) => line.endsWith(`#stream-${WORK}`))).toContain(`lastProgress: ${new Date().toISOString().slice(0, 10)}`);
+    expect(result.stale).toBeUndefined();
+  });
+
+  it("should carry the overview write's soft-limit warning on the handover reply", () => {
+    const { tree, session } = working();
+
+    tree.write("overview.mdcx", tree.read("overview.mdcx").replace("Layer 1 of the typed state dashboard.", "x".repeat(17_000)));
+
+    const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." });
+
+    expect(result.status, result.text).toBe("ok");
+    expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams/);
+  });
+
   it("should keep the lease and name what to resend when a step fails after others landed", () => {
     const { tree, session } = working();
     const checkpoint = ((action: string) => {
@@ -1025,7 +1048,7 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." });
 
     expect(result.text).toMatch(/\noverview · added the overview row stream-atlas-billing/);
-    expect(tree.read("overview.mdcx")).toContain("#stream-atlas-billing");
+    expect(tree.read("overview.mdcx").split("\n").find((line) => line.endsWith("#stream-atlas-billing"))).toContain(`lastProgress: ${new Date().toISOString().slice(0, 10)}`);
   });
 });
 
@@ -1107,6 +1130,19 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
     expect(tree.read(journalPath)).toContain("Opened #511.");
     expect(rowOf(tree)).toMatchObject({ phase: "reviewing", blockedOn: wait, nextAction: root.nextAction });
     expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
+  });
+
+  it("should submit past the overview's soft limit and carry its warning on the reply", () => {
+    const { tree, session } = at("working");
+
+    tree.write("overview.mdcx", tree.read("overview.mdcx").replace("Layer 1 of the typed state dashboard.", "x".repeat(17_000)));
+
+    const result = submitted(session);
+
+    expect(result.status, result.text).toBe("ok");
+    expect(rowOf(tree)).toMatchObject({ phase: "reviewing" });
+    expect(tree.read("overview.mdcx").split("\n").find((line) => line.endsWith(`#stream-${WORK}`))).toContain(`lastProgress: ${new Date().toISOString().slice(0, 10)}`);
+    expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams/);
   });
 
   it("should submit a planned stream whose tasks are done, and replace the submission when a reviewing stream submits again", () => {

@@ -10,6 +10,7 @@ import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
+import { ARCHIVE_DAYS, progressDate } from "./ages.ts";
 import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
 import { READ_ONLY as NON_MUTATING, SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
@@ -87,6 +88,10 @@ export interface StreamInput {
 export interface StreamResult {
   readonly unchanged?: boolean;
   readonly leaseState?: LeaseOutcome["status"];
+  /** work IDs whose overview row the action's overview write left stale */
+  readonly stale?: readonly string[];
+  /** what a write that landed should not stay in, such as an overview over its soft limit */
+  readonly warning?: string;
   readonly status: StreamStatus;
   readonly text: string;
 }
@@ -129,9 +134,6 @@ const CAPABILITY = "essential:state-stream";
 
 /** the most characters of an overview row's `nextAction` */
 const NEXT_ACTION_LIMIT = 200;
-
-/** days a landed stream rests in `works/` before it may archive; `directions/retirement.md` gives the reason */
-const ARCHIVE_DAYS = 3;
 
 /**
  * starts a session
@@ -952,9 +954,19 @@ function handover(call: Call): StreamResult {
   if (held.status !== "held") return leaseRefusal(call, held);
 
   const skipped = new Set(input.skip ?? []);
+  let flags: OverviewFlags = {};
   const steps: { readonly name: string; readonly run: () => string }[] = [
     { name: "journal", run: () => journalStep(call) },
-    { name: "overview", run: () => overviewStep(call) },
+    {
+      name: "overview",
+      run: () => {
+        const step = overviewStep(call);
+
+        flags = step.flags;
+
+        return step.report;
+      },
+    },
     { name: "checkpoint", run: () => checkpointStep(call) },
   ];
   const lines: string[] = [];
@@ -997,7 +1009,7 @@ function handover(call: Call): StreamResult {
 
   if (session.open === workId) session.open = undefined;
 
-  return { status: "ok", text: [`ok · handed over ${workId}`, ...lines].join("\n") };
+  return { status: "ok", text: [`ok · handed over ${workId}`, ...lines].join("\n"), ...flags };
 }
 
 /**
@@ -1084,14 +1096,26 @@ function stampOf(call: Pick<Call, "deps">): string {
 /**
  * refreshes the stream's overview row
  * @param call the call
- * @returns the step's report
+ * @returns the step's report, and the stale rows and warning the overview write carried
  */
-function overviewStep(call: Call): string {
+function overviewStep(call: Call): { readonly report: string; readonly flags: OverviewFlags } {
   const { input } = call;
   const row = overviewOps(call, { next: input.next ?? (input.summary as string).slice(0, NEXT_ACTION_LIMIT) });
   const reply = update(call, row.ops, "overview");
 
-  return expectOk(reply, `${row.has ? "updated" : "added"} the overview row stream-${call.workId}`);
+  return { report: expectOk(reply, `${row.has ? "updated" : "added"} the overview row stream-${call.workId}`), flags: flagsOf(reply) };
+}
+
+/** what an overview write leaves for the caller to act on */
+type OverviewFlags = Pick<StreamResult, "stale" | "warning">;
+
+/**
+ * keeps the stale rows and warning of an overview write for the action's reply
+ * @param reply the write's reply
+ * @returns the flags it carried
+ */
+function flagsOf(reply: StateUpdateResult): OverviewFlags {
+  return { ...(reply.stale === undefined ? {} : { stale: reply.stale }), ...(reply.warning === undefined ? {} : { warning: reply.warning }) };
 }
 
 /** what an action writes to the stream's overview row */
@@ -1104,7 +1128,8 @@ interface RowFields {
 }
 
 /**
- * plans the stream's overview row: the fields on the row it has, or a new row in the Streams section
+ * plans the stream's overview row after a status event: the fields on the row it has, or a new row in the Streams
+ * section; `lastProgress` takes the event's date, per `essential:references/overviews.md`
  * @param call the call, whose summary heads a new row
  * @param fields what the row records
  * @returns the ops, and whether the row existed
@@ -1118,12 +1143,13 @@ function overviewOps(call: Call, fields: RowFields): { readonly ops: readonly Up
 
   const row = `stream-${workId}`;
   const has = listsStream(openSession(session.root).content("overview.mdcx"), workId);
+  const lastProgress = progressDate(nowOf(call));
   const moved = fields.phase === undefined ? [] : [
     { doc: "overview", set: `${row}.phase`, to: fields.phase },
     { doc: "overview", set: `${row}.blockedOn`, to: fields.blockedOn ?? null },
   ] as const;
   const ops: readonly UpdateOp[] = has
-    ? [{ doc: "overview", set: `${row}.nextAction`, to: fields.next }, ...moved]
+    ? [{ doc: "overview", set: `${row}.nextAction`, to: fields.next }, { doc: "overview", set: `${row}.lastProgress`, to: lastProgress }, ...moved]
     : [
         {
           doc: "overview",
@@ -1133,6 +1159,7 @@ function overviewOps(call: Call, fields: RowFields): { readonly ops: readonly Up
             attrs: {
               phase: fields.phase ?? "working",
               ...(fields.blockedOn === undefined ? {} : { blockedOn: fields.blockedOn }),
+              lastProgress,
               headline: (input.summary as string).slice(0, 120),
               nextAction: fields.next,
               state: `works/${workId}/state.mdcx`,
@@ -1423,7 +1450,7 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if (reply.status !== "ok") return { status: STREAM_STATUS[reply.status] ?? "failed", text: reply.text };
 
-  return { status: "ok", text: [`ok · ${workId} is ${move.phase}`, ...reply.text.split("\n")].join("\n") };
+  return { status: "ok", text: [`ok · ${workId} is ${move.phase}`, ...reply.text.split("\n")].join("\n"), ...flagsOf(reply) };
 }
 
 /** the engine statuses a phase move passes on as they are; any other is a failure */

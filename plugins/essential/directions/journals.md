@@ -1,7 +1,7 @@
 # Preserve completed work
 
 <purpose>
-Use this after [completion evidence](stream-completion.md) is recorded. Retrospectives describe finished work; [the singular event journal](../references/state-format.md#reading-state-and-definition-changes) records execution transitions. Neither replaces the other.
+Use this after [completion evidence](stream-completion.md) is recorded, and when [parking](retirement.md#parking-idle-streams) a stream. Every stream that reaches `archive/` gets a retrospective, so `journals.mdcx` indexes all of them. Retrospectives describe finished or parked work; [the singular event journal](../references/state-format.md#reading-state-and-definition-changes) records execution transitions. Neither replaces the other.
 </purpose>
 
 ## Author the retrospective
@@ -9,7 +9,7 @@ Use this after [completion evidence](stream-completion.md) is recorded. Retrospe
 <retrospective>
 Stage a regular UTF-8 file from [the retrospective template](../templates/state/journals/retrospective.mdcx), replacing every `{{…}}` placeholder. Record the delivered outcome, starting context, material changes and decisions, deviations, revision-bound validation, landing evidence, and owned follow-ups. Omit optional sections with no substantive content. Link authoritative decisions and durable artifacts instead of copying their contracts; use stable PR, commit, and document references that survive work-directory archival.
 
-The front matter's `workId`, `domain`, `started`, `completed`, and `summary` identify the workstream, its primary codebase domain, start date, completion timestamp, and one-line outcome summary. Reuse an established domain where it fits; name it using [the slug convention](../references/naming.md#slugs). Use the completion timestamp recorded in the receipt, never the publication time. `summary` is a single-line scalar; double-quoted strings use JSON-compatible escaping. A retrospective is historical context, never current validity or a substitute for the completion receipt.
+The front matter's `workId`, `domain`, `started`, `completed`, and `summary` identify the workstream, its primary codebase domain, start date, completion timestamp, and one-line outcome summary. Reuse an established domain where it fits; name it using [the slug convention](../references/naming.md#slugs). Use the completion timestamp recorded in the receipt, never the publication time. `outcome` is `completed`, the default when omitted, or `parked`; a parked stream's `completed` is the time it was parked, and its retrospective records why it stopped where landing evidence would go. A parked entry stays out of the overview's `Recently landed`, since nothing landed. `summary` is a single-line scalar; double-quoted strings use JSON-compatible escaping. A retrospective is historical context, never current validity or a substitute for the completion receipt.
 </retrospective>
 
 ## Publish under the held lease

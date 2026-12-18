@@ -75,7 +75,10 @@ export const overview = document("state:overview", ["overview.mdcx"], {
   ),
 });
 
-/** complete domain-grouped completion index */
+/** how a stream left live work: it landed, or it was parked unfinished; absent means `completed` */
+const Outcome = z.enum(["completed", "parked"]);
+
+/** complete domain-grouped history of every stream in `archive/` */
 export const journals = document("state:journals", ["journals.mdcx"], {
   "state:journals": root(z.strictObject({ ...header }), [
     "state:journal-entry",
@@ -86,13 +89,14 @@ export const journals = document("state:journals", ["journals.mdcx"], {
       ...traced,
       domain: Slug,
       completed: Timestamp,
+      outcome: Outcome.optional(),
       path: DocumentLink,
       summary: Text,
     }),
   ),
 });
 
-/** one completed stream's retrospective, named `<date>-<work-id>` under its domain */
+/** one completed or parked stream's retrospective, named `<date>-<work-id>` under its domain */
 export const retrospective = document(
   "state:retrospective",
   ["journals/*/*.mdcx"],
@@ -104,6 +108,7 @@ export const retrospective = document(
         domain: Slug,
         started: CalendarDate,
         completed: Timestamp,
+        outcome: Outcome.optional(),
         summary: Text,
       }),
       [],

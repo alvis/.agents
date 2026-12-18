@@ -19,6 +19,10 @@ export interface ReplyStatus {
   readonly historical?: true;
   /** the code the replayed transaction first returned */
   readonly originalCode?: string;
+  /** work IDs whose overview row shows no progress for longer than the stale span, so an update may have been forgotten */
+  readonly stale?: readonly string[];
+  /** a condition the call passed but should not stay in, such as an overview over its soft limit */
+  readonly warning?: string;
   readonly recovery?: string;
 }
 
@@ -48,6 +52,8 @@ export interface ParsedStatus {
   readonly replayed?: true;
   readonly historical?: true;
   readonly original?: string;
+  readonly stale?: readonly string[];
+  readonly warning?: string;
   readonly recovery?: string;
 }
 
@@ -76,6 +82,7 @@ export function formatStatusLine(status: ReplyStatus): string {
   const list = (values: readonly string[] | undefined) => (values?.length ? values.map(value => clean(value).replaceAll(",", " ")).join(",") : undefined);
   const items = list(status.items);
   const reads = list(status.reads);
+  const stale = list(status.stale);
   const parts = [
     clean(status.code),
     clean(status.effect),
@@ -86,6 +93,8 @@ export function formatStatusLine(status: ReplyStatus): string {
     status.replayed && "replayed",
     status.historical && "historical",
     status.originalCode && `original=${clean(status.originalCode)}`,
+    stale && `stale=${stale}`,
+    status.warning && `warning=${clean(status.warning)}`,
     status.recovery && `recovery=${clean(status.recovery)}`,
   ];
 
@@ -130,6 +139,12 @@ export function parseStatusLine(text: string): ParsedStatus {
         break;
       case "original=":
         fields.original = value;
+        break;
+      case "stale=":
+        fields.stale = value.split(",");
+        break;
+      case "warning=":
+        fields.warning = value;
         break;
     }
   }

@@ -307,7 +307,9 @@ function reply(result: Outcome, mutation = false, preview = false): Reply {
   return {
     text,
     status: { code, effect, ...(items && { items }), ...(reads && { reads }),
-      ...("leaseState" in result && { leaseState: result.leaseState }), ...(next && { recovery: next }) },
+      ...("leaseState" in result && { leaseState: result.leaseState }),
+      ...("stale" in result && result.stale !== undefined && result.stale.length > 0 && { stale: result.stale }),
+      ...("warning" in result && result.warning !== undefined && { warning: result.warning }), ...(next && { recovery: next }) },
     ...(!mixed && !success(status) ? { isError: true as const } : {}),
   };
 }

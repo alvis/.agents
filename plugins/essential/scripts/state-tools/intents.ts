@@ -13,6 +13,7 @@ import { parse, select } from "contextual-markdown@1.1.0";
 
 import { REF } from "../state-model/scalars.ts";
 import { journal } from "../state-model/stream.ts";
+import { progressDate } from "./ages.ts";
 import { fieldText } from "./prose.ts";
 import { graphOf, parentOf, runnableTasks, SETTLED, waitingOn } from "./presets.ts";
 
@@ -242,15 +243,21 @@ function planStart(state: IntentState, op: Extract<IntentOp, { readonly start: s
 }
 
 /**
- * plans a planned stream's move to working: its root's phase, and its overview row's when the overview lists it
+ * plans a planned stream's move to working: its root's phase, and, when the overview lists it, its row's phase and
+ * `lastProgress`, since the start journals a status event
  * @param state the stream
  * @returns the ops
  */
 function workingOps(state: IntentState): readonly UpdateOp[] {
   const workId = posix.basename(posix.dirname(state.streamPath));
-  const listed = listsStream(state.read("overview.mdcx"), workId);
+  const row: readonly UpdateOp[] = listsStream(state.read("overview.mdcx"), workId)
+    ? [
+        { doc: "overview", set: `stream-${workId}.phase`, to: "working" },
+        { doc: "overview", set: `stream-${workId}.lastProgress`, to: progressDate(new Date(state.now)) },
+      ]
+    : [];
 
-  return [{ doc: "stream", set: "@phase", to: "working" }, ...(listed ? [{ doc: "overview", set: `stream-${workId}.phase`, to: "working" } as UpdateOp] : [])];
+  return [{ doc: "stream", set: "@phase", to: "working" }, ...row];
 }
 
 /**

@@ -30,6 +30,8 @@ interface Summary {
   readonly domain: string;
   readonly started: string;
   readonly completed: string;
+  /** how the stream left live work; a retrospective that names none landed */
+  readonly outcome: "completed" | "parked";
   readonly summary: string;
   /** the retrospective's bytes, published verbatim */
   readonly file: Buffer;
@@ -171,6 +173,7 @@ function parseSummary(file: Buffer, target = ""): Summary {
     domain: String(attributes.domain),
     started: String(attributes.started),
     completed,
+    outcome: attributes.outcome === "parked" ? ("parked" as const) : ("completed" as const),
     summary: String(attributes.summary),
     file,
     target: `journals/${attributes.domain}/${completed.slice(0, 10)}-${attributes.workId}.mdcx`,
@@ -319,6 +322,7 @@ function renderIndex(summaries: readonly Summary[]): string {
             attributes: {
               domain,
               completed: summary.completed,
+              ...(summary.outcome === "parked" ? { outcome: "parked" as const } : {}),
               path: summary.target,
               summary: summary.summary,
             },
@@ -463,7 +467,8 @@ function preparePublication(
     index: renderIndex(summaries),
     overview: updateOverview(
       overview,
-      [...summaries].sort(compareRecent).slice(0, RECENT_LIMIT),
+      // a parked stream left unfinished, so it is history but never a landing
+      summaries.filter(({ outcome }) => outcome === "completed").sort(compareRecent).slice(0, RECENT_LIMIT),
     ),
     entries: summaries.length,
   };

@@ -6,6 +6,7 @@ workId: {{WORK_ID}}
 domain: {{DOMAIN}}
 started: {{STARTED}}
 completed: {{COMPLETED}}
+outcome: {{COMPLETED_OR_PARKED}}
 summary: "{{ONE_SENTENCE_DELIVERED_OUTCOME}}"
 ---
 # {{WORKSTREAM_TITLE}}

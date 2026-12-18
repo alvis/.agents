@@ -743,6 +743,29 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("ok");
     });
 
+    it("should write the global overview past its soft limit and warn that it is over", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, doc: "overview", ops: [{ replace: "stream-atlas-billing", old: "Layer 1 of the typed state dashboard.", new: "x".repeat(17_000) }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("ok");
+      expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis\/\.agents#533$/);
+      expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(16_384);
+    });
+
+    it("should not warn about an overview within its soft limit", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "overview", ops: [{ set: "stream-atlas-billing.nextAction", to: "Ship it" }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.warning).toBeUndefined();
+    });
+
     it("should write an agent memory within its line limit", () => {
       const tree = createStateTree();
 
@@ -1316,6 +1339,19 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("refused");
       expect(result.text).toMatch(/^refused · nothing written\nop 1 replace journal-2026-12-01-state-lease: journals\.mdcx would be [\d,]+ of 65,536 bytes; move content to a child document$/);
+    });
+
+    it("should cap the global overview at four times the limit, naming what shrinks it", () => {
+      const tree = createStateTree();
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, doc: "overview", ops: [{ replace: "stream-atlas-billing", old: "Layer 1 of the typed state dashboard.", new: "x".repeat(70_000) }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace stream-atlas-billing: overview\.mdcx would be [\d,]+ of 65,536 bytes; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis\/\.agents#533$/);
     });
 
     it("should accept a write that does not grow a document already over the limit, and say it is over", () => {
@@ -2979,6 +3015,75 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] }, depsFor(tree));
 
       expect(result.text).not.toMatch(/verified/);
+    });
+  });
+
+  describe("stale stream rows", () => {
+    const row = `stream-${WORK}`;
+    // an edit to the landed entry writes the overview without touching its stream row
+    const touch: UpdateOp = { replace: "landed-state-lease", old: "The work-stream lease.", new: "The one-writer lease." };
+
+    /**
+     * the overview example with its stream row last progressed on a date
+     * @param date the row's lastProgress
+     * @returns the overview source
+     */
+    function progressed(date: string): string {
+      return edit("overview", "{phase: working, headline: Typed state contract", `{phase: working, lastProgress: ${date}, headline: Typed state contract`);
+    }
+
+    it("should name a row with no progress for more than three days on an overview write, changing nothing", () => {
+      const tree = createStateTree();
+
+      tree.write("overview.mdcx", progressed("2026-12-09"));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "overview", ops: [touch] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.stale).toEqual([WORK]);
+      expect(result.warning).toBeUndefined();
+      expect(attributesOf(tree.read("overview.mdcx"), row)).toMatchObject({ phase: "working", lastProgress: "2026-12-09" });
+    });
+
+    it.each([
+      ["three days old", progressed("2026-12-10")],
+      ["undated", example("overview")],
+    ])("should name no row when the only one is %s", (_name, overview) => {
+      const tree = createStateTree();
+
+      tree.write("overview.mdcx", overview);
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "overview", ops: [touch] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.stale).toBeUndefined();
+    });
+
+    it("should name stale rows only on a write to the overview", () => {
+      const tree = createStateTree();
+
+      tree.write("overview.mdcx", progressed("2026-12-09"));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "working", ops: [{ set: "@focus", to: "Next fixture" }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(result.stale).toBeUndefined();
+    });
+
+    it("should name stale rows and say how they shrink an overview past its soft limit", () => {
+      const tree = createStateTree();
+
+      tree.write("overview.mdcx", progressed("2026-12-09"));
+
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, doc: "overview", ops: [{ replace: row, old: "Layer 1 of the typed state dashboard.", new: "x".repeat(17_000) }] },
+        depsFor(tree),
+      );
+
+      expect(result.status).toBe("ok");
+      expect(result.stale).toEqual([WORK]);
+      expect(result.warning).toContain("check stale streams for forgotten updates");
     });
   });
 });
