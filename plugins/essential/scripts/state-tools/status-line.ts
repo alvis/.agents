@@ -1,5 +1,5 @@
 /**
- * the one text channel every state tool reply travels in: a status line, then the engine's prose. Hosts may show the model only `structuredContent` when a reply carries it, so the outcome rides in the text instead. Grammar: `essential:references/state-tools.md`.
+ * the one text channel every state tool reply travels in: a status line, then the engine's prose. Hosts may show the model only `structuredContent` when a reply carries it, so the outcome rides in the text instead. Grammar: `essential:references/state-tools.md`
  */
 
 /** the outcome of a call, kept inside the server and printed only as the status line */
@@ -53,15 +53,18 @@ export interface ParsedStatus {
 
 const SEPARATOR = " · ";
 const RECOVERY = `${SEPARATOR}recovery=`;
-const VALUED = new Set(["request", "lease", "original"]);
 
 /**
- * keeps a value on one line and free of the part separator
- * @param value the raw value
- * @returns the value, newlines folded to spaces and separators to dashes
+ * serializes a reply into the wire shape, dropping a `<code> · ` prefix the prose repeats
+ * @param reply the reply
+ * @returns the tool result
  */
-function clean(value: string): string {
-  return value.replace(/\s*[\r\n]+\s*/g, " ").replaceAll(SEPARATOR, " - ").trim();
+export function serializeReply(reply: Reply): ToolReply {
+  const prefix = `${reply.status.code}${SEPARATOR}`;
+  const body = reply.text.startsWith(prefix) ? reply.text.slice(prefix.length) : reply.text;
+  const text = body === "" ? formatStatusLine(reply.status) : `${formatStatusLine(reply.status)}\n${body}`;
+
+  return { content: [{ type: "text", text }], ...(reply.isError ? { isError: true as const } : {}) };
 }
 
 /**
@@ -90,19 +93,6 @@ export function formatStatusLine(status: ReplyStatus): string {
 }
 
 /**
- * serializes a reply into the wire shape, dropping a `<code> · ` prefix the prose repeats
- * @param reply the reply
- * @returns the tool result
- */
-export function serializeReply(reply: Reply): ToolReply {
-  const prefix = `${reply.status.code}${SEPARATOR}`;
-  const body = reply.text.startsWith(prefix) ? reply.text.slice(prefix.length) : reply.text;
-  const text = body === "" ? formatStatusLine(reply.status) : `${formatStatusLine(reply.status)}\n${body}`;
-
-  return { content: [{ type: "text", text }], ...(reply.isError ? { isError: true as const } : {}) };
-}
-
-/**
  * reads the status line of a reply
  * @param text the reply text, or its first line
  * @returns the fields the line carries
@@ -113,19 +103,47 @@ export function parseStatusLine(text: string): ParsedStatus {
   const cut = line.indexOf(RECOVERY);
   const head = cut === -1 ? line : line.slice(0, cut);
   const [code = "", effect = "", ...rest] = head.split(SEPARATOR);
-  const fields: Record<string, unknown> = { code, effect };
+  const fields: { -readonly [K in keyof ParsedStatus]: ParsedStatus[K] } = { code, effect };
 
   for (const part of rest) {
     const equals = part.indexOf("=");
-    const key = part.slice(0, equals);
     const value = part.slice(equals + 1);
 
-    if (part === "replayed" || part === "historical") fields[part] = true;
-    else if (key === "items" || key === "reads") fields[key] = value.split(",");
-    else if (VALUED.has(key)) fields[key] = value;
+    switch (equals === -1 ? part : part.slice(0, equals + 1)) {
+      case "replayed":
+        fields.replayed = true;
+        break;
+      case "historical":
+        fields.historical = true;
+        break;
+      case "items=":
+        fields.items = value.split(",");
+        break;
+      case "reads=":
+        fields.reads = value.split(",");
+        break;
+      case "request=":
+        fields.request = value;
+        break;
+      case "lease=":
+        fields.lease = value;
+        break;
+      case "original=":
+        fields.original = value;
+        break;
+    }
   }
 
   if (cut !== -1) fields.recovery = line.slice(cut + RECOVERY.length);
 
-  return fields as unknown as ParsedStatus;
+  return fields;
+}
+
+/**
+ * keeps a value on one line and free of the part separator
+ * @param value the raw value
+ * @returns the value, newlines folded to spaces and separators to dashes
+ */
+function clean(value: string): string {
+  return value.replace(/\s*[\r\n]+\s*/g, " ").replaceAll(SEPARATOR, " - ").trim();
 }
