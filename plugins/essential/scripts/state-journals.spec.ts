@@ -26,6 +26,7 @@ interface Summary {
   readonly completed: string;
   readonly summary: string;
   readonly started?: string;
+  readonly outcome?: "completed" | "parked";
 }
 
 const script = resolve(import.meta.dirname, "state-journals.ts");
@@ -47,6 +48,7 @@ function retrospective(summary: Summary): string {
       domain: summary.domain,
       started: summary.started ?? "2026-09-01",
       completed: summary.completed,
+      ...(summary.outcome === undefined ? {} : { outcome: summary.outcome }),
       summary: summary.summary,
     },
     blocks: [{ prose: `# ${summary.id}` }],
@@ -174,6 +176,17 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     // every non-landed block survives the refresh
     expect(entitiesOf(overview, "awaiting")).toHaveLength(1);
     expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
+  });
+
+  it("should index a parked retrospective with its outcome and keep it out of the landed view, leaving one without an outcome completed", () => {
+    const harness = new JournalHarness();
+    writeFileSync(harness.input, retrospective({ ...current, outcome: "parked" }));
+
+    expect(harness.publish()).toMatchObject({ status: 0, payload: { status: "published", entries: 2 } });
+    const entries = entitiesOf(harness.index(), "journal-entry");
+    expect(entries.find(({ ref }) => ref === `journal-2026-12-06-${WORK}`)?.attributes).toMatchObject({ outcome: "parked" });
+    expect(entries.find(({ ref }) => ref === "journal-2026-12-01-state-lease")?.attributes).not.toHaveProperty("outcome");
+    expect(entitiesOf(harness.overview(), "landed").map(({ ref }) => ref)).toEqual(["landed-state-lease"]);
   });
 
   it("should publish beside AppleDouble sidecars of journal domains and retrospectives, leaving them in place", () => {

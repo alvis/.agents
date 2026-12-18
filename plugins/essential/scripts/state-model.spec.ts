@@ -128,6 +128,20 @@ describe("fn:stateMdcxSchema", () => {
       });
     });
 
+    it("should accept a parked retrospective and its index entry", () => {
+      const retrospective = validate("retrospective", edit("retrospective", "summary: Added", "outcome: parked\nsummary: Added"));
+      const journals = validate("journals", edit("journals", "summary: Added", "outcome: parked, summary: Added"));
+
+      expect(retrospective.json().attributes).toMatchObject({ outcome: "parked" });
+      expect(journals.get("journal-2026-12-01-state-lease", "state")).toMatchObject({ attributes: { outcome: "parked" } });
+    });
+
+    it("should reject an outcome other than completed or parked", () => {
+      expect(() => validate("retrospective", edit("retrospective", "summary: Added", "outcome: abandoned\nsummary: Added"))).toThrow(
+        violation({ selector: "state:retrospective", attribute: "outcome" }),
+      );
+    });
+
     it("should accept a child stream bound to its parent task", () => {
       const source = read("stream").replace(
         /role: root\n[\s\S]*?updated: /,

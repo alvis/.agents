@@ -565,7 +565,7 @@ describe("fn:stateUpdate intents", () => {
 
       expect(result.status).toBe("ok");
       expect(frontOf(tree.read(state), "stream").phase).toBe("working");
-      expect(attributesOf(tree.read("overview.mdcx"), `stream-${WORK}`)).toMatchObject({ phase: "working" });
+      expect(attributesOf(tree.read("overview.mdcx"), `stream-${WORK}`)).toMatchObject({ phase: "working", lastProgress: "2026-12-13" });
       expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ status: "working" });
       expect(attributesOf(tree.read(journal), "event-8-1")).toMatchObject({ eventType: "status", subject: "task-REL01" });
     });
