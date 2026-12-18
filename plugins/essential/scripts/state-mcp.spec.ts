@@ -12,6 +12,7 @@ import { codexPayload } from "../hooks/scripts/state-guard-test-support.ts";
 import { createStateTree, example, WORK } from "./state-codec/test-support.ts";
 import { UNIDENTIFIED, writeCallerRecord } from "./state-tools/caller-record.ts";
 import { workingStream } from "./state-tools/release-test-support.ts";
+import { parseStatusLine } from "./state-tools/status-line.ts";
 import { createStateServer, guardEnforced, TOOL_USE_META } from "./state-mcp.ts";
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
@@ -20,7 +21,6 @@ import type { CallerIdentity } from "./state-tools/caller-record.ts";
 
 /** a tool result as the server sends it */
 interface ToolResult {
-  readonly structuredContent: { readonly code: string; readonly effect: string; readonly requestId?: string };
   readonly content: readonly { readonly type: string; readonly text: string }[];
   readonly isError?: boolean;
 }
@@ -53,6 +53,17 @@ const sandboxes: string[] = [];
 const main: CallerIdentity = { role: "main", session: "session-a" };
 const update = { stream: WORK, dryRun: true, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] };
 const work = (fixture: Fixture): string => join(fixture.stateRoot, "works", WORK);
+/** the reply's status line, read back into fields */
+const status = (result: ToolResult) => parseStatusLine(result.content[0]?.text ?? "");
+/** the prose under the reply's status line */
+const body = (result: ToolResult): string => {
+  const text = result.content[0]?.text ?? "";
+  const newline = text.indexOf("\n");
+
+  return newline === -1 ? "" : text.slice(newline + 1);
+};
+/** a whole-call refusal as the server sends it: the `refused · ` the prose opened with moves into the status line */
+const refusal = (why: string) => ({ content: [{ type: "text", text: `refused · unchanged · recovery=Correct the request\n${why}` }], isError: true });
 
 afterEach(() => {
   for (const child of children.splice(0)) child.kill();
@@ -229,11 +240,11 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const finish = { finish: "task-REL01", proof };
     const narrow = { view: "runnable", fields: ["summary"] };
     const resume = await run("state_read", { stream: WORK, items: [{ view: "brief" }, narrow] });
-    expect(resume.structuredContent).toMatchObject({ items: ["ok", "ok"] });
+    expect(status(resume)).toMatchObject({ items: ["ok", "ok"] });
     const result = await run("state_update", {
       stream: WORK, idempotencyKey: key, ops: [finish, { start: "task-REL02" }], read: [narrow],
     });
-    expect(result.structuredContent).toMatchObject({ effect: "committed", reads: ["ok"] });
+    expect(status(result)).toMatchObject({ effect: "committed", reads: ["ok"] });
     expect(result.content[0]?.text).toContain("task-REL02");
     const persisted = parse(readFileSync(state, "utf8"));
     expect(select(persisted, { ref: finish.finish })[0]?.node).toMatchObject({ attributes: { status: "done" } });
@@ -243,7 +254,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const events = select(parse(after), { node: "state:event", where: { subject: finish.finish } });
     expect(events).toMatchObject([{ node: { attributes: { eventType: "status", summary: "Finished task-REL01" } } }]);
     const replay = await run("state_update", { stream: WORK, replay: key });
-    expect(replay.structuredContent.code).toBe("already_committed");
+    expect(status(replay).code).toBe("already_committed");
     const repeat = await run("state_update", { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [finish] });
     expect(repeat.isError).toBe(true);
     expect(readFileSync(journal, "utf8")).toBe(after);
@@ -285,7 +296,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     ];
     const results = [];
     for (const item of workload) results.push(await call({ ...item, caller: main }));
-    expect(results[2]?.content[0]?.text).toMatch(/^stale/);
+    expect(status(results[2]!).code).toBe("stale");
     if (process.env.STATE_BENCH === "1") console.info(JSON.stringify({
       toolsBytes: bytes(listed.result), calls: results.length, errors: results.filter(item => item.isError).length,
       requestBytes: workload.map(bytes), resultBytes: results.map(bytes),
@@ -302,23 +313,23 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const events = () => readFileSync(journal, "utf8").split("Release proof").length - 1;
     expect((await server.call({ name: "state_update", args: { stream: WORK, ops }, caller: main })).isError).toBe(true);
     expect(events()).toBe(0);
-    const fresh = (await send(server)).structuredContent;
-    expect(fresh).toMatchObject({ code: "ok", effect: "committed", requestId: args.idempotencyKey });
+    const fresh = status(await send(server));
+    expect(fresh).toMatchObject({ code: "ok", effect: "committed", request: args.idempotencyKey });
     expect(events()).toBe(1);
     const restarted = await overStdio({ where });
     const lookup = (replay: string) => restarted.call({ name: "state_update", args: { stream: WORK, replay }, caller: main });
-    const committed = { code: "already_committed", effect: "committed", originalCode: "ok", replayed: true, historical: true };
-    expect((await send(restarted)).structuredContent).toMatchObject(committed);
-    expect((await lookup(args.idempotencyKey)).structuredContent).toMatchObject(committed);
+    const committed = { code: "already_committed", effect: "committed", original: "ok", replayed: true, historical: true };
+    expect(status(await send(restarted))).toMatchObject(committed);
+    expect(status(await lookup(args.idempotencyKey))).toMatchObject(committed);
     const invalid = { code: "invalid_replay", effect: "unchanged" };
-    expect((await lookup(crypto.randomUUID())).structuredContent).toMatchObject(invalid);
-    expect((await send(server, { ...args, ops: [{ ...ops[0], subject: "changed" }] })).structuredContent).toMatchObject(invalid);
+    expect(status(await lookup(crypto.randomUUID()))).toMatchObject(invalid);
+    expect(status(await send(server, { ...args, ops: [{ ...ops[0], subject: "changed" }] }))).toMatchObject(invalid);
     expect((await send(server, args, { ...main, session: "other" })).isError).toBe(true);
     expect((await send(server, { ...args, stream: "other" })).isError).toBe(true);
     expect(events()).toBe(1);
-    expect((await send(server, { ...args, idempotencyKey: crypto.randomUUID() })).structuredContent.code).toBe("ok");
-    expect((await send(restarted)).structuredContent).toMatchObject(committed);
-    expect((await lookup(args.idempotencyKey)).structuredContent).toMatchObject(committed);
+    expect(status(await send(server, { ...args, idempotencyKey: crypto.randomUUID() })).code).toBe("ok");
+    expect(status(await send(restarted))).toMatchObject(committed);
+    expect(status(await lookup(args.idempotencyKey))).toMatchObject(committed);
     expect(events()).toBe(2);
   });
 
@@ -329,13 +340,13 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ record: "sync", subject: "release", summary: "Lease retry" }] };
     const send = (client: Served, payload: Record<string, unknown> = args) => client.call({ name: "state_update", args: payload, caller: main });
     const replay = { stream: WORK, replay: args.idempotencyKey };
-    expect((await send(server)).structuredContent).toMatchObject({ code: "lease_lost", effect: "unchanged", leaseState: "foreign" });
+    expect(status(await send(server))).toMatchObject({ code: "lease_lost", effect: "unchanged", lease: "foreign" });
     const next = await inProcess(where);
-    expect((await send(next, replay)).structuredContent).toMatchObject({ code: "lease_lost", effect: "unchanged", replayed: true });
-    expect((await send(next, { ...args, read: [{ view: "brief" }] })).structuredContent.code).toBe("invalid_replay");
+    expect(status(await send(next, replay))).toMatchObject({ code: "lease_lost", effect: "unchanged", replayed: true });
+    expect(status(await send(next, { ...args, read: [{ view: "brief" }] })).code).toBe("invalid_replay");
     rmSync(join(work(where), "lease.json"));
-    expect((await send(next)).structuredContent.effect).toBe("committed");
-    expect((await send(server)).structuredContent).toMatchObject({ replayed: true, effect: "committed" });
+    expect(status(await send(next)).effect).toBe("committed");
+    expect(status(await send(server))).toMatchObject({ replayed: true, effect: "committed" });
     expect(readFileSync(join(work(where), "state/journal.mdcx"), "utf8").split("Lease retry")).toHaveLength(2);
   });
 
@@ -343,10 +354,10 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
     const replay = crypto.randomUUID();
     const lookup = () => call({ name: "state_update", args: { stream: WORK, replay }, caller: main });
-    expect((await lookup()).structuredContent).toMatchObject({ code: "invalid_replay", effect: "unchanged" });
+    expect(status(await lookup())).toMatchObject({ code: "invalid_replay", effect: "unchanged" });
     const args = { stream: WORK, idempotencyKey: replay, ops: [{ set: "@nextOwner", to: "x", expect: "nobody" }] };
-    expect((await call({ name: "state_update", args, caller: main })).structuredContent.code).toBe("stale");
-    expect((await lookup()).structuredContent).toMatchObject({ code: "stale", effect: "unchanged", replayed: true });
+    expect(status(await call({ name: "state_update", args, caller: main })).code).toBe("stale");
+    expect(status(await lookup())).toMatchObject({ code: "stale", effect: "unchanged", replayed: true });
   });
 
   it.each([false, true])("should finish a leaf once across reconnects, held=%s", async held => {
@@ -357,15 +368,15 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     if (held) await call({ name: "state_stream", args: { stream: WORK, action: "lease", op: "ensure" }, caller: main });
     const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ finish: "task-REL01", summary: "Notes written", evidence: [{ uri: "goal.mdcx#sc-1" }] }], read: [{ view: "runnable" }] };
     const result = await call({ name: "state_update", args, caller: main });
-    expect(result.structuredContent, result.content[0]?.text).toMatchObject({ code: "ok", effect: "committed" });
+    expect(status(result), result.content[0]?.text).toMatchObject({ code: "ok", effect: "committed" });
     expect(result.content[0]?.text).toContain("task-REL02");
     expect(readFileSync(state, "utf8")).toMatch(/status: done.*#task-REL01/);
     const journal = join(work(where), "state/journal.mdcx");
     const after = readFileSync(journal, "utf8");
     expect(after).toContain("Notes written");
-    const replay = { stream: WORK, replay: result.structuredContent.requestId };
+    const replay = { stream: WORK, replay: status(result).request };
     const next = await inProcess(where);
-    expect((await next.call({ name: "state_update", args: replay, caller: main })).structuredContent.code).toBe("already_committed");
+    expect(status(await next.call({ name: "state_update", args: replay, caller: main })).code).toBe("already_committed");
     expect((await next.call({ name: "state_update", args: replay, caller: { ...main, session: "other" } })).isError).toBe(true);
     expect((await next.call({ name: "state_update", args: { ...args, ...replay }, caller: main })).isError).toBe(true);
     expect(readFileSync(journal, "utf8")).toEqual(after);
@@ -388,13 +399,13 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should keep an empty search and a mixed batch usable, but flags missing mutations", async () => {
     const { call } = await inProcess(fixture());
     const empty = await call({ name: "state_find", args: { stream: WORK, text: "zzzqqq", count: true } });
-    expect(empty.structuredContent).toMatchObject({ code: "empty", effect: "unchanged" });
+    expect(status(empty)).toMatchObject({ code: "empty", effect: "unchanged" });
     expect(empty.isError).toBeUndefined();
     const mixed = await call({ name: "state_read", args: { stream: WORK, items: [{ view: "brief" }, { doc: "decisions/missing" }] } });
-    expect(mixed.structuredContent).toMatchObject({ code: "mixed", items: ["ok","not_found"] });
+    expect(status(mixed)).toMatchObject({ code: "mixed", items: ["ok","not_found"] });
     expect(mixed.isError).toBeUndefined();
     const missing = await call({ name: "state_update", caller: main, args: { ...update, stream: "not-here", dryRun: false } });
-    expect(missing.structuredContent).toMatchObject({ code: "not_found", effect: "unchanged" });
+    expect(status(missing)).toMatchObject({ code: "not_found", effect: "unchanged" });
     expect(missing.isError).toBe(true);
   });
 
@@ -402,10 +413,10 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
     const args = { ...update, idempotencyKey: crypto.randomUUID(), dryRun: false, read: [{ doc: "decisions/missing" }] };
     const result = await call({ name: "state_update", caller: main, args });
-    expect(result.structuredContent).toMatchObject({ code: "read_failed", effect: "committed" });
+    expect(status(result)).toMatchObject({ code: "read_failed", effect: "committed" });
     for (const payload of [args, { stream: WORK, replay: args.idempotencyKey }]) {
       const replay = await call({ name: "state_update", caller: main, args: payload });
-      expect(replay.structuredContent).toMatchObject({ code: "already_committed", effect: "committed", originalCode: "read_failed", historical: true, replayed: true });
+      expect(status(replay)).toMatchObject({ code: "already_committed", effect: "committed", original: "read_failed", historical: true, replayed: true });
     }
     expect(result.isError).toBeUndefined();
   });
@@ -413,7 +424,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should refuse a write without a caller record in an empty environment", async () => {
     const { call } = await inProcess(fixture());
 
-    expect(await call({ name: "state_update", args: update })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) });
+    expect(await call({ name: "state_update", args: update })).toEqual(refusal(UNIDENTIFIED));
   });
 
   it("should run a write without a caller record as the main agent's in advisory mode", async () => {
@@ -421,7 +432,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const result = await call({ name: "state_update", args: update });
 
-    expect([result.isError, result.content[0]?.text.split("\n")[0]]).toEqual([undefined, "dry run · would write · atlas-billing state r8 · state.mdcx 2,007 bytes"]);
+    expect([result.isError, body(result).split("\n")[0]]).toEqual([undefined, "dry run · would write · atlas-billing state r8 · state.mdcx 2,007 bytes"]);
   });
 
   it("should record a keyed event once without a caller record in advisory mode, even after a restart", async () => {
@@ -429,8 +440,8 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const env = { ESSENTIAL_STATE_GUARD: "advisory" };
     const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ record: "sync", subject: "release", summary: "Advisory proof" }] };
 
-    expect((await (await inProcess(where, { env })).call({ name: "state_update", args })).structuredContent).toMatchObject({ code: "ok", effect: "committed" });
-    expect((await (await inProcess(where, { env })).call({ name: "state_update", args })).structuredContent).toMatchObject({ code: "already_committed", effect: "committed", replayed: true });
+    expect(status(await (await inProcess(where, { env })).call({ name: "state_update", args }))).toMatchObject({ code: "ok", effect: "committed" });
+    expect(status(await (await inProcess(where, { env })).call({ name: "state_update", args }))).toMatchObject({ code: "already_committed", effect: "committed", replayed: true });
     expect(readFileSync(join(work(where), "state/journal.mdcx"), "utf8").split("Advisory proof")).toHaveLength(2);
   });
 
@@ -439,7 +450,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const [open, status, check] = [await call({ name: "state_stream", args: { action: "open", stream: WORK } }), await call({ name: "state_stream", args: { action: "status", stream: WORK } }), await call({ name: "state_stream", args: { action: "check", stream: WORK } })];
 
-    expect(open).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) });
+    expect(open).toEqual(refusal(UNIDENTIFIED));
     expect([status.isError, check.isError, status.content[0]?.text, check.content[0]?.text]).toEqual([undefined, undefined, expect.stringContaining(WORK), expect.stringMatching(/\S/)]);
     expect([status.content[0]?.text, check.content[0]?.text]).not.toContain(`refused · ${UNIDENTIFIED}`);
   });
@@ -448,7 +459,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
 
     for (const action of ["submit", "complete", "reopen"]) {
-      expect(await call({ name: "state_stream", args: { action, stream: WORK, summary: "Moved." } })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) });
+      expect(await call({ name: "state_stream", args: { action, stream: WORK, summary: "Moved." } })).toEqual(refusal(UNIDENTIFIED));
     }
   });
 
@@ -475,7 +486,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
   it("should report an absent lease release as unchanged", async () => {
     const { call } = await inProcess(fixture());
     const result = await call({ name: "state_stream", args: { action: "lease", op: "release", stream: WORK }, caller: main });
-    expect(result.structuredContent).toMatchObject({ code: "ok", effect: "unchanged" });
+    expect(status(result)).toMatchObject({ code: "ok", effect: "unchanged" });
   });
 
   it("should hold the lease under the record's session rather than a stale environment one", async () => {
@@ -503,13 +514,13 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const diagnostic = replay.content[0]?.text;
 
     expect(guard.status).toBe(0);
-    expect([read.isError, read.content[0]?.text]).toEqual([undefined, expect.stringMatching(/^stream ·/)]);
+    expect([read.isError, status(read).code, body(read)]).toEqual([undefined, "ok", expect.stringMatching(/^stream ·/)]);
     expect({ error: replay.isError, diagnostic, writeRefusal: diagnostic?.includes(UNIDENTIFIED) }).toEqual({
       error: true,
       diagnostic: expect.stringMatching(/PreToolUse.*mcp__state__state_read/),
       writeRefusal: false,
     });
-    expect(write).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) });
+    expect(write).toEqual(refusal(UNIDENTIFIED));
   });
 
   it("should never use a Codex server's checkout when the caller record or its workspace is missing", async () => {
@@ -560,9 +571,9 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const [read, written, memory] = [await call({ name: "state_read", args: { doc: "stream" }, caller: main }), await call({ name: "state_update", args: { dryRun: true, ops: update.ops }, caller: main }), await call({ name: "state_read", args: { doc: "memory", agent: "tech-lead" }, caller: main })];
 
-    expect([read.content[0]?.text.split(" · ")[0], written.content[0]?.text.split(" · ").slice(0, 3)]).toEqual(["stream", ["dry run", "would write", "atlas-billing state r8"]]);
+    expect([body(read).split(" · ")[0], body(written).split(" · ").slice(0, 3)]).toEqual(["stream", ["dry run", "would write", "atlas-billing state r8"]]);
     expect([memory.isError, memory.content[0]?.text]).toEqual([undefined, expect.stringContaining("fact-versioned-imports")]);
-    expect(memory.content[0]?.text).not.toMatch(/^stream ·/);
+    expect(body(memory)).not.toMatch(/^stream ·/);
   });
 
   it("should give a subagent call the session's open stream but its own role", async () => {
@@ -573,7 +584,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const [read, written] = [await call({ name: "state_read", args: { doc: "stream" }, caller: subagent }), await call({ name: "state_update", args: { dryRun: true, ops: update.ops }, caller: subagent })];
 
-    expect([read.isError, read.content[0]?.text.split(" · ")[0], written.isError, written.content[0]?.text]).toEqual([undefined, "stream", true, expect.stringMatching(/^refused · only the main agent writes/)]);
+    expect([read.isError, body(read).split(" · ")[0], written.isError, status(written).code, body(written)]).toEqual([undefined, "stream", true, "refused", expect.stringMatching(/^only the main agent writes/)]);
   });
 
   it("should name the process when neither a record nor the environment names the session", async () => {
@@ -616,14 +627,14 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const { call } = await inProcess(where, { cwd: outside });
 
-    const refusal = { content: [{ type: "text", text: `refused · the state root did not resolve from ${outside}; run resolve-state-workspace --path ${outside} to see why` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) };
+    const unresolved = refusal(`the state root did not resolve from ${outside}; run resolve-state-workspace --path ${outside} to see why`);
 
     expect([
       await call({ name: "state_find", args: { text: "contract" } }),
       await call({ name: "state_read", args: { stream: WORK } }),
       await call({ name: "state_update", args: update, caller: main }),
       await call({ name: "state_stream", args: { action: "status", stream: WORK } }),
-    ]).toEqual([refusal, refusal, refusal, refusal]);
+    ]).toEqual([unresolved, unresolved, unresolved, unresolved]);
   });
 
   it("should flag stale and failed mutations", async () => {
@@ -638,7 +649,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const failed = await call({ name: "state_update", args: { stream: WORK, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] }, caller: main });
 
     expect([stale.isError, failed.isError]).toEqual([true, true]);
-    expect([stale.content[0]?.text, failed.content[0]?.text]).toEqual([expect.stringMatching(/^stale/), expect.stringMatching(/^write failed/)]);
+    expect([status(stale).code, status(failed), body(failed)]).toEqual(["stale", expect.objectContaining({ code: "write_failed", effect: "unknown" }), expect.stringMatching(/^write failed/)]);
   });
 
   it("should flag a lost lease", async () => {
@@ -651,7 +662,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const result = await call({ name: "state_stream", args: { action: "lease", op: "renew", stream: WORK }, caller: main });
 
-    expect([result.isError, result.content[0]?.text.split(" ")[0]]).toEqual([true, "lease_lost"]);
+    expect([result.isError, status(result).code]).toEqual([true, "lease_lost"]);
   });
 });
 
@@ -666,8 +677,8 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     const before = readFileSync(join(work(where), "lease.json"));
     const orphan = await second.call({ name: "state_stream", args, caller: main });
     const foreign = await second.call({ name: "state_stream", args, caller: { ...main, session: "other" } });
-    expect(orphan.structuredContent).toMatchObject({ code: "lease_lost", leaseState: "orphaned" });
-    expect(foreign.structuredContent).toMatchObject({ code: "lease_lost", leaseState: "foreign" });
+    expect(status(orphan)).toMatchObject({ code: "lease_lost", lease: "orphaned" });
+    expect(status(foreign)).toMatchObject({ code: "lease_lost", lease: "foreign" });
     expect(readFileSync(join(work(where), "lease.json"))).toEqual(before);
   });
 
@@ -684,8 +695,8 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
 
     const result = await call({ name: "state_read", args: { stream: WORK, doc: "stream" } });
 
-    expect([result.isError, result.content.length, result.content[0]?.type]).toEqual([undefined, 1, "text"]);
-    expect(result.content[0]?.text).toMatch(/^stream · phase: completed/);
+    expect([Object.keys(result), result.content.length, result.content[0]?.type]).toEqual([["content"], 1, "text"]);
+    expect(result.content[0]?.text).toMatch(/^ok · unchanged\nstream · phase: completed/);
   });
 
   it("should preview a main caller's update", async () => {
@@ -694,7 +705,7 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     const result = await call({ name: "state_update", args: update, caller: main });
 
     expect(result.isError).toBeUndefined();
-    expect(result.content[0]?.text).toMatch(/^dry run · would write · atlas-billing/);
+    expect(result.content[0]?.text).toMatch(/^dry_run · preview\ndry run · would write · atlas-billing/);
   });
 
   it("should take only the record bound to the tool-use id the call arrives with", async () => {
@@ -703,7 +714,7 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     const bound = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" }, toolUseId: "toolu_a" });
     const crossed = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_b" }, toolUseId: "toolu_c" });
 
-    expect([bound.isError, crossed]).toEqual([undefined, { content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) }]);
+    expect([bound.isError, crossed]).toEqual([undefined, refusal(UNIDENTIFIED)]);
   });
 
   it("should still take a record by its arguments when the call carries no tool-use id", async () => {
@@ -715,7 +726,7 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
   it("should refuse the same update when the guard recorded no caller", async () => {
     const { call } = await overStdio({ where: fixture() });
 
-    expect(await call({ name: "state_update", args: update })).toEqual({ content: [{ type: "text", text: `refused · ${UNIDENTIFIED}` }], isError: true, structuredContent: expect.objectContaining({ code: "refused", effect: "unchanged" }) });
+    expect(await call({ name: "state_update", args: update })).toEqual(refusal(UNIDENTIFIED));
   });
 
   it("should let a subagent write its own memory", async () => {
@@ -733,6 +744,6 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     const result = await call({ name: "state_update", args: update, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toMatch(/^refused · only the main agent writes/);
+    expect(result.content[0]?.text).toMatch(/^refused · unchanged · recovery=Correct the request\nonly the main agent writes/);
   });
 });

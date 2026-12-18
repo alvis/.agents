@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { callerKey } from "./caller-record.ts";
 import { openSession } from "./documents.ts";
 
+import type { Reply } from "./status-line.ts";
 import type { StateUpdateInput } from "./update.ts";
-import type { ToolReply } from "../state-mcp.ts";
 
 interface Request {
   readonly owner: string;
@@ -35,16 +35,16 @@ export class Requests {
    * @param replay the request ID to replay, if any
    * @param execute runs the update, staging the documents it will write
    * @param key the durable receipt directory, caller key and arguments, for keyed calls
-   * @returns the tool result
+   * @returns the reply
    */
   run(
     root: string,
     owner: string,
     input: StateUpdateInput,
     replay: string | undefined,
-    execute: (input: StateUpdateInput, stage: (documents: ReadonlyMap<string, string>) => void) => ToolReply,
+    execute: (input: StateUpdateInput, stage: (documents: ReadonlyMap<string, string>) => void) => Reply,
     key?: { directory: string; id?: string; args: unknown },
-  ): ToolReply {
+  ): Reply {
     if (replay && this.#evicted.has(replay))
       return receipt("reconcile", "unknown", "Request evicted. Reconcile the original intent against state and journal before writing again");
     if (key && (key.id || (replay && !this.#entries.has(replay)))) {
@@ -95,8 +95,8 @@ export class Requests {
         }
       });
       if (!request.after.size) return result;
-      request.pending = result.structuredContent.code === "lease_lost" && matches(request.before);
-      return { ...result, structuredContent: { ...result.structuredContent, requestId: id } };
+      request.pending = result.status.code === "lease_lost" && matches(request.before);
+      return { ...result, status: { ...result.status, requestId: id } };
     } catch {
       return receipt(
         "reconcile",
@@ -114,12 +114,12 @@ export class Requests {
  * @param effect whether the state changed
  * @param text the recovery step
  * @param requestId the request to replay later, if any
- * @returns the tool result
+ * @returns the reply
  */
-function receipt(code: string, effect: string, text: string, requestId?: string): ToolReply {
+function receipt(code: string, effect: string, text: string, requestId?: string): Reply {
   return {
-    content: [{ type: "text", text }],
-    structuredContent: { code, effect, ...(requestId && { requestId }) },
+    text,
+    status: { code, effect, ...(requestId && { requestId }) },
     ...(effect === "committed" || code === "ok" || code === "read_failed" ? {} : { isError: true as const }),
   };
 }
@@ -138,7 +138,7 @@ const refusalRecovery = "Read current state and journal, then use a fresh key fo
  * @param scope the caller, workspace and stream the key belongs to
  * @param binding the digest of the original arguments, or undefined for a lookup by ID
  * @param execute runs the update, staging the documents it will write
- * @returns the tool result
+ * @returns the reply
  */
 function keyed(
   root: string,
@@ -147,8 +147,8 @@ function keyed(
   id: string,
   scope: string,
   binding: string | undefined,
-  execute: (stage: (documents: ReadonlyMap<string, string>) => void) => ToolReply,
-): ToolReply {
+  execute: (stage: (documents: ReadonlyMap<string, string>) => void) => Reply,
+): Reply {
   const uncertain = () => receipt("reconcile", "unknown", "Inspect state and journal before issuing another key", id);
   const path = join(directory, digest(id));
   const lock = path + ".lock";
@@ -190,7 +190,7 @@ function keyed(
       if (verdict === "ok" || verdict === "read_failed") {
         if (!files.length) return uncertain();
         const result = receipt("already_committed", "committed", "Original transaction committed. Read current state separately", id);
-        return { ...result, structuredContent: { ...result.structuredContent, replayed: true, historical: true, originalCode: verdict } };
+        return { ...result, status: { ...result.status, replayed: true, historical: true, originalCode: verdict } };
       }
       if (!verdict.startsWith("unchanged:")) return uncertain();
       const code = verdict.slice("unchanged:".length);
@@ -199,7 +199,7 @@ function keyed(
       if (!binding || !retry) {
         const recovery = retry ? leaseRecovery : refusalRecovery;
         const result = receipt(code, "unchanged", recovery, id);
-        return { ...result, structuredContent: { ...result.structuredContent, replayed: true, recovery } };
+        return { ...result, status: { ...result.status, replayed: true, recovery } };
       }
       ftruncateSync(fd, 0);
     }
@@ -222,16 +222,16 @@ function keyed(
       writeFileSync(claim, staged + "\n");
       fsyncSync(claim);
     });
-    const { code, effect } = result.structuredContent;
+    const { code, effect } = result.status;
     const unchanged = effect === "unchanged";
     if (unchanged || (effect === "committed" && staged)) {
-      const verdict = unchanged ? "unchanged:" + code : String(code);
+      const verdict = unchanged ? "unchanged:" + code : code;
       const checksum = digest([id, scope, binding, staged ?? "[]", verdict].join("\n"));
       writeFileSync(claim, (staged ? "" : "[]\n") + verdict + "\n" + checksum + "\n");
       fsyncSync(claim);
     }
     const recovery = unchanged ? (code === "lease_lost" && staged ? leaseRecovery : refusalRecovery) : undefined;
-    return { ...result, structuredContent: { ...result.structuredContent, requestId: id, ...(recovery && { recovery }) } };
+    return { ...result, status: { ...result.status, requestId: id, ...(recovery && { recovery }) } };
   } catch {
     return uncertain();
   } finally {
