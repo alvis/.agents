@@ -28,7 +28,7 @@ function fixture() {
           [journal, "new"],
         ]),
       );
-      if (fault === "blocked") return { content: [], structuredContent: { code: "lease_lost" } };
+      if (fault === "blocked") return { text: "", status: { code: "lease_lost", effect: "unchanged" } };
       if (fault !== "before") write(journal);
       if (fault === "after") write(state);
       throw new Error("interrupted");
@@ -46,28 +46,28 @@ describe("transaction replay", () => {
       return new Requests().run(root, "owner", input, undefined, (_, stage) => {
         calls++;
         stage(new Map([["works/demo/state.mdcx", "new"]]));
-        if (calls === 1) return { content: [], structuredContent: { code: "lease_lost", effect: "unchanged" } };
-        concurrent = send().structuredContent;
+        if (calls === 1) return { text: "", status: { code: "lease_lost", effect: "unchanged" } };
+        concurrent = send().status;
         change();
-        return { content: [], structuredContent: { code: "ok", effect: "committed" } };
+        return { text: "", status: { code: "ok", effect: "committed" } };
       }, key);
     }
-    expect(send().structuredContent.effect).toBe("unchanged");
+    expect(send().status.effect).toBe("unchanged");
     if (changed) change();
-    expect(send().structuredContent.effect).toBe(changed ? "unchanged" : "committed");
+    expect(send().status.effect).toBe(changed ? "unchanged" : "committed");
     if (!changed) expect(concurrent).toMatchObject({ code: "reconcile", effect: "unknown" });
     const path = join(key.directory, readdirSync(key.directory)[0]);
     writeFileSync(path, readFileSync(path, "utf8").slice(0, -1));
-    expect(send().structuredContent).toMatchObject({ code: "reconcile", effect: "unknown" });
+    expect(send().status).toMatchObject({ code: "reconcile", effect: "unknown" });
     expect(calls).toBe(changed ? 1 : 2);
   });
 
   it("should reconcile an evicted local request even when no durable receipt exists", () => {
     const { run } = fixture();
-    const id = run("blocked").structuredContent.requestId as string;
+    const id = run("blocked").status.requestId as string;
     // Fill the entire 32-entry replay window after the first request.
     for (let index = 0; index < 32; index++) run("blocked");
-    expect(run("blocked", id).structuredContent).toMatchObject({ code: "reconcile", effect: "unknown" });
+    expect(run("blocked", id).status).toMatchObject({ code: "reconcile", effect: "unknown" });
   });
 
   it("should reserve a key before writing and never repeats a partial transaction", () => {
@@ -78,14 +78,14 @@ describe("transaction replay", () => {
     function send() {
       return new Requests().run(root, "private-session", input, undefined, (_, stage) => {
         calls++;
-        expect(send().structuredContent.code).toBe("reconcile");
+        expect(send().status.code).toBe("reconcile");
         stage(new Map([["works/demo/state.mdcx", "private content"], ["works/demo/journal.mdcx", "private event"]]));
         writeFileSync(join(root, "works/demo/journal.mdcx"), "private event");
         throw new Error("lost lease");
       }, key);
     }
-    expect(send().structuredContent.code).toBe("reconcile");
-    expect(send().structuredContent.code).toBe("reconcile");
+    expect(send().status.code).toBe("reconcile");
+    expect(send().status.code).toBe("reconcile");
     expect(calls).toBe(1);
     const proof = readFileSync(join(directory, readdirSync(directory)[0]), "utf8");
     expect(proof).not.toMatch(/private|task-REL01/);
@@ -95,18 +95,18 @@ describe("transaction replay", () => {
   it.each(["before", "during", "after"])("should reconcile an interruption %s commit without repeating it", (fault) => {
     const { run, calls } = fixture();
     const result = run(fault);
-    const id = result.structuredContent.requestId as string;
+    const id = result.status.requestId as string;
     expect(id).toBeTruthy();
-    expect(run(fault, id).structuredContent.code).toBe(fault === "after" ? "already_committed" : "reconcile");
+    expect(run(fault, id).status.code).toBe(fault === "after" ? "already_committed" : "reconcile");
     expect(calls()).toBe(1);
   });
 
   it.each([false, true])("should allow one lease retry only at the original revision, changed=%s", (changed) => {
     const { run, calls, change } = fixture();
-    const id = run("blocked").structuredContent.requestId as string;
+    const id = run("blocked").status.requestId as string;
     if (changed) change();
     run("blocked", id);
-    expect(run("blocked", id).structuredContent.code).toBe("reconcile");
+    expect(run("blocked", id).status.code).toBe("reconcile");
     expect(calls()).toBe(changed ? 1 : 2);
   });
 });

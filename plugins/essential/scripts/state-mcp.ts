@@ -18,22 +18,16 @@ import { stateFind } from "./state-tools/find.ts";
 import { isIntent } from "./state-tools/intents.ts";
 import { Requests } from "./state-tools/requests.ts";
 import { stateRead } from "./state-tools/read.ts";
+import { serializeReply } from "./state-tools/status-line.ts";
 import { newStreamSession, READ_ONLY, stateStream } from "./state-tools/stream.ts";
 import { stateUpdate } from "./state-tools/update.ts";
 
 import type { CallerRecord } from "./state-tools/caller-record.ts";
 import type { StateFindInput, StateFindResult } from "./state-tools/find.ts";
 import type { StateReadInput, StateReadResult } from "./state-tools/read.ts";
+import type { Reply } from "./state-tools/status-line.ts";
 import type { StreamInput, StreamSession, StreamResult } from "./state-tools/stream.ts";
 import type { Caller, StateUpdateInput, StateUpdateResult } from "./state-tools/update.ts";
-
-/** one reply of a tool: the engine's prose as one text item */
-export type ToolReply = {
-  readonly structuredContent: Record<string, unknown>;
-  readonly content: { readonly type: "text"; readonly text: string }[];
-  /** true only when the whole call or batch was refused, never for one failed item of a batch */
-  readonly isError?: true;
-};
 
 /** what the server is handed rather than reading itself; a test seam */
 export interface StateServerOptions {
@@ -77,7 +71,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
    * @param record the call's caller record, if any
    * @returns the absolute root, or the refusal when it does not resolve
    */
-  const stateRoot = (tool: string, record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: ToolReply } => {
+  const stateRoot = (tool: string, record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: Reply } => {
     const from = record?.cwd ?? project;
 
     if (from === undefined) return { refusal: refused(`refused · ${tool} cannot identify the project without a matching state guard caller record containing the workspace cwd. In Codex, trust Essential’s hooks and retry. If using functions.exec, verify the host sends PreToolUse for mcp__state__${tool} with the workspace cwd, session_id and matching tool_input.`) };
@@ -121,11 +115,11 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
       const record = takeCallerRecord("state_find", args, { ...records, ...toolUse(ctx) });
       const located = stateRoot("state_find", record);
 
-      if ("refusal" in located) return located.refusal;
+      if ("refusal" in located) return serializeReply(located.refusal);
 
       const result = stateFind(located.root, args as StateFindInput);
 
-      return reply(result);
+      return serializeReply(reply(result));
     },
   );
 
@@ -136,11 +130,11 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
       const record = takeCallerRecord("state_read", args, { ...records, ...toolUse(ctx) });
       const located = stateRoot("state_read", record);
 
-      if ("refusal" in located) return located.refusal;
+      if ("refusal" in located) return serializeReply(located.refusal);
 
       const result = stateRead(located.root, withOpenStream(args as StateReadInput, sessionFor(located.root, record)));
 
-      return reply(result);
+      return serializeReply(reply(result));
     },
   );
 
@@ -150,15 +144,15 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     (args, ctx) => {
       const record = takeCallerRecord("state_update", args, { ...records, ...toolUse(ctx) });
 
-      if (record === undefined && enforced) return refused(`refused · ${UNIDENTIFIED}`);
+      if (record === undefined && enforced) return serializeReply(refused(`refused · ${UNIDENTIFIED}`));
 
       const located = stateRoot("state_update", record);
 
-      if ("refusal" in located) return located.refusal;
+      if ("refusal" in located) return serializeReply(located.refusal);
 
       const session = sessionFor(located.root, record);
       const input = withOpenStream(args as unknown as StateUpdateInput, session);
-      const execute = (payload: StateUpdateInput, staged?: (documents: ReadonlyMap<string, string>) => void): ToolReply => {
+      const execute = (payload: StateUpdateInput, staged?: (documents: ReadonlyMap<string, string>) => void): Reply => {
         const directory = (id: string) => join(located.root, "works", id);
         const lease = session.leases.access(directory);
         let blocked: StreamResult | undefined;
@@ -182,17 +176,18 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
         });
         return reply(blocked ?? { ...result, text: session.leases.scrub(result.text) }, true);
       };
-      if (args.idempotencyKey && !args.stream) return refused("Name the stream explicitly so the request survives a restart");
+      if (args.idempotencyKey && !args.stream) return serializeReply(refused("Name the stream explicitly so the request survives a restart"));
       if (!input.dryRun && input.stream && input.ops?.some(op => isIntent(op) || "append" in op || "insert" in op) && !args.idempotencyKey)
-        return refused("Supply a fresh idempotencyKey UUID before appending. Reuse it with identical arguments after a lost reply");
+        return serializeReply(refused("Supply a fresh idempotencyKey UUID before appending. Reuse it with identical arguments after a lost reply"));
       // advisory mode runs every unrecorded call as the main agent's, so its keyed writes share one restart-stable owner
       const owner = record?.role === "main" && record.session ? [record.cwd ?? project ?? cwd, record.session] : record === undefined && !enforced && args.idempotencyKey ? [project ?? cwd, "advisory"] : undefined;
       if (!owner || !input.stream || input.dryRun) {
-        if (args.idempotencyKey) return refused("Keyed writes require an authenticated main session and stream");
-        return args.replay ? refused("Replay requires the original authenticated main session") : execute(input);
+        if (args.idempotencyKey) return serializeReply(refused("Keyed writes require an authenticated main session and stream"));
+        return serializeReply(args.replay ? refused("Replay requires the original authenticated main session") : execute(input));
       }
-      return requests.run(located.root, JSON.stringify([located.root, realpathSync(owner[0]), owner[1]]), input, args.replay, execute,
-        { directory: join(env.HOME ?? homedir(), ".agents", "state-requests"), id: args.idempotencyKey, args });
+      // serialized after the replay wrapper, so the request ID and replay flags reach the status line
+      return serializeReply(requests.run(located.root, JSON.stringify([located.root, realpathSync(owner[0]), owner[1]]), input, args.replay, execute,
+        { directory: join(env.HOME ?? homedir(), ".agents", "state-requests"), id: args.idempotencyKey, args }));
     },
   );
 
@@ -205,17 +200,17 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
     (args, ctx) => {
       const record = takeCallerRecord("state_stream", args, { ...records, ...toolUse(ctx) });
 
-      if (record === undefined && (args.action === "check-plan" || (enforced && !READ_ONLY.has(args.action)))) return refused(`refused · ${UNIDENTIFIED}`);
+      if (record === undefined && (args.action === "check-plan" || (enforced && !READ_ONLY.has(args.action)))) return serializeReply(refused(`refused · ${UNIDENTIFIED}`));
 
       const located = stateRoot("state_stream", record);
 
-      if ("refusal" in located) return located.refusal;
+      if ("refusal" in located) return serializeReply(located.refusal);
 
       const invalid = invalidAction(args);
-      if (invalid) return refused(invalid);
+      if (invalid) return serializeReply(refused(invalid));
       const result = stateStream(sessionFor(located.root, record), args as unknown as StreamInput);
 
-      return reply(result, !READ_ONLY.has(args.action), args.action === "check-plan");
+      return serializeReply(reply(result, !READ_ONLY.has(args.action), args.action === "check-plan"));
     },
   );
 
@@ -294,9 +289,9 @@ const recovery = {
  * @param result the engine outcome
  * @param mutation whether the call could have written
  * @param preview whether the call only previewed a write
- * @returns the tool result
+ * @returns the reply, its status not yet serialized
  */
-function reply(result: Outcome, mutation = false, preview = false): ToolReply {
+function reply(result: Outcome, mutation = false, preview = false): Reply {
   const { status, text } = result;
   const items = "results" in result ? result.results?.map(item => item.status) : undefined;
   const reads = "readStatuses" in result ? result.readStatuses : undefined;
@@ -310,8 +305,8 @@ function reply(result: Outcome, mutation = false, preview = false): ToolReply {
     : mutation && !("unchanged" in result && result.unchanged) && (status === "ok" || status === "needs_repair") ? "committed" : "unchanged";
   const next = code === "read_failed" ? "Retry only the read" : code === "mixed" ? "Retry only failed items" : recovery[code];
   return {
-    content: [{ type: "text", text }],
-    structuredContent: { code, effect, ...(items && { items }), ...(reads && { reads }),
+    text,
+    status: { code, effect, ...(items && { items }), ...(reads && { reads }),
       ...("leaseState" in result && { leaseState: result.leaseState }), ...(next && { recovery: next }) },
     ...(!mixed && !success(status) ? { isError: true as const } : {}),
   };
@@ -320,9 +315,9 @@ function reply(result: Outcome, mutation = false, preview = false): ToolReply {
 /**
  * a whole-call refusal
  * @param text why
- * @returns the tool result, marked as an error
+ * @returns the reply, marked as an error
  */
-function refused(text: string): ToolReply {
+function refused(text: string): Reply {
   return reply({ status: "refused", text });
 }
 
