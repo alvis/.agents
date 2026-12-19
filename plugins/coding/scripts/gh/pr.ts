@@ -563,31 +563,45 @@ async function assertPostedReview(
   if (pull.state !== "open") throw new WrapperError("only an open pull request can be marked ready");
   if (pull.head.sha !== binding.head_oid || pull.base.sha !== binding.base_oid || pull.base.ref !== binding.base_ref)
     throw new WrapperError("the review does not cover the pull request's current head and base; review the current head first");
-  const pages = await api<Review[][]>(repository, `repos/${repository.owner}/${repository.repo}/pulls/${pull.number}/reviews?per_page=100`, {
-    paginate: true,
-  });
-  const reviews = pages.flat();
-  const review = reviews.find((candidate) => candidate.id === reviewId);
-  if (review === undefined) throw new WrapperError(`review ${reviewId} is not posted on this pull request`);
-  const byPublisher = (candidate: Review): boolean => candidate.user?.login.toLowerCase() === binding.publisher_login.toLowerCase();
-  if (!byPublisher(review)) throw new WrapperError(`review ${reviewId} was not posted by the receipt's publisher`);
-  if (review.commit_id !== binding.head_oid) throw new WrapperError(`review ${reviewId} is not of the current head`);
-  if (review.state !== SUBMITTED_STATES[binding.submitted_event ?? ""])
-    throw new WrapperError(`review ${reviewId} is ${review.state.toLowerCase()}, not the submitted review the receipt published`);
-  // a later submitted review with a body by the publisher on the same head replaces this one as its verdict; a reply in a
-  // review thread is posted as an empty-bodied review of its own and carries no verdict
-  const latest = Math.max(
-    ...reviews
-      .filter(
-        (candidate) =>
-          byPublisher(candidate) && candidate.commit_id === binding.head_oid && candidate.state !== "PENDING" && candidate.body.trim() !== "",
-      )
-      .map((candidate) => candidate.id),
-  );
-  if (latest !== reviewId) throw new WrapperError(`review ${reviewId} is superseded by the publisher's later review ${latest} of the same head`);
+  if (pull.user?.login.toLowerCase() !== binding.pr_author_login.toLowerCase())
+    throw new WrapperError("the approval receipt names another pull request author");
+  let body: unknown;
+  if (binding.submitted_event === null) {
+    const { selectConversationReview } = await import("../../skills/pr/scripts/review-publication.ts");
+    const pages = await api<unknown[][]>(repository, `repos/${repository.owner}/${repository.repo}/issues/${pull.number}/comments?per_page=100`, {
+      paginate: true,
+    });
+    const comment = selectConversationReview(pages.flat(), binding.publisher_login);
+    if (comment?.id !== reviewId) throw new WrapperError(`review comment ${reviewId} is not posted by the publisher on this pull request`);
+    body = comment.body;
+  } else {
+    const pages = await api<Review[][]>(repository, `repos/${repository.owner}/${repository.repo}/pulls/${pull.number}/reviews?per_page=100`, {
+      paginate: true,
+    });
+    const reviews = pages.flat();
+    const review = reviews.find((candidate) => candidate.id === reviewId);
+    if (review === undefined) throw new WrapperError(`review ${reviewId} is not posted on this pull request`);
+    const byPublisher = (candidate: Review): boolean => candidate.user?.login.toLowerCase() === binding.publisher_login.toLowerCase();
+    if (!byPublisher(review)) throw new WrapperError(`review ${reviewId} was not posted by the receipt's publisher`);
+    if (review.commit_id !== binding.head_oid) throw new WrapperError(`review ${reviewId} is not of the current head`);
+    if (review.state !== SUBMITTED_STATES[binding.submitted_event ?? ""])
+      throw new WrapperError(`review ${reviewId} is ${review.state.toLowerCase()}, not the submitted review the receipt published`);
+    // a later submitted review with a body by the publisher on the same head replaces this one as its verdict; a reply in a
+    // review thread is posted as an empty-bodied review of its own and carries no verdict
+    const latest = Math.max(
+      ...reviews
+        .filter(
+          (candidate) =>
+            byPublisher(candidate) && candidate.commit_id === binding.head_oid && candidate.state !== "PENDING" && candidate.body.trim() !== "",
+        )
+        .map((candidate) => candidate.id),
+    );
+    if (latest !== reviewId) throw new WrapperError(`review ${reviewId} is superseded by the publisher's later review ${latest} of the same head`);
+    body = review.body;
+  }
   const variant = PASSING_VARIANTS.find((candidate) => {
     const payload = receipt.ci_variants![candidate].payload_utf8_base64;
-    return (JSON.parse(Buffer.from(payload, "base64").toString("utf8")) as { body: string }).body === review.body;
+    return (JSON.parse(Buffer.from(payload, "base64").toString("utf8")) as { body: string }).body === body;
   });
   if (variant === undefined)
     throw new WrapperError(

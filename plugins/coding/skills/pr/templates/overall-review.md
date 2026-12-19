@@ -1,6 +1,6 @@
 # Overall review body template
 
-Fill this and submit it as the review `body`, in the voice from [review-tone.md](../directions/review-tone.md). Always populate Goal and Requirements, Tests, Standards, Reuse and Minimality, and Verdict. Drop any other section that would be empty rather than writing "None" under a heading. Detail lives in the inline comments; this is the map, and it should be actionable in under a minute. Render inline comments through [inline-review.md](inline-review.md).
+Fill this and submit it as the review `body`, in the voice from [review-tone.md](../directions/review-tone.md). Always populate Goal and Requirements, Tests, Standards, Reuse and Minimality, and Verdict. Drop any other section that would be empty rather than writing "None" under a heading. Include each finding’s location, explanation and evidence here. When [publication routing](../directions/review-publishing.md#publish) permits inline comments, render them through [inline-review.md](inline-review.md).
 
 ```markdown
 📌
@@ -94,7 +94,7 @@ Notes for the sections where the guidance is not self-evident:
 - **Opening marker** — render `📌` on its own line, then a blank line and the review facts prefixed by the review's result: `❌ Changes requested.`, `❌ CI failed.`, or `❌ Changes requested, CI failed.` for a failure; `⏳ CI running.` while CI runs; `⏸️ CI not run.` when CI has [not run](../directions/create-update.md#poll-contract); `⚠️ Not fully verified.` for a review trust cap; `✅✋ Passed, awaiting human approval.` for an uncapped pass with green CI that still needs required human sign-off; or `✅ Passed.` after every recorded gate passes. A known failure takes precedence over a pending or not-run state. End the line with the zone square: `🟩` green, `🟨` yellow, `🟥` red, `⬛` black. Preserve one space between `{{zone}}`, `zone`, and `{{zone_glyph}}`.
 - **Section headings** — every `###` heading starts with its template emoji; use Title Case exactly as shown, preserving conjunctions and prepositions such as “and” and “to”; never emit an unprefixed review section.
 - **Opening paragraph** — lead with the judgement, not a summary of the diff the author already knows: "This gets the retry logic right and the shape is good; two things need to change before it merges." Name the zone when it is not green, and lead with it when it is black.
-- **Markers** — every bullet opens with the same marker its inline comment carries, per [review-tone.md](../directions/review-tone.md): a P0–P4 badge when the finding claims a consequence, a tag when it demands a process step, an emoji when it demands nothing. The body and the inline comment must not disagree about a finding's level.
+- **Markers** — every bullet opens with the same marker as its inline comment, if any, per [review-tone.md](../directions/review-tone.md): a P0–P4 badge when the finding claims a consequence, a tag when it demands a process step, an emoji when it demands nothing. The body and the inline comment must not disagree about a finding's level.
 - **Alerts** — at most one per section, and only where it changes what the author does next; [review-tone.md](../directions/review-tone.md) owns which alert means what. `> [!CAUTION]` opens *Must Change* under a substantive `REQUEST_CHANGES` that was not capped — a self-authored review still reports the blockers, while a cap prevents a merge-blocking assertion from evidence the review cannot trust. `> [!TIP]` opens *Worth Considering* only under a substantive `PASS`, and carries the single highest-value optional improvement. An alert whose section is dropped is dropped with it.
 - **Goal and Requirements** — state whether the change matches its stated goal and spec and whether the implementation actually delivers each behavioral requirement. Say *skipped — goal/spec unknown* only for external goal/spec alignment. Render a deviation from the specification that Additional Notes fails to capture as an unanchored chore; an outstanding chore drives the verdict to request changes exactly as any other does.
 - **Tests** — answer whether these tests would fail if the implementation broke. "Coverage is fine" is not a verdict.
@@ -107,7 +107,7 @@ Notes for the sections where the guidance is not self-evident:
 
 *Verdict* is the one section that is never dropped, and it carries its own heading so the closing alert is never read as part of the exclusion list above it. Close it with the verdict in one sentence.
 
-`{{verdict_alert}}` is not a free choice. Resolve it from the **substantive verdict**, live CI, and declared human sign-off requirement, never from the submitted event. First matching row wins:
+`{{verdict_alert}}` is not a free choice. Resolve it from the **substantive verdict**, live CI, and declared human sign-off requirement, never from the submitted event. On conversation reviews the publisher appends the independent verdict and any trust caps separately so the CI result cannot obscure them. First matching row wins:
 
 | Substantive verdict, and what happened to it | `{{verdict_alert}}` |
 |---|---|

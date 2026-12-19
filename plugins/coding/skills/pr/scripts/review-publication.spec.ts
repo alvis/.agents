@@ -46,6 +46,7 @@ interface RunOptions {
   /** how the rules API refuses: `plan` as for a private repository on GitHub Free, `forbidden` as for a rate limit or missing permission */
   rulesRefusal?: "plan" | "forbidden";
   existingReview?: Record<string, unknown>;
+  commentPages?: readonly (readonly Record<string, unknown>[])[];
   reviewAfterCi?: Record<string, unknown>;
   checkRuns?: string;
   prEvents?: readonly Record<string, unknown>[];
@@ -2763,16 +2764,6 @@ describe.concurrent("cmd:review-publication", () => {
     ]);
   });
 
-  it("should keep passing review content independent of whether its publisher authored the PR", () => {
-    const selfReview = createReviewPublicationReceipt({
-      ...review,
-      target: { ...common.target, pr_author_login: "publisher" },
-    });
-    expect(approvedBody(selfReview, "green")).toBe(
-      approvedBody(receipt, "green"),
-    );
-  });
-
   it("should reject the retired APPROVE AI outcome", () => {
     expect(() =>
       createReviewPublicationReceipt({
@@ -2799,45 +2790,100 @@ describe.concurrent("cmd:review-publication", () => {
     ]);
   });
 
-  it("should publish a passing AI review as COMMENT when its publisher authored the PR", async () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      target: { ...common.target, pr_author_login: "publisher" },
-    });
-    const result = await runCommand(approval, { author: "publisher" });
+  it("should publish the full self-authored review once and edit that comment for CI and new evidence", async () => {
+    const target = { ...common.target, pr_author_login: "Publisher" };
+    const approval = validateReviewPublicationReceipt(createReviewPublicationReceipt({ ...review, target }));
+    const author = "PUBLISHER";
+    const posted = await runCommand(approval, { author, checkRuns: checkRunPages(runningRun) });
 
-    expect(approval.binding).toMatchObject({
-      substantive_verdict: "PASS",
-      submitted_event: "COMMENT",
+    expect(approval.binding).toMatchObject({ substantive_verdict: "PASS", submitted_event: null });
+    expect(posted.status, posted.stderr).toBe(0);
+    expect(JSON.parse(posted.stdout)).toMatchObject({ review_id: 91, ci_state: "pending" });
+    const pendingBody = approvedBody(approval, "pending");
+    expect(pendingBody).toContain(approvedBody(receipt, "pending").trimEnd());
+    for (const detail of [finding.body, finding.evidence, review.assessment.tests.execution.evidence, review.assessment.verdict_sentence])
+      expect(pendingBody).toContain(detail);
+    const comment = { id: 91, user: { login: author }, body: pendingBody };
+    const others = [{ ...comment, id: 90, user: { login: "other" } }, { ...comment, id: 89, body: "Thanks!" }];
+    const updated = await runCommand(approval, { action: "update", author, commentPages: [others, [comment]] });
+    const greenBody = approvedBody(approval, "green");
+    const live = { ...comment, body: greenBody };
+    const next = createReviewPublicationReceipt({
+      ...review,
+      target,
+      assessment: { ...review.assessment, summary: "The additional boundary input also passed." },
     });
-    expect(result.status).toBe(0);
-    expect(result.writes.map((write) => JSON.parse(write.body).event)).toEqual([
-      "COMMENT",
-    ]);
-    const payload = JSON.parse(result.writes[0]!.body);
-    expect(payload.body).toMatch(/^📌\n\n✅/);
-    expect(payload.body).toContain("> [!NOTE]");
-    expect(payload.body).not.toContain("> [!WARNING]");
+    const revised = await runCommand(next, { author, commentPages: [others, [live]] });
+    const unchanged = await runCommand(approval, { action: "update", author, commentPages: [[live]] });
+
+    expect(unchanged).toMatchObject({ status: 0, writes: [] });
+    for (const [result, method, endpoint, body] of [
+      [posted, "POST", "issues/35/comments", pendingBody],
+      [updated, "PATCH", "issues/comments/91", greenBody],
+      [revised, "PATCH", "issues/comments/91", approvedBody(next, "green")],
+    ] as const) {
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.writes).toEqual([{
+        arguments: ["api", "--hostname", "github.com", "--method", method, "repos/example/project/" + endpoint, "--input", "-"],
+        body: JSON.stringify({ body }) + "\n",
+        operation: "write",
+      }]);
+      expect(result.records.flatMap((record) => record.arguments).filter((arg) =>
+        /\/pulls\/(?:35\/)?(?:reviews|comments)\b/.test(arg) || arg === "graphql" || arg === "review",
+      )).toEqual([]);
+    }
   });
+
+  it("should refuse ambiguous self-authored review edits and inline replies before writing", async () => {
+    const author = "publisher";
+    const target = { ...common.target, pr_author_login: author };
+    const approval = createReviewPublicationReceipt({ ...review, target });
+    const comment = { id: 91, user: { login: author }, body: approvedBody(approval, "pending") };
+    const ambiguous = await runCommand(approval, { author, commentPages: [[comment], [{ ...comment, id: 92 }]] });
+    const stale = await runCommand(approval, { action: "update", author, commentPages: [[{ ...comment, id: 92 }]] });
+    const inline = await runCommand(createReviewPublicationReceipt({ ...reply, target }), { author });
+
+    for (const result of [ambiguous, stale, inline]) {
+      expect(result.status).not.toBe(0);
+      expect(result.writes).toEqual([]);
+    }
+  });
+
+  const cappedReview = {
+    ...review,
+    assessment: {
+      ...review.assessment,
+      findings: [{ ...finding, kind: null, priority: "P1" }],
+      substantive_verdict: "REQUEST_CHANGES",
+      tests: { ...review.assessment.tests, confidence: "unconvincing" },
+      trust_caps: ["tests-unconvincing"],
+      alerts: {
+        must_change: null,
+        worth_considering: null,
+        unanchored: null,
+      },
+    },
+  } as const;
+
+  it.each(["green", "red", "pending", "not_run", "no_checks"] as const)(
+    "should preserve the self-authored blocking verdict and trust cap when CI is %s",
+    (state) => {
+      const approval = createReviewPublicationReceipt({
+        ...cappedReview,
+        target: { ...common.target, pr_author_login: common.publisher.login },
+      });
+
+      const body = approvedBody(approval, state);
+
+      expect(body).toContain("REQUEST_CHANGES");
+      expect(body).toContain("tests-unconvincing");
+    },
+  );
 
   it.each(["green", "red", "pending"] as const)(
     "should retain capped blocker context while CI is %s",
     async (ciState) => {
-      const approval = createReviewPublicationReceipt({
-        ...review,
-        assessment: {
-          ...review.assessment,
-          findings: [{ ...finding, kind: null, priority: "P1" }],
-          substantive_verdict: "REQUEST_CHANGES",
-          tests: { ...review.assessment.tests, confidence: "unconvincing" },
-          trust_caps: ["tests-unconvincing"],
-          alerts: {
-            must_change: null,
-            worth_considering: null,
-            unanchored: null,
-          },
-        },
-      });
+      const approval = createReviewPublicationReceipt(cappedReview);
       const result = await runCommand(
         approval,
         ciState === "red"
@@ -2892,26 +2938,30 @@ describe.concurrent("cmd:review-publication", () => {
         ...approval.approved_assessment,
         target: { ...common.target, pr_author_login: "author" },
       });
-      expect(approvedBody(approval, "green")).toBe(
-        approvedBody(independentReview, "green"),
-      );
+      expect(approvedBody(approval, "green")).toContain(approvedBody(independentReview, "green").trimEnd());
       const result = await runCommand(approval, { author });
       const relay = await runCommand(approval, { author, action: "t3" });
       expect(relay.writes).toEqual([]);
-      expect(JSON.parse(relay.stdout).arguments).toMatchObject({
-        body: approvedBody(approval, "green"),
-        verdict: author === "publisher" ? "comment" : "request-changes",
-      });
-
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.writes).toHaveLength(1);
+      const payload = JSON.parse(result.writes[0]!.body);
       expect(approval.binding).toMatchObject({
         substantive_verdict: "REQUEST_CHANGES",
-        submitted_event: author === "publisher" ? "COMMENT" : "REQUEST_CHANGES",
+        submitted_event: author === "publisher" ? null : "REQUEST_CHANGES",
       });
-      expect(result.status).toBe(0);
-      expect(
-        result.writes.map((write) => JSON.parse(write.body).event),
-      ).toEqual([author === "publisher" ? "COMMENT" : "REQUEST_CHANGES"]);
-      const payload = JSON.parse(result.writes[0]!.body);
+      if (author === "publisher") {
+        expect(relay.status).not.toBe(0);
+        expect(relay.stdout).toBe("");
+        expect(result.writes[0]!.arguments).toContain("repos/example/project/issues/35/comments");
+        expect(payload).toEqual({ body: approvedBody(approval, "green") });
+      } else {
+        expect(JSON.parse(relay.stdout).arguments).toMatchObject({
+          body: approvedBody(approval, "green"),
+          verdict: "request-changes",
+        });
+        expect(result.writes[0]!.arguments).toContain("repos/example/project/pulls/35/reviews");
+        expect(payload.event).toBe("REQUEST_CHANGES");
+      }
       expect(payload.body).toMatch(/^📌\n\n❌/);
       expect(payload.body).toContain(
         "> [!CAUTION]\n> Resolve the empty-input failure before merging.",
@@ -2999,6 +3049,7 @@ else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.
 else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
 else if (args.some(arg => /actions\\/runs\\/[0-9]+$/.test(arg))) { const runs = JSON.parse(process.env.PUBLICATION_WORKFLOW_RUNS); const id = args.find(arg => /actions\\/runs\\/[0-9]+$/.test(arg)).split("/").at(-1); process.stdout.write(runs[id] ? JSON.stringify(runs[id]) : process.env.PUBLICATION_WORKFLOW_RUN); }
+else if (args.some(arg => arg.includes("/issues/35/comments?"))) { const pages = JSON.parse(process.env.PUBLICATION_COMMENT_PAGES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.some(arg => arg.includes("/issues/35/events?"))) { process.stdout.write(process.env.PUBLICATION_PR_EVENTS); process.exit(Number(process.env.PUBLICATION_PR_EVENTS_EXIT)); }
 else if (args.some(arg => arg.includes("/check-runs?"))) { process.stdout.write(process.env.PUBLICATION_CHECK_RUNS); process.exit(Number(process.env.PUBLICATION_CHECK_RUNS_EXIT)); }
 else if (args.some(arg => arg.includes("/status?"))) { process.stdout.write(process.env.PUBLICATION_STATUSES_BODY || JSON.stringify([{state: "pending", statuses: JSON.parse(process.env.PUBLICATION_STATUSES)}])); process.exit(Number(process.env.PUBLICATION_STATUSES_EXIT)); }
@@ -3096,6 +3147,7 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       ),
       PUBLICATION_WORKFLOW_RUNS: JSON.stringify(options.workflowRuns ?? {}),
       PUBLICATION_CHECK_RUNS_EXIT: String(options.checkRunsExit ?? 0),
+      PUBLICATION_COMMENT_PAGES: JSON.stringify(options.commentPages ?? [[]]),
       PUBLICATION_REVIEW: JSON.stringify(options.existingReview ?? {}),
       PUBLICATION_REVIEW_AFTER_CI: options.reviewAfterCi
         ? JSON.stringify(options.reviewAfterCi)

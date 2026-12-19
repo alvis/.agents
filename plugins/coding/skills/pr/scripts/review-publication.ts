@@ -44,7 +44,7 @@ type CiState = (typeof CI_STATES)[number];
  */
 const CI_VARIANTS = [...CI_STATES, "no_checks"] as const;
 type CiVariant = (typeof CI_VARIANTS)[number];
-/** variants a posted review may still leave once CI starts or finishes */
+/** variants a posted native review may still leave once CI starts or finishes */
 const OPEN_CI_VARIANTS = ["pending", "not_run", "no_checks"] as const;
 type TrustCap =
   "ci-red" | "partial-review" | "spec-unreadable" | "tests-unconvincing";
@@ -341,7 +341,7 @@ const STATUS_TEXT: Readonly<Record<StatusAssessment["status"], string>> = {
     "A merge-time fix was published; merging awaits explicit user approval.",
   "review-blocked": "Review is blocked pending new revision-bound evidence.",
   "review-complete":
-    "Independent review is complete; see the native GitHub review for the verdict.",
+    "Independent review is complete; see the published assessment for the verdict.",
   "review-in-progress": "Independent review is in progress.",
   "review-started": "Independent review has started.",
 };
@@ -685,20 +685,24 @@ export function updateReviewPublication(
   ) {
     throw new Error("review update refused: publisher identity changed");
   }
-  const endpoint = `repos/${repository}/pulls/${target.pull_number}/reviews/${reviewId}`;
-  const liveReview = runGitHubRead(executable, [
-    "api",
-    "--hostname",
-    target.host,
-    endpoint,
-  ]);
+  const conversation = validated.binding.submitted_event === null;
+  const endpoint = conversation
+    ? `repos/${repository}/issues/comments/${reviewId}`
+    : `repos/${repository}/pulls/${target.pull_number}/reviews/${reviewId}`;
+  const readPosted = (): JsonObject => {
+    if (!conversation) return runGitHubRead(executable, ["api", "--hostname", target.host, endpoint]);
+    const comment = findConversationReview(validated, executable);
+    if (!comment) throw new Error("review update refused: missing conversation review");
+    return comment;
+  };
+  const liveReview = readPosted();
   if (
     positiveInteger(liveReview.id, "live review ID") !== reviewId ||
     loginValue(
       pathValue(liveReview, ["user", "login"]),
       "live review author",
     ).toLowerCase() !== validated.binding.publisher_login.toLowerCase() ||
-    oidValue(liveReview.commit_id, "live review commit") !== target.head_oid
+    (!conversation && oidValue(liveReview.commit_id, "live review commit") !== target.head_oid)
   ) {
     throw new Error(
       "review update refused: review ID, author, or revision differs",
@@ -719,7 +723,7 @@ export function updateReviewPublication(
       ),
     ]),
   ) as Record<CiVariant, string>;
-  const postedVariant = OPEN_CI_VARIANTS.find((state) => bodies[state] === currentBody);
+  const postedVariant = (conversation ? CI_VARIANTS : OPEN_CI_VARIANTS).find((state) => bodies[state] === currentBody);
   if (postedVariant === undefined) {
     throw new Error(
       "review update refused: current body is not an approved pending or not-run variant",
@@ -729,27 +733,22 @@ export function updateReviewPublication(
   if (ciVariant === postedVariant)
     return `${JSON.stringify({
       ci_state: ciStateOf(ciVariant),
-      waiting: {
+      waiting: ({
         pending: "Hosted CI is still running; waiting for its result.",
         not_run: "Hosted CI has not run; waiting for it to start.",
         no_checks: "No hosted checks have run on this head.",
-      }[ciVariant],
+      } as Partial<Record<CiVariant, string>>)[ciVariant],
     })}\n`;
   assertLiveReviewTarget(validated, executable);
   assertLiveRequiredPolicy(validated, executable);
-  const afterPollReview = runGitHubRead(executable, [
-    "api",
-    "--hostname",
-    target.host,
-    endpoint,
-  ]);
+  const afterPollReview = readPosted();
   if (
     positiveInteger(afterPollReview.id, "live review ID") !== reviewId ||
     loginValue(
       pathValue(afterPollReview, ["user", "login"]),
       "live review author",
     ).toLowerCase() !== validated.binding.publisher_login.toLowerCase() ||
-    oidValue(afterPollReview.commit_id, "live review commit") !== target.head_oid ||
+    (!conversation && oidValue(afterPollReview.commit_id, "live review commit") !== target.head_oid) ||
     stringValue(afterPollReview.body, "live review body") !== currentBody
   ) {
     throw new Error("review update refused: review identity or body changed after CI lookup");
@@ -766,7 +765,7 @@ export function updateReviewPublication(
       "--hostname",
       target.host,
       "--method",
-      "PUT",
+      conversation ? "PATCH" : "PUT",
       endpoint,
       "--input",
       "-",
@@ -2219,17 +2218,28 @@ function renderReview(
 ): {
   readonly body: JsonObject;
   readonly substantiveVerdict: "PASS" | "REQUEST_CHANGES";
-  readonly submittedEvent: ReviewEvent;
+  readonly submittedEvent: ReviewEvent | null;
   readonly trustCaps: readonly TrustCap[];
 } {
   const judgment = assessment.assessment;
   const isSelfReview =
     assessment.publisher.login.toLowerCase() ===
     assessment.target.pr_author_login.toLowerCase();
-  const submittedEvent: ReviewEvent =
-    judgment.substantive_verdict === "REQUEST_CHANGES" &&
-    judgment.trust_caps.length === 0 &&
-    !isSelfReview
+  const body = renderOverallReview(assessment, templates, ciVariant);
+  if (isSelfReview) {
+    const { head_oid, base_oid } = assessment.target;
+    const verdict = `**Independent verdict** · ${judgment.substantive_verdict}`;
+    const caps = judgment.trust_caps.length ? ` · Trust caps: ${judgment.trust_caps.join(", ")}` : "";
+    const marker = `<!-- independent-review ${head_oid} ${base_oid} ${hashJson(assessment)} -->`;
+    return {
+      body: { body: [body.trimEnd(), verdict + caps, marker].join("\n\n") },
+      substantiveVerdict: judgment.substantive_verdict,
+      submittedEvent: null,
+      trustCaps: judgment.trust_caps,
+    };
+  }
+  const submittedEvent =
+    judgment.substantive_verdict === "REQUEST_CHANGES" && judgment.trust_caps.length === 0
       ? "REQUEST_CHANGES"
       : "COMMENT";
   const comments = judgment.findings
@@ -2245,7 +2255,7 @@ function renderReview(
   return {
     body: {
       commit_id: assessment.target.head_oid,
-      body: renderOverallReview(assessment, templates, ciVariant),
+      body,
       event: submittedEvent,
       comments,
     },
@@ -2543,6 +2553,36 @@ function requiredParentReview(
   return parent;
 }
 
+/** Scope edits to a unique publisher-owned review on this PR, across revisions. */
+function findConversationReview(receipt: ReviewPublicationReceipt, executable: string): JsonObject | undefined {
+  const { host, owner, repo, pull_number, publisher_login } = receipt.binding;
+  const pages = readGitHubJson(executable, [
+    "api", "--hostname", host, "--paginate", "--slurp",
+    `repos/${owner}/${repo}/issues/${pull_number}/comments?per_page=100`,
+  ]);
+  const comments = arrayValue(pages, "comment pages")
+    .flatMap((page) => arrayValue(page, "comments"));
+  return selectConversationReview(comments, publisher_login);
+}
+
+/**
+ * Selects the same PR conversation entry for publication, CI updates and readiness.
+ * @param comments all issue comments on the target PR
+ * @param publisher authenticated login bound to the receipt
+ * @returns the unique review comment, if already posted
+ */
+export function selectConversationReview(comments: readonly unknown[], publisher: string): JsonObject | undefined {
+  const matches = comments
+    .map((item) => objectValue(item, "issue comment"))
+    .filter((item) =>
+      item.user != null &&
+      stringValue(pathValue(item, ["user", "login"]), "comment author").toLowerCase() === publisher.toLowerCase() &&
+      typeof item.body === "string" && /\n<!-- independent-review [a-f0-9]{40} [a-f0-9]{40} [a-f0-9]{64} -->$/u.test(item.body),
+    );
+  if (matches.length > 1) throw new Error("multiple independent review comments on this PR");
+  return matches[0];
+}
+
 function publicationRequest(
   receipt: ReviewPublicationReceipt,
   executable: string,
@@ -2554,7 +2594,16 @@ function publicationRequest(
     throw new Error("review publication payload digest mismatch");
   }
   let endpoint: string;
-  if (receipt.kind === "review") {
+  let method = "POST";
+  if (receipt.kind === "review" && receipt.binding.submitted_event === null) {
+    const existing = findConversationReview(receipt, executable);
+    endpoint = `${root}/issues/${target.pull_number}/comments`;
+    if (existing) {
+      endpoint = `${root}/issues/comments/${positiveInteger(existing.id, "review comment ID")}`;
+      method = "PATCH";
+    }
+    assertLiveReviewTarget(receipt, executable);
+  } else if (receipt.kind === "review") {
     endpoint = `${root}/pulls/${target.pull_number}/reviews`;
   } else if (
     receipt.kind === "review-supplement" ||
@@ -2592,7 +2641,7 @@ function publicationRequest(
       "--hostname",
       target.host,
       "--method",
-      "POST",
+      method,
       endpoint,
       "--input",
       "-",
@@ -2601,10 +2650,14 @@ function publicationRequest(
   };
 }
 
-function runGitHubRead(
+function runGitHubRead(executable: string, arguments_: readonly string[]): JsonObject {
+  return objectValue(readGitHubJson(executable, arguments_), "GitHub metadata");
+}
+
+function readGitHubJson(
   executable: string,
   arguments_: readonly string[],
-): JsonObject {
+): unknown {
   const completed = spawnSync(executable, arguments_, { encoding: "utf8" });
   if (completed.status !== 0) {
     throw new Error(
@@ -2612,10 +2665,7 @@ function runGitHubRead(
     );
   }
   try {
-    return objectValue(
-      JSON.parse(completed.stdout) as unknown,
-      "GitHub metadata",
-    );
+    return JSON.parse(completed.stdout) as unknown;
   } catch (error) {
     throw new Error(
       `review publication metadata is malformed: ${(error as Error).message}`,
@@ -2627,12 +2677,14 @@ function validateLiveSelfReview(
   receipt: ReviewPublicationReceipt,
   liveAuthor: string,
 ): void {
-  if (receipt.kind !== "review") return;
-  const isSelfReview =
-    receipt.binding.publisher_login.toLowerCase() === liveAuthor.toLowerCase();
-  const isComment = receipt.binding.submitted_event === "COMMENT";
-  if (isSelfReview && !isComment) {
-    throw new Error("self-review must be submitted as COMMENT");
+  if (receipt.binding.publisher_login.toLowerCase() !== liveAuthor.toLowerCase()) return;
+  const assessment = receipt.approved_assessment;
+  if (
+    (assessment.kind === "review" && receipt.binding.submitted_event !== null) ||
+    assessment.kind === "review-supplement" ||
+    (assessment.kind === "discussion-reply" && assessment.operation === "reply-inline")
+  ) {
+    throw new Error("self-authored PRs require the complete review in one conversation comment");
   }
 }
 
@@ -3239,6 +3291,8 @@ function t3Call(receipt: ReviewPublicationReceipt, executable: string): JsonObje
   const target = { repository: `${owner}/${repo}`, number };
   const payload = objectValue(JSON.parse(Buffer.from(receipt.payload_utf8_base64, "base64").toString("utf8")), "approved payload");
   if (assessment.kind === "review") {
+    if (receipt.binding.submitted_event === null)
+      throw new Error("self-authored PRs require the issue comments API via publish");
     const comments = (payload.comments as JsonObject[]).map(({ body, path, line, side, start_line }) => ({
       body, path, line, side: side === "LEFT" ? "old" : "new",
       ...(start_line === undefined ? {} : { startLine: start_line }),
