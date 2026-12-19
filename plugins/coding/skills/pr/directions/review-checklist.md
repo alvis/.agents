@@ -96,5 +96,5 @@ not_reviewed:
 ## When a concern cannot be finished
 
 <unfinished>
-Name it in the completion report and cap the verdict at `COMMENT` per [review-publishing.md](review-publishing.md). Never present a partial review as complete, and never fill the gap by dispatching another reviewer.
+Name it in the completion report and record the applicable trust cap per [review-publishing.md](review-publishing.md). Never present a partial review as complete, and never fill the gap by dispatching another reviewer.
 </unfinished>

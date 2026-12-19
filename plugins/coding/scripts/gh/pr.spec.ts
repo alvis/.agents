@@ -194,7 +194,7 @@ function ready(receipt: ReviewPublicationReceipt, review: Record<string, unknown
     routes: {
       ...pullRoutes,
       [`${project}/pulls/7`]: { body: { ...pull, ...options.pull } },
-      [`${project}/pulls/7/reviews`]: { body: [review, ...(options.reviews ?? [])] },
+      [`${project}/${receipt.binding.submitted_event === null ? "issues/7/comments" : "pulls/7/reviews"}`]: { body: [review, ...(options.reviews ?? [])] },
       [`${project}/commits/${head}/check-runs`]: { body: { check_runs: options.runs ?? [passingRun] } },
       [`${project}/pulls/7/ccr/`]: { body: {} },
       ...options.workflows,
@@ -540,6 +540,21 @@ describe("cmd:gh-pr-<subcommand>", () => {
     const result = ready(receipt, postedReview(receipt, variant), [], { env: cloud });
     expect(result.status, result.stderr).toBe(0);
     expect(restCalls(result).at(-1)).toBe(`POST ${project}/pulls/7/ccr/ready_for_review`);
+  });
+
+  it("should accept only the publisher's exact passing conversation review on a self-authored PR", () => {
+    const receipt = approval([], { pr_author_login: "Publisher" });
+    const { id, user, body } = postedReview(receipt, "green");
+    const options = { env: cloud, pull: { user: { login: "publisher" } } };
+    const result = ready(receipt, { id, user, body }, [], options);
+    expect(result.status, result.stderr).toBe(0);
+    expect(restCalls(result)).toContain(`GET ${project}/issues/7/comments?per_page=100`);
+    expect(restCalls(result).some((call) => call.includes("/reviews"))).toBe(false);
+    for (const change of [{ id: 10 }, { user: { login: "other" } }, { body: `edited ${body}` }]) {
+      const refused = ready(receipt, { id, user, body, ...change }, [], options);
+      expect(refused.status).not.toBe(0);
+      expect(restCalls(refused)).not.toContain(`POST ${project}/pulls/7/ccr/ready_for_review`);
+    }
   });
 
   it("should mark the verified pull request ready through gh on the native route", () => {
