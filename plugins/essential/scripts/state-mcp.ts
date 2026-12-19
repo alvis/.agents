@@ -69,9 +69,9 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
    * resolves the state root of the call's directory through `resolve-state-workspace` once per directory
    * @param tool the nested tool whose hook must supply the workspace
    * @param record the call's caller record, if any
-   * @returns the absolute root, or the refusal when it does not resolve
+   * @returns the state root and the workspace directory it resolved from, or the refusal
    */
-  const stateRoot = (tool: string, record: CallerRecord | undefined): { readonly root: string } | { readonly refusal: Reply } => {
+  const stateRoot = (tool: string, record: CallerRecord | undefined): { readonly root: string; readonly cwd: string } | { readonly refusal: Reply } => {
     const from = record?.cwd ?? project;
 
     if (from === undefined) return { refusal: refused(`refused · ${tool} cannot identify the project without a matching state guard caller record containing the workspace cwd. In Codex, trust Essential’s hooks and retry. If using functions.exec, verify the host sends PreToolUse for mcp__state__${tool} with the workspace cwd, session_id and matching tool_input.`) };
@@ -82,7 +82,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
     roots.set(from, known);
 
-    return { root: known };
+    return { root: known, cwd: from };
   };
 
   /**
@@ -208,7 +208,9 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
       const invalid = invalidAction(args);
       if (invalid) return serializeReply(refused(invalid));
-      const result = stateStream(sessionFor(located.root, record), args as unknown as StreamInput);
+      const result = stateStream(sessionFor(located.root, record), args as unknown as StreamInput, {
+        helper: { cwd: located.cwd, env },
+      });
 
       return serializeReply(reply(result, !READ_ONLY.has(args.action), args.action === "check-plan"));
     },
