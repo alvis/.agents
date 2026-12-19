@@ -9,8 +9,11 @@ import { parse, select } from "contextual-markdown@1.1.0";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { codexPayload } from "../hooks/scripts/state-guard-test-support.ts";
+import { defaultSource, digest, fullSave, pristineSandbox } from "./save-approved-plan-test-support.ts";
 import { createStateTree, example, WORK } from "./state-codec/test-support.ts";
+import { approvalRecordDirectory } from "./state-tools/approval-record.ts";
 import { UNIDENTIFIED, writeCallerRecord } from "./state-tools/caller-record.ts";
+import { approvedPlan } from "./state-tools/plan-projection-test-support.ts";
 import { workingStream } from "./state-tools/release-test-support.ts";
 import { parseStatusLine } from "./state-tools/status-line.ts";
 import { createStateServer, guardEnforced, TOOL_USE_META } from "./state-mcp.ts";
@@ -521,6 +524,40 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
       writeRefusal: false,
     });
     expect(write).toEqual(refusal(UNIDENTIFIED));
+  });
+
+  it("should approve once in the caller's workspace when Codex runs from an installed plugin outside Git", fullSave, async () => {
+    const sandbox = pristineSandbox();
+    const installed = mkdtempSync(join(tmpdir(), "installed-essential-"));
+    sandboxes.push(installed);
+    cpSync(plugin, installed, { recursive: true });
+    const where = { repository: sandbox.root, home: sandbox.env.HOME, records: sandbox.root, stateRoot: resolve(sandbox.work, "../..") };
+    const stream = "approved-hook";
+    const journal = join(sandbox.work, "state/journal.mdcx");
+    rmSync(join(sandbox.work, "lease.json"));
+    mkdirSync(join(sandbox.work, "state"), { recursive: true });
+    writeFileSync(journal, example("journal").replaceAll(WORK, stream));
+    const plan = approvedPlan();
+    const approvals = approvalRecordDirectory({ TMPDIR: join(where.home, "server-tmp") });
+    mkdirSync(approvals, { recursive: true });
+    writeFileSync(join(approvals, `${digest(defaultSource)}.json`), JSON.stringify({ source: defaultSource, session: main.session, plan_sha256: digest(plan) }), { mode: 0o600 });
+    const { call } = await overStdio({ where, launcher: { ...codex, cwd: installed } });
+    const name = "state_stream";
+    const caller = { ...main, cwd: where.repository };
+    const args = { action: "approve-plan", stream, plan, source: defaultSource };
+
+    const preview = await call({ name, caller, args: { action: "check-plan", stream, plan } });
+    expect(status(preview), body(preview)).toMatchObject({ code: "ok", effect: "preview" });
+    const missing = await call({ name, caller: main, args });
+    const unbound = await call({ name, caller, args: { ...args, source: "codex:unknown" } });
+    expect([status(missing).code, status(unbound).code, existsSync(join(sandbox.work, "lease.json"))]).toEqual(["refused", "refused", false]);
+
+    const saved = await call({ name, caller, args });
+    expect(status(saved), body(saved)).toMatchObject({ code: "ok", effect: "committed" });
+    expect(status(await call({ name, caller, args }))).toMatchObject({ code: "ok", effect: "unchanged" });
+    expect(readFileSync(join(sandbox.work, "artifacts/plan-approvals", `${digest(plan)}.txt`), "utf8")).toBe(plan);
+    expect(readFileSync(join(sandbox.work, "state.mdcx"), "utf8")).toContain("task-HKE");
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
   it("should never use a Codex server's checkout when the caller record or its workspace is missing", async () => {
