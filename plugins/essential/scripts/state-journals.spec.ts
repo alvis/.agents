@@ -170,6 +170,17 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
     expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
   });
 
+  it("should keep every non-landed overview block exactly as it was", () => {
+    const harness = new JournalHarness();
+    const authored = (overview: ReturnType<JournalHarness["overview"]>) =>
+      overview.blocks.filter((block) => !("type" in block && block.type === "landed"));
+    const before = authored(harness.overview());
+
+    harness.publish();
+
+    expect(authored(harness.overview())).toEqual(before);
+  });
+
   it("should publish the same documents whether the retrospective arrives as text or as bytes", () => {
     const text = new JournalHarness();
     const bytes = new JournalHarness();
@@ -218,6 +229,28 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
       expect.objectContaining({ attributes: expect.objectContaining({ summary: "Revised." }) }),
     ]);
     expect(entitiesOf(harness.overview(), "landed")).toHaveLength(2);
+  });
+
+  it("should write only the documents that differ, and nothing when the publication is already in place", () => {
+    const harness = new JournalHarness();
+    const applied: string[] = [];
+    const writer: StateWriter = (operation) => {
+      applied.push(operation.path);
+      return "remove" in operation ? { status: "failed", detail: "unexpected removal" } : apply(harness.state, operation);
+    };
+
+    harness.publish({ writer });
+    const published = snapshot(harness.state);
+    applied.length = 0;
+
+    expect(harness.publish({ writer })).toMatchObject({ status: "published", entries: 2, generatedFiles: [] });
+    expect(applied).toEqual([]);
+
+    rmSync(join(harness.state, "journals.mdcx"));
+
+    expect(harness.publish({ writer })).toMatchObject({ status: "published", generatedFiles: ["journals.mdcx"] });
+    expect(applied).toEqual(["journals.mdcx"]);
+    expect(snapshot(harness.state)).toEqual(published);
   });
 
   it("should keep all history in the index, grouped by domain, and only five landed entries", () => {

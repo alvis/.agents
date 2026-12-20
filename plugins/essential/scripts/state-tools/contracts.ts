@@ -347,9 +347,8 @@ export const updateSchema = z
     "Supply ops or only stream and replay",
   );
 
-const plan = z
-  .string()
-  .meta({ description: "Multiline text, stream-relative snapshot for check-plan, or absolute path for approve-plan", examples: ["/tmp/approved.md", "# Goal\nShip billing"] });
+const textOrPath = z.string();
+const plan = textOrPath.meta({ description: "Multiline text, stream-relative snapshot for check-plan, or absolute path for approve-plan", examples: ["/tmp/approved.md", "# Goal\nShip billing"] });
 const completion = CompletionAttributes.options[0].shape;
 const submission = model.nodes["state:submission"].attributes;
 const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
@@ -376,6 +375,7 @@ const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
     "completedAt",
   ],
   reopen: ["summary", "next"],
+  publish: ["retrospective"],
 };
 export const streamSchema = z
   .strictObject({
@@ -395,6 +395,7 @@ export const streamSchema = z
     files: list("Work-relative files", "goal.mdcx").optional(),
     plan: plan.optional(),
     repaired: plan.describe("Format-only repair").optional(),
+    retrospective: textOrPath.meta({ description: "Retrospective text or absolute path", examples: ["/tmp/retrospective.md"] }).optional(),
     source: text("Approval hook identity", "submission-1").optional(),
     summary: summary.optional(),
     next: text("Next action").max(200).optional(),
@@ -459,6 +460,11 @@ export const streamSchema = z
     ],
   });
 
+/** Whether a text-or-path field holds multiline text or an absolute path. */
+function isTextOrPath(value: string): boolean {
+  return value.trim().includes("\n") || value.trim().startsWith("/");
+}
+
 /** Validate cross-field rules after caller matching without normalizing signed values. */
 export function invalidAction(input: z.infer<typeof streamSchema>): string | undefined {
   const { action, op } = input;
@@ -478,8 +484,10 @@ export function invalidAction(input: z.infer<typeof streamSchema>): string | und
     if (op !== "complete" && (input.generation !== undefined || input.files)) return "generation and files require complete";
   }
   if (action === "approve-plan" && (!input.plan || !input.source)) return "approve-plan needs plan and source";
-  if (action === "approve-plan" && [input.plan, input.repaired].some(value => value !== undefined && !value.trim().includes("\n") && !value.trim().startsWith("/")))
+  if (action === "approve-plan" && [input.plan, input.repaired].some(value => value !== undefined && !isTextOrPath(value)))
     return "approve-plan needs multiline text or an absolute approval path";
+  if (action === "publish" && !input.retrospective) return "publish needs retrospective";
+  if (action === "publish" && input.retrospective && !isTextOrPath(input.retrospective)) return "publish needs multiline text or an absolute retrospective path";
   if (action === "check-plan" && !input.plan?.trim().includes("\n") && !PLAN_SNAPSHOT.test(input.plan ?? "")) return PLAN_PREVIEW_HINT;
   if (action === "submit" && !submission.safeParse(input.submission).success) return "submit needs a valid submission";
   if (action === "complete") {

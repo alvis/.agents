@@ -6,7 +6,7 @@
  * @module
  */
 
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import {
@@ -61,7 +61,7 @@ export interface PublishedRetrospective {
   readonly target: string;
   /** retrospectives the refreshed index holds */
   readonly entries: number;
-  /** state-root-relative paths written, in write order: the retrospective, `journals.mdcx`, and `overview.mdcx` */
+  /** state-root-relative paths written, in write order, of the retrospective, `journals.mdcx`, and `overview.mdcx`; one already holding its publication is left out, so a resend lists none */
   readonly generatedFiles: readonly string[];
 }
 
@@ -200,24 +200,42 @@ function publish({
     fail("invalid_summary", "summary work-id differs from selected workstream");
   readCompletion(stateRoot, workId);
   const publication = preparePublication(stateRoot, workId, summary);
-  commitPublication({
-    workDirectory,
-    token,
-    documents: new Map([
-      [summary.target, summary.file.toString("utf8")],
-      ["journals.mdcx", publication.index],
-      ["overview.mdcx", publication.overview],
-    ]),
-    // exactOptionalPropertyTypes rejects `writer: undefined`
-    ...(writer === undefined ? {} : { writer }),
-  });
+  // a resend of what is already in place writes nothing, and a partial earlier publication writes only what it left out
+  const staged: ReadonlyMap<string, string> = new Map([
+    [summary.target, summary.file.toString("utf8")],
+    ["journals.mdcx", publication.index],
+    ["overview.mdcx", publication.overview],
+  ]);
+  const documents = new Map(
+    [...staged].filter(([path, content]) => currentContent(stateRoot, path) !== content),
+  );
+  if (documents.size > 0)
+    commitPublication({
+      workDirectory,
+      token,
+      documents,
+      // exactOptionalPropertyTypes rejects `writer: undefined`
+      ...(writer === undefined ? {} : { writer }),
+    });
   return {
     status: "published",
     workId,
     target: summary.target,
     entries: publication.entries,
-    generatedFiles: [summary.target, "journals.mdcx", "overview.mdcx"],
+    generatedFiles: [...documents.keys()],
   };
+}
+
+/**
+ * reads the document a publication would replace
+ * @param stateRoot absolute state root
+ * @param path state-root-relative path
+ * @returns its text, or undefined when none exists
+ */
+function currentContent(stateRoot: string, path: string): string | undefined {
+  const absolute = join(stateRoot, path);
+
+  return existsSync(absolute) ? readFileSync(absolute, "utf8") : undefined;
 }
 
 function fail(

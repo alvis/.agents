@@ -14,6 +14,15 @@ describe("state wire contracts", () => {
     expect(invalidAction({ action: "approve-plan", plan: "/tmp/approved.md", source: "submission-1" })).toBeUndefined();
   });
 
+  it("should take a retrospective as multiline text or an absolute path, and nothing else beside it", () => {
+    const publish = (input: Record<string, string>) => invalidAction(streamSchema.parse({ action: "publish", ...input }));
+    expect(publish({ retrospective: "---\nschema: essential.state/v1\n---\n# Done" })).toBeUndefined();
+    expect(publish({ retrospective: "/tmp/retrospective.mdcx" })).toBeUndefined();
+    expect(publish({})).toBe("publish needs retrospective");
+    expect(publish({ retrospective: "journals/essential/retrospective.mdcx" })).toBe("publish needs multiline text or an absolute retrospective path");
+    expect(publish({ retrospective: "/tmp/retrospective.mdcx", plan: "# Goal\nShip billing" })).toBe("publish does not accept plan");
+  });
+
   it("should parse every declared example with its owning schema", () => {
     for (const schema of [findSchema, readSchema, updateSchema, streamSchema]) {
       z.toJSONSchema(schema, {
