@@ -787,7 +787,7 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("ok");
-      expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis\/\.agents#533$/);
+      expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park$/);
       expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(16_384);
     });
 
@@ -1386,7 +1386,7 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace stream-atlas-billing: overview\.mdcx would be [\d,]+ of 65,536 bytes; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis\/\.agents#533$/);
+      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace stream-atlas-billing: overview\.mdcx would be [\d,]+ of 65,536 bytes; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park$/);
     });
 
     it("should accept a write that does not grow a document already over the limit, and say it is over", () => {

@@ -239,7 +239,7 @@ const EXEMPT_CEILING = 4 * DOCUMENT_LIMIT;
 const OVERVIEW = "overview.mdcx";
 
 /** what shrinks an overview over its limit, per `essential:directions/stale-streams.md`; the overview never splits into child documents */
-const OVERVIEW_ADVICE = "check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis/.agents#533";
+const OVERVIEW_ADVICE = "check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park";
 
 /** the most ops one call carries: a real handover writes a few dozen, so a hundred never binds a legitimate call */
 const OP_LIMIT = 100;
