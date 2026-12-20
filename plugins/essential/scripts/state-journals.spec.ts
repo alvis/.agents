@@ -1,24 +1,25 @@
-import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { decodeDocument, encodeDocument, entitiesOf } from "./state-codec.ts";
 import { APPLE_DOUBLE, createStateTree, WORK } from "./state-codec/test-support.ts";
+import { publishRetrospective } from "./state-journals.ts";
+import { SessionLeases } from "./state-tools/stream-lease.ts";
 
+import type { PublishRetrospectiveParams } from "./state-journals.ts";
 import type { DocumentKind } from "./state-model.ts";
+import type { StagedWrite, StateWriter, WriteResult } from "./state-transaction.ts";
 
 interface Summary {
   readonly id: string;
@@ -29,8 +30,6 @@ interface Summary {
   readonly outcome?: "completed" | "parked";
 }
 
-const script = resolve(import.meta.dirname, "state-journals.ts");
-const lease = resolve(import.meta.dirname, "state-lease");
 /** the fixture stream's own retrospective; the example tree already holds `state-lease`'s */
 const current: Summary = {
   id: WORK,
@@ -71,7 +70,7 @@ function snapshot(root: string): Record<string, string> {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) walk(path);
-      else if (entry.name !== "lease.json")
+      else if (entry.isFile() && entry.name !== "lease.json")
         files[relative(root, path)] = readFileSync(path, "utf8");
     }
   };
@@ -79,45 +78,45 @@ function snapshot(root: string): Record<string, string> {
   return files;
 }
 
-/** the example state tree, whose stream is completed and leased, plus a retrospective outside it */
+/** writes a staged document under the state root, as a lease-verified writer would */
+function apply(state: string, operation: StagedWrite): WriteResult {
+  mkdirSync(dirname(join(state, operation.path)), { recursive: true });
+  writeFileSync(join(state, operation.path), operation.content);
+
+  return { status: "written" };
+}
+
+/** the example state tree, whose stream is completed and leased by an in-process holder, as the state server holds it */
 class JournalHarness {
   readonly state: string;
   readonly work: string;
-  readonly input: string;
   readonly token: string;
 
   constructor(phase = "completed") {
     const tree = createStateTree();
-    const inputs = realpathSync(mkdtempSync(join(tmpdir(), "state-journals-")));
-    onTestFinished(() => rmSync(inputs, { recursive: true, force: true }));
     this.state = tree.root;
     this.work = join(this.state, `works/${WORK}`);
-    this.input = join(inputs, "summary.mdcx");
     tree.write(
       `works/${WORK}/state.mdcx`,
       tree.read(`works/${WORK}/state.mdcx`).replace("phase: completed", `phase: ${phase}`),
     );
-    writeFileSync(this.input, retrospective(current));
-    const acquired = spawnSync(
-      "/bin/bash",
-      [lease, "acquire", "--work-dir", this.work, "--capability", "pm", "--session", "test"],
-      { encoding: "utf8" },
-    );
-    expect(acquired.status, acquired.stderr).toBe(0);
-    this.token = (JSON.parse(acquired.stdout) as { token: string }).token;
+    const leases = new SessionLeases("test", "pm");
+    const held = leases.ensure(this.work, WORK);
+    const token = leases.reveal(WORK);
+    if (held.status !== "held" || token === undefined)
+      throw new Error(`the fixture lease was not acquired: ${held.status}`);
+    this.token = token;
   }
 
-  publish(...args: string[]) {
-    const token = args.includes("--token") ? [] : ["--token", this.token];
-    const result = spawnSync(
-      "bun",
-      [script, "publish", "--work-dir", this.work, ...token, "--summary-file", this.input, ...args],
-      { encoding: "utf8", timeout: 60_000 },
-    );
-    return {
-      status: result.status,
-      payload: JSON.parse(result.stdout || "{}") as Record<string, unknown>,
-    };
+  /** publishes the fixture stream's retrospective, with any parameter replaced */
+  publish(replacements: Partial<PublishRetrospectiveParams> = {}) {
+    return publishRetrospective({
+      stateRoot: this.state,
+      workId: WORK,
+      retrospective: retrospective(current),
+      token: this.token,
+      ...replacements,
+    });
   }
 
   seed(summary: Summary, content = retrospective(summary)): string {
@@ -136,27 +135,20 @@ class JournalHarness {
   }
 }
 
-// each publication spawns state-write, the codec, and the checkpoint recorder per document
+// each publication runs state-write, the codec, and the checkpoint recorder per document
 const PUBLISH_TIMEOUT = 90_000;
 
-describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
-  it.each(["-h", "--help"])("prints usage for %s without writing", (flag) => {
+describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
+  it("should publish the retrospective, its index entry, and its landed entry as valid documents", () => {
     const harness = new JournalHarness();
-    const before = snapshot(harness.state);
-    const result = spawnSync(script, [flag], { encoding: "utf8" });
+    const outcome = harness.publish();
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toContain("usage:");
-    expect(snapshot(harness.state)).toEqual(before);
-  });
-
-  it("publishes the retrospective, its index entry, and its landed entry as valid documents", () => {
-    const harness = new JournalHarness();
-    const result = harness.publish();
-
-    expect(result).toMatchObject({
-      status: 0,
-      payload: { status: "published", work_id: WORK, target: target(current), entries: 2 },
+    expect(outcome).toEqual({
+      status: "published",
+      workId: WORK,
+      target: target(current),
+      entries: 2,
+      generatedFiles: [target(current), "journals.mdcx", "overview.mdcx"],
     });
     expect(readFileSync(join(harness.state, target(current)), "utf8")).toBe(
       retrospective(current),
@@ -178,11 +170,22 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
   });
 
+  it("should publish the same documents whether the retrospective arrives as text or as bytes", () => {
+    const text = new JournalHarness();
+    const bytes = new JournalHarness();
+
+    text.publish();
+    bytes.publish({ retrospective: new TextEncoder().encode(retrospective(current)) });
+
+    expect(snapshot(bytes.state)).toEqual(snapshot(text.state));
+  });
+
   it("should index a parked retrospective with its outcome and keep it out of the landed view, leaving one without an outcome completed", () => {
     const harness = new JournalHarness();
-    writeFileSync(harness.input, retrospective({ ...current, outcome: "parked" }));
 
-    expect(harness.publish()).toMatchObject({ status: 0, payload: { status: "published", entries: 2 } });
+    expect(
+      harness.publish({ retrospective: retrospective({ ...current, outcome: "parked" }) }),
+    ).toMatchObject({ status: "published", entries: 2 });
     const entries = entitiesOf(harness.index(), "journal-entry");
     expect(entries.find(({ ref }) => ref === `journal-2026-12-06-${WORK}`)?.attributes).toMatchObject({ outcome: "parked" });
     expect(entries.find(({ ref }) => ref === "journal-2026-12-01-state-lease")?.attributes).not.toHaveProperty("outcome");
@@ -197,16 +200,15 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     ];
     for (const path of sidecars) writeFileSync(join(harness.state, path), APPLE_DOUBLE);
 
-    expect(harness.publish()).toMatchObject({ status: 0, payload: { status: "published", entries: 2 } });
+    expect(harness.publish()).toMatchObject({ status: "published", entries: 2 });
     for (const path of sidecars)
       expect(readFileSync(join(harness.state, path), "utf8")).toBe(APPLE_DOUBLE);
   });
 
-  it("republishes one stream without duplicating its history", () => {
+  it("should republish one stream without duplicating its history", () => {
     const harness = new JournalHarness();
     harness.publish();
-    writeFileSync(harness.input, retrospective({ ...current, summary: "Revised." }));
-    harness.publish();
+    harness.publish({ retrospective: retrospective({ ...current, summary: "Revised." }) });
 
     expect(
       entitiesOf(harness.index(), "journal-entry").filter(
@@ -218,7 +220,7 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     expect(entitiesOf(harness.overview(), "landed")).toHaveLength(2);
   });
 
-  it("keeps all history in the index, grouped by domain, and only five landed entries", () => {
+  it("should keep all history in the index, grouped by domain, and only five landed entries", () => {
     const harness = new JournalHarness();
     for (let day = 1; day <= 6; day += 1)
       harness.seed({
@@ -239,37 +241,71 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
   });
 
   it.each([
-    ["missing", (harness: JournalHarness) => rmSync(join(harness.work, "lease.json"))],
-    ["foreign", () => undefined],
-  ])("refuses a %s lease without writing", (_name, prepare) => {
+    ["missing", (harness: JournalHarness) => rmSync(join(harness.work, "lease.json")), {}],
+    ["foreign", () => undefined, { token: "wrong" }],
+  ])("should refuse a %s lease without writing", (_name, prepare, replacement) => {
     const harness = new JournalHarness();
     prepare(harness);
     const before = snapshot(harness.state);
-    const result = harness.publish(..._name === "foreign" ? ["--token", "wrong"] : []);
 
-    expect(result.status).toBe(1);
-    expect(result.payload).toMatchObject({ status: "error" });
+    expect(harness.publish(replacement)).toMatchObject({
+      status: "refused",
+      code: "invalid_lease",
+      written: [],
+    });
     expect(snapshot(harness.state)).toEqual(before);
   });
 
-  it("refuses a stream that has not completed", () => {
-    const harness = new JournalHarness("reviewing");
+  it("should name the retrospective already written when the lease is lost on a later document", () => {
+    const harness = new JournalHarness();
+    const writer: StateWriter = (operation) =>
+      "remove" in operation || operation.path !== target(current)
+        ? { status: "lease_lost", detail: "lease expired" }
+        : apply(harness.state, operation);
 
-    expect(harness.publish().payload).toMatchObject({ code: "incomplete_work" });
+    expect(harness.publish({ writer })).toMatchObject({
+      status: "refused",
+      code: "invalid_lease",
+      written: [target(current)],
+      message: expect.stringContaining(target(current)),
+    });
+    expect(existsSync(join(harness.state, target(current)))).toBe(true);
   });
 
-  it("refuses a legacy stream with the shared legacy_stream result and exit 6, without writing", () => {
+  it("should leave the lease check to the writer, so a server's own writer publishes without a lease on disk", () => {
+    const harness = new JournalHarness();
+    rmSync(join(harness.work, "lease.json"));
+    const applied: string[] = [];
+    const writer: StateWriter = (operation) => {
+      if ("remove" in operation) return { status: "failed", detail: "unexpected removal" };
+      applied.push(operation.path);
+      return apply(harness.state, operation);
+    };
+
+    expect(harness.publish({ token: "held-by-the-server", writer })).toMatchObject({
+      status: "published",
+    });
+    expect(applied.sort()).toEqual(["journals.mdcx", target(current), "overview.mdcx"].sort());
+    expect(existsSync(join(harness.work, "lease.json"))).toBe(false);
+  });
+
+  it("should refuse a stream that has not completed, without writing", () => {
+    const harness = new JournalHarness("reviewing");
+    const before = snapshot(harness.state);
+
+    expect(harness.publish()).toMatchObject({ status: "refused", code: "incomplete_work" });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("should refuse a legacy stream with the shared legacy_stream result, without writing", () => {
     const harness = new JournalHarness();
     rmSync(join(harness.work, "state.mdcx"));
     writeFileSync(join(harness.work, "state.md"), "# legacy\n");
     const before = snapshot(harness.state);
 
     expect(harness.publish()).toMatchObject({
-      status: 6,
-      payload: {
-        status: "legacy_stream",
-        issues: [{ code: "legacy_stream", path: `works/${WORK}/state.md` }],
-      },
+      status: "legacy_stream",
+      issues: [{ code: "legacy_stream", path: `works/${WORK}/state.md` }],
     });
     expect(snapshot(harness.state)).toEqual(before);
   });
@@ -278,72 +314,146 @@ describe("cmd:state-journals", { timeout: PUBLISH_TIMEOUT }, () => {
     ["overview.md", "root overview"],
     [`works/${WORK}/state/working.md`, "stream document beside state.mdcx"],
     ["journals/essential/2026-01-01-legacy.md", "retrospective"],
-  ])("publishes beside legacy %s (%s) and leaves it as written", (legacy) => {
+  ])("should publish beside legacy %s (%s) and leave it as written", (legacy) => {
     const harness = new JournalHarness();
     mkdirSync(dirname(join(harness.state, legacy)), { recursive: true });
     writeFileSync(join(harness.state, legacy), "# legacy\n");
 
-    expect(harness.publish().status).toBe(0);
+    expect(harness.publish()).toMatchObject({ status: "published" });
     expect(readFileSync(join(harness.state, legacy), "utf8")).toBe("# legacy\n");
   });
 
-  it("refuses the publication when an unstaged document of the stream breaks the graph, without writing", () => {
+  it("should refuse the publication when an unstaged document of the stream breaks the graph, without writing", () => {
     const harness = new JournalHarness();
     writeFileSync(join(harness.work, "review.mdcx"), "not mdcx\n");
     const before = snapshot(harness.state);
 
-    expect(harness.publish()).toMatchObject({
-      status: 1,
-      payload: { code: "invalid_state" },
-    });
+    expect(harness.publish()).toMatchObject({ status: "refused", code: "invalid_state" });
     expect(snapshot(harness.state)).toEqual(before);
   });
 
-  it("rolls the index back when a later document of the publication fails to write", () => {
+  it("should roll the index back when a later document of the publication fails to write", () => {
     const harness = new JournalHarness();
     const domain = join(harness.state, "journals/essential");
     const index = readFileSync(join(harness.state, "journals.mdcx"), "utf8");
     const overview = readFileSync(join(harness.state, "overview.mdcx"), "utf8");
 
     // journals.mdcx is written first; the retrospective's folder then refuses the write
+    onTestFinished(() => chmodSync(domain, 0o755));
     chmodSync(domain, 0o555);
-    let result: ReturnType<JournalHarness["publish"]>;
-    try {
-      result = harness.publish();
-    } finally {
-      chmodSync(domain, 0o755);
-    }
 
-    expect(result).toMatchObject({ status: 1, payload: { code: "write_failed" } });
+    expect(harness.publish()).toMatchObject({
+      status: "refused",
+      code: "write_failed",
+      unrestored: [],
+    });
     expect(readFileSync(join(harness.state, "journals.mdcx"), "utf8")).toBe(index);
     expect(readFileSync(join(harness.state, "overview.mdcx"), "utf8")).toBe(overview);
     expect(existsSync(join(harness.state, target(current)))).toBe(false);
   });
 
-  it("preserves malformed existing history instead of overwriting it", () => {
+  it("should name the documents a failed write could not restore", () => {
+    const harness = new JournalHarness();
+    const writer: StateWriter = (operation) => {
+      if ("remove" in operation || operation.restore)
+        return { status: "failed", detail: "cannot restore" };
+
+      return operation.path === "overview.mdcx"
+        ? { status: "failed", detail: "disk full" }
+        : apply(harness.state, operation);
+    };
+
+    expect(harness.publish({ writer })).toMatchObject({
+      status: "refused",
+      code: "write_failed",
+      unrestored: ["journals.mdcx", target(current)],
+      message: expect.stringContaining(target(current)),
+    });
+  });
+
+  it("should rethrow a file system failure outside the refusals and leave the state unchanged", () => {
+    const harness = new JournalHarness();
+    const overview = join(harness.state, "overview.mdcx");
+    const before = snapshot(harness.state);
+
+    onTestFinished(() => chmodSync(overview, 0o644));
+    chmodSync(overview, 0o000);
+
+    expect(() => harness.publish()).toThrow(/EACCES/);
+    chmodSync(overview, 0o644);
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it("should preserve malformed existing history instead of overwriting it", () => {
     const harness = new JournalHarness();
     const path = harness.seed({ ...current, id: "broken" }, "not mdcx\n");
     const before = snapshot(harness.state);
 
-    expect(harness.publish().payload).toMatchObject({ code: "invalid_history" });
+    expect(harness.publish()).toMatchObject({ status: "refused", code: "invalid_history" });
     expect(readFileSync(path, "utf8")).toBe("not mdcx\n");
     expect(snapshot(harness.state)).toEqual(before);
   });
 
-  it("refuses a republication that moves the stream's domain or date", () => {
+  it("should refuse a republication that moves the stream's domain or date", () => {
     const harness = new JournalHarness();
     harness.seed({ ...current, domain: "coding" });
 
-    expect(harness.publish().payload).toMatchObject({ code: "identity_conflict" });
+    expect(harness.publish()).toMatchObject({ status: "refused", code: "identity_conflict" });
   });
 
   it.each([
     ["a start after completion", { ...current, started: "2026-12-07" }],
     ["another stream's retrospective", { ...current, id: "other" }],
-  ])("refuses %s", (_name, summary) => {
+  ])("should refuse %s", (_name, summary) => {
     const harness = new JournalHarness();
-    writeFileSync(harness.input, retrospective(summary));
+    const before = snapshot(harness.state);
 
-    expect(harness.publish().payload).toMatchObject({ code: "invalid_summary" });
+    expect(harness.publish({ retrospective: retrospective(summary) })).toMatchObject({
+      status: "refused",
+      code: "invalid_summary",
+    });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it.each([
+    ["bytes that are not UTF-8", Uint8Array.of(0xff, 0xfe, 0xfd)],
+    ["text holding a lone surrogate", "\ud800"],
+  ])("should refuse %s", (_name, text) => {
+    const harness = new JournalHarness();
+    const before = snapshot(harness.state);
+
+    expect(harness.publish({ retrospective: text })).toMatchObject({
+      status: "refused",
+      code: "invalid_summary",
+    });
+    expect(snapshot(harness.state)).toEqual(before);
+  });
+
+  it.each<
+    [string, (harness: JournalHarness) => Partial<PublishRetrospectiveParams>, string]
+  >([
+    ["a relative state root", () => ({ stateRoot: "relative/state" }), "unsafe_path"],
+    [
+      "a state root that is not normalized",
+      (harness) => ({ stateRoot: `${harness.state}/` }),
+      "unsafe_path",
+    ],
+    ["a Work ID that is not a slug", () => ({ workId: "../escape" }), "invalid_work_id"],
+    ["a stream that does not exist", () => ({ workId: "no-such-stream" }), "missing_path"],
+    [
+      "a stream behind a symlink",
+      (harness: JournalHarness) => {
+        symlinkSync(harness.work, join(harness.state, "works/linked-stream"));
+        return { workId: "linked-stream" };
+      },
+      "unsafe_path",
+    ],
+  ])("should refuse %s without writing", (_name, locate, code) => {
+    const harness = new JournalHarness();
+    const replacement = locate(harness);
+    const before = snapshot(harness.state);
+
+    expect(harness.publish(replacement)).toMatchObject({ status: "refused", code });
+    expect(snapshot(harness.state)).toEqual(before);
   });
 });
