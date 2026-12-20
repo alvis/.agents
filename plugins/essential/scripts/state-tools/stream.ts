@@ -7,7 +7,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
-import { decodeDocument, describeIssue } from "../state-codec.ts";
+import { decodeDocument, describeIssue, entitiesOf } from "../state-codec.ts";
 import { publishRetrospective } from "../state-journals.ts";
 import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
@@ -1694,38 +1694,26 @@ function archive(call: Call): StreamResult {
 }
 
 /**
- * finds what is missing of a stream's published retrospective: its detailed record, and the entry that indexes it
+ * finds what is missing of a completed stream's published retrospective: the `journals.mdcx` entry that lists it, a completion's rather than a park's, and the detailed record it names
  * @param root the state root
  * @param workId the stream
- * @returns the first thing missing, or undefined when both exist
+ * @returns the first thing missing, or undefined when the listed retrospective exists and parses
  */
 function retrospectiveGap(root: string, workId: string): string | undefined {
-  const base = join(root, "journals");
-  const pattern = new RegExp(`^\\d{4}-\\d{2}-\\d{2}-${workId}\\.mdcx$`);
-  let found: string | undefined;
-
-  try {
-    for (const domain of readdirSync(base, { withFileTypes: true })) {
-      if (!domain.isDirectory()) continue;
-
-      const file = readdirSync(join(base, domain.name)).find((name) => pattern.test(name));
-
-      if (file !== undefined) found = `journals/${domain.name}/${file}`;
-    }
-  } catch {
-    found = undefined;
-  }
-
-  if (found === undefined) return `${workId} has no detailed retrospective at journals/<domain>/<date>-${workId}.mdcx`;
-
-  const retrospective = decodeDocument(readFileSync(join(root, found), "utf8"), "retrospective", found);
-
-  if (retrospective.status !== "decoded") return `${found} does not parse`;
-
+  // the index lists one entry per stream, so a parked retrospective a later one replaced is never taken for it
+  const filed = new RegExp(`^journals/[a-z0-9]+(?:-[a-z0-9]+)*/\\d{4}-\\d{2}-\\d{2}-${workId}\\.mdcx$`);
   const indexed = decodeDocument(openSession(root).content("journals.mdcx") ?? "", "journals", "journals.mdcx");
-  const entry = indexed.status === "decoded" ? indexed.document.blocks.find((block) => "type" in block && block.type === "journal-entry" && (block.attributes as { path?: unknown }).path === found) : undefined;
+  const entry = indexed.status === "decoded" ? entitiesOf(indexed.document, "journal-entry").find(({ attributes }) => filed.test(attributes.path)) : undefined;
 
-  return entry === undefined ? `journals.mdcx has no entry for ${found}` : undefined;
+  if (entry === undefined) return `journals.mdcx has no entry for ${workId}'s detailed retrospective at journals/<domain>/<date>-${workId}.mdcx`;
+
+  const { path, outcome } = entry.attributes;
+
+  if (outcome === "parked") return `journals.mdcx lists only ${path}, ${workId}'s parked retrospective, not its completion's`;
+
+  if (!existsSync(join(root, path))) return `journals.mdcx lists ${path}, which is missing`;
+
+  return decodeDocument(readFileSync(join(root, path), "utf8"), "retrospective", path).status === "decoded" ? undefined : `${path} does not parse`;
 }
 
 /**

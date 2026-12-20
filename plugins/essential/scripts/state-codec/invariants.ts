@@ -246,10 +246,31 @@ function streamInvariants(
                 ),
               ]
             : []),
+          ...parkingInvariants(document, violation),
         ]
       : [];
 
   return [...references, ...cycles, ...root];
+}
+
+/**
+ * pairs phase `parked` with its parking receipt: a parked stream records why
+ * and from where it left, and a receipt on any other phase is stale
+ * @param document decoded stream root
+ * @param violation builds one violation of the stream document
+ * @returns the pairing's violation, or none
+ */
+function parkingInvariants(
+  document: DecodedDocument<"stream">,
+  violation: (ref: string | undefined, message: string) => StateIssue,
+): StateIssue[] {
+  const parked = document.attributes.role === "root" && document.attributes.phase === "parked";
+  const receipt = entitiesOf(document, "parking").length > 0;
+
+  if (parked && !receipt) return [violation(undefined, "a parked stream needs a parking block")];
+  if (!parked && receipt) return [violation("parking", "a parking block belongs only to a parked stream")];
+
+  return [];
 }
 
 /**

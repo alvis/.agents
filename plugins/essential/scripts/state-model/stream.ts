@@ -211,6 +211,19 @@ export const CompletionAttributes = z.union([
   z.strictObject({ state: z.literal("legacy"), quote: Text, origin: Origin }),
 ]);
 
+/**
+ * the parking receipt of a stream that left live work unfinished: when, why,
+ * the phase unparking restores, and the approval that authorized it; a landed
+ * or already retired stream never parks, so `from` names a live phase
+ */
+export const ParkingAttributes = z.strictObject({
+  ...traced,
+  parkedAt: Timestamp,
+  reason: Statement,
+  from: Phase.exclude(["completed", "archived", "parked"]),
+  approval: ApprovalLink,
+});
+
 const streamBase = {
   ...header,
   workId: Slug,
@@ -255,6 +268,7 @@ export const stream = document(
         "state:note",
         "state:submission",
         "state:completion",
+        "state:parking",
       ],
     ),
     "state:preamble": preamble,
@@ -303,6 +317,7 @@ export const stream = document(
       REF.singleton("completion"),
       CompletionAttributes,
     ),
+    "state:parking": entity(REF.singleton("parking"), ParkingAttributes),
   },
 );
 

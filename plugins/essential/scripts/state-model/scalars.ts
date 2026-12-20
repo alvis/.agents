@@ -3,13 +3,15 @@ import { z } from "zod@4.6.7";
 /** schema identifier every state document carries in its front matter */
 export const SCHEMA_ID = "essential.state/v1";
 
-/** ordered pipeline position of a work stream */
+/** where a work stream stands: a pipeline step, listed in order, or `parked`, which sets the stream aside off the pipeline */
 export const Phase = z.enum([
   "planned",
   "working",
   "reviewing",
   "completed",
   "archived",
+  /** left live work unfinished, with a parking node recording why and the phase it left */
+  "parked",
 ]);
 
 /** finding priority used by review dispositions */

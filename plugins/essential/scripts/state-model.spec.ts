@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { PARKING, parkedStream } from "./state-codec/test-support.ts";
 import { STATE_DOCUMENTS, stateMdcxSchema } from "./state-model.ts";
 import { parse } from "contextual-markdown@1.1.0";
 
@@ -927,6 +928,30 @@ describe("fn:stateMdcxSchema", () => {
 
       expect(() => validate("stream", source)).toThrow(
         violation({ selector: "state:completion", ref: "completion" }),
+      );
+    });
+  });
+
+  describe("parking", () => {
+    it("should accept a parked stream whose parking node records when, why, from where, and by which approval", () => {
+      expect(validate("stream", parkedStream(read("stream"))).get("parking", "state")).toMatchObject({
+        attributes: {
+          parkedAt: "2026-12-07T09:00:00Z",
+          from: "working",
+          approval: "approvals.mdcx#approval-plan-1",
+        },
+      });
+    });
+
+    it.each([
+      ["a parkedAt outside UTC", "parkedAt: 2026-12-07T09:00:00Z", "parkedAt: 2026-12-07T09:00:00+08:00", "parkedAt"],
+      ["a placeholder reason", "reason: The billing provider has not opened its API", "reason: tbd", "reason"],
+      ["a from phase that never parks", "from: working", "from: completed", "from"],
+      ["a from phase that is already parked", "from: working", "from: parked", "from"],
+      ["an approval that is no approval link", "approval: approvals.mdcx#approval-plan-1", "approval: decisions/zod-only.mdcx", "approval"],
+    ])("should reject %s", (_, from, to, attribute) => {
+      expect(() => validate("stream", parkedStream(read("stream"), PARKING.replace(from, to)))).toThrow(
+        violation({ selector: "state:parking", ref: "parking", attribute }),
       );
     });
   });

@@ -14,6 +14,7 @@ import { stateWriter } from "../state-transaction.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
 import { newStreamSession, PLAN_PREVIEW_HINT, stateStream } from "./stream.ts";
 
+import type { StateTree } from "../state-codec/test-support.ts";
 import type { StreamDeps, StreamInput, StreamSession } from "./stream.ts";
 
 const NOW = new Date("2026-12-14T10:00:00Z");
@@ -1716,7 +1717,37 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
     tree.write("journals.mdcx", `${example("journals")}\n:: state:journal-entry {domain: essential, completed: 2026-12-06T09:00:00Z, path: journals/essential/2026-12-06-other-work.mdcx, summary: Mentions ${path} in passing.} #journal-2026-12-06-other-work\n  Done.\n`);
     stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
 
-    expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain(`journals.mdcx has no entry for ${path}`);
+    expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain(`journals.mdcx has no entry for ${WORK}'s detailed retrospective`);
+  });
+
+  it("should archive through the indexed retrospective, past the parked one its completion replaced", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    publish(tree);
+    tree.write(`journals/essential/2026-11-20-${WORK}.mdcx`, example("retrospective").replaceAll("state-lease", WORK).replace("completed: 2026-12-01T09:00:00Z", "completed: 2026-11-20T09:00:00Z\noutcome: parked"));
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+
+    expect(stateStream(session, { action: "archive", stream: WORK }).status).toBe("ok");
+    expect(existsSync(join(tree.root, "archive", WORK, "state.mdcx"))).toBe(true);
+  });
+
+  it.each([
+    ["only its parked retrospective", (tree: StateTree, path: string) => tree.write("journals.mdcx", tree.read("journals.mdcx").replace(`completed: 2026-12-06T09:00:00Z, path: ${path}`, `completed: 2026-12-06T09:00:00Z, outcome: parked, path: ${path}`)), "parked retrospective"],
+    ["a retrospective that is missing", (tree: StateTree, path: string) => rmSync(join(tree.root, path)), "which is missing"],
+    ["a retrospective that does not parse", (tree: StateTree, path: string) => tree.write(path, "---\nkind: state\n"), "does not parse"],
+  ])("should refuse to archive a completed stream whose index entry names %s", (_name, damage, gap) => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    publish(tree);
+    damage(tree, `journals/essential/2026-12-06-${WORK}.mdcx`);
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+
+    const result = stateStream(session, { action: "archive", stream: WORK });
+
+    expect([result.status, result.text]).toEqual(["refused", expect.stringContaining(gap)]);
+    expect(existsSync(join(tree.root, "works", WORK))).toBe(true);
   });
 
   it("should refuse until the retrospective is published and indexed, and until a coding pull request is merged", () => {
@@ -1725,7 +1756,7 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
 
     stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
 
-    expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain(`retrospective publication: ${WORK} has no detailed retrospective`);
+    expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain(`retrospective publication: journals.mdcx has no entry for ${WORK}'s detailed retrospective`);
 
     publish(tree);
     tree.write("journals.mdcx", example("journals"));

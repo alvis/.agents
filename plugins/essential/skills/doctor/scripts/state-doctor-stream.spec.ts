@@ -386,6 +386,48 @@ describe("state-doctor lifecycle rules", () => {
     ]);
   });
 
+  describe("parked streams", () => {
+    const parking = {
+      parkedAt: daysAgo(2),
+      reason: "The billing provider has not opened its API",
+      from: "working",
+      approval: "approvals.mdcx#approval-plan-1",
+    };
+
+    /**
+     * moves a fixture stream from works/ to archive/, as parking does
+     * @param state the fixture's state root
+     * @param live the stream's absolute works/ directory
+     * @returns the stream's absolute archive/ directory
+     */
+    function archive(state: StateRoot, live: string): string {
+      const archived = join(state.root, "archive", ID);
+
+      mkdirSync(join(state.root, "archive"));
+      renameSync(live, archived);
+
+      return archived;
+    }
+
+    it("should pass a parked stream archived with its parking node", () => {
+      const state = new StateRoot();
+      const live = stream(state, ID, { root: { phase: "parked" }, keep: ["task"], parking });
+
+      expect(diagnose(archive(state, live)).findings).toEqual([]);
+    });
+
+    it.each([
+      ["a parked stream without a parking node", { root: { phase: "parked" }, keep: ["task"] }],
+      ["a parking node on a stream that is not parked", { root: { phase: "working" }, keep: ["task"], parking }],
+    ])("should report %s", (_name, options) => {
+      const state = new StateRoot();
+      const run = diagnose(archive(state, stream(state, ID, options)));
+
+      expect(checks(run.findings)).toEqual(["error invariant_violation"]);
+      expect(run.status).toBe(1);
+    });
+  });
+
   it("reports a non-conforming work ID without asking to rename it", () => {
     const run = diagnose(stream(new StateRoot(), "20261206-fix-a1b2c3"));
 

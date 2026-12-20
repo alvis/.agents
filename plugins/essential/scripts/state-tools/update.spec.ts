@@ -911,6 +911,7 @@ describe("fn:stateUpdate", () => {
       ["submission", { remove: "submission" }],
       ["completion", { append: { type: "completion", ref: "completion-2", attrs: {} } }],
       ["submission", { insert: { type: "state:submission", ref: "submission-2", attrs: {} }, after: "submission" }],
+      ["parking", { append: { type: "parking", ref: "parking", attrs: {} } }],
     ] as const)("should refuse a generic op on the stream's %s", (touched, op) => {
       const tree = createStateTree();
       const before = tree.read(state);

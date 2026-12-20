@@ -82,6 +82,26 @@ export function edit(kind: DocumentKind, from: string, to: string): string {
   return source.replace(from, to);
 }
 
+/** the parking node a parked fixture stream records, authorized by the example's approved plan */
+export const PARKING =
+  ":: state:parking {parkedAt: 2026-12-07T09:00:00Z, reason: The billing provider has not opened its API, from: working, approval: approvals.mdcx#approval-plan-1} #parking";
+
+/**
+ * the example stream parked: phase `parked`, and a parking node in place of its completion
+ * @param source a stream source holding the example's phase and completion lines
+ * @param parking the parking node line, or an empty string for none
+ * @returns the parked stream source
+ */
+export function parkedStream(source: string, parking: string = PARKING): string {
+  const phase = /^phase: completed$/m;
+  const completion = /^:: state:completion .*$/m;
+
+  if (!phase.test(source) || !completion.test(source))
+    throw new Error("the stream source no longer holds the example's phase and completion lines");
+
+  return source.replace(phase, "phase: parked").replace(completion, parking);
+}
+
 /**
  * builds the example graph in a fresh temporary state root removed after the test
  * @returns the tree

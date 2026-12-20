@@ -32,7 +32,7 @@ A locator URI with no scheme resolves against the citing document like a link, e
 
 Where a stream sits in the pipeline and what is stopping it are independent facts, so they are separate attributes. Carried in one field, a stream blocked on an operator either lies as "active" or, marked "blocked", loses its place in the pipeline.
 
-`phase` is ordered and terminal at the end:
+`phase` is ordered and terminal at the end, except `parked`, which sets a live stream aside off that order:
 
 | Phase | Entry evidence |
 | --- | --- |
@@ -40,7 +40,8 @@ Where a stream sits in the pipeline and what is stopping it are independent fact
 | `working` | an owner exists and at least one required leaf is runnable |
 | `reviewing` | every required leaf `done` and the applicable submission recorded: pull request(s) for coding work; reviewed deliverables and required accepter for non-coding work |
 | `completed` | coding work observed merged or present on the default branch; non-coding work explicitly accepted with a promotion receipt listing durable paths or evidenced `not-required` |
-| `archived` | completed or parked; the directory has left `works/` |
+| `parked` | the user's approval of `state.mdcx` as it stood, linked from the root's `state:parking` node, which records the phase it left; the directory sits in `archive/` while the stream stays parked |
+| `archived` | completed; the directory has left `works/` |
 
 `blockedOn` is orthogonal to phase and optional: write it only when the stream is stopped. In `planned` or `working` it names an execution blocker; in `reviewing` it may name the external landing or acceptance wait even though every required executable leaf is already `done`. `unknown` is a first-class value meaning "stopped, and nobody recorded why"; an absent attribute means not blocked. Collapsing the two makes a forgotten stream read exactly like a healthy one. Placeholder spellings name nothing and are rejected, because an unnamed blocker cannot be chased.
 

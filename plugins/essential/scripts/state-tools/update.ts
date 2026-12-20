@@ -282,7 +282,7 @@ const LEDGER_KINDS: ReadonlySet<DocumentKind> = new Set(["approvals", "actors"])
 const ROUTED_SUBJECTS: ReadonlySet<DocumentKind> = new Set(["plan", "charter"]);
 
 /** a stream's lifecycle, as a front-matter key or a node type, which no generic op writes (SEC-7); `essential:references/state-tools.md` names the routes that move it */
-const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission"]);
+const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission", "parking"]);
 
 /** the summary approve-plan journals, `Approved plan <sha256> (approval <marker>)`, which marks an approval as journaled */
 const APPROVAL_SUMMARY = /^Approved plan [0-9a-f]{64} \(/;

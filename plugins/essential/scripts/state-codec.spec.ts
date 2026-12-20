@@ -22,6 +22,7 @@ import {
   createStateTree,
   edit,
   example,
+  parkedStream,
   WORK,
 } from "./state-codec/test-support.ts";
 
@@ -693,6 +694,24 @@ describe("fn:checkInvariants", () => {
 
     expect(invariantsWith(`${work}/state.mdcx`, source)).toEqual([
       issue("invariant_violation", `${work}/state.mdcx`),
+    ]);
+  });
+
+  it("should accept a parked stream whose parking node links an approval", () => {
+    expect(invariantsWith(`${work}/state.mdcx`, parkedStream(example("stream")))).toEqual([]);
+  });
+
+  it("should refuse a parked stream without a parking node", () => {
+    expect(invariantsWith(`${work}/state.mdcx`, parkedStream(example("stream"), ""))).toEqual([
+      issue("invariant_violation", `${work}/state.mdcx`),
+    ]);
+  });
+
+  it("should refuse a parking node on a stream that is not parked", () => {
+    const source = parkedStream(example("stream")).replace(/^phase: parked$/m, "phase: working");
+
+    expect(invariantsWith(`${work}/state.mdcx`, source)).toEqual([
+      issue("invariant_violation", `${work}/state.mdcx`, "parking"),
     ]);
   });
 
