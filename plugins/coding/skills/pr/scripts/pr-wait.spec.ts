@@ -79,6 +79,23 @@ describe("pr-wait evaluator", () => {
     expect((await watcher.poll(snapshot({ comments }))).lines).toEqual(["#7 comment from agent: please also cover forks u1"]);
   });
 
+  it("should report each review republished into a self-authored conversation review but not its CI updates", async () => {
+    const watcher = evaluator("any-change", evaluator("any-change").memory());
+    const author = { login: "agent", bot: false };
+    const marker = (digest: string): string => `<!-- independent-review ${"a".repeat(40)} ${"b".repeat(40)} ${digest.repeat(64)} -->`;
+    const review = (status: string, digest: string) => ({ id: 5, author, body: `📌\n\n${status}\n\n${marker(digest)}`, url: "u5" });
+
+    const posted = await watcher.poll(snapshot({ comments: [review("❌ Changes requested.", "1")] }));
+    const ciUpdate = await watcher.poll(snapshot({ comments: [review("❌ Changes requested, CI failed.", "1")] }));
+    const replaced = await watcher.poll(snapshot({ comments: [review("✅ Passed.", "2")] }));
+
+    expect([posted.lines, ciUpdate.lines, replaced.lines]).toEqual([
+      ["#7 review from agent (conversation): 📌 ❌ Changes requested. u5"],
+      [],
+      ["#7 review from agent (conversation): 📌 ✅ Passed. u5"],
+    ]);
+  });
+
   it("should report a reported review again once it is dismissed", async () => {
     const watcher = evaluator("any-change", evaluator("any-change").memory());
     const review = { id: 9, author: human, body: "", url: "r9", state: "CHANGES_REQUESTED", commit: HEAD };

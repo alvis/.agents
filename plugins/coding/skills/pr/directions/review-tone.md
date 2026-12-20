@@ -49,8 +49,8 @@ Alerts belong in the overall body, never in an inline comment. At most one per s
 
 | Alert | Used for |
 |---|---|
-| `> [!CAUTION]` | Merge is blocked — everything behind an *uncapped* substantive `REQUEST_CHANGES`, chores included, not P0/P1 alone. A capped review takes `WARNING` instead: it cannot declare merge blocked on evidence it has just said it does not trust |
-| `> [!WARNING]` | The review is incomplete or untrustworthy in a named way — whatever capped the event in [review.md](review.md), which owns that list |
+| `> [!CAUTION]` | Merge is blocked — everything behind a substantive `REQUEST_CHANGES`, chores included, not P0/P1 alone, whatever trust caps the review carries: a cap never hides a blocker the review found |
+| `> [!WARNING]` | A passing review is incomplete or untrustworthy in a named way — the trust cap it records under [review-publishing.md](review-publishing.md) |
 | `> [!IMPORTANT]` | A boundary: paths not reviewed, findings that could not anchor to a line |
 | `> [!NOTE]` | Verdict context needing no action |
 | `> [!TIP]` | One line on the highest-value optional improvement, when the verdict is `PASS` |

@@ -48,6 +48,11 @@ type CiVariant = (typeof CI_VARIANTS)[number];
 const OPEN_CI_VARIANTS = ["pending", "not_run", "no_checks"] as const;
 type TrustCap =
   "ci-red" | "partial-review" | "spec-unreadable" | "tests-unconvincing";
+/**
+ * the closing marker of a self-authored conversation review: its head, base, and assessment digest, which change
+ * only when a new review replaces the comment's body, never on a CI update of the same review
+ */
+export const CONVERSATION_REVIEW_MARKER = /\n<!-- independent-review [a-f0-9]{40} [a-f0-9]{40} [a-f0-9]{64} -->$/u;
 
 interface PublicationTarget {
   readonly base_oid: string;
@@ -1475,7 +1480,7 @@ function parseReviewJudgment(input: unknown): ReviewAssessment {
     };
   });
   const statistics = objectValue(value.statistics, "review statistics");
-  validateReviewAlerts(parsedAlerts, findings, substantiveVerdict, trustCaps);
+  validateReviewAlerts(parsedAlerts, findings, substantiveVerdict);
   return {
     alerts: parsedAlerts,
     findings,
@@ -1672,16 +1677,12 @@ function validateReviewAlerts(
   alerts: ReviewAssessment["alerts"],
   findings: readonly ReviewFinding[],
   substantiveVerdict: ReviewAssessment["substantive_verdict"],
-  trustCaps: readonly TrustCap[],
 ): void {
   const anchored = findings.filter((finding) => finding.path !== null);
   const blocking = anchored.some(isBlockingFinding);
   const optional = anchored.some((finding) => !isBlockingFinding(finding));
   const unanchored = findings.some((finding) => finding.path === null);
-  const expectsMustChange =
-    substantiveVerdict === "REQUEST_CHANGES" &&
-    blocking &&
-    trustCaps.length === 0;
+  const expectsMustChange = substantiveVerdict === "REQUEST_CHANGES" && blocking;
   const expectsWorthConsidering = substantiveVerdict === "PASS" && optional;
   const expectations: readonly [string, boolean, string | null][] = [
     ["must_change", expectsMustChange, alerts.must_change],
@@ -2238,10 +2239,9 @@ function renderReview(
       trustCaps: judgment.trust_caps,
     };
   }
+  // a trust cap only stops a pass from claiming full verification; it never hides a failure
   const submittedEvent =
-    judgment.substantive_verdict === "REQUEST_CHANGES" && judgment.trust_caps.length === 0
-      ? "REQUEST_CHANGES"
-      : "COMMENT";
+    judgment.substantive_verdict === "REQUEST_CHANGES" ? "REQUEST_CHANGES" : "COMMENT";
   const comments = judgment.findings
     .filter((finding) => finding.path !== null)
     .map((finding) => ({
@@ -2286,8 +2286,7 @@ function renderOverallReview(
       ? `Runtime execution waived by ${assessment.tests.execution.waiver.authorized_by} for ${assessment.tests.execution.waiver.scope}: ${assessment.tests.execution.waiver.reason}`
       : `${assessment.tests.execution.status}: ${assessment.tests.execution.evidence}`;
   const hasCap = assessment.trust_caps.length > 0;
-  const changesRequested =
-    assessment.substantive_verdict === "REQUEST_CHANGES" && !hasCap;
+  const changesRequested = assessment.substantive_verdict === "REQUEST_CHANGES";
   const ciRed = ciVariant === "red";
   const failed = changesRequested || ciRed;
   const pending = !failed && ciVariant === "pending";
@@ -2577,7 +2576,7 @@ export function selectConversationReview(comments: readonly unknown[], publisher
     .filter((item) =>
       item.user != null &&
       stringValue(pathValue(item, ["user", "login"]), "comment author").toLowerCase() === publisher.toLowerCase() &&
-      typeof item.body === "string" && /\n<!-- independent-review [a-f0-9]{40} [a-f0-9]{40} [a-f0-9]{64} -->$/u.test(item.body),
+      typeof item.body === "string" && CONVERSATION_REVIEW_MARKER.test(item.body),
     );
   if (matches.length > 1) throw new Error("multiple independent review comments on this PR");
   return matches[0];
