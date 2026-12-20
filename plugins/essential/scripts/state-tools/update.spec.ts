@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,7 +11,7 @@ import { createStateTree, edit, example, WORK } from "../state-codec/test-suppor
 import { receiptHash } from "../state-codec/receipt.ts";
 import { stateWriter } from "../state-transaction.ts";
 import { stateRead } from "./read.ts";
-import { stateUpdate } from "./update.ts";
+import { stageUpdate, stateUpdate } from "./update.ts";
 
 import type { StagedRemoval, StagedWrite, StateWriter, WriteResult } from "../state-transaction.ts";
 import type { StateTree } from "../state-codec/test-support.ts";
@@ -135,6 +136,39 @@ function legacyEvidence(tree: StateTree, ...refs: readonly string[]): void {
 
   tree.write(state, tree.read(state).replace(":: state:evidence {summary: Contract tests pass", `${nodes}:: state:evidence {summary: Contract tests pass`));
 }
+
+describe("fn:stageUpdate", () => {
+  it("should stage, writing nothing, exactly the documents and digests the same write then commits", () => {
+    const tree = createStateTree();
+    const ops: UpdateOp[] = [
+      { set: "note-zod-only.topic", to: "dependency" },
+      { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "main-agent", capability: "essential:state-stream", eventType: "status", subject: WORK, summary: "Staged" } } },
+    ];
+    const before = { state: tree.read(state), journal: tree.read(journal) };
+    const deps = depsFor(tree);
+
+    const staged = stageUpdate(tree.root, { stream: WORK, ops }, deps);
+
+    expect(staged.status).toBe("staged");
+    expect(deps.writes).toEqual([]);
+    expect({ state: tree.read(state), journal: tree.read(journal) }).toEqual(before);
+
+    const committed = stateUpdate(tree.root, { stream: WORK, ops }, depsFor(tree));
+    const documents = staged.status === "staged" ? staged.documents : new Map<string, string>();
+    const expected = staged.status === "staged" ? staged.expected : new Map<string, string>();
+
+    expect(committed.status).toBe("ok");
+    expect([...documents.keys()].sort()).toEqual([journal, state].sort());
+    for (const [path, source] of documents) expect(source).toBe(tree.read(path));
+    expect(expected.get(state)).toBe(createHash("sha256").update(before.state).digest("hex"));
+  });
+
+  it("should return the engine's refusal of an op it cannot apply", () => {
+    const tree = createStateTree();
+
+    expect(stageUpdate(tree.root, { stream: WORK, ops: [{ set: "no-such-node.topic", to: "dependency" }] }, depsFor(tree)).status).not.toBe("staged");
+  });
+});
 
 describe("fn:stateUpdate", () => {
   describe("set", () => {
@@ -919,7 +953,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
 
       expect(result.status).toBe("refused");
-      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: a stream's ${touched} moves only through state_stream submit, complete, or reopen, or the first start of a planned stream$`));
+      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: a stream's ${touched} moves only through state_stream submit, complete, reopen, or park, or the first start of a planned stream$`));
       expect(tree.read(state)).toBe(before);
     });
 

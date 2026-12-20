@@ -64,6 +64,8 @@ export interface StagePublicationParams {
   readonly retrospective: string | Uint8Array;
   /** the decoded stream root as it stands once the publication commits, which may be staged beside it rather than on disk */
   readonly stream: DecodedDocument<"stream">;
+  /** the `overview.mdcx` source the caller stages beside the publication, which the landed entries are written into; defaults to the file on disk */
+  readonly overview?: string;
 }
 
 /** a publication staged but not written */
@@ -265,13 +267,14 @@ function stage({
   workId,
   retrospective,
   stream,
+  overview,
 }: StagePublicationParams): StagedPublication {
   requireIdentity(stateRoot, workId);
   const summary = parseSummary(bytesOf(retrospective));
   if (summary.workId !== workId)
     fail("invalid_summary", "summary work-id differs from selected workstream");
   requireDeparture(stream, summary.outcome);
-  const publication = preparePublication(stateRoot, workId, summary);
+  const publication = preparePublication(stateRoot, workId, summary, overview);
   // a resend of what is already in place stages nothing, and a partial earlier publication stages only what it left out
   const filed: ReadonlyMap<string, string> = new Map([
     [summary.target, summary.file.toString("utf8")],
@@ -685,6 +688,7 @@ function preparePublication(
   stateRoot: string,
   workId: string,
   summary: Summary,
+  base?: string,
 ): { index: string; overview: string; entries: number } {
   refuseLegacy(stateRoot, "overview.mdcx");
   refuseLegacy(stateRoot, "journals.mdcx");
@@ -695,7 +699,7 @@ function preparePublication(
   inspectPath(join(stateRoot, "journals", summary.domain), "directory", false);
   inspectPath(join(stateRoot, summary.target), "file", false);
   const overview = decode(
-    readFileSync(overviewPath),
+    base ?? readFileSync(overviewPath),
     "overview",
     "overview.mdcx",
     "invalid_overview",

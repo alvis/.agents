@@ -17,22 +17,24 @@ import { citingNodes } from "./backlinks.ts";
 import { READ_ONLY as NON_MUTATING, SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
 import { openSession } from "./documents.ts";
 import { listsStream, outlook } from "./intents.ts";
+import { park } from "./park.ts";
 import { buildProjections } from "./plan-projection.ts";
 import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
-import { DOCUMENT_LIMIT, stateUpdate } from "./update.ts";
+import { DOCUMENT_LIMIT, stageUpdate, stateUpdate } from "./update.ts";
 
 import type { Finding } from "../../skills/doctor/scripts/state-doctor.ts";
 import type { PublicationOutcome } from "../state-journals.ts";
 import type { StateWriter } from "../state-transaction.ts";
 import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
+import type { ParkCapabilities } from "./park.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { Caller, NodeInput, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
+import type { Caller, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
-export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "check", "archive"] as const;
+export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "check", "archive"] as const;
 
 /** an action of `state_stream` */
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
@@ -49,7 +51,7 @@ export interface StreamInput {
   readonly op?: string;
   /** `check`: `work` diagnoses the stream, the default; `state` diagnoses the whole state root and takes no stream */
   readonly scope?: "work" | "state";
-  /** `checkpoint dirty`: why the stream's state changed materially */
+  /** `checkpoint dirty`: why the stream's state changed materially; `park`: why the stream is set aside */
   readonly reason?: string;
   /** `checkpoint dirty`: the event this change belongs to, so a repeated handback does not advance the generation */
   readonly eventId?: string;
@@ -61,7 +63,7 @@ export interface StreamInput {
   readonly plan?: string;
   /** `approve-plan`: the approved plan with only its format repaired, projected in place of `plan` under the same approval; `plan` stays the approval's evidence */
   readonly repaired?: string;
-  /** `publish`: the retrospective, exactly as it is filed, or the absolute path of the file holding it */
+  /** `publish`, `park`: the retrospective, exactly as it is filed, or the absolute path of the file holding it */
   readonly retrospective?: string;
   /** `approve-plan`: the identity of the approving submission */
   readonly source?: string;
@@ -216,6 +218,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
         return reopen(call);
       case "publish":
         return publish(call);
+      case "park":
+        return park(call, parkCapabilities(call));
       case "check":
         return check(call);
       case "archive":
@@ -1095,6 +1099,26 @@ function eventOp(call: Call, event: StreamEvent): UpdateOp {
 }
 
 /**
+ * tells whether the journal already holds an event whose summary starts with this label under the revision the next write will carry, which an interrupted transaction left before it reached the stream root
+ * @param call the call
+ * @param label the lead of the event's summary
+ * @returns true when that event is in place
+ */
+function pendingEvent(call: Call, label: string): boolean {
+  const { session, workId } = call;
+  const opened = openSession(session.root);
+  const stream = decodeDocument(opened.content(`works/${workId}/state.mdcx`) ?? "", "stream", `works/${workId}/state.mdcx`);
+  const events = decodeDocument(opened.content(`works/${workId}/state/journal.mdcx`) ?? "", "journal", `works/${workId}/state/journal.mdcx`);
+
+  if (stream.status !== "decoded" || events.status !== "decoded") return false;
+
+  // the root is written last, so an event its revision does not yet count belongs to the write that was cut short
+  const revision = Number((stream.document.attributes as { stateRevision?: number }).stateRevision ?? 0) + 1;
+
+  return entitiesOf(events.document, "event").some(({ ref, attributes }) => ref.startsWith(`event-${revision}-`) && String(attributes.summary).startsWith(label));
+}
+
+/**
  * the clock reading of a call
  * @param call the call
  * @returns the injected clock's instant, or the system's
@@ -1664,7 +1688,7 @@ function archive(call: Call): StreamResult {
   if (blocked !== undefined && blocked !== "unknown") return refused(`${workId} is blocked on '${blocked}'; archiving would bury that question, so answer or hand it to a durable carrier first`);
 
   // gate 5: completed-work history is published before the stream retires
-  const unpublished = retrospectiveGap(session.root, workId);
+  const unpublished = retrospectiveGap(session.root, workId, "completed");
 
   if (unpublished !== undefined) return refused(`retrospective publication: ${unpublished}; publish it with state_stream publish, then archive`);
 
@@ -1672,34 +1696,113 @@ function archive(call: Call): StreamResult {
 
   if (held.status !== "held") return leaseRefusal(call, held);
 
+  const stopped = retire(call);
+
+  if (stopped !== undefined) return stopped;
+
+  return { status: "ok", text: [`ok · archived ${workId}`, `moved works/${workId}/ to archive/${workId}/`, "removed the lease from the archived directory", "the overview row is dropped by the next handover of the state root; no write was made to it here"].join("\n") };
+}
+
+/**
+ * refuses an archive target that is already taken, by a directory, a file, or a link
+ * @param call the call
+ * @returns the refusal, or undefined when the target is free
+ */
+function archiveOccupied(call: Call): StreamResult | undefined {
+  const { session, workId } = call;
   const target = join(session.root, "archive", workId);
 
-  if (existsSync(target) || isLink(target)) return refused(`archive/${workId} already exists`);
+  return existsSync(target) || isLink(target) ? refused(`archive/${workId} already exists`) : undefined;
+}
+
+/**
+ * moves `works/<id>/` to `archive/<id>/` under the held lease, forgets it as the open stream, and releases the lease in its new place
+ * @param call the call, whose action a failed move tells the caller to resend
+ * @returns undefined once both landed, or the reply naming what stopped
+ */
+function retire(call: Call): StreamResult | undefined {
+  const { session, workId, work, input } = call;
+  const target = join(session.root, "archive", workId);
+  const occupied = archiveOccupied(call);
+
+  if (occupied !== undefined) return occupied;
 
   // the move happens while the lease is still held, so no other session can acquire it in between and have it archived under them
   try {
     mkdirSync(join(session.root, "archive"), { recursive: true });
     renameSync(work, target);
   } catch (exception) {
-    return { status: "failed", text: `failed · the move of works/${workId}/ to archive/${workId}/ failed: ${(exception as Error).message}; nothing moved and the lease is kept; fix the cause, then resend archive` };
+    return { status: "failed", text: `failed · the move of works/${workId}/ to archive/${workId}/ failed: ${(exception as Error).message}; nothing moved and the lease is kept; fix the cause, then resend ${input.action}` };
   }
 
   if (session.open === workId) session.open = undefined;
 
-  const released = session.leases.release(target, workId);
-
-  if (released.status !== "released") return { status: "partial", text: [`partial · moved works/${workId}/ to archive/${workId}/, but its lease.json could not be removed: ${describeLoss(workId, released)}`, `remove archive/${workId}/lease.json once the lease has expired`].join("\n") };
-
-  return { status: "ok", text: [`ok · archived ${workId}`, `moved works/${workId}/ to archive/${workId}/`, "removed the lease from the archived directory", "the overview row is dropped by the next handover of the state root; no write was made to it here"].join("\n") };
+  return releaseArchived(call);
 }
 
 /**
- * finds what is missing of a completed stream's published retrospective: the `journals.mdcx` entry that lists it, a completion's rather than a park's, and the detailed record it names
+ * releases the lease of a stream already moved to `archive/<id>/`
+ * @param call the call
+ * @returns undefined once released, or the partial reply naming why the lease file stays
+ */
+function releaseArchived(call: Call): StreamResult | undefined {
+  const { session, workId } = call;
+  const released = session.leases.release(join(session.root, "archive", workId), workId);
+
+  if (released.status !== "released") return { status: "partial", text: [`partial · moved works/${workId}/ to archive/${workId}/, but its lease.json could not be removed: ${describeLoss(workId, released)}`, `remove archive/${workId}/lease.json once the lease has expired`].join("\n") };
+
+  return undefined;
+}
+
+/**
+ * the lifecycle steps a park runs, bound to the call
+ * @param call the call
+ * @returns the capabilities `park` takes
+ */
+function parkCapabilities(call: Call): ParkCapabilities {
+  return {
+    text: (value) => inputText(value, "retrospective"),
+    leaseRefusal: (outcome) => leaseRefusal(call, outcome),
+    journal: (summary, label) => (pendingEvent(call, label) ? undefined : eventOp(call, { eventType: "status", summary })),
+    stamp: () => stampOf(call),
+    stage: (ops) => stageStream(call, ops),
+    published: () => retrospectiveGap(call.session.root, call.workId, "parked"),
+    occupied: () => archiveOccupied(call),
+    retire: () => retire(call),
+    release: () => releaseArchived(call),
+  };
+}
+
+/**
+ * stages ops on the stream through the write engine on the lifecycle route, writing nothing
+ * @param call the call
+ * @param ops the ops
+ * @returns the staged documents, or the engine's refusal
+ */
+function stageStream(call: Call, ops: readonly UpdateOp[]): StagedUpdate | StreamResult {
+  const staged = stageUpdate(
+    call.session.root,
+    { stream: call.workId, ops },
+    {
+      lease: accessOf(call),
+      caller: call.session.caller,
+      citing: (session, refs, depth) => citingNodes(session, refs, depth),
+      ...(call.deps.now === undefined ? {} : { now: call.deps.now }),
+      lifecycle: true,
+    },
+  );
+
+  return staged.status === "staged" ? staged : { status: STREAM_STATUS[staged.status] ?? "failed", text: staged.text };
+}
+
+/**
+ * finds what is missing of a departed stream's published retrospective: the `journals.mdcx` entry that lists it, of the outcome the stream left with, and the detailed record it names
  * @param root the state root
  * @param workId the stream
+ * @param departure how the stream left live work, which the listed entry must name
  * @returns the first thing missing, or undefined when the listed retrospective exists and parses
  */
-function retrospectiveGap(root: string, workId: string): string | undefined {
+function retrospectiveGap(root: string, workId: string, departure: "completed" | "parked"): string | undefined {
   // the index lists one entry per stream, so a parked retrospective a later one replaced is never taken for it
   const filed = new RegExp(`^journals/[a-z0-9]+(?:-[a-z0-9]+)*/\\d{4}-\\d{2}-\\d{2}-${workId}\\.mdcx$`);
   const indexed = decodeDocument(openSession(root).content("journals.mdcx") ?? "", "journals", "journals.mdcx");
@@ -1709,7 +1812,7 @@ function retrospectiveGap(root: string, workId: string): string | undefined {
 
   const { path, outcome } = entry.attributes;
 
-  if (outcome === "parked") return `journals.mdcx lists only ${path}, ${workId}'s parked retrospective, not its completion's`;
+  if ((outcome ?? "completed") !== departure) return outcome === "parked" ? `journals.mdcx lists only ${path}, ${workId}'s parked retrospective, not its completion's` : `journals.mdcx lists ${path}, ${workId}'s completion retrospective, not its parked one`;
 
   if (!existsSync(join(root, path))) return `journals.mdcx lists ${path}, which is missing`;
 

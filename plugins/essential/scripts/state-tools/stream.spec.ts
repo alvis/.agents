@@ -287,7 +287,7 @@ describe("fn:stateStream roles", () => {
   it("should refuse every write action to a subagent session and still let it read", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "sub-1", { role: "subagent" });
-    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "archive"];
+    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "archive"];
 
     for (const action of actions) {
       const result = stateStream(session, { action, stream: WORK });
