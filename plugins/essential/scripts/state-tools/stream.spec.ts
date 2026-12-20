@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { daysAgo, StateRoot, stream } from "../../skills/doctor/scripts/test-support.ts";
 import { fullSave, pristineSandbox } from "../save-approved-plan-test-support.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
@@ -1534,6 +1535,83 @@ describe("fn:stateStream check", () => {
     expect(result.text).toMatch(new RegExp(`^ok · ${WORK} has no structural findings$|^${WORK} has \\d+ structural finding`));
     expect(leaseOf(tree.root)).toBeUndefined();
     expect(stateStream(session, { action: "check", stream: "no-such" }).status).toBe("not_found");
+  });
+
+  /** a state root the doctor finds nothing in: one recently completed stream and its overview row */
+  const cleanRoot = (): string => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+
+    stream(state, WORK, { statusAt: [at] });
+    state.overview({ [WORK]: { phase: "completed", nextAction: "Publish the contract pull request.", lastProgress: at.slice(0, 10) } });
+
+    return state.root;
+  };
+
+  it("should check the whole state root read-only without an open stream or a lease", () => {
+    const root = cleanRoot();
+    const session = sessionOn(root, "session-a");
+
+    const result = stateStream(session, { action: "check", scope: "state" });
+
+    expect(session.open).toBeUndefined();
+    expect(result).toEqual({ status: "ok", text: "ok · the state root has no structural findings" });
+    expect(leaseOf(root)).toBeUndefined();
+  });
+
+  it("should treat scope work as the default stream check", () => {
+    const session = sessionOn(cleanRoot(), "session-a");
+
+    expect(stateStream(session, { action: "check", scope: "work", stream: WORK })).toEqual({ status: "ok", text: `ok · ${WORK} has no structural findings` });
+    expect(stateStream(session, { action: "check", scope: "work", stream: WORK })).toEqual(stateStream(session, { action: "check", stream: WORK }));
+    expect(stateStream(session, { action: "check", scope: "work" }).status).toBe("refused");
+  });
+
+  it("should reply under the state scope as it does under the work scope, naming each finding's stream", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+    const [header, ...lines] = stateStream(session, { action: "check", scope: "state" }).text.split("\n");
+    const [workHeader, ...workLines] = stateStream(session, { action: "check", stream: WORK }).text.split("\n");
+
+    expect(header).toMatch(/^the state root has \d+ structural finding\(s\)$/);
+    expect(workHeader).toMatch(new RegExp(`^${WORK} has \\d+ structural finding\\(s\\)$`));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => new RegExp(`^(error|warning|info): \\[${WORK}\\] [a-z_-]+: `).test(line))).toBe(true);
+    expect(lines.map((line) => line.replace(`[${WORK}] `, ""))).toEqual(expect.arrayContaining(workLines));
+  });
+
+  it("should leave the state unchanged when it checks either scope", () => {
+    const tree = createStateTree();
+    const paths = ["overview.mdcx", `works/${WORK}/state.mdcx`, `works/${WORK}/state/journal.mdcx`];
+    const before = paths.map((path) => tree.read(path));
+    const session = sessionOn(tree.root, "session-a");
+
+    stateStream(session, { action: "check", scope: "state" });
+    stateStream(session, { action: "check", stream: WORK });
+
+    expect(paths.map((path) => tree.read(path))).toEqual(before);
+    expect(leaseOf(tree.root)).toBeUndefined();
+  });
+
+  it("should refuse an unknown scope and a state scope that names a stream", () => {
+    const session = sessionOn(createStateTree().root, "session-a");
+
+    expect(stateStream(session, { action: "check", scope: "everything" as never })).toEqual({ status: "refused", text: "refused · check scope is 'work' or 'state', not 'everything'" });
+    expect(stateStream(session, { action: "check", scope: "state", stream: WORK })).toEqual({ status: "refused", text: "refused · check scope state takes no stream" });
+  });
+
+  it("should fail a state scope whose root cannot be diagnosed", () => {
+    const missing = join(createStateTree().root, "no-such-root");
+
+    expect(stateStream(sessionOn(missing, "session-a"), { action: "check", scope: "state" }).status).toBe("failed");
+  });
+
+  it("should let a subagent check both scopes and still refuse a write", () => {
+    const subagent = sessionOn(cleanRoot(), "sub-1", { role: "subagent" });
+
+    expect(stateStream(subagent, { action: "check", scope: "state" })).toEqual({ status: "ok", text: "ok · the state root has no structural findings" });
+    expect(stateStream(subagent, { action: "check", scope: "work", stream: WORK })).toEqual({ status: "ok", text: `ok · ${WORK} has no structural findings` });
+    expect(stateStream(subagent, { action: "lease", stream: WORK, op: "ensure" }).status).toBe("refused");
   });
 });
 

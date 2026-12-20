@@ -113,6 +113,7 @@ describe("fn:decideStateTool", () => {
     ["its own memory", UPDATE, memoryWrite],
     ["status", STREAM, { action: "status", stream: "demo" }],
     ["check", STREAM, { action: "check", stream: "demo" }],
+    ["a state-wide check", STREAM, { action: "check", scope: "state" }],
   ])("should let a subagent send %s", (_, tool, input) => {
     expect(decide(claudePayload(tool, input, { agent_id: "a1", agent_type: "code-quality-critic" })).decision.decision).toBe("allow");
   });

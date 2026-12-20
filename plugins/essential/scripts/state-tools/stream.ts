@@ -23,6 +23,7 @@ import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
 import { DOCUMENT_LIMIT, stateUpdate } from "./update.ts";
 
+import type { Finding } from "../../skills/doctor/scripts/state-doctor.ts";
 import type { PublicationOutcome } from "../state-journals.ts";
 import type { StateWriter } from "../state-transaction.ts";
 import type { ProjectionOutcome } from "./plan-projection.ts";
@@ -46,6 +47,8 @@ export interface StreamInput {
   readonly stream?: string;
   /** `lease`: `ensure`, `renew`, or `release`; `checkpoint`: `track`, `dirty`, or `complete` */
   readonly op?: string;
+  /** `check`: `work` diagnoses the stream, the default; `state` diagnoses the whole state root and takes no stream */
+  readonly scope?: "work" | "state";
   /** `checkpoint dirty`: why the stream's state changed materially */
   readonly reason?: string;
   /** `checkpoint dirty`: the event this change belongs to, so a repeated handback does not advance the generation */
@@ -176,6 +179,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
   if (session.caller.role === "subagent" && !SUBAGENT_ACTIONS.has(input.action)) {
     return refused(subagentStreamRefusal(input.action));
   }
+
+  if (input.action === "check" && input.scope !== undefined && input.scope !== "work") return checkState(session, input, deps);
 
   const workId = input.stream ?? session.open;
 
@@ -1516,9 +1521,39 @@ function check(call: Call): StreamResult {
 
   if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
 
-  if (report.findings.length === 0) return { status: "ok", text: `ok · ${workId} has no structural findings` };
+  return findingsReply(workId, report.findings, false);
+}
 
-  return { status: "ok", text: [`${workId} has ${report.findings.length} structural finding(s)`, ...report.findings.map((finding) => `${finding.severity}: ${finding.check}: ${finding.message}`)].join("\n") };
+/**
+ * runs the doctor's structural check over the whole state root, read-only; the server resolved the root, so the call names no path, stream, or lease
+ * @param session the session, whose root is the state root
+ * @param input the call, whose scope is not `work`
+ * @param deps replacements for collaborators
+ * @returns the findings in prose
+ */
+function checkState(session: StreamSession, input: StreamInput, deps: StreamDeps): StreamResult {
+  if (input.scope !== "state") return refused(`check scope is 'work' or 'state', not '${String(input.scope)}'`);
+
+  if (input.stream !== undefined) return refused("check scope state takes no stream");
+
+  const report = runStateDoctor("state", session.root, nowOf({ deps }).getTime());
+
+  if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
+
+  return findingsReply("the state root", report.findings, true);
+}
+
+/**
+ * words a check's findings
+ * @param subject what was checked
+ * @param findings the doctor's findings
+ * @param labelled whether each line names the stream it concerns, which only a check over many streams needs
+ * @returns the reply: a one-line all clear, or a count and one line per finding
+ */
+function findingsReply(subject: string, findings: readonly Finding[], labelled: boolean): StreamResult {
+  if (findings.length === 0) return { status: "ok", text: `ok · ${subject} has no structural findings` };
+
+  return { status: "ok", text: [`${subject} has ${findings.length} structural finding(s)`, ...findings.map((finding) => `${finding.severity}: ${labelled ? `[${finding.work}] ` : ""}${finding.check}: ${finding.message}`)].join("\n") };
 }
 
 /**

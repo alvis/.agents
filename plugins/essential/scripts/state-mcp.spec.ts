@@ -458,6 +458,20 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect([status.content[0]?.text, check.content[0]?.text]).not.toContain(`refused · ${UNIDENTIFIED}`);
   });
 
+  it("should run a state-wide check for a subagent through the server and refuse an unknown scope", async () => {
+    const { call } = await inProcess(fixture());
+    const subagent: CallerIdentity = { role: "subagent", agent: "code-quality-critic", session: "session-sub" };
+
+    const [state, stream, unknown] = [
+      await call({ name: "state_stream", args: { action: "check", scope: "state" }, caller: subagent }),
+      await call({ name: "state_stream", args: { action: "check", scope: "work", stream: WORK }, caller: subagent }),
+      await call({ name: "state_stream", args: { action: "check", scope: "everything" }, caller: subagent }),
+    ];
+
+    expect([state.isError, stream.isError, unknown.isError]).toEqual([undefined, undefined, true]);
+    expect([state.content[0]?.text, stream.content[0]?.text]).toEqual([expect.stringMatching(/\nthe state root has \d+ structural finding\(s\)\n/), expect.stringMatching(new RegExp(`\\n${WORK} has \\d+ structural finding\\(s\\)\\n`))]);
+  });
+
   it("should refuse an unidentified phase move", async () => {
     const { call } = await inProcess(fixture());
 
