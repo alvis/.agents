@@ -44,6 +44,30 @@ export interface ParkCapabilities {
   readonly release: () => StreamResult | undefined;
 }
 
+/** the lifecycle tool's own steps an unpark runs, beside those it shares with a park */
+export interface UnparkCapabilities extends Pick<ParkCapabilities, "leaseRefusal" | "journal" | "stage"> {
+  /** refuses a `works/<id>` that is already taken, or passes */
+  readonly occupied: () => StreamResult | undefined;
+  /** plans the stream's overview row from what the parked root says, or refuses an overview that cannot take it */
+  readonly row: (fields: RowPlan) => { readonly ops: readonly UpdateOp[] } | StreamResult;
+  /** moves `archive/<id>/` to `works/<id>/`, or says what stopped it */
+  readonly restore: () => StreamResult | undefined;
+  /** takes the lease of `works/<id>/` and makes the stream the session's open one, giving the reply's lease lines, or says why it is not held */
+  readonly take: () => { readonly lines: readonly string[] } | StreamResult;
+}
+
+/** what the overview row of an unparked stream is built from */
+export interface RowPlan {
+  /** the unpark's journal event summary, which heads the row */
+  readonly summary: string;
+  /** the live phase the stream returns to */
+  readonly phase: string;
+  /** the next action the parked root records; the row derives one when there is none */
+  readonly next?: string;
+  /** the blocker the parked root records */
+  readonly blockedOn?: string;
+}
+
 /** the phases a stream parks from; a landed or retired stream has no live work to set aside */
 const PARKABLE: ReadonlySet<string> = new Set(["planned", "working", "reviewing"]);
 
@@ -52,6 +76,9 @@ const SUMMARY_LIMIT = 200;
 
 /** the lead of every park event's summary, which a resend matches whatever reason it carries */
 const PARK_LABEL = "Parked:";
+
+/** the lead of every unpark event's summary, which a resend matches whatever the park's reason */
+const UNPARK_LABEL = "Unparked:";
 
 /** the one document both stages write: the park drops the stream's row and the publication refreshes the landed entries */
 const OVERVIEW = "overview.mdcx";
@@ -194,7 +221,7 @@ interface Parking {
  * @returns the reply
  */
 function commitPark(call: ParkCall, capabilities: ParkCapabilities, parking: Parking): StreamResult {
-  const { session, workId, work, deps } = call;
+  const { session, workId } = call;
   const path = rootPath("works", workId);
   const journal = capabilities.journal(`${PARK_LABEL} ${parking.reason}`.slice(0, SUMMARY_LIMIT), PARK_LABEL);
   const listed = listsStream(openSession(session.root).content(OVERVIEW), workId);
@@ -224,32 +251,65 @@ function commitPark(call: ParkCall, capabilities: ParkCapabilities, parking: Par
 
   if (typeof documents === "string") return { status: "failed", text: `failed · ${documents}; nothing was written` };
 
+  return commitStaged(call, capabilities, { staged, documents, stays: "nothing moved" }, (written) => {
+    const header = [`ok · parked ${workId} from ${parking.from}`, ...wrote(written)];
+    const stopped = capabilities.retire();
+
+    if (stopped !== undefined) return { ...stopped, text: [stopped.text, ...header.slice(1)].join("\n") };
+
+    return { status: "ok", text: [...header, ...retiredLines(workId)].join("\n") };
+  });
+}
+
+/** what a lifecycle transaction commits */
+interface Commit {
+  /** the engine's staging of the root, whose guards the commit checks and whose flags the reply carries */
+  readonly staged: StagedUpdate;
+  /** every document the transaction writes, the staging's own or those composed with it */
+  readonly documents: ReadonlyMap<string, string>;
+  /** what a transaction that did not land says about the stream, such as where it stays */
+  readonly stays: string;
+}
+
+/**
+ * commits a lifecycle transaction under the session's lease and words how it ended
+ * @param call the call, whose action a refused commit tells the caller to resend
+ * @param capabilities the lifecycle tool's steps
+ * @param commit what the transaction writes
+ * @param landed the reply of a transaction that landed, given the paths it wrote
+ * @returns the reply, which carries the stale rows and warning of the staged write
+ */
+function commitStaged(call: ParkCall, capabilities: Pick<ParkCapabilities, "leaseRefusal">, commit: Commit, landed: (written: readonly string[]) => StreamResult): StreamResult {
+  const { session, workId, work, deps, input } = call;
+  const { staged, documents, stays } = commit;
   const token = session.leases.tokenFor(workId, work);
 
   if (token === undefined) return capabilities.leaseRefusal({ status: "free" });
 
   const outcome = commitStateTransaction({ workDirectory: work, token, documents, expected: staged.expected, ...(deps.writer === undefined ? {} : { writer: deps.writer(work, token) }) });
-  const wrote = (paths: readonly string[]): string[] => paths.map((written) => `wrote ${written}`);
   const flags = { ...(staged.stale === undefined ? {} : { stale: staged.stale }), ...(staged.warning === undefined ? {} : { warning: staged.warning }) };
 
   switch (outcome.status) {
-    case "committed": {
-      const header = [`ok · parked ${workId} from ${parking.from}`, ...wrote(outcome.written)];
-      const stopped = capabilities.retire();
-
-      if (stopped !== undefined) return { ...stopped, ...flags, text: [stopped.text, ...header.slice(1)].join("\n") };
-
-      return { status: "ok", ...flags, text: [...header, ...retiredLines(workId)].join("\n") };
-    }
+    case "committed":
+      return { ...landed(outcome.written), ...flags };
     case "lease_lost":
-      return { status: "lease_lost", text: [`lease_lost · lease lost writing ${outcome.failed}: ${outcome.detail}; nothing moved; run state_stream check, then resend park from the session holding the lease`, ...wrote(outcome.written)].join("\n") };
+      return { status: "lease_lost", text: [`lease_lost · lease lost writing ${outcome.failed}: ${outcome.detail}; ${stays}; run state_stream check, then resend ${input.action} from the session holding the lease`, ...wrote(outcome.written)].join("\n") };
     case "rolled_back":
-      return { status: "failed", text: [`failed · ${outcome.failed}: ${outcome.detail}; earlier writes were rolled back and nothing moved; fix the cause, then resend park`, ...wrote(outcome.unrestored)].join("\n") };
+      return { status: "failed", text: [`failed · ${outcome.failed}: ${outcome.detail}; earlier writes were rolled back and ${stays}; fix the cause, then resend ${input.action}`, ...wrote(outcome.unrestored)].join("\n") };
     case "legacy_stream":
       return { status: "legacy_stream", text: `legacy_stream · ${outcome.issues.map(describeIssue).join("; ")}` };
     default:
       return refused(`${outcome.issues.map(describeIssue).join("; ")}; nothing was written`);
   }
+}
+
+/**
+ * lists the files a transaction wrote, one `wrote <path>` line each
+ * @param paths the paths
+ * @returns the lines
+ */
+function wrote(paths: readonly string[]): string[] {
+  return paths.map((written) => `wrote ${written}`);
 }
 
 /**
@@ -307,6 +367,84 @@ function approvedByHuman(stateRoot: string, ledger: string, approver: string): b
   const actors = source === undefined || link === undefined ? undefined : decodeDocument(source, "actors", link.target);
 
   return actors?.status === "decoded" && entitiesOf(actors.document, "actor").find(({ ref }) => ref === link?.targetRef)?.attributes.party === "human";
+}
+
+/**
+ * unparks a stream: moves `archive/<id>/` back to `works/<id>/`, takes the session's lease, then in one transaction
+ * restores the phase the parking node records, removes that node, journals the unpark, and restores the overview row;
+ * the parked retrospective stays filed as the history of the park. A `works/<id>/` that already holds the parked root,
+ * left by a crash between the move and the transaction, is finished in place; a resend after `lease_lost` journals once
+ * @param call the call
+ * @param capabilities the lifecycle tool's steps the unpark runs
+ * @returns the reply listing the move and every write, or why nothing was written or moved
+ */
+export function unpark(call: ParkCall, capabilities: UnparkCapabilities): StreamResult {
+  const { session, workId } = call;
+  const occupied = capabilities.occupied();
+  const resting = occupied === undefined ? "archive" : "works";
+
+  if (occupied === undefined && !existsSync(join(session.root, "archive", workId))) return { status: "not_found", text: `not_found · no parked stream ${workId} in archive/` };
+
+  const root = streamRoot(call, rootPath(resting, workId));
+
+  // an occupied works/ is a resend only while it holds the parked root and the archive holds nothing; anything else is a stream in the way
+  if ("status" in root) return occupied ?? root;
+
+  const { attributes } = root;
+  const phase = attributes.role === "root" ? attributes.phase : undefined;
+
+  if (occupied !== undefined && (phase !== "parked" || existsSync(join(session.root, "archive", workId)))) return occupied;
+
+  if (attributes.role !== "root" || phase !== "parked") return refused(`${resting}/${workId} is ${phase ?? "of unknown phase"}; only a parked stream unparks`);
+
+  const parking = entitiesOf(root, "parking")[0];
+
+  if (parking === undefined) return refused(`${resting}/${workId} says parked, but its root records no parking node; nothing moved; run state_stream check or essential:doctor`);
+
+  const { from, reason } = parking.attributes;
+  const summary = `${UNPARK_LABEL} back to ${from}, parked for: ${reason}`.slice(0, SUMMARY_LIMIT);
+  // planned before anything moves, so an overview that cannot take the row refuses with the stream still in archive/
+  const row = capabilities.row({ summary, phase: from, ...(attributes.nextAction === undefined ? {} : { next: attributes.nextAction }), ...(attributes.blockedOn === undefined ? {} : { blockedOn: attributes.blockedOn }) });
+
+  if ("status" in row) return row;
+
+  if (occupied === undefined) {
+    const stopped = capabilities.restore();
+
+    if (stopped !== undefined) return stopped;
+  }
+
+  const leased = capabilities.take();
+
+  if ("status" in leased) return leased;
+
+  const journal = capabilities.journal(summary, UNPARK_LABEL);
+  const staged = capabilities.stage([
+    { doc: "stream", set: "@phase", to: from },
+    { doc: "stream", remove: "parking" },
+    ...(journal === undefined ? [] : [journal]),
+    ...row.ops,
+  ]);
+
+  if (staged.status !== "staged") return staged;
+
+  return commitStaged(call, capabilities, { staged, documents: staged.documents, stays: `the stream stays in works/${workId}/, still parked` }, (written) => ({
+    status: "ok",
+    text: [`ok · unparked ${workId} to ${from}`, ...wrote(written), occupied === undefined ? `moved archive/${workId}/ to works/${workId}/` : `works/${workId}/ already held the parked root; nothing moved`, ...leased.lines].join("\n"),
+  }));
+}
+
+/**
+ * tells whether `archive/<id>/` holds a parked stream, which `unpark` brings back rather than a new Work ID replacing it
+ * @param stateRoot the state root
+ * @param workId the stream
+ * @returns true when the archived root says phase `parked`
+ */
+export function parkedIn(stateRoot: string, workId: string): boolean {
+  const path = rootPath("archive", workId);
+  const decoded = decodeDocument(openSession(stateRoot).content(path) ?? "", "stream", path);
+
+  return decoded.status === "decoded" && decoded.document.attributes.role === "root" && decoded.document.attributes.phase === "parked";
 }
 
 /**

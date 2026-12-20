@@ -1935,7 +1935,7 @@ function refuseLifecycleEdit(document: Mdcx<ParsedNamespace>, op: UpdateOp, inde
     : undefined;
 
   if (touched !== undefined && LIFECYCLE_KEYS.has(touched)) {
-    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream submit, complete, reopen, or park, or the first start of a planned stream`]));
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream submit, complete, reopen, park, or unpark, or the first start of a planned stream`]));
   }
 }
 

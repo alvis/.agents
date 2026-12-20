@@ -17,7 +17,7 @@ import { citingNodes } from "./backlinks.ts";
 import { READ_ONLY as NON_MUTATING, SUBAGENT_ACTIONS, subagentStreamRefusal } from "./caller-rules.ts";
 import { openSession } from "./documents.ts";
 import { listsStream, outlook } from "./intents.ts";
-import { park } from "./park.ts";
+import { park, parkedIn, unpark } from "./park.ts";
 import { buildProjections } from "./plan-projection.ts";
 import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
@@ -29,12 +29,12 @@ import type { PublicationOutcome } from "../state-journals.ts";
 import type { StateWriter } from "../state-transaction.ts";
 import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
-import type { ParkCapabilities } from "./park.ts";
+import type { ParkCapabilities, UnparkCapabilities } from "./park.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
 import type { Caller, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
-export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "check", "archive"] as const;
+export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "unpark", "check", "archive"] as const;
 
 /** an action of `state_stream` */
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
@@ -45,7 +45,7 @@ export type StreamStatus = "ok" | "refused" | "not_found" | "lease_lost" | "part
 /** the `state_stream` input */
 export interface StreamInput {
   readonly action: StreamAction;
-  /** Work ID; defaults to the session's open stream */
+  /** Work ID; defaults to the session's open stream, except `unpark`, which names the parked stream */
   readonly stream?: string;
   /** `lease`: `ensure`, `renew`, or `release`; `checkpoint`: `track`, `dirty`, or `complete` */
   readonly op?: string;
@@ -220,6 +220,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
         return publish(call);
       case "park":
         return park(call, parkCapabilities(call));
+      case "unpark":
+        return unpark(call, unparkCapabilities(call));
       case "check":
         return check(call);
       case "archive":
@@ -254,6 +256,18 @@ function refused(text: string): StreamResult {
 }
 
 /**
+ * the reply for a stream `works/` does not hold; a parked one is pointed to `unpark`, which alone brings it back
+ * @param call the call
+ * @param then what the caller does next when no stream holds the id at all
+ * @returns the `not_found` reply
+ */
+function noStream(call: Call, then = ""): StreamResult {
+  const { session, workId } = call;
+
+  return { status: "not_found", text: parkedIn(session.root, workId) ? `not_found · ${workId} is parked in archive/; bring it back with state_stream unpark` : `not_found · no stream ${workId}${then}` };
+}
+
+/**
  * opens a stream: selects it, or bootstraps it when no stream owns the id, then holds its lease
  * @param call the call
  * @returns the reply listing every write
@@ -262,7 +276,7 @@ function open(call: Call): StreamResult {
   const { session, workId, work } = call;
   const writes: string[] = [];
 
-  if (existsSync(join(session.root, "archive", workId))) return refused(`${workId} is archived; a Work ID is never reused, so open a stream under a new id`);
+  if (existsSync(join(session.root, "archive", workId))) return refused(parkedIn(session.root, workId) ? `${workId} is parked in archive/; bring it back with state_stream unpark, since a Work ID is never reused` : `${workId} is archived; a Work ID is never reused, so open a stream under a new id`);
 
   if (!existsSync(work)) {
     mkdirSync(join(work, "state"), { recursive: true });
@@ -328,7 +342,7 @@ function bootstrap(call: Call): StreamResult {
 function resume(call: Call): StreamResult {
   const { session, workId, work } = call;
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}; open it first` };
+  if (!existsSync(work)) return noStream(call, "; open it first");
 
   const taken = acquire(call);
 
@@ -349,7 +363,7 @@ function resume(call: Call): StreamResult {
 function status(call: Call): StreamResult {
   const { session, workId, work } = call;
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   const found = session.leases.inspect(work);
   const lease =
@@ -395,7 +409,7 @@ function leaseAction(call: Call): StreamResult {
   const { session, workId, work, input } = call;
   const op = input.op ?? "ensure";
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   if (op === "ensure") {
     const taken = acquire(call);
@@ -561,7 +575,7 @@ function approvePlan(call: Call): StreamResult {
 
   if (provenance.status === "refused") return refused(provenance.reason);
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}; open it first` };
+  if (!existsSync(work)) return noStream(call, "; open it first");
 
   const held = session.leases.ensure(work, workId);
 
@@ -970,7 +984,7 @@ function handover(call: Call): StreamResult {
 
   if (input.next !== undefined && input.next.length > NEXT_ACTION_LIMIT) return refused(`next is ${input.next.length} characters; an overview row takes at most ${NEXT_ACTION_LIMIT}`);
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   const held = session.leases.renew(work, workId);
 
@@ -1462,7 +1476,7 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if (input.next !== undefined && input.next.length > NEXT_ACTION_LIMIT) return refused(`next is ${input.next.length} characters; an overview row takes at most ${NEXT_ACTION_LIMIT}`);
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   const held = session.leases.renew(work, workId);
 
@@ -1539,7 +1553,7 @@ function schemaMessage(error: { readonly issues: readonly { readonly path: reado
 function check(call: Call): StreamResult {
   const { workId, work } = call;
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   const report = runStateDoctor("work", work, nowOf(call).getTime());
 
@@ -1590,7 +1604,7 @@ function publish(call: Call): StreamResult {
 
   if (typeof input.retrospective !== "string" || input.retrospective.trim() === "") return refused("publish needs retrospective: the retrospective's text, or the absolute path of the file holding it");
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+  if (!existsSync(work)) return noStream(call);
 
   const retrospective = inputText(input.retrospective, "retrospective");
 
@@ -1650,7 +1664,7 @@ function publicationReply(call: Call, outcome: PublicationOutcome): StreamResult
 function archive(call: Call): StreamResult {
   const { session, workId, work } = call;
 
-  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId} in works/` };
+  if (!existsSync(work)) return noStream(call, " in works/");
 
   const stream = streamOf(call);
 
@@ -1771,6 +1785,61 @@ function parkCapabilities(call: Call): ParkCapabilities {
     retire: () => retire(call),
     release: () => releaseArchived(call),
   };
+}
+
+/**
+ * the lifecycle steps an unpark runs, bound to the call
+ * @param call the call
+ * @returns the capabilities `unpark` takes
+ */
+function unparkCapabilities(call: Call): UnparkCapabilities {
+  const { session, workId, work } = call;
+
+  return {
+    leaseRefusal: (outcome) => leaseRefusal(call, outcome),
+    journal: (summary, label) => (pendingEvent(call, label) ? undefined : eventOp(call, { eventType: "status", summary })),
+    stage: (ops) => stageStream(call, ops),
+    occupied: () => (existsSync(work) || isLink(work) ? refused(`works/${workId} already exists`) : undefined),
+    row: ({ summary, phase, next, blockedOn }) => {
+      // a parked root that records no next action gets the one every unparked stream starts from
+      const recorded = next?.trim() ?? "";
+      const action = recorded === "" ? `Continue the ${phase} work that was parked; state_stream resume shows where it stopped.` : recorded.slice(0, NEXT_ACTION_LIMIT);
+
+      try {
+        return overviewOps({ ...call, input: { ...call.input, summary } }, { next: action, phase, ...(blockedOn === undefined ? {} : { blockedOn }) });
+      } catch (exception) {
+        return refused(`${(exception as Error).message}; nothing was written or moved; run state_stream check state or essential:doctor`);
+      }
+    },
+    restore: () => restore(call),
+    take: () => {
+      const taken = acquire(call);
+
+      if ("text" in taken) return taken;
+
+      session.open = workId;
+
+      return { lines: [leaseLine(taken.held), ...taken.notes] };
+    },
+  };
+}
+
+/**
+ * moves `archive/<id>/` to `works/<id>/`, the inverse of the move `retire` makes
+ * @param call the call, whose action a failed move tells the caller to resend
+ * @returns undefined once the stream is back in `works/`, or the reply naming what stopped
+ */
+function restore(call: Call): StreamResult | undefined {
+  const { session, workId, work, input } = call;
+
+  try {
+    mkdirSync(join(session.root, "works"), { recursive: true });
+    renameSync(join(session.root, "archive", workId), work);
+  } catch (exception) {
+    return { status: "failed", text: `failed · the move of archive/${workId}/ to works/${workId}/ failed: ${(exception as Error).message}; nothing moved; fix the cause, then resend ${input.action}` };
+  }
+
+  return undefined;
 }
 
 /**

@@ -377,6 +377,7 @@ const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
   reopen: ["summary", "next"],
   publish: ["retrospective"],
   park: ["reason", "retrospective"],
+  unpark: [],
 };
 export const streamSchema = z
   .strictObject({
@@ -492,6 +493,7 @@ export function invalidAction(input: z.infer<typeof streamSchema>): string | und
   if ((action === "publish" || action === "park") && !input.retrospective) return action + " needs retrospective";
   if ((action === "publish" || action === "park") && input.retrospective && !isTextOrPath(input.retrospective)) return action + " needs multiline text or an absolute retrospective path";
   if (action === "park" && !input.reason) return "park needs reason";
+  if (action === "unpark" && !input.stream) return "unpark needs stream";
   if (action === "check-plan" && !input.plan?.trim().includes("\n") && !PLAN_SNAPSHOT.test(input.plan ?? "")) return PLAN_PREVIEW_HINT;
   if (action === "submit" && !submission.safeParse(input.submission).success) return "submit needs a valid submission";
   if (action === "complete") {

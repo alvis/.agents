@@ -953,7 +953,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
 
       expect(result.status).toBe("refused");
-      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: a stream's ${touched} moves only through state_stream submit, complete, reopen, or park, or the first start of a planned stream$`));
+      expect(result.text).toMatch(new RegExp(`^refused · nothing written\nop 1 .*: a stream's ${touched} moves only through state_stream submit, complete, reopen, park, or unpark, or the first start of a planned stream$`));
       expect(tree.read(state)).toBe(before);
     });
 
