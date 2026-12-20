@@ -2146,8 +2146,8 @@ describe.concurrent("cmd:review-publication", () => {
     expect(payload.body).toContain("vendor/generated.ts");
     expect(payload.body).toContain("Generated dependency output excluded.");
     expect(reviewStructure(payload.body)).toEqual({
-      summary: "⚠️ Not fully verified.",
-      alert: "WARNING",
+      summary: "❌ Changes requested.",
+      alert: "CAUTION",
     });
   });
 
@@ -2858,7 +2858,7 @@ describe.concurrent("cmd:review-publication", () => {
       tests: { ...review.assessment.tests, confidence: "unconvincing" },
       trust_caps: ["tests-unconvincing"],
       alerts: {
-        must_change: null,
+        must_change: "Resolve the empty-input failure before merging.",
         worth_considering: null,
         unanchored: null,
       },
@@ -2866,7 +2866,7 @@ describe.concurrent("cmd:review-publication", () => {
   } as const;
 
   it.each(["green", "red", "pending", "not_run", "no_checks"] as const)(
-    "should preserve the self-authored blocking verdict and trust cap when CI is %s",
+    "should render the self-authored capped blocking review as a failure when CI is %s",
     (state) => {
       const approval = createReviewPublicationReceipt({
         ...cappedReview,
@@ -2877,45 +2877,65 @@ describe.concurrent("cmd:review-publication", () => {
 
       expect(body).toContain("REQUEST_CHANGES");
       expect(body).toContain("tests-unconvincing");
+      expect(reviewStructure(body)).toEqual({
+        summary: state === "red" ? "❌ Changes requested, CI failed." : "❌ Changes requested.",
+        alert: "CAUTION",
+      });
     },
   );
 
-  it.each(["green", "red", "pending"] as const)(
-    "should retain capped blocker context while CI is %s",
-    async (ciState) => {
+  it("should refuse a capped blocking review without its must-change alert", () => {
+    expect(() =>
+      createReviewPublicationReceipt({
+        ...cappedReview,
+        assessment: { ...cappedReview.assessment, alerts: { ...cappedReview.assessment.alerts, must_change: null } },
+      }),
+    ).toThrow("must_change alert must be present");
+  });
+
+  it.each([
+    { ciState: "green", run: undefined, summary: "❌ Changes requested." },
+    { ciState: "red", run: failedRun, summary: "❌ Changes requested, CI failed." },
+    { ciState: "pending", run: runningRun, summary: "❌ Changes requested." },
+    { ciState: "not_run", run: skippedRun, summary: "❌ Changes requested." },
+  ] as const)(
+    "should post a capped blocking review as changes requested while CI is $ciState",
+    async ({ ciState, run, summary }) => {
       const approval = createReviewPublicationReceipt(cappedReview);
-      const result = await runCommand(
-        approval,
-        ciState === "red"
-          ? {
-              checkRuns: checkRunPages(failedRun),
-            }
-          : ciState === "pending"
-            ? {
-                checkRuns: checkRunPages(runningRun),
-              }
-            : {},
-      );
+      const result = await runCommand(approval, run === undefined ? {} : { checkRuns: checkRunPages(run) });
 
       expect(approval.binding).toMatchObject({
         substantive_verdict: "REQUEST_CHANGES",
-        submitted_event: "COMMENT",
+        submitted_event: "REQUEST_CHANGES",
         trust_caps: ["tests-unconvincing"],
       });
-      expect(result.status).toBe(0);
-      expect(
-        result.writes.map((write) => JSON.parse(write.body).event),
-      ).toEqual(["COMMENT"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.writes.map((write) => JSON.parse(write.body).event)).toEqual(["REQUEST_CHANGES"]);
       const payload = JSON.parse(result.writes[0]!.body);
-      expect(reviewStructure(payload.body)).toEqual(
-        ciState === "red"
-          ? { summary: "❌ CI failed.", alert: "CAUTION" }
-          : ciState === "pending"
-            ? { summary: "⏳ CI running.", alert: "WARNING" }
-            : { summary: "⚠️ Not fully verified.", alert: "WARNING" },
-      );
+      expect(payload.body).toBe(approvedBody(approval, ciState));
+      expect(reviewStructure(payload.body)).toEqual({ summary, alert: "CAUTION" });
+      expect(payload.body).toContain("> [!CAUTION]\n> Resolve the empty-input failure before merging.");
     },
   );
+
+  it.each([
+    { ciState: "green", summary: "⚠️ Not fully verified." },
+    { ciState: "pending", summary: "⏳ CI running." },
+    { ciState: "not_run", summary: "⏸️ CI not run." },
+    { ciState: "no_checks", summary: "⏸️ CI not run." },
+  ] as const)("should keep a capped pass a warning while CI is $ciState", ({ ciState, summary }) => {
+    const approval = createReviewPublicationReceipt({
+      ...review,
+      assessment: {
+        ...review.assessment,
+        tests: { ...review.assessment.tests, confidence: "unconvincing" },
+        trust_caps: ["tests-unconvincing"],
+      },
+    });
+
+    expect(approval.binding.submitted_event).toBe("COMMENT");
+    expect(reviewStructure(approvedBody(approval, ciState))).toEqual({ summary, alert: "WARNING" });
+  });
 
   it.each(["author", "publisher"])(
     "should preserve blocker presentation when the PR author is %s",

@@ -29,7 +29,9 @@
  * second watcher for the same PR and vanishes with its process, and a state
  * file lets a restarted watcher report what arrived while none ran. comments
  * and reviews from the PR author and the gh user are events too, so the
- * agent's own writes each wake it once. review threads, which GitHub serves only through GraphQL or the
+ * agent's own writes each wake it once. a self-authored conversation review
+ * is one comment edited in place, so each new review it carries is an event,
+ * while a CI update of the same review is not. review threads, which GitHub serves only through GraphQL or the
  * cloud proxy, are read only under `--until ready`, so the other modes keep
  * running when the GraphQL budget is spent. the first run for a PR
  * records what already exists and reports only what comes after.
@@ -47,6 +49,7 @@ import { checkFromRun, checkFromStatus } from "../../../scripts/gh/checks.ts";
 import { detectRoute } from "../../../scripts/gh/detect.ts";
 import { api, parseRepositorySpec, resolveRepository, WrapperError } from "../../../scripts/gh/route.ts";
 import { listReviewThreads } from "../../../scripts/gh/threads.ts";
+import { CONVERSATION_REVIEW_MARKER } from "./review-publication.ts";
 
 import type { CheckEntry, CheckRun, CommitStatus } from "../../../scripts/gh/checks.ts";
 import type { Route } from "../../../scripts/gh/detect.ts";
@@ -442,7 +445,7 @@ class Poll {
 }
 
 /**
- * reports human comments, reviews, and inline threads, the PR author's and the gh user's included, since an agent often publishes as the maintainer it works for; its own writes therefore wake it once each. edits are never events
+ * reports human comments, reviews, and inline threads, the PR author's and the gh user's included, since an agent often publishes as the maintainer it works for; its own writes therefore wake it once each. edits are never events, except a new review republished into a self-authored conversation review
  * @param poll - the current poll
  * @returns links to the first comment of every unresolved thread, or null when threads were not read
  */
@@ -451,7 +454,10 @@ function discussionEvents(poll: Poll): string[] | null {
   for (const comment of comments) {
     const { login, bot } = comment.author;
     if (botName(login) || (bot && STATUS_BOTS.some((name) => login.includes(name)))) continue;
-    poll.emit(`c:${comment.id}`, `comment from ${login}: ${snippet(comment.body)} ${comment.url}`);
+    const marker = CONVERSATION_REVIEW_MARKER.exec(comment.body)?.[0].trim();
+    // a self-authored review lives in one comment edited in place, so each review its marker names is an event of its own
+    if (marker === undefined) poll.emit(`c:${comment.id}`, `comment from ${login}: ${snippet(comment.body)} ${comment.url}`);
+    else poll.emit(`c:${comment.id}:${marker}`, `review from ${login} (conversation): ${snippet(comment.body)} ${comment.url}`);
   }
   for (const review of reviews) {
     const { login, bot } = review.author;
