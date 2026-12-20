@@ -84,10 +84,12 @@ describe("pr-wait evaluator", () => {
     const author = { login: "agent", bot: false };
     const marker = (digest: string): string => `<!-- independent-review ${"a".repeat(40)} ${"b".repeat(40)} ${digest.repeat(64)} -->`;
     const review = (status: string, digest: string) => ({ id: 5, author, body: `📌\n\n${status}\n\n${marker(digest)}`, url: "u5" });
+    // checks stay pending so their completion cannot add a line between the review events
+    const checks = new Map([check("test", "pending")]);
 
-    const posted = await watcher.poll(snapshot({ comments: [review("❌ Changes requested.", "1")] }));
-    const ciUpdate = await watcher.poll(snapshot({ comments: [review("❌ Changes requested, CI failed.", "1")] }));
-    const replaced = await watcher.poll(snapshot({ comments: [review("✅ Passed.", "2")] }));
+    const posted = await watcher.poll(snapshot({ checks, comments: [review("❌ Changes requested.", "1")] }));
+    const ciUpdate = await watcher.poll(snapshot({ checks, comments: [review("❌ Changes requested, CI failed.", "1")] }));
+    const replaced = await watcher.poll(snapshot({ checks, comments: [review("✅ Passed.", "2")] }));
 
     expect([posted.lines, ciUpdate.lines, replaced.lines]).toEqual([
       ["#7 review from agent (conversation): 📌 ❌ Changes requested. u5"],
