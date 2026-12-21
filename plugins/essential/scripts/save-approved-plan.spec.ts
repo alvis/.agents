@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { approvalEvidence, canonicalBytes, charter, defaultSource, digest, expectRefused, firstSave, needsRepair, originalPlan, output, padTo, pristineSandbox, projectedGoal, projectedRemainder, projectedState, save, savedSandbox, stream } from "./save-approved-plan-test-support.ts";
+import { approvalEvidence, canonicalBytes, charter, defaultSource, digest, expectRefused, firstSave, needsRepair, originalPlan, output, padTo, pristineSandbox, projectedGoal, projectedRemainder, projectedState, save, savedSandbox, stream, untypedProjection } from "./save-approved-plan-test-support.ts";
 import { approvalOf, loadStateGraph } from "./state-codec.ts";
 
 // a save runs several seconds of subprocesses, which a loaded CI runner stretches to several times as long
@@ -209,32 +209,51 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
     });
   });
 
-  describe("a projection that needs repair", () => {
-    it.each(["goal", "remainder"] as const)("should record the approval and return an oversized %s as a finding, publishing nothing", (projection) => {
+  describe("an oversized projection", () => {
+    it.each([
+      ["goal", "goal.mdcx", projectedGoal],
+      ["remainder", "plan.mdcx", projectedRemainder],
+    ] as const)("should save an oversized %s and return a warning naming it", (projection, name, projected) => {
       const sandbox = pristineSandbox();
-      const before = canonicalBytes(sandbox);
-      writeFileSync(sandbox[projection], padTo(projection === "goal" ? projectedGoal : projectedRemainder, 16_385));
+      const oversized = padTo(projected, 16_385);
+      writeFileSync(sandbox[projection], oversized);
 
-      const result = needsRepair(save(sandbox));
+      const result = output(save(sandbox));
 
-      expect(result.findings).toEqual([expect.stringMatching(/^(goal|plan)\.mdcx is 16385 bytes, over the 16384-byte work-Markdown limit/)]);
-      expect(canonicalBytes(sandbox)).toEqual(before);
-      expect(approvalEvidence(sandbox)).toEqual([`${digest(originalPlan)}.json`, `${digest(originalPlan)}.txt`, `findings/${digest(defaultSource)}.json`].sort());
+      expect(result).toMatchObject({ status: "saved", warnings: [expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")} `))] });
+      expect(canonicalBytes(sandbox)[name]).toBe(oversized);
     });
 
-    it("should save a task registry over the 16384-byte limit, which the work-Markdown rule exempts", () => {
+    it("should save a task registry over the 16384-byte limit without a warning, which the work-Markdown rule exempts", () => {
       const sandbox = pristineSandbox();
       const registry = padTo(projectedState, 20_000);
       writeFileSync(sandbox.state, registry);
 
-      expect(output(save(sandbox)).status).toBe("saved");
+      const result = output(save(sandbox));
+
+      expect(result.status).toBe("saved");
+      expect(result).not.toHaveProperty("warnings");
       expect(canonicalBytes(sandbox)["state.mdcx"]).toBe(registry);
     });
 
+    it("should return an oversized projection that also fails its checks for repair, carrying its warning", () => {
+      const sandbox = pristineSandbox();
+      const before = canonicalBytes(sandbox);
+      writeFileSync(sandbox.remainder, padTo(untypedProjection, 16_385));
+
+      const result = needsRepair(save(sandbox));
+
+      expect(new Set(result.findings.map((finding) => finding.split(":")[0]))).toEqual(new Set(["plan.mdcx"]));
+      expect(result.warnings).toEqual([expect.stringMatching(/^plan\.mdcx /)]);
+      expect(canonicalBytes(sandbox)).toEqual(before);
+    });
+  });
+
+  describe("a projection that needs repair", () => {
     it("should record the approval and return every projection the state codec refuses as a finding", () => {
       const sandbox = pristineSandbox();
       const before = canonicalBytes(sandbox);
-      for (const projection of ["goal", "state", "remainder"] as const) writeFileSync(sandbox[projection], "# Not a typed state document\n");
+      for (const projection of ["goal", "state", "remainder"] as const) writeFileSync(sandbox[projection], untypedProjection);
 
       const result = needsRepair(save(sandbox));
 
@@ -255,7 +274,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
     it("should publish repaired projections under the same approval, keeping the approved bytes and naming the repair", () => {
       const sandbox = pristineSandbox();
       const repair = resolve(sandbox.root, "repair.md");
-      writeFileSync(sandbox.remainder, padTo(projectedRemainder, 16_385));
+      writeFileSync(sandbox.remainder, untypedProjection);
       needsRepair(save(sandbox));
       writeFileSync(sandbox.remainder, projectedRemainder);
       writeFileSync(repair, "# Approved plan\n\nDeliver the requested hook, reformatted.\n");
@@ -294,7 +313,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = savedSandbox();
       const source = "codex:turn-reapproved";
       const repair = resolve(sandbox.root, "repair.md");
-      writeFileSync(sandbox.remainder, padTo(projectedRemainder, 16_385));
+      writeFileSync(sandbox.remainder, untypedProjection);
       needsRepair(save(sandbox, { source }));
       writeFileSync(sandbox.remainder, projectedRemainder);
       writeFileSync(repair, "# Approved plan\n\nDeliver the requested hook, reformatted.\n");

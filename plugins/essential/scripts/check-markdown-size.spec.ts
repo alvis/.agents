@@ -71,7 +71,7 @@ class Harness {
 }
 
 describe("work markdown size budgeting", () => {
-  it("should exempt only the complete root journal and backlog indexes from the size limit", () => {
+  it("should exempt the complete root journal and backlog indexes but not their entries", () => {
     const harness = new Harness();
     // One byte above the existing 16 KiB limit distinguishes exclusion from a passing measurement.
     const index = harness.bytes("state/journals.mdcx", 16_385);
@@ -95,14 +95,41 @@ describe("work markdown size budgeting", () => {
     );
 
     expect(result).toMatchObject({
-      exitCode: 1,
+      exitCode: 0,
       payload: {
+        status: "warn",
         checked: 3,
         excluded: [index, backlogIndex],
         oversized: [
           { path: summary, bytes: 16_385 },
           { path: local, bytes: 16_385 },
           { path: backlogItem, bytes: 16_385 },
+        ],
+      },
+    });
+  });
+
+  it("should skip a stream's task registry, live or archived, while the overview still warns", () => {
+    const harness = new Harness();
+    const registry = harness.bytes("state/works/demo/state.mdcx", 16_385);
+    const archivedRegistry = harness.bytes("state/archive/done/state.mdcx", 16_385);
+    const overview = harness.bytes("state/overview.mdcx", 16_385);
+    // the same names one level off are ordinary documents
+    const nested = harness.bytes("state/works/demo/state/state.mdcx", 16_385);
+    const nestedOverview = harness.bytes("state/journals/overview.mdcx", 16_385);
+
+    const result = harness.run(registry, archivedRegistry, overview, nested, nestedOverview);
+
+    expect(result).toMatchObject({
+      exitCode: 0,
+      payload: {
+        status: "warn",
+        checked: 3,
+        excluded: [registry, archivedRegistry],
+        oversized: [
+          { path: overview, bytes: 16_385 },
+          { path: nested, bytes: 16_385 },
+          { path: nestedOverview, bytes: 16_385 },
         ],
       },
     });
@@ -133,8 +160,8 @@ describe("work markdown size budgeting", () => {
       second,
       harness.bytes("state/works/eng-421/valid.md", 12_289),
     );
-    expect(result.exitCode).toBe(1);
-    expect(result.payload.status).toBe("split_required");
+    expect(result.exitCode).toBe(0);
+    expect(result.payload.status).toBe("warn");
     expect(result.payload.oversized).toEqual([
       { path: first, bytes: 16_385 },
       { path: second, bytes: 20_000 },
@@ -191,7 +218,7 @@ describe("work markdown size budgeting", () => {
     expect(readFileSync(outside).length).toBe(20_000);
   });
 
-  it("distinguishes invalid input from a required split", () => {
+  it("should distinguish invalid input from an oversize warning", () => {
     const harness = new Harness();
     const invalid = harness.bytes("state/works/eng-421/data.mdc", 10);
     for (const paths of [

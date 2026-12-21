@@ -54,6 +54,8 @@ export const projectedGoal = charter("Deliver the requested hook.");
 export const projectedState = stream("Implement the hook.");
 export const projectedRemainder = plan("Implement and verify the hook.");
 export const originalPlan = "# Approved plan\n\nDeliver the requested hook.\n";
+/** a projection the state codec refuses, so the save returns it for repair */
+export const untypedProjection = "# Not a typed state document\n";
 export const defaultSource = "codex:turn-approved";
 
 /** sha256 of UTF-8 text, as approval evidence names it */
@@ -165,9 +167,9 @@ export function expectRefused(result: SaveResult, reason: RegExp): void {
 }
 
 /** asserts the save recorded the approval but returned its projections for repair, and returns that result */
-export function needsRepair(result: SaveResult): { readonly status: "needs_repair"; readonly sha256: string; readonly findings: readonly string[] } {
+export function needsRepair(result: SaveResult): { readonly status: "needs_repair"; readonly sha256: string; readonly findings: readonly string[]; readonly warnings?: readonly string[] } {
   expect(result.status, String(result.stdout)).toBe(3);
-  const parsed = JSON.parse(String(result.stdout)) as { status: "needs_repair"; sha256: string; findings: string[] };
+  const parsed = JSON.parse(String(result.stdout)) as { status: "needs_repair"; sha256: string; findings: string[]; warnings?: string[] };
   expect(parsed.status).toBe("needs_repair");
 
   return parsed;

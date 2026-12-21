@@ -1,7 +1,7 @@
 # Checking stale streams for forgotten updates
 
 <purpose>
-Read this when an overview write's status line carries `stale=`, or when `essential:doctor`'s `last-progress` repair sends a row whose `lastProgress` is older than `STALE_DAYS` in [ages.ts](../scripts/state-tools/ages.ts). A stale row often means a pull request merged, or an issue closed, without the stream being told. The state tools only name stale rows; they change nothing and move no row, because a tool cannot look at the forge. This check is how a stale stream catches up, and it is what shrinks an overview over its soft limit.
+Read this when an overview write's status line carries `stale=`, or when `essential:doctor`'s `last-progress` repair sends a row whose `lastProgress` is older than `STALE_DAYS` in [ages.ts](../scripts/state-tools/ages.ts). A stale row often means a pull request merged, or an issue closed, without the stream being told. The state tools only name stale rows; they change nothing and move no row, because a tool cannot look at the forge. This check is how a stale stream catches up, and it is what shrinks an overview over its soft limit ([output-manifest.md](../references/output-manifest.md)).
 </purpose>
 
 ## Gather evidence

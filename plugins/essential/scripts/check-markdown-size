@@ -67,6 +67,7 @@ while [[ $index -lt ${#unique[@]} ]]; do
      [[ "$canonical_path" != "$canonical_root"/* ]] ||
      [[ "$canonical_path" == "$canonical_root/journals.mdcx" ]] ||
      [[ "$canonical_path" == "$canonical_root/backlogs.mdcx" ]] ||
+     [[ "$canonical_path" =~ ^"$canonical_root"/(works|archive)/[^/]+/state\.mdcx$ ]] ||
      [[ "${canonical_path##*/}" == "working.mdcx" ]]; then
     excluded+=("$path")
   else
@@ -109,12 +110,11 @@ done <"$counts_file"
 [[ $parsed -eq ${#eligible[@]} ]] || \
   invalid "wc output did not contain every eligible path"
 
+# the limit is soft, so an oversize file warns and never fails the check
 if [[ "$(jq 'length' <<<"$oversized")" -gt 0 ]]; then
-  status="split_required"
-  exit_code=1
+  status="warn"
 else
   status="pass"
-  exit_code=0
 fi
 
 jq -n \
@@ -123,4 +123,3 @@ jq -n \
   --argjson excluded "$excluded_json" \
   --argjson oversized "$oversized" \
   '{status:$status, checked:$checked, excluded:$excluded, oversized:$oversized}'
-exit "$exit_code"

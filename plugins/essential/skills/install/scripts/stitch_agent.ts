@@ -61,7 +61,6 @@ const memoryContractMarkers = [
   "last-verified",
   "archive",
   "150 lines",
-  "20kb",
   "essential:templates/memory.md",
   "topics/<stable-area>/<specific-subject>.md",
 ] as const;

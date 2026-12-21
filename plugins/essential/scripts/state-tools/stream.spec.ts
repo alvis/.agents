@@ -426,6 +426,13 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     return { sandbox, root, session, approvals, deps: { approvals, helper: { cwd: sandbox.root, env: sandbox.env } } };
   }
 
+  /** points the stream at a current task no plan defines, which the projections carry and the state transaction refuses */
+  function unknownCurrentTask(sandbox: { readonly work: string }): void {
+    const path = join(sandbox.work, "state.mdcx");
+
+    writeFileSync(path, readFileSync(path, "utf8").replace("currentTask: task-LFE", "currentTask: task-ZZZ"));
+  }
+
   const input = (extra: Partial<StreamInput> = {}): StreamInput => ({ action: "approve-plan", stream: "approved-hook", plan: approvedPlan(), source: "codex:turn-approved", ...extra });
 
   /** the sandbox's journal, which the approval event is appended to */
@@ -470,14 +477,24 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(check()).toMatchObject(refusal);
   });
 
-  it("should report both oversized projections in one preview", () => {
+  it("should validate oversized projections in one preview, warning on each", () => {
     const { session, deps } = approval();
     const padding = "x".repeat(16_384);
     const plan = approvedPlan().replace("Ship the approved", padding + " Ship the approved") + padding;
     const result = stateStream(session, { action: "check-plan", stream: "approved-hook", plan }, deps);
+    expect(result.status).toBe("ok");
+    expect(result.text).toMatch(/^warning · goal\.mdcx /m);
+    expect(result.text).toMatch(/^warning · plan\.mdcx /m);
+  });
+
+  it("should refuse a preview whose oversized projections also fail their checks, warning on the size", () => {
+    const { sandbox, session, deps } = approval();
+    const padding = "x".repeat(16_384);
+    unknownCurrentTask(sandbox);
+    const result = stateStream(session, { action: "check-plan", stream: "approved-hook", plan: approvedPlan() + padding }, deps);
     expect(result.status).toBe("refused");
-    expect(result.text).toMatch(/goal\.mdcx is \d+ bytes/);
-    expect(result.text).toMatch(/plan\.mdcx is \d+ bytes/);
+    expect(result.text).toMatch(/^warning · plan\.mdcx /m);
+    expect(result.text).not.toMatch(/^warning · goal\.mdcx /m);
   });
 
   it("should build the projections from the plan, journal the approval, and save everything in one call", fullSave, () => {
@@ -802,25 +819,37 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input(), deps).text).toContain("not a private regular file");
   });
 
-  it("should record the approval of a plan whose remainder is over the limit, journal nothing, and save its condensed repair", fullSave, () => {
+  it("should save a plan whose remainder is over the limit, warn naming it, and journal the approval", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
-    const before = readFileSync(journal, "utf8");
     const long = `${approvedPlan()}\n\n${"A long paragraph of direction text. ".repeat(3000)}`;
 
     recordApproval(deps.approvals, "codex:turn-approved", long);
 
     const result = stateStream(session, input({ plan: long }), deps);
 
+    expect(result.status).toBe("ok");
+    expect(result.text).toMatch(/^warning · plan\.mdcx /m);
+    expect(Buffer.byteLength(readFileSync(join(sandbox.work, "plan.mdcx")))).toBeGreaterThan(16_384);
+    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
+  });
+
+  it("should return an oversized plan whose projections fail their checks for repair, carrying the size warning", fullSave, () => {
+    const { sandbox, session, deps } = approval();
+    const journal = withJournal(sandbox);
+    const before = readFileSync(journal, "utf8");
+    const long = `${approvedPlan()}\n\n${"A long paragraph of direction text. ".repeat(3000)}`;
+
+    unknownCurrentTask(sandbox);
+    recordApproval(deps.approvals, "codex:turn-approved", long);
+
+    const result = stateStream(session, input({ plan: long }), deps);
+
     expect(result.status).toBe("needs_repair");
-    expect(result.text).toMatch(/finding · plan\.mdcx is \d+ bytes, over the 16384-byte work-Markdown limit/);
+    expect(result.text).toMatch(/^finding · /m);
+    expect(result.text).toMatch(/^warning · plan\.mdcx /m);
     expect(readFileSync(journal, "utf8")).toBe(before);
     expect(recorded(sandbox, long)).toBe(long);
-
-    const condensed = `${approvedPlan()}\n\nA long paragraph of direction text.\n`;
-
-    expect(stateStream(session, input({ plan: long, repaired: condensed }), deps).status).toBe("ok");
-    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
   it("should return partial with the resend when the journal append fails after the save, and journal once on the resend", fullSave, () => {

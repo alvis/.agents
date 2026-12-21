@@ -345,6 +345,22 @@ describe("fn:stateUpdate intents", () => {
       expect(segmentsIn(tree.read(evidenceIndex))).toEqual(["001-evidence.mdcx", "002-evidence.mdcx"]);
     });
 
+    it("should write an evidence node larger than a segment into a segment of its own, warning with that segment's size", () => {
+      const tree = releaseTree();
+
+      tree.write(evidenceIndex, evidenceLog("segments: [001-evidence.mdcx]\n"));
+      tree.write(segment("001"), evidenceLog("", evidenceNode("ev-seg")));
+
+      const node = { type: "evidence", ref: "ev-big", attrs: { summary: "Large proof", locator: { uri: "../goal.mdcx#sc-1" }, inputs: [{ uri: "../goal.mdcx#sc-1" }] }, body: "y".repeat(17_000) };
+      const result = run(tree, [{ doc: "evidence-log", append: node }]);
+      const written = tree.read(segment("002"));
+      const warned = /(?:^|; )state\/002-evidence\.mdcx is ([\d,]+) bytes/.exec(result.warning ?? "");
+
+      expect(result.status).toBe("ok");
+      expect(written).toContain("#ev-big");
+      expect(Number(warned?.[1]?.replaceAll(",", ""))).toBe(Buffer.byteLength(written));
+    });
+
     it.each([
       ["a parent", "task-REL", "task-REL is a parent; its status rolls up from its subtasks"],
       ["a settled task", "task-LFE", "task-LFE is done; finish takes a planned or working task"],
@@ -1153,6 +1169,38 @@ describe("fn:stateUpdate intents", () => {
       const result = run(tree, [{ findings: [{ severity: "P2", status: "open", summary: "Gap" }], ...change } as UpdateOp]);
 
       expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 review ${change.review}: ${reason}` });
+    });
+
+    it("should fix a finding with evidence in an area past the size limit, with a warning", () => {
+      const tree = releaseTree();
+
+      tree.write(area("correctness"), tree.read(area("correctness")).replace("Locators now require a revision or hash.", "x".repeat(17_000)));
+
+      const result = run(tree, [{ review: "correctness", findings: [{ ref: "finding-cross-entity", status: "fixed", evidence: [{ uri: "https://ci.example.com/runs/3", summary: "Invariant tests pass" }] }] } as UpdateOp]);
+      const source = tree.read(area("correctness"));
+
+      expect(result.status).toBe("ok");
+      expect(attributesOf(source, "finding-cross-entity")).toMatchObject({ status: "fixed" });
+      expect(result.warning).toContain(`reviews/correctness.mdcx is ${Buffer.byteLength(source).toLocaleString("en-US")} bytes`);
+    });
+
+    it("should refuse an invalid op after a valid review under its own op, naming the attribute", () => {
+      const tree = releaseTree();
+
+      const result = run(
+        tree,
+        [
+          { review: "correctness", findings: [{ ref: "finding-cross-entity", status: "fixed", evidence: [{ uri: "https://ci.example.com/runs/3", summary: "Invariant tests pass" }] }] },
+          { doc: "unresolved", set: "q-1.text", to: "Are HTML comments prose?" },
+          { doc: "reviews/correctness", set: "finding-cross-entity.severity", to: "P9" },
+        ] as readonly UpdateOp[],
+        { dryRun: true },
+      );
+      const [, failure] = result.text.split("\n");
+
+      expect(result.status).toBe("refused");
+      expect(failure).toMatch(/^op 3 set finding-cross-entity\.severity: /);
+      expect(failure).toContain("severity");
     });
 
     it("should preview findings under a dry run, writing nothing", () => {
