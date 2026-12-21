@@ -14,6 +14,27 @@ describe("state wire contracts", () => {
     expect(invalidAction({ action: "approve-plan", plan: "/tmp/approved.md", source: "submission-1" })).toBeUndefined();
   });
 
+  it("should take a retrospective as multiline text or an absolute path, and nothing else beside it", () => {
+    const publish = (input: Record<string, string>) => invalidAction(streamSchema.parse({ action: "publish", ...input }));
+    expect(publish({ retrospective: "---\nschema: essential.state/v1\n---\n# Done" })).toBeUndefined();
+    expect(publish({ retrospective: "/tmp/retrospective.mdcx" })).toBeUndefined();
+    expect(publish({})).toBe("publish needs retrospective");
+    expect(publish({ retrospective: "journals/essential/retrospective.mdcx" })).toBe("publish needs multiline text or an absolute retrospective path");
+    expect(publish({ retrospective: "/tmp/retrospective.mdcx", plan: "# Goal\nShip billing" })).toBe("publish does not accept plan");
+  });
+
+  it("should take a check scope of work or state, and no stream beside the state scope", () => {
+    const check = (input: Record<string, string>) => {
+      const parsed = streamSchema.safeParse({ action: "check", ...input });
+
+      return parsed.success ? invalidAction(parsed.data) : "schema";
+    };
+
+    expect([check({}), check({ stream: "demo" }), check({ scope: "work", stream: "demo" }), check({ scope: "state" })]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([check({ scope: "state", stream: "demo" }), check({ scope: "everything" })]).toEqual(["check scope state takes no stream", "schema"]);
+    expect(invalidAction({ action: "status", scope: "state" })).toBe("status does not accept scope");
+  });
+
   it("should parse every declared example with its owning schema", () => {
     for (const schema of [findSchema, readSchema, updateSchema, streamSchema]) {
       z.toJSONSchema(schema, {

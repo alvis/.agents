@@ -7,7 +7,8 @@ import { isAbsolute, join, resolve } from "node:path";
 import { runStateDoctor } from "../../skills/doctor/scripts/state-doctor.ts";
 import { bootstrapDocuments, stateContractRevision } from "../state-bootstrap.ts";
 import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
-import { decodeDocument } from "../state-codec.ts";
+import { decodeDocument, describeIssue } from "../state-codec.ts";
+import { publishRetrospective } from "../state-journals.ts";
 import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
 import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
 import { ARCHIVE_DAYS, progressDate } from "./ages.ts";
@@ -22,6 +23,8 @@ import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
 import { DOCUMENT_LIMIT, stateUpdate } from "./update.ts";
 
+import type { Finding } from "../../skills/doctor/scripts/state-doctor.ts";
+import type { PublicationOutcome } from "../state-journals.ts";
 import type { StateWriter } from "../state-transaction.ts";
 import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
@@ -29,7 +32,7 @@ import type { LeaseOutcome } from "./stream-lease.ts";
 import type { Caller, NodeInput, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
-export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "check", "archive"] as const;
+export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "check", "archive"] as const;
 
 /** an action of `state_stream` */
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
@@ -44,6 +47,8 @@ export interface StreamInput {
   readonly stream?: string;
   /** `lease`: `ensure`, `renew`, or `release`; `checkpoint`: `track`, `dirty`, or `complete` */
   readonly op?: string;
+  /** `check`: `work` diagnoses the stream, the default; `state` diagnoses the whole state root and takes no stream */
+  readonly scope?: "work" | "state";
   /** `checkpoint dirty`: why the stream's state changed materially */
   readonly reason?: string;
   /** `checkpoint dirty`: the event this change belongs to, so a repeated handback does not advance the generation */
@@ -56,6 +61,8 @@ export interface StreamInput {
   readonly plan?: string;
   /** `approve-plan`: the approved plan with only its format repaired, projected in place of `plan` under the same approval; `plan` stays the approval's evidence */
   readonly repaired?: string;
+  /** `publish`: the retrospective, exactly as it is filed, or the absolute path of the file holding it */
+  readonly retrospective?: string;
   /** `approve-plan`: the identity of the approving submission */
   readonly source?: string;
   /** `handover`, `submit`, `complete`, `reopen`: what happened, for the journal event */
@@ -173,6 +180,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
     return refused(subagentStreamRefusal(input.action));
   }
 
+  if (input.action === "check" && input.scope !== undefined && input.scope !== "work") return checkState(session, input, deps);
+
   const workId = input.stream ?? session.open;
 
   if (workId === undefined) return refused("pass stream: the Work ID, or open a stream first");
@@ -205,6 +214,8 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
         return complete(call);
       case "reopen":
         return reopen(call);
+      case "publish":
+        return publish(call);
       case "check":
         return check(call);
       case "archive":
@@ -528,13 +539,13 @@ function approvePlan(call: Call): StreamResult {
 
   if (typeof input.plan !== "string" || input.plan.trim() === "") return refused("approve-plan needs plan: the approved plan, exactly as approved");
 
-  const plan = planText(input.plan, "plan");
+  const plan = inputText(input.plan, "plan");
 
   if (typeof plan !== "string") return refused(plan.refusal);
 
   if (input.repaired !== undefined && typeof input.repaired !== "string") return refused("repaired must be the repaired plan's text, or the absolute path of the file holding it");
 
-  const repaired = input.repaired === undefined || input.repaired.trim() === "" ? undefined : planText(input.repaired, "repaired");
+  const repaired = input.repaired === undefined || input.repaired.trim() === "" ? undefined : inputText(input.repaired, "repaired");
 
   if (repaired !== undefined && typeof repaired !== "string") return refused(repaired.refusal);
 
@@ -664,14 +675,22 @@ function chooseProjection(build: (text: string) => ProjectionOutcome, plan: stri
   return own.status === "refused" ? { kind: "record_only", findings: built.findings } : { kind: "unprojectable_repair", findings: built.findings };
 }
 
+/** how a refusal of a text input names what it expected, and whether the call spent anything by failing */
+const TEXT_INPUTS = {
+  plan: { kind: "a plan", owner: "the plan's", approved: "the approved plan's", retry: "; the approval is not spent, so resend with the same source" },
+  repaired: { kind: "a plan", owner: "the plan's", approved: "the approved plan's", retry: "; the approval is not spent, so resend with the same source" },
+  retrospective: { kind: "a retrospective", owner: "the retrospective's", approved: "the retrospective's", retry: "" },
+} as const;
+
 /**
- * reads a plan input: its text, or the text of the file an absolute path names, since an approved plan is never a single line
+ * reads a text input: its text, or the text of the file an absolute path names, since an approved plan or a retrospective is never a single line
  * @param value the input as sent
  * @param field the input's name, for the refusal
- * @returns the plan text, or why it cannot be taken, leaving the approval unspent
+ * @returns the text, or why it cannot be taken, leaving an approval unspent
  */
-function planText(value: string, field: "plan" | "repaired"): string | { readonly refusal: string } {
+function inputText(value: string, field: keyof typeof TEXT_INPUTS): string | { readonly refusal: string } {
   const line = value.trim();
+  const { kind, owner, approved, retry } = TEXT_INPUTS[field];
 
   if (line.includes("\n")) return value;
 
@@ -682,11 +701,11 @@ function planText(value: string, field: "plan" | "repaired"): string | { readonl
       // a fatal decoder refuses invalid UTF-8 rather than recording replacement characters, and a kept byte-order mark keeps the recorded bytes the file's
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
-      return { refusal: `${line} is not UTF-8 text; send the approved plan's text instead; the approval is not spent, so resend with the same source` };
+      return { refusal: `${line} is not UTF-8 text; send ${approved} text instead${retry}` };
     }
   }
 
-  return { refusal: `${field} is one line, not a plan: send the plan's text, or the absolute path of the regular file holding it; the approval is not spent, so resend with the same source` };
+  return { refusal: `${field} is one line, not ${kind}: send ${owner} text, or the absolute path of the regular file holding it${retry}` };
 }
 
 /**
@@ -1339,7 +1358,7 @@ function complete(call: Call): StreamResult {
         ...singletonOps(stream, "completion", completion as Readonly<Record<string, StateValue>>),
       ],
       ...(input.blockedOn === undefined ? {} : { blockedOn: input.blockedOn }),
-      next: `Triage the backlog and publish the retrospective, then state_stream archive once ${ARCHIVE_DAYS} days have passed since landing.`,
+      next: `Triage the backlog and publish the retrospective with state_stream publish, then state_stream archive once ${ARCHIVE_DAYS} days have passed since landing.`,
     };
   });
 }
@@ -1502,9 +1521,101 @@ function check(call: Call): StreamResult {
 
   if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
 
-  if (report.findings.length === 0) return { status: "ok", text: `ok · ${workId} has no structural findings` };
+  return findingsReply(workId, report.findings, false);
+}
 
-  return { status: "ok", text: [`${workId} has ${report.findings.length} structural finding(s)`, ...report.findings.map((finding) => `${finding.severity}: ${finding.check}: ${finding.message}`)].join("\n") };
+/**
+ * runs the doctor's structural check over the whole state root, read-only; the server resolved the root, so the call names no path, stream, or lease
+ * @param session the session, whose root is the state root
+ * @param input the call, whose scope is not `work`
+ * @param deps replacements for collaborators
+ * @returns the findings in prose
+ */
+function checkState(session: StreamSession, input: StreamInput, deps: StreamDeps): StreamResult {
+  if (input.scope !== "state") return refused(`check scope is 'work' or 'state', not '${String(input.scope)}'`);
+
+  if (input.stream !== undefined) return refused("check scope state takes no stream");
+
+  const report = runStateDoctor("state", session.root, nowOf({ deps }).getTime());
+
+  if ("error" in report) return { status: "failed", text: `failed · the check could not run: ${report.error}` };
+
+  return findingsReply("the state root", report.findings, true);
+}
+
+/**
+ * words a check's findings
+ * @param subject what was checked
+ * @param findings the doctor's findings
+ * @param labelled whether each line names the stream it concerns, which only a check over many streams needs
+ * @returns the reply: a one-line all clear, or a count and one line per finding
+ */
+function findingsReply(subject: string, findings: readonly Finding[], labelled: boolean): StreamResult {
+  if (findings.length === 0) return { status: "ok", text: `ok · ${subject} has no structural findings` };
+
+  return { status: "ok", text: [`${subject} has ${findings.length} structural finding(s)`, ...findings.map((finding) => `${finding.severity}: ${labelled ? `[${finding.work}] ` : ""}${finding.check}: ${finding.message}`)].join("\n") };
+}
+
+/**
+ * publishes a completed stream's retrospective, its journals index entry, and the overview's landed entries in-process under the held lease; a resend of what is in place writes nothing
+ * @param call the call
+ * @returns the reply listing every file written, or why nothing was published
+ */
+function publish(call: Call): StreamResult {
+  const { session, workId, work, input, deps } = call;
+
+  if (typeof input.retrospective !== "string" || input.retrospective.trim() === "") return refused("publish needs retrospective: the retrospective's text, or the absolute path of the file holding it");
+
+  if (!existsSync(work)) return { status: "not_found", text: `not_found · no stream ${workId}` };
+
+  const retrospective = inputText(input.retrospective, "retrospective");
+
+  if (typeof retrospective !== "string") return refused(retrospective.refusal);
+
+  const held = session.leases.renew(work, workId);
+
+  if (held.status !== "held") return leaseRefusal(call, held);
+
+  const token = session.leases.tokenFor(workId, work);
+
+  if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
+
+  return publicationReply(
+    call,
+    publishRetrospective({ stateRoot: session.root, workId, retrospective, token, ...(deps.writer === undefined ? {} : { writer: deps.writer(work, token) }) }),
+  );
+}
+
+/**
+ * words how a publication ended, listing each file it left written as a `wrote` line
+ * @param call the call
+ * @param outcome the publication's outcome
+ * @returns the reply
+ */
+function publicationReply(call: Call, outcome: PublicationOutcome): StreamResult {
+  const { workId } = call;
+  const wrote = (paths: readonly string[]): string[] => paths.map((path) => `wrote ${path}`);
+
+  if (outcome.status === "legacy_stream") return { status: "legacy_stream", text: `legacy_stream · ${outcome.issues.map(describeIssue).join("; ")}` };
+
+  if (outcome.status === "published") {
+    if (outcome.generatedFiles.length === 0) return { status: "ok", unchanged: true, text: `ok · ${workId}'s retrospective is already published; nothing was written` };
+
+    return { status: "ok", text: [`ok · published ${workId} · ${outcome.entries} journal entries`, ...wrote(outcome.generatedFiles)].join("\n") };
+  }
+
+  if (outcome.code === "invalid_lease") {
+    const resend = outcome.written.length === 0 ? "run state_stream lease ensure, then resend publish" : "another session took the lease mid-write; run state_stream check, then resend publish from the session holding the lease";
+
+    return { status: "lease_lost", text: [`lease_lost · ${outcome.message}; ${resend}`, ...wrote(outcome.written)].join("\n") };
+  }
+
+  if (outcome.code === "write_failed") return { status: "failed", text: [`failed · ${outcome.message}; fix the cause, then resend publish`, ...wrote(outcome.unrestored)].join("\n") };
+
+  // these codes indict the state root, not the request, so the caller repairs before resending
+  const repair = ["missing_path", "invalid_state", "invalid_overview", "invalid_history", "identity_conflict"].includes(outcome.code) ? "; diagnose it with state_stream check or essential:doctor" : "";
+
+  return refused(`${outcome.message}; nothing was written${repair}`);
 }
 
 /**
@@ -1555,7 +1666,7 @@ function archive(call: Call): StreamResult {
   // gate 5: completed-work history is published before the stream retires
   const unpublished = retrospectiveGap(session.root, workId);
 
-  if (unpublished !== undefined) return refused(`retrospective publication: ${unpublished}; publish it through state-journals.ts publish under the lease, then archive`);
+  if (unpublished !== undefined) return refused(`retrospective publication: ${unpublished}; publish it with state_stream publish, then archive`);
 
   const held = session.leases.renew(work, workId);
 

@@ -4,15 +4,17 @@ import { symlinkSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, readFi
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
+import { daysAgo, StateRoot, stream } from "../../skills/doctor/scripts/test-support.ts";
 import { fullSave, pristineSandbox } from "../save-approved-plan-test-support.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
+import { stateWriter } from "../state-transaction.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
 import { newStreamSession, PLAN_PREVIEW_HINT, stateStream } from "./stream.ts";
 
-import type { StreamInput, StreamSession } from "./stream.ts";
+import type { StreamDeps, StreamInput, StreamSession } from "./stream.ts";
 
 const NOW = new Date("2026-12-14T10:00:00Z");
 const LATER = new Date("2026-12-14T12:00:00Z");
@@ -284,7 +286,7 @@ describe("fn:stateStream roles", () => {
   it("should refuse every write action to a subagent session and still let it read", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "sub-1", { role: "subagent" });
-    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "archive"];
+    const actions: StreamInput["action"][] = ["open", "resume", "lease", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "archive"];
 
     for (const action of actions) {
       const result = stateStream(session, { action, stream: WORK });
@@ -1534,6 +1536,83 @@ describe("fn:stateStream check", () => {
     expect(leaseOf(tree.root)).toBeUndefined();
     expect(stateStream(session, { action: "check", stream: "no-such" }).status).toBe("not_found");
   });
+
+  /** a state root the doctor finds nothing in: one recently completed stream and its overview row */
+  const cleanRoot = (): string => {
+    const state = new StateRoot();
+    const at = daysAgo(1);
+
+    stream(state, WORK, { statusAt: [at] });
+    state.overview({ [WORK]: { phase: "completed", nextAction: "Publish the contract pull request.", lastProgress: at.slice(0, 10) } });
+
+    return state.root;
+  };
+
+  it("should check the whole state root read-only without an open stream or a lease", () => {
+    const root = cleanRoot();
+    const session = sessionOn(root, "session-a");
+
+    const result = stateStream(session, { action: "check", scope: "state" });
+
+    expect(session.open).toBeUndefined();
+    expect(result).toEqual({ status: "ok", text: "ok · the state root has no structural findings" });
+    expect(leaseOf(root)).toBeUndefined();
+  });
+
+  it("should treat scope work as the default stream check", () => {
+    const session = sessionOn(cleanRoot(), "session-a");
+
+    expect(stateStream(session, { action: "check", scope: "work", stream: WORK })).toEqual({ status: "ok", text: `ok · ${WORK} has no structural findings` });
+    expect(stateStream(session, { action: "check", scope: "work", stream: WORK })).toEqual(stateStream(session, { action: "check", stream: WORK }));
+    expect(stateStream(session, { action: "check", scope: "work" }).status).toBe("refused");
+  });
+
+  it("should reply under the state scope as it does under the work scope, naming each finding's stream", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+    const [header, ...lines] = stateStream(session, { action: "check", scope: "state" }).text.split("\n");
+    const [workHeader, ...workLines] = stateStream(session, { action: "check", stream: WORK }).text.split("\n");
+
+    expect(header).toMatch(/^the state root has \d+ structural finding\(s\)$/);
+    expect(workHeader).toMatch(new RegExp(`^${WORK} has \\d+ structural finding\\(s\\)$`));
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => new RegExp(`^(error|warning|info): \\[${WORK}\\] [a-z_-]+: `).test(line))).toBe(true);
+    expect(lines.map((line) => line.replace(`[${WORK}] `, ""))).toEqual(expect.arrayContaining(workLines));
+  });
+
+  it("should leave the state unchanged when it checks either scope", () => {
+    const tree = createStateTree();
+    const paths = ["overview.mdcx", `works/${WORK}/state.mdcx`, `works/${WORK}/state/journal.mdcx`];
+    const before = paths.map((path) => tree.read(path));
+    const session = sessionOn(tree.root, "session-a");
+
+    stateStream(session, { action: "check", scope: "state" });
+    stateStream(session, { action: "check", stream: WORK });
+
+    expect(paths.map((path) => tree.read(path))).toEqual(before);
+    expect(leaseOf(tree.root)).toBeUndefined();
+  });
+
+  it("should refuse an unknown scope and a state scope that names a stream", () => {
+    const session = sessionOn(createStateTree().root, "session-a");
+
+    expect(stateStream(session, { action: "check", scope: "everything" as never })).toEqual({ status: "refused", text: "refused · check scope is 'work' or 'state', not 'everything'" });
+    expect(stateStream(session, { action: "check", scope: "state", stream: WORK })).toEqual({ status: "refused", text: "refused · check scope state takes no stream" });
+  });
+
+  it("should fail a state scope whose root cannot be diagnosed", () => {
+    const missing = join(createStateTree().root, "no-such-root");
+
+    expect(stateStream(sessionOn(missing, "session-a"), { action: "check", scope: "state" }).status).toBe("failed");
+  });
+
+  it("should let a subagent check both scopes and still refuse a write", () => {
+    const subagent = sessionOn(cleanRoot(), "sub-1", { role: "subagent" });
+
+    expect(stateStream(subagent, { action: "check", scope: "state" })).toEqual({ status: "ok", text: "ok · the state root has no structural findings" });
+    expect(stateStream(subagent, { action: "check", scope: "work", stream: WORK })).toEqual({ status: "ok", text: `ok · ${WORK} has no structural findings` });
+    expect(stateStream(subagent, { action: "lease", stream: WORK, op: "ensure" }).status).toBe("refused");
+  });
 });
 
 /** these specs run `state-write` and the approval helper as processes, which a loaded full run slows past the default timeout */
@@ -1715,6 +1794,156 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
 
     expect(stateStream(session, { action: "archive", stream: WORK }).text).toBe(`refused · archive/${WORK} already exists`);
     expect(stateStream(session, { action: "archive", stream: "no-such" }).status).toBe("not_found");
+  });
+});
+
+/** each publication runs state-write and the codec per document, which a loaded full run slows past the default timeout */
+describe("fn:stateStream publish", { timeout: 90_000 }, () => {
+  const retrospective = example("retrospective").replaceAll("state-lease", WORK);
+  const target = `journals/essential/2026-12-01-${WORK}.mdcx`;
+  const written = [target, "journals.mdcx", "overview.mdcx"];
+  const wroteLines = (text: string) => text.split("\n").filter((line) => line.startsWith("wrote "));
+
+  /** a writer that applies the documents it is given and refuses every other write, removal, and restore with the given status */
+  const writing = (tree: { write: (path: string, text: string) => void }, applies: readonly string[], refusal: "lease_lost" | "failed"): StreamDeps => ({
+    writer: () => (operation) => {
+      if ("remove" in operation || "restore" in operation || !applies.includes(operation.path)) return { status: refusal, detail: "refused by the test writer" };
+
+      tree.write(operation.path, operation.content);
+
+      return { status: "written" };
+    },
+  });
+
+  it("should publish a retrospective given as text, listing every file it wrote", () => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+
+    stateStream(session, { action: "open", stream: WORK });
+
+    const result = stateStream(session, { action: "publish", stream: WORK, retrospective });
+
+    expect(result.status).toBe("ok");
+    expect(wroteLines(result.text)).toEqual(written.map((path) => `wrote ${path}`));
+    expect(tree.read(target)).toBe(retrospective);
+    expect(tree.read("journals.mdcx")).toContain(`#journal-2026-12-01-${WORK}`);
+    expect(tree.read("overview.mdcx")).toContain(`landed-${WORK}`);
+    expect(result.text).not.toMatch(TOKEN_SHAPE);
+  });
+
+  it("should publish the same retrospective given as the absolute path of a file", () => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+    const directory = mkdtempSync(join(tmpdir(), "retrospective-"));
+    const file = join(directory, "retrospective.mdcx");
+
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(file, retrospective);
+    stateStream(session, { action: "open", stream: WORK });
+
+    const result = stateStream(session, { action: "publish", retrospective: file });
+
+    expect(result.status).toBe("ok");
+    expect(wroteLines(result.text)).toEqual(written.map((path) => `wrote ${path}`));
+    expect(tree.read(target)).toBe(retrospective);
+  });
+
+  it("should write nothing when the same retrospective is sent again", () => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+    const writes: string[] = [];
+    const deps: StreamDeps = {
+      writer: (work, token) => {
+        const apply = stateWriter(work, token);
+
+        return (operation) => {
+          writes.push(operation.path);
+
+          return apply(operation);
+        };
+      },
+    };
+
+    stateStream(session, { action: "open", stream: WORK });
+    stateStream(session, { action: "publish", stream: WORK, retrospective }, deps);
+
+    const again = stateStream(session, { action: "publish", stream: WORK, retrospective }, deps);
+
+    expect(again).toMatchObject({ status: "ok", unchanged: true });
+    expect(wroteLines(again.text)).toEqual([]);
+    expect(writes).toEqual(written);
+  });
+
+  it("should refuse a stream that is not completed, writing nothing", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    tree.write(`works/${WORK}/state.mdcx`, tree.read(`works/${WORK}/state.mdcx`).replace("phase: completed", "phase: working"));
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+
+    const result = stateStream(session, { action: "publish", stream: WORK, retrospective });
+
+    expect(result).toMatchObject({ status: "refused", text: expect.stringContaining("workstream phase must be completed") });
+    expect(wroteLines(result.text)).toEqual([]);
+    expect(existsSync(join(tree.root, target))).toBe(false);
+  });
+
+  it("should name the files already written when the lease is lost on a later one", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+
+    const result = stateStream(session, { action: "publish", stream: WORK, retrospective }, writing(tree, [target], "lease_lost"));
+
+    expect(result.status).toBe("lease_lost");
+    expect(wroteLines(result.text)).toEqual([`wrote ${target}`]);
+    expect(result.text).toContain("resend publish");
+  });
+
+  it("should name the files a failed write could not restore", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+
+    const result = stateStream(session, { action: "publish", stream: WORK, retrospective }, writing(tree, [target, "journals.mdcx"], "failed"));
+
+    expect(result.status).toBe("failed");
+    expect(wroteLines(result.text)).toEqual(["wrote journals.mdcx", `wrote ${target}`]);
+  });
+
+  it("should answer a legacy stream with the shared legacy_stream status", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+    rmSync(join(tree.root, "works", WORK, "state.mdcx"));
+    writeFileSync(join(tree.root, "works", WORK, "state.md"), "# legacy\n");
+
+    expect(stateStream(session, { action: "publish", stream: WORK, retrospective }).status).toBe("legacy_stream");
+  });
+
+  it("should refuse a call without a retrospective or with a line that names no file, and answer for an unknown or unleased stream", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
+
+    expect(stateStream(session, { action: "publish", stream: WORK }).text).toBe("refused · publish needs retrospective: the retrospective's text, or the absolute path of the file holding it");
+    expect(stateStream(session, { action: "publish", stream: WORK, retrospective: "just one line" }).text).toContain("retrospective is one line, not a retrospective");
+    expect(stateStream(session, { action: "publish", stream: WORK, retrospective }).status).toBe("lease_lost");
+    expect(stateStream(session, { action: "publish", stream: "no-such", retrospective }).status).toBe("not_found");
+    expect(existsSync(join(tree.root, target))).toBe(false);
+  });
+
+  it("should refuse a subagent session, which only the main agent's lease may serve", () => {
+    const tree = createStateTree();
+    const session = sessionOn(tree.root, "sub-1", { role: "subagent" });
+
+    expect(stateStream(session, { action: "publish", stream: WORK, retrospective })).toEqual({
+      status: "refused",
+      text: "refused · 'publish' writes state, which only the main agent's session may do; return the result to the main agent",
+    });
+    expect(existsSync(join(tree.root, target))).toBe(false);
   });
 });
 

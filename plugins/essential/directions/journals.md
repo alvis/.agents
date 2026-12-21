@@ -15,15 +15,11 @@ The front matter's `workId`, `domain`, `started`, `completed`, and `summary` ide
 ## Publish under the held lease
 
 <publish>
-```bash
-"$ESSENTIAL_ROOT/scripts/state-journals.ts" publish \
-  --work-dir "$WORK_DIR" --token "$LEASE_TOKEN" \
-  --summary-file "$RETROSPECTIVE_FILE"
-```
+Call `state_stream` `publish` with the staged file's text or absolute path as `retrospective` ([state-tools.md](../references/state-tools.md#state_stream) owns the action's inputs, statuses, and reply). The server publishes under this session's lease, so no token appears in the call.
 
-The helper publishes the owned retrospective, rebuilds [the complete domain index and recent-history view](../references/overviews.md#completed-work-history), and returns `generated_files`. It reads existing retrospectives, not archived workstream directories. It leaves the overview's authored preamble, active stream rows, and pending questions intact. Completion and takeover use this same path; handover preserves its output.
+The action publishes the owned retrospective and rebuilds [the complete domain index and recent-history view](../references/overviews.md#completed-work-history); its reply names each file it wrote, as [state-tools.md](../references/state-tools.md#state_stream) describes. It reads existing retrospectives, not archived workstream directories. It leaves the overview's authored preamble, active stream rows, and pending questions intact. Completion and takeover use this same path; handover preserves its output.
 
-An invalid lease, unsafe path, ambiguous overview section, malformed existing retrospective, or conflicting date/domain for an existing Work ID stops publication without discarding history. Retry the same input after an interrupted publication: the detailed record is written first, so the index and recent view can be recovered without creating another record. Preserve a conflicting record and report it rather than selecting a new filename.
+An invalid lease, unsafe path, ambiguous overview section, malformed existing retrospective, or conflicting date/domain for an existing Work ID stops publication without discarding history. Resend the same input after an interrupted publication, from the session that holds the lease: the detailed record is written first, so the index and recent view recover without creating another record. Preserve a conflicting record and report it rather than selecting a new filename.
 
 Append the completion/publication event to the stream's singular journal, reconcile the affected tables and owned overview row, then [acknowledge the checkpoint](checkpoint.md). Publication is complete only when all three destinations agree. Preserve the retrospective and index when [retiring the stream](retirement.md); neither depends on retaining a live overview row.
 

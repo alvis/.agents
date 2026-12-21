@@ -458,10 +458,24 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect([status.content[0]?.text, check.content[0]?.text]).not.toContain(`refused · ${UNIDENTIFIED}`);
   });
 
+  it("should run a state-wide check for a subagent through the server and refuse an unknown scope", async () => {
+    const { call } = await inProcess(fixture());
+    const subagent: CallerIdentity = { role: "subagent", agent: "code-quality-critic", session: "session-sub" };
+
+    const [state, stream, unknown] = [
+      await call({ name: "state_stream", args: { action: "check", scope: "state" }, caller: subagent }),
+      await call({ name: "state_stream", args: { action: "check", scope: "work", stream: WORK }, caller: subagent }),
+      await call({ name: "state_stream", args: { action: "check", scope: "everything" }, caller: subagent }),
+    ];
+
+    expect([state.isError, stream.isError, unknown.isError]).toEqual([undefined, undefined, true]);
+    expect([state.content[0]?.text, stream.content[0]?.text]).toEqual([expect.stringMatching(/\nthe state root has \d+ structural finding\(s\)\n/), expect.stringMatching(new RegExp(`\\n${WORK} has \\d+ structural finding\\(s\\)\\n`))]);
+  });
+
   it("should refuse an unidentified phase move", async () => {
     const { call } = await inProcess(fixture());
 
-    for (const action of ["submit", "complete", "reopen"]) {
+    for (const action of ["submit", "complete", "reopen", "publish"]) {
       expect(await call({ name: "state_stream", args: { action, stream: WORK, summary: "Moved." } })).toEqual(refusal(UNIDENTIFIED));
     }
   });
@@ -476,8 +490,8 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
       return field.$ref ? { ...tool.inputSchema.$defs[field.$ref.split("/").pop()], ...field } : field;
     };
 
-    expect(property("action").enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "archive"]));
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
+    expect(property("action").enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "publish", "archive"]));
+    expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "retrospective", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
     expect(property("submission").oneOf).toHaveLength(2);
     expect(property("completedAt")).toMatchObject({ format: "date-time", examples: ["2026-12-17T15:56:00Z"] });
     const summary = new RegExp(property("summary").pattern);

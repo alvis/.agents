@@ -102,6 +102,7 @@ describe("fn:decideStateTool", () => {
     ["its memory without an installed definition", UPDATE, { ...memoryWrite, agent: "general-purpose" }, "general-purpose", "refused · only the main agent writes agent general-purpose's memory; return the result to the main agent."],
     ["a plan preview", STREAM, { action: "check-plan", stream: "demo" }, "code-quality-critic", "refused · only the main agent may preview a plan."],
     ["a lease action", STREAM, { action: "lease", stream: "demo" }, "code-quality-critic", "refused · 'lease' writes state, which only the main agent's session may do; return the result to the main agent."],
+    ["a publication", STREAM, { action: "publish", stream: "demo" }, "code-quality-critic", "refused · 'publish' writes state, which only the main agent's session may do; return the result to the main agent."],
   ])("should refuse a subagent's %s before the round trip and write no record", (_, tool, input, type, reason) => {
     const { decision, records } = decide(claudePayload(tool, input, { agent_id: "a1", agent_type: type }));
 
@@ -112,6 +113,7 @@ describe("fn:decideStateTool", () => {
     ["its own memory", UPDATE, memoryWrite],
     ["status", STREAM, { action: "status", stream: "demo" }],
     ["check", STREAM, { action: "check", stream: "demo" }],
+    ["a state-wide check", STREAM, { action: "check", scope: "state" }],
   ])("should let a subagent send %s", (_, tool, input) => {
     expect(decide(claudePayload(tool, input, { agent_id: "a1", agent_type: "code-quality-critic" })).decision.decision).toBe("allow");
   });
