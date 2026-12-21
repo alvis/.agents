@@ -232,14 +232,32 @@ export interface StateUpdateResult {
 /** the largest state document in bytes, per `essential:references/output-manifest.md` */
 export const DOCUMENT_LIMIT = Number(readFileSync(join(import.meta.dirname, "../document-limit.json"), "utf8"));
 
-/** the ceiling of a size-exempt document, and the hard stop of the overview's soft limit: four times the limit leaves working memory and the root indexes room to grow while bounding what one call makes the server parse */
-const EXEMPT_CEILING = 4 * DOCUMENT_LIMIT;
-
-/** the global overview, one row per stream in `works/`; past `DOCUMENT_LIMIT` a write warns rather than refuses, per `essential:references/output-manifest.md` */
+/** the global overview, one row per stream in `works/` */
 const OVERVIEW = "overview.mdcx";
 
 /** what shrinks an overview over its limit, per `essential:directions/stale-streams.md`; the overview never splits into child documents */
 const OVERVIEW_ADVICE = "check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park";
+
+/** what shrinks a document over its limit, by kind, as `essential:references/output-manifest.md` tabulates; a size never refuses a write, it only warns with this advice */
+const SIZE_ADVICE: Readonly<Partial<Record<DocumentKind, string>>> = {
+  overview: OVERVIEW_ADVICE,
+  // a call of only new events that would overflow a journal rolls them into a fresh segment together, so only one call's own events overflow one
+  journal: "send fewer events per call",
+  // evidence rolls per node, so only one node larger than the limit by itself leaves a segment past it
+  "evidence-log": "shorten the evidence or move its detail to an artifact it cites",
+  "review-area": "close or condense fixed and skipped findings, or split the area",
+  discovery: "condense resolved rows into one summary row pointing at the saved brief",
+  memory: "archive stale claims or move detail to topics/",
+};
+
+/** what keeps a journal under its limit when the call did not roll it, because it also edited earlier events */
+const UNROLLED_JOURNAL_ADVICE = "send new events in a call of their own, which rolls them into a segment";
+
+/** what keeps a journal past its limit from growing when the call only edited its events, which never roll */
+const EDITED_JOURNAL_ADVICE = "shorten what the call writes to its events";
+
+/** what shrinks a document of a kind `SIZE_ADVICE` does not name */
+const CHILD_ADVICE = "move content to a child document under state/";
 
 /** the most ops one call carries: a real handover writes a few dozen, so a hundred never binds a legitimate call */
 const OP_LIMIT = 100;
@@ -250,7 +268,7 @@ const INPUT_LIMIT = 262_144;
 /** the lease time a commit needs: it writes a handful of files through state-write, each heartbeating the lease, so a minute covers one stalled on a slow network volume */
 const LEASE_MARGIN_MS = 60_000;
 
-/** the most lines an agent memory keeps, per `essential:templates/memory.md` */
+/** the most lines an agent memory keeps, per `essential:templates/memory.md`; past it a write warns */
 const MEMORY_LINE_LIMIT = 150;
 
 /** links the citing trace follows: a reply names what a change touches directly; `state_find` traces further on request */
@@ -315,9 +333,6 @@ const UNCREATED_KINDS: Readonly<Partial<Record<DocumentKind, string>>> = {
   "evidence-log": "evidence segments and their index are opened by the tools when evidence is recorded",
   decision: "decisions are written by decide, which records their event and runs the sweep an acceptance calls for; use {decide: <slug>, headline, decision, rationale, provenance}",
 };
-
-/** kinds whose next file the tools open when one fills, so an op can only write less to it */
-const SEGMENTED_KINDS: ReadonlySet<DocumentKind> = new Set(["journal", "evidence-log"]);
 
 /** one segment of a new file's slug: lowercase words joined by hyphens, so a slug never climbs out of its folder */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -588,10 +603,9 @@ function write(root: string, input: StateUpdateInput, deps: UpdateDeps): { reado
     applyOps(call, input);
     refuseMixed(call);
 
-    const engine = rebuildDerived(call);
-
+    rebuildDerived(call);
     fillHashes(call);
-    checkLimits(call, engine);
+    checkLimits(call);
 
     // a memory belongs to no stream, so it has no stream graph to check; decoding it in applyOps is its whole check
     if (call.memory === undefined) checkGraph(call);
@@ -624,7 +638,7 @@ function flagged(call: Call, result: StateUpdateResult): StateUpdateResult {
   return {
     ...result,
     ...(call.stale.length > 0 ? { stale: call.stale } : {}),
-    ...(call.warnings.length > 0 ? { warning: call.warnings.join("; ") } : {}),
+    ...(call.warnings.length > 0 ? { warning: call.warnings.join(" | ") } : {}),
   };
 }
 
@@ -1423,8 +1437,8 @@ function record(call: Call, draft: Draft, planned: Planned): void {
 }
 
 /**
- * checks each document the ops landed in once: it must decode and stay within its limit; a failure replays that
- * document's ops one at a time from disk to name the first op that fails, and the earliest such op across documents wins
+ * checks each document the ops landed in once: it must decode; a failure replays that document's ops one at a time
+ * from disk to name the first op that fails, and the earliest such op across documents wins
  * @param call the working set
  * @param input the call
  */
@@ -1432,7 +1446,7 @@ function settle(call: Call, input: StateUpdateInput): void {
   const failures = [...new Set(call.applied.map((applied) => applied.path))].flatMap((path) => {
     const draft = call.drafts.get(path) as Draft;
 
-    if (decodeAnyDocument(draft.source, draft.kind, draft.path).status !== "invalid" && limitRefusal(call, draft) === undefined) return [];
+    if (decodeAnyDocument(draft.source, draft.kind, draft.path).status !== "invalid") return [];
 
     return [firstFailure(call, draft, call.applied.filter((applied) => applied.path === path), input)];
   });
@@ -1442,7 +1456,9 @@ function settle(call: Call, input: StateUpdateInput): void {
 }
 
 /**
- * applies a document's ops one at a time from its bytes on disk, checking each, to find the first that fails
+ * applies a document's ops from its bytes on disk one call op at a time, checking after each, to find the first that
+ * fails; the generic ops an intent stands for are applied together, since the document passes through invalid states
+ * between them, such as a finding set fixed before its evidence
  * @param call the working set
  * @param draft the document
  * @param applied its ops, in the order they landed
@@ -1456,34 +1472,53 @@ function firstFailure(
   input: StateUpdateInput,
 ): { readonly index: number; readonly result: StateUpdateResult } {
   const scratch: Draft = { path: draft.path, kind: draft.kind, original: draft.original, read: draft.read, source: draft.created ?? draft.original };
+  const issuesOf = (source: string): string | undefined => {
+    const decoded = decodeAnyDocument(source, draft.kind, draft.path);
 
-  for (const { index, op } of applied) {
-    const label = `op ${index + 1} ${labelOf(input.ops[index] as UpdateOp)}`;
+    return decoded.status === "invalid" ? decoded.issues.map((issue) => issue.message).join("; ") : undefined;
+  };
+  const labelAt = (index: number): string => `op ${index + 1} ${labelOf(input.ops[index] as UpdateOp)}`;
+
+  for (const group of byCallOp(applied)) {
+    const { index } = group[0] as Applied;
 
     try {
       // a create op's bytes are already the scratch's
-      if (!("create" in op)) applyStep(call, scratch, op, index);
+      for (const { op } of group) if (!("create" in op)) applyStep(call, scratch, op, index);
     } catch (exception) {
       if (exception instanceof Halt) return { index, result: exception.result };
 
       throw exception;
     }
 
-    const decoded = decodeAnyDocument(scratch.source, scratch.kind, scratch.path);
+    const issues = issuesOf(scratch.source);
 
-    if (decoded.status === "invalid") return { index, result: refusedLines([`${label}: ${decoded.issues.map((issue) => issue.message).join("; ")}`]) };
-
-    const refusal = limitRefusal(call, scratch);
-
-    if (refusal !== undefined) return { index, result: refusedLines([`${label}: ${refusal}`]) };
+    if (issues !== undefined) return { index, result: refusedLines([`${labelAt(index)}: ${issues}`]) };
   }
 
   // the ops pass one at a time yet not together, which only their combined effect on the document explains
   const index = (applied.at(-1) as Applied).index;
-  const issues = decodeAnyDocument(draft.source, draft.kind, draft.path);
-  const detail = issues.status === "invalid" ? issues.issues.map((issue) => issue.message).join("; ") : (limitRefusal(call, draft) as string);
+  const issues = issuesOf(draft.source);
 
-  return { index, result: refusedLines([`op ${index + 1} ${labelOf(input.ops[index] as UpdateOp)}: ${detail}`]) };
+  if (issues === undefined) throw new Error(`${draft.path} decodes, so no op of it failed`);
+
+  return { index, result: refusedLines([`${labelAt(index)}: ${issues}`]) };
+}
+
+/**
+ * splits applied ops into runs of one call op each, keeping their order
+ * @param applied the ops, in the order they landed
+ * @returns consecutive ops sharing a call op's position
+ */
+function byCallOp(applied: readonly Applied[]): readonly (readonly Applied[])[] {
+  return applied.reduce<Applied[][]>((groups, entry) => {
+    const last = groups.at(-1);
+
+    if (last?.[0]?.index === entry.index) last.push(entry);
+    else groups.push([entry]);
+
+    return groups;
+  }, []);
 }
 
 /**
@@ -2974,18 +3009,11 @@ function lastEvent(call: Call, ref: string): string | undefined {
 /**
  * rebuilds what the ops make stale: a full journal's segment, the review roll-up, the stream revision, and update times
  * @param call the working set
- * @returns path → bytes these writes added, which the size limit leaves out
  */
-function rebuildDerived(call: Call): ReadonlyMap<string, number> {
-  const before = new Map([...call.drafts.values()].map((draft) => [draft.path, byteLength(draft.source)]));
-
+function rebuildDerived(call: Call): void {
   rollJournals(call);
   rebuildReview(call);
   stampRoots(call);
-
-  return new Map(
-    [...call.drafts.values()].map((draft) => [draft.path, byteLength(draft.source) - (before.get(draft.path) ?? byteLength(draft.original))]),
-  );
 }
 
 /**
@@ -3183,58 +3211,25 @@ function segmentSource(family: Family, scope: string, nodes: readonly string[], 
 }
 
 /**
- * words an op that takes its document past a limit: an agent memory's lines, the events a rolling journal's segment
- * takes, or any other document's bytes
+ * warns about each document the call leaves past its limit, writing it all the same: an agent memory's lines, any
+ * other document's bytes as written; a rolled journal is left out, since its events moved to a segment checked whole
  * @param call the working set
- * @param draft the document after the op
- * @returns the refusal line, or undefined when the document is within its limit
  */
-function limitRefusal(call: Call, draft: Draft): string | undefined {
-  if (draft.kind === "memory") {
-    const lines = draft.source.replace(/\n$/, "").split("\n").length;
-
-    return lines > MEMORY_LINE_LIMIT
-      ? `${draft.path} would be ${lines} of ${MEMORY_LINE_LIMIT} lines; archive stale claims or move detail to topics/`
-      : undefined;
-  }
-
-  if (draft.kind !== "journal" || !call.applied.every((applied) => applied.path !== draft.path || applied.added)) {
-    return sizeRefusal(call, draft, byteLength(draft.source));
-  }
-
-  // a full journal rolls its new events into a segment of their own, which holds what one document does
-  const added = byteLength(draft.source) - byteLength(draft.original);
-
-  return added > DOCUMENT_LIMIT
-    ? `the events this call adds to ${displayOf(call, draft.path)} come to ${grouped(added)} bytes, over the ${grouped(DOCUMENT_LIMIT)} one journal segment holds; send them over more calls`
-    : undefined;
-}
-
-/**
- * refuses a document the call leaves past its byte limit, counting what the ops and their hashes add but not the
- * engine's derived writes; a rolled journal is left out, since its events moved to a segment checked whole. An overview
- * the call leaves past `DOCUMENT_LIMIT`, its soft limit, is written with a warning; only `EXEMPT_CEILING` refuses it
- * @param call the working set
- * @param engine path → bytes the derived writes added
- */
-function checkLimits(call: Call, engine: ReadonlyMap<string, number>): void {
-  const segments = new Set(call.rolledInto.values());
-
+function checkLimits(call: Call): void {
   for (const draft of changedDrafts(call)) {
     if (call.rolledInto.has(draft.path)) continue;
 
-    const bytes = byteLength(draft.source) - (segments.has(draft.path) ? 0 : (engine.get(draft.path) as number));
-    const refusal = sizeRefusal(call, draft, bytes);
+    const warning = sizeWarning(call, draft);
 
-    if (refusal !== undefined) throw new Halt(refusedLines([refusal]));
+    if (warning !== undefined) call.warnings.push(warning);
 
     if (draft.path === OVERVIEW) flagOverview(call, draft);
   }
 }
 
 /**
- * notes what an overview write leaves for the caller to act on, changing nothing: the rows with no progress for longer
- * than `STALE_DAYS`, whose updates may have been forgotten, and a size over the soft limit
+ * notes the overview rows with no progress for longer than `STALE_DAYS`, whose updates may have been forgotten,
+ * changing nothing
  * @param call the working set
  * @param draft the overview as the call leaves it
  */
@@ -3245,49 +3240,28 @@ function flagOverview(call: Call, draft: Draft): void {
 
     return typeof progress === "string" && isStale(progress, call.now) ? [(ref as string).replace(/^stream-/, "")] : [];
   });
-
-  const written = byteLength(draft.source);
-
-  if (written > DOCUMENT_LIMIT) call.warnings.push(`${displayOf(call, OVERVIEW)} is ${grouped(written)} bytes, over its ${grouped(DOCUMENT_LIMIT)}-byte soft limit; ${OVERVIEW_ADVICE}`);
 }
 
 /**
- * words a write that grows a document past its limit; a document already over it may take writes that do not grow it
+ * words a document past its limit, with what shrinks a document of its kind; a size-exempt document has no limit
  * @param call the working set
- * @param draft the document
- * @param bytes its size as the check counts it
- * @returns the refusal line, or undefined when the size is acceptable
+ * @param draft the document as the call leaves it
+ * @returns the warning, or undefined when the document is within its limit
  */
-function sizeRefusal(call: Call, draft: Draft, bytes: number): string | undefined {
-  const before = byteLength(draft.original);
-  const limit = limitOf(draft.path);
-
-  if (bytes <= limit || bytes <= before) return undefined;
-
+function sizeWarning(call: Call, draft: Draft): string | undefined {
   const where = displayOf(call, draft.path);
-  // a journal or evidence segment is opened by the tools, so only less content fits; the overview never splits
-  const next = SEGMENTED_KINDS.has(draft.kind)
-    ? "shorten what this call writes to it"
-    : draft.path === OVERVIEW
-      ? OVERVIEW_ADVICE
-      : isExempt(draft.path)
-      ? "move content to a child document"
-      : "move content to a child document under state/";
+  const advice = draft.kind === "journal" && ![...call.rolledInto.values()].includes(draft.path)
+    ? call.applied.some((applied) => applied.path === draft.path && applied.added) ? UNROLLED_JOURNAL_ADVICE : EDITED_JOURNAL_ADVICE
+    : (SIZE_ADVICE[draft.kind] ?? CHILD_ADVICE);
+  const lines = draft.source.replace(/\n$/, "").split("\n").length;
 
-  return before > limit
-    ? `${where} would grow from ${grouped(before)} to ${grouped(bytes)} bytes, over the ${grouped(limit)} limit; ${next}`
-    : `${where} would be ${grouped(bytes)} of ${grouped(limit)} bytes; ${next}`;
-}
+  if (draft.kind === "memory" && lines > MEMORY_LINE_LIMIT) return `${where} is ${lines} lines, over its ${MEMORY_LINE_LIMIT}-line soft limit; ${advice}`;
 
-/**
- * finds the byte count past which a write to a document is refused
- * @param path state-root-relative path
- * @returns the ceiling for a size-exempt document and for the overview, whose limit only warns; otherwise the limit
- */
-function limitOf(path: string): number {
-  if (isRegistry(path)) return Number.POSITIVE_INFINITY;
+  const bytes = byteLength(draft.source);
 
-  return isExempt(path) || path === OVERVIEW ? EXEMPT_CEILING : DOCUMENT_LIMIT;
+  return !isExempt(draft.path) && bytes > DOCUMENT_LIMIT
+    ? `${where} is ${grouped(bytes)} bytes, over its ${grouped(DOCUMENT_LIMIT)}-byte soft limit; ${advice}`
+    : undefined;
 }
 
 /**
@@ -3695,7 +3669,8 @@ function headerOf(call: Call, input: StateUpdateInput): string {
 /**
  * words a document's size in the reply header
  * @param draft the document
- * @returns its bytes, against the limit unless it is exempt, and how far over when it is over
+ * @returns its bytes, against the limit unless it is exempt, and how far over when it is over; the warning `sizeWarning`
+ * words says what shrinks it
  */
 function sizeOf(draft: Draft): string {
   const bytes = byteLength(draft.source);
@@ -3704,9 +3679,7 @@ function sizeOf(draft: Draft): string {
 
   const size = `${grouped(bytes)} of ${grouped(DOCUMENT_LIMIT)} bytes`;
 
-  return bytes > DOCUMENT_LIMIT
-    ? `${size}, ${grouped(bytes - DOCUMENT_LIMIT)} over; ${draft.path === OVERVIEW ? OVERVIEW_ADVICE : "move content to a child document under state/"}`
-    : size;
+  return bytes > DOCUMENT_LIMIT ? `${size}, ${grouped(bytes - DOCUMENT_LIMIT)} over` : size;
 }
 
 /**
@@ -3847,7 +3820,7 @@ function shown(value: unknown): string {
  * @param count the count
  * @returns e.g. `16,384`
  */
-function grouped(count: number): string {
+export function grouped(count: number): string {
   return count.toLocaleString("en-US");
 }
 

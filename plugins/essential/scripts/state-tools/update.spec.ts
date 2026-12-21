@@ -68,6 +68,18 @@ const bigQuestion: NodeInput = {
 };
 
 /**
+ * reads the size a reply's warning gives for one document
+ * @param warning the reply's warning
+ * @param path the document as the reply names it
+ * @returns the number the warning gives before `unit`, or undefined when no warning names the document
+ */
+function warned(warning: string | undefined, path: string, unit = "bytes"): number | undefined {
+  const match = new RegExp(`(?:^| \\| )${path.replaceAll(".", String.raw`\.`)} is ([\\d,]+) ${unit}`).exec(warning ?? "");
+
+  return match === null ? undefined : Number((match[1] as string).replaceAll(",", ""));
+}
+
+/**
  * a held lease grant
  * @param remainingMs how long the lease has left
  * @returns the grant
@@ -747,13 +759,32 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toMatch(/^legacy Markdown stream: /);
     });
 
-    it("should refuse a write that would exceed the size limit, with the size", () => {
+    it("should write a document past the size limit and warn with its path and size", () => {
       const tree = createStateTree();
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "unresolved", append: bigQuestion }] }, depsFor(tree));
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
+      expect(result.status).toBe("ok");
+      expect(tree.read(unresolved)).toContain("#q-3");
+      expect(warned(result.warning, "state/unresolved.mdcx")).toBe(Buffer.byteLength(tree.read(unresolved)));
+    });
+
+    it.each([
+      ["a review area", "reviews/correctness", "reviews/correctness.mdcx", "finding-unbound-locator", "Locators now require a revision or hash."],
+      ["the discovery ledger", "discovery", "state/discovery.mdcx", "obs-template-literal-holes", "Template literal number holes accept -1 and 01."],
+    ])("should advise %s past the size limit differently from an ordinary document", (_, doc, path, ref, body) => {
+      const tree = createStateTree();
+      // what a warning says once its path and size are dropped
+      const advice = (warning: string | undefined): string => (warning ?? "").replace(/^\S+ is [\d,]+ bytes/, "");
+      const ordinary = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "unresolved", append: bigQuestion }] }, depsFor(tree));
+
+      if (!existsSync(join(tree.root, work, path))) tree.write(`${work}/${path}`, example("discovery"));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc, ops: [{ replace: ref, old: body, new: "x".repeat(17_000) }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(warned(result.warning, path)).toBe(Buffer.byteLength(tree.read(`${work}/${path}`)));
+      expect(advice(result.warning)).not.toBe(advice(ordinary.warning));
     });
 
     it("should let the task registry grow past the limit, which it never splits", () => {
@@ -787,8 +818,8 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("ok");
-      expect(result.warning).toMatch(/^overview\.mdcx is [\d,]+ bytes, over its 16,384-byte soft limit; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park$/);
       expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(16_384);
+      expect(warned(result.warning, "overview.mdcx")).toBe(Buffer.byteLength(tree.read("overview.mdcx")));
     });
 
     it("should not warn about an overview within its soft limit", () => {
@@ -812,7 +843,21 @@ describe("fn:stateUpdate", () => {
       expect(tree.read("memories/tech-lead/MEMORY.mdcx")).toContain("#fact-n1");
     });
 
-    it("should refuse an agent memory past its line limit", () => {
+    it("should warn by bytes about an agent memory within its line limit but past the size limit", () => {
+      const tree = createStateTree();
+      const path = "memories/tech-lead/MEMORY.mdcx";
+
+      tree.write(path, example("memory"));
+
+      const append = { type: "fact", ref: "fact-n1", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "y".repeat(17_000) };
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(path).split("\n").length).toBeLessThan(150);
+      expect(warned(result.warning, path)).toBe(Buffer.byteLength(tree.read(path)));
+    });
+
+    it("should write an agent memory past its line limit and warn with its path and lines", () => {
       const tree = createStateTree();
 
       const fact = (index: number): string => `:: state:fact {evidence: x, lastVerified: 2026-12-13, appliesTo: x} #fact-n${index}\n  Fact.\n`;
@@ -824,8 +869,27 @@ describe("fn:stateUpdate", () => {
       const append = { type: "fact", ref: "fact-n44", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "Fact." };
       const result = stateUpdate(tree.root, { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append }] }, depsFor(tree));
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/op 1 append [a-z0-9-]+: memories\/tech-lead\/MEMORY\.mdcx would be \d+ of 150 lines; archive stale claims or move detail to topics\//);
+      expect(result.status).toBe("ok");
+      expect(tree.read("memories/tech-lead/MEMORY.mdcx")).toContain("#fact-n44");
+      expect(warned(result.warning, "memories/tech-lead/MEMORY.mdcx", "lines")).toBe(tree.read("memories/tech-lead/MEMORY.mdcx").replace(/\n$/, "").split("\n").length);
+    });
+
+    it("should warn once, by lines, about an agent memory past both its line and size limits", () => {
+      const tree = createStateTree();
+      const path = "memories/tech-lead/MEMORY.mdcx";
+
+      const fact = (index: number): string => `:: state:fact {evidence: x, lastVerified: 2026-12-13, appliesTo: x} #fact-n${index}\n  ${"y".repeat(400)}\n`;
+      const facts = Array.from({ length: 44 }, (_, index) => fact(index));
+
+      tree.write(path, [example("memory").replace(/\n$/, ""), ...facts].join("\n"));
+
+      const append = { type: "fact", ref: "fact-n44", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "Fact." };
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(Buffer.byteLength(tree.read(path))).toBeGreaterThan(16_384);
+      expect(warned(result.warning, path, "lines")).toBe(tree.read(path).replace(/\n$/, "").split("\n").length);
+      expect(warned(result.warning, path)).toBeUndefined();
     });
   });
 
@@ -1083,7 +1147,7 @@ describe("fn:stateUpdate", () => {
       expect(existsSync(join(tree.root, "memories/tech-lead"))).toBe(false);
     });
 
-    it("should keep the line limit", () => {
+    it("should write past the line limit with a warning", () => {
       const tree = createStateTree();
       const line = (index: number): string => `:: state:fact {evidence: x, lastVerified: 2026-12-13, appliesTo: x} #fact-n${index}\n  Fact.\n`;
 
@@ -1092,8 +1156,9 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: { ...fact, ref: "fact-n44" } }] }, unleased(tree));
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/memories\/tech-lead\/MEMORY\.mdcx would be \d+ of 150 lines/);
+      expect(result.status).toBe("ok");
+      expect(tree.read(memory)).toContain("#fact-n44");
+      expect(warned(result.warning, memory, "lines")).toBeGreaterThan(150);
     });
 
     it("should read the memory after the ops when no read names a document", () => {
@@ -1363,7 +1428,7 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toMatch(/^refused · the ops are [\d,]+ bytes; a call carries at most 262,144$/);
     });
 
-    it("should cap a size-exempt document at four times the limit", () => {
+    it("should write a size-exempt document past four times the limit without a warning", () => {
       const tree = createStateTree();
 
       const result = stateUpdate(
@@ -1372,11 +1437,12 @@ describe("fn:stateUpdate", () => {
         depsFor(tree),
       );
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace journal-2026-12-01-state-lease: journals\.mdcx would be [\d,]+ of 65,536 bytes; move content to a child document$/);
+      expect(result.status).toBe("ok");
+      expect(Buffer.byteLength(tree.read("journals.mdcx"))).toBeGreaterThan(65_536);
+      expect(result.warning).toBeUndefined();
     });
 
-    it("should cap the global overview at four times the limit, naming what shrinks it", () => {
+    it("should write the global overview past four times the limit, with a warning", () => {
       const tree = createStateTree();
 
       const result = stateUpdate(
@@ -1385,8 +1451,9 @@ describe("fn:stateUpdate", () => {
         depsFor(tree),
       );
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 replace stream-atlas-billing: overview\.mdcx would be [\d,]+ of 65,536 bytes; check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park$/);
+      expect(result.status).toBe("ok");
+      expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(65_536);
+      expect(warned(result.warning, "overview.mdcx")).toBe(Buffer.byteLength(tree.read("overview.mdcx")));
     });
 
     it("should accept a write that does not grow a document already over the limit, and say it is over", () => {
@@ -1397,10 +1464,11 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.text", to: "Are HTML comments prose?" }] }, depsFor(tree));
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[0]).toMatch(/· state\/unresolved\.mdcx [\d,]+ of 16,384 bytes, [\d,]+ over; move content to a child document under state\/$/);
+      expect(result.text.split("\n")[0]).toMatch(/· state\/unresolved\.mdcx [\d,]+ of 16,384 bytes, [\d,]+ over$/);
+      expect(warned(result.warning, "state/unresolved.mdcx")).toBe(Buffer.byteLength(tree.read(unresolved)));
     });
 
-    it("should stop at the op that takes a document past its limit", () => {
+    it("should pass the op that takes a document past its limit and name the later op that fails", () => {
       const tree = createStateTree();
 
       const result = stateUpdate(
@@ -1409,19 +1477,20 @@ describe("fn:stateUpdate", () => {
         depsFor(tree),
       );
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 2 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes; move content to a child document under state\/$/);
+      expect(result.status).toBe("not_found");
+      expect(result.text.split("\n")[1]).toMatch(/^op 3: q-missing\b/);
     });
 
-    it("should refuse a write that grows a document already over the limit", () => {
+    it("should write a change that grows a document already over the limit, with a warning", () => {
       const tree = createStateTree();
 
       tree.write(unresolved, `${tree.read(unresolved)}\n  ${"y".repeat(20_000)}\n`);
 
       const result = stateUpdate(tree.root, { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.text", to: "Should HTML comments ever be legal prose?" }] }, depsFor(tree));
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · nothing written\nop 1 set q-1\.text: state\/unresolved\.mdcx would grow from [\d,]+ to [\d,]+ bytes, over the 16,384 limit; move content to a child document under state\/$/);
+      expect(result.status).toBe("ok");
+      expect(tree.read(unresolved)).toContain("Should HTML comments ever be legal prose?");
+      expect(warned(result.warning, "state/unresolved.mdcx")).toBe(Buffer.byteLength(tree.read(unresolved)));
     });
   });
 
@@ -2200,20 +2269,64 @@ describe("fn:stateUpdate", () => {
       );
     });
 
-    it("should stop a journal call at the op whose events no longer fit one segment", () => {
+    it("should write a journal call whose events overflow one segment, warning with the segment's size", () => {
       const tree = createStateTree();
-      const ops = Array.from({ length: 100 }, (_, index) => {
+      // ten 2,400-byte summaries come to more than the 16,384 bytes one segment holds
+      const ops = Array.from({ length: 10 }, (_, index) => {
         const added = event(`event-91-${index + 1}`);
 
         return { append: { ...added, attrs: { ...added.attrs, summary: "y".repeat(2_400) } } };
       });
 
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", dryRun: true, ops }, depsFor(tree));
-      const crossing = /^refused · nothing written\nop (\d+) append event-91-\1: the events this call adds to state\/journal\.mdcx come to ([\d,]+) bytes, over the 16,384 one journal segment holds; send them over more calls$/.exec(result.text);
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops }, depsFor(tree));
+      const segment = `${work}/state/001-journal.mdcx`;
 
-      expect(result.status).toBe("refused");
-      expect(Number(crossing?.[1])).toBeLessThan(10);
-      expect(Number(crossing?.[2].replaceAll(",", ""))).toBeGreaterThan(16_384);
+      expect(result.status).toBe("ok");
+      expect(tree.read(segment)).toContain("#event-91-10");
+      expect(Buffer.byteLength(tree.read(segment))).toBeGreaterThan(16_384);
+      expect(warned(result.warning, "state/001-journal.mdcx")).toBe(Buffer.byteLength(tree.read(segment)));
+    });
+
+    it("should keep a journal's new events in place when the call also edits an event, advising differently from a full segment", () => {
+      const tree = createStateTree();
+      // ten 2,400-byte summaries come to more than the 16,384 bytes one segment holds
+      const appends = Array.from({ length: 10 }, (_, index) => {
+        const added = event(`event-91-${index + 1}`);
+
+        return { append: { ...added, attrs: { ...added.attrs, summary: "y".repeat(2_400) } } };
+      });
+      // what a warning says once its path and size are dropped
+      const advice = (warning: string | undefined): string => (warning ?? "").replace(/^\S+ is [\d,]+ bytes/, "");
+      const fresh = createStateTree();
+      const rolled = stateUpdate(fresh.root, { stream: WORK, doc: "journal", dryRun: true, ops: appends }, depsFor(fresh));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ set: "event-7-1.summary", to: "Started the typed contract" }, ...appends] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(journal)).toContain("Started the typed contract");
+      expect(tree.read(journal)).toContain("#event-91-10");
+      expect(warned(result.warning, "state/journal.mdcx")).toBe(Buffer.byteLength(tree.read(journal)));
+      expect(advice(result.warning)).not.toBe(advice(rolled.warning));
+    });
+
+    it("should advise an edit to a journal already past the limit differently from new events kept beside an edit", () => {
+      const tree = createStateTree();
+      const appends = Array.from({ length: 10 }, (_, index) => {
+        const added = event(`event-91-${index + 1}`);
+
+        return { append: { ...added, attrs: { ...added.attrs, summary: "y".repeat(2_400) } } };
+      });
+      const advice = (warning: string | undefined): string => (warning ?? "").replace(/^\S+ is [\d,]+ bytes/, "");
+      const mixed = stateUpdate(tree.root, { stream: WORK, doc: "journal", dryRun: true, ops: [{ set: "event-7-1.summary", to: "Started the typed contract" }, ...appends] }, depsFor(tree));
+
+      // padding to just under the limit, then a 1,000-byte body on an existing event, leaves the journal over it
+      tree.write(journal, padded(tree.read(journal), 9).replace("summary: Started the contract} #event-7-1\n", `summary: Started the contract} #event-7-1\n  ${"y".repeat(1_000)}\n`));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ set: "event-7-1.summary", to: "Started the typed contract" }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(warned(result.warning, "state/journal.mdcx")).toBe(Buffer.byteLength(tree.read(journal)));
+      expect(advice(result.warning)).not.toBe(advice(mixed.warning));
     });
 
     it("should roll a full journal whose events still fit one segment", () => {

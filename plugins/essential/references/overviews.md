@@ -18,7 +18,7 @@ Read this when creating or reconciling the global `<state-root>/overview.mdcx`, 
 - Order rows by phase, then `lastProgress`. Ordering costs nothing and cannot go stale, which is exactly what a priority attribute cannot claim — do not add one.
 - `state:landed` entities are the recent view of [completed-work history](#completed-work-history), not a second authoring destination.
 
-Every stream in `<state-root>/works/` is exactly one row. A completed row leaves the overview on the schedule in [retirement.md](../directions/retirement.md), and every fact in it comes from that stream's completion receipt, so dropping it loses nothing. The overview has a soft size limit ([output-manifest.md](output-manifest.md)): a write past it lands with a warning, and checking stale streams, archiving completed ones, and parking abandoned ones is what shrinks it. The overview never splits into child documents.
+Every stream in `<state-root>/works/` is exactly one row. A completed row leaves the overview on the schedule in [retirement.md](../directions/retirement.md), and every fact in it comes from that stream's completion receipt, so dropping it loses nothing. [output-manifest.md](output-manifest.md) owns the overview's soft size limit and what shrinks it. The overview never splits into child documents.
 
 ## Completed-work history
 

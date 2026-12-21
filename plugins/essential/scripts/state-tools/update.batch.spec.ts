@@ -53,7 +53,7 @@ function depsFor(tree: StateTree): UpdateDeps {
  * @param dryRun whether to only preview
  * @returns the reply and the patch count
  */
-function counted(tree: StateTree, ops: readonly UpdateOp[], dryRun = false): { readonly status: string; readonly text: string; readonly patches: number } {
+function counted(tree: StateTree, ops: readonly UpdateOp[], dryRun = false): { readonly status: string; readonly text: string; readonly warning?: string; readonly patches: number } {
   patches.count = 0;
 
   const result = stateUpdate(tree.root, { stream: WORK, dryRun, ops }, depsFor(tree));
@@ -162,7 +162,7 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n")[1]).toMatch(/^op 2 set task-LFE\.status: /);
     });
 
-    it("should name the op that takes its document past the size limit", () => {
+    it("should write every op of a batch that takes a document past the size limit, warning about that document", () => {
       const tree = createStateTree();
 
       const result = counted(tree, [
@@ -170,9 +170,12 @@ describe("fn:stateUpdate", () => {
         { doc: "unresolved", append: { type: "question", ref: "q-3", attrs: { text: "Is this too long?", owner: "../../../actors.mdcx#owner", waitingSince: "2026-12-05T12:00:00Z", awaitingUser: false }, body: "y ".repeat(10_000) } },
         { set: "task-JSN.summary", to: "Generate a JSON Schema" },
       ]);
+      const unresolved = tree.read(`works/${WORK}/state/unresolved.mdcx`);
 
-      expect(result.status).toBe("refused");
-      expect(result.text.split("\n")[1]).toMatch(/^op 2 append q-3: state\/unresolved\.mdcx would be [\d,]+ of 16,384 bytes/);
+      expect(result.status).toBe("ok");
+      expect(unresolved).toContain("#q-3");
+      expect(tree.read(state)).toContain("Generate a JSON Schema");
+      expect(result.warning).toContain(`state/unresolved.mdcx is ${Buffer.byteLength(unresolved).toLocaleString("en-US")} bytes`);
     });
 
     it("should check a document once its last op has run, so an order that passes through an invalid node is accepted", () => {

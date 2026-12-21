@@ -5,7 +5,8 @@ set -euo pipefail
 # directions/approve-plan.md, while state-write enforces every lease-bound write.
 # The approval's immutable evidence (approved bytes and receipt) is recorded first,
 # so a projection problem never discards it: --record-only stops there, and a full
-# save whose projections fail their checks exits 3 with findings to repair.
+# save whose projections fail their checks exits 3 with findings to repair. An
+# oversized charter or plan is a warning on either reply, never a finding.
 # Projections are typed state documents committed through one state transaction,
 # which validates them with the graph invariants and writes the work root last.
 # The same transaction appends the approval's nodes to the stream's
@@ -118,17 +119,21 @@ fi
 # projection problems the agent repairs under the same approval; they never stop its record
 document_limit="$(<"$SCRIPTS_DIR/document-limit.json")"
 findings='[]'
+# soft-limit notices the reply carries whether the save proceeds or needs repair; never findings
+warnings='[]'
 for index in "${!inputs[@]}"; do
   input="${inputs[$index]}"
   name="${names[$index]}"
   [[ "$input" == /* && -f "$input" && ! -L "$input" && -r "$input" ]] || fail "$name input must be an absolute readable regular file"
   cat "$input" >"$staging_dir/$name" || fail "cannot stage $name"
   python3 -c 'import pathlib,sys; text=pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); sys.exit(0 if text.strip() else 1)' "$staging_dir/$name" >/dev/null 2>&1 || fail "$name must contain nonempty UTF-8 text"
-  # output-manifest.md bounds persisted work Markdown, never the presentation, and exempts the task registry state.mdcx
+  # output-manifest.md softly bounds persisted work Markdown, never the presentation, and exempts the task registry state.mdcx; the advice is its charter-and-plan row
   if [[ "$name" == goal.mdcx || "$name" == plan.mdcx ]]; then
     bytes="$(wc -c <"$staging_dir/$name" | tr -d ' ')"
     if [[ "$bytes" -gt "$document_limit" ]]; then
-      findings="$(jq -c --arg finding "$name is $bytes bytes, over the $document_limit-byte work-Markdown limit; condense its sections without changing what they commit to" '. + [$finding]' <<<"$findings")"
+      warnings="$(jq -c --argjson bytes "$bytes" --argjson limit "$document_limit" --arg name "$name" \
+        'def grouped: tostring | [scan("^\\d{1,3}(?=(?:\\d{3})*$)|\\d{3}")] | join(",");
+        . + ["\($name) is \($bytes | grouped) bytes, over its \($limit | grouped)-byte soft limit; condense its sections without changing what they commit to"]' <<<"$warnings")"
     fi
   fi
 done
@@ -384,8 +389,9 @@ stage_projections "$staging_dir/check" goal.mdcx plan.mdcx state.mdcx
 commit_projections probe "$staging_dir/check"
 if [[ "$(jq 'length' <<<"$findings")" -gt 0 ]]; then
   mark_findings
-  jq -cn --arg sha256 "$sha256" --argjson findings "$findings" --argjson generated_files "$generated_files" \
-    '{status: "needs_repair", sha256:$sha256, findings:$findings, generated_files:$generated_files}'
+  jq -cn --arg sha256 "$sha256" --argjson findings "$findings" --argjson generated_files "$generated_files" --argjson warnings "$warnings" \
+    '{status: "needs_repair", sha256:$sha256, findings:$findings, generated_files:$generated_files}
+      + (if $warnings == [] then {} else {warnings:$warnings} end)'
   exit 3
 fi
 repair_sha256=""
@@ -458,6 +464,7 @@ if [[ "$completed_retry" == false ]]; then
   write_state "$event_complete" --content-file "$work_dir/$event_intent"
 fi
 jq -cn --arg plan_path "$work_dir/plan.mdcx" --arg goal_path "$work_dir/goal.mdcx" --arg state_path "$work_dir/state.mdcx" \
-  --arg sha256 "$sha256" --argjson projections "$projections" --argjson generated_files "$generated_files" --arg repair_sha256 "$repair_sha256" \
+  --arg sha256 "$sha256" --argjson projections "$projections" --argjson generated_files "$generated_files" --arg repair_sha256 "$repair_sha256" --argjson warnings "$warnings" \
   '{status: (if ($generated_files | length) == 0 then "unchanged" else "saved" end), plan_path:$plan_path, goal_path:$goal_path, state_path:$state_path, sha256:$sha256, projections:$projections, generated_files:$generated_files}
-    + (if $repair_sha256 == "" then {} else {repair_sha256:$repair_sha256} end)'
+    + (if $repair_sha256 == "" then {} else {repair_sha256:$repair_sha256} end)
+    + (if $warnings == [] then {} else {warnings:$warnings} end)'

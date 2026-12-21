@@ -224,6 +224,9 @@ export interface StateMdcxSchema<Kind extends DocumentKind> {
   readonly nodes: Nodes<Kind> & { readonly "common:*": typeof PROSE };
 }
 
+/** each kind's content model, built once since the definitions never change */
+const SCHEMAS = new Map<DocumentKind, unknown>();
+
 /**
  * the content model of one document kind for `Mdcx.validate()`: the root
  * carries the kind's front-matter schema and no ref, entity blocks sit directly
@@ -235,11 +238,141 @@ export interface StateMdcxSchema<Kind extends DocumentKind> {
 export function stateMdcxSchema<Kind extends DocumentKind>(
   kind: Kind,
 ): StateMdcxSchema<Kind> {
-  const definition: Documents[Kind] = STATE_DOCUMENTS[kind];
+  const cached = SCHEMAS.get(kind) as StateMdcxSchema<Kind> | undefined;
 
-  return {
+  if (cached !== undefined) return cached;
+
+  const definition: Documents[Kind] = STATE_DOCUMENTS[kind];
+  const schema: StateMdcxSchema<Kind> = Object.freeze({
     root: definition.root,
     unknown: "reject",
-    nodes: { ...definition.nodes, "common:*": PROSE },
+    // a rule's attributes may also be a map of validators, one per attribute, which reports its own keys
+    nodes: Object.freeze(Object.fromEntries(
+      Object.entries({ ...definition.nodes, "common:*": PROSE }).map(
+        ([selector, rule]) => [
+          selector,
+          "~standard" in rule.attributes
+            ? { ...rule, attributes: explained(rule.attributes) }
+            : rule,
+        ],
+      ),
+    )) as StateMdcxSchema<Kind>["nodes"],
+  });
+
+  SCHEMAS.set(kind, schema);
+
+  return schema;
+}
+
+/**
+ * wraps an attribute validator so a failed union reports the issues of the
+ * shape it comes closest to, which name their attribute and allowed values,
+ * instead of one keyless "Invalid input"
+ * @param schema the validator
+ * @returns a Standard Schema validator with the same verdict
+ */
+function explained<Schema extends z.ZodType>(
+  schema: Schema,
+): Pick<Schema, "~standard"> {
+  const standard = schema["~standard"];
+
+  return {
+    "~standard": {
+      ...standard,
+      validate: (value) => {
+        const result = standard.validate(value);
+
+        return result instanceof Promise || result.issues === undefined
+          ? result
+          : {
+              issues: nearest(
+                result.issues as readonly z.core.$ZodIssue[],
+                value,
+              ),
+            };
+      },
+    },
   };
+}
+
+/**
+ * replaces each union issue by the issues of its closest shape: the one with
+ * the fewest issues, then the fewest that reject a value the node supplied
+ * rather than miss a key; shapes still tied are reported together as one issue
+ * @param issues the issues
+ * @param value the validated value, which issue paths address
+ * @param at the path the issues sit under
+ * @returns the issues, no union among them
+ */
+function nearest(
+  issues: readonly z.core.$ZodIssue[],
+  value: unknown,
+  at: readonly PropertyKey[] = [],
+): z.core.$ZodIssue[] {
+  return issues.flatMap((issue) => {
+    const path = [...at, ...issue.path];
+
+    if (issue.code !== "invalid_union" || issue.errors.length === 0) {
+      return [{ ...issue, path }];
+    }
+
+    const shapes = issue.errors.map((errors) => nearest(errors, value, path));
+    const cost = (shape: readonly z.core.$ZodIssue[]): readonly number[] => [
+      shape.length,
+      shape.filter((entry) => valueAt(value, entry.path) !== undefined).length,
+    ];
+    const best = shapes.reduce((left, right) =>
+      compare(cost(right), cost(left)) < 0 ? right : left,
+    );
+    const tied = shapes.filter(
+      (shape) => compare(cost(shape), cost(best)) === 0,
+    );
+
+    if (tied.length === 1) return best;
+
+    // each issue is named relative to the union, which the reported issue already names
+    const worded = tied.map((shape) =>
+      shape
+        .map((entry) => {
+          const key = entry.path.slice(path.length).map(String).join(".");
+
+          return key === "" ? entry.message : `${key}: ${entry.message}`;
+        })
+        .join(", "),
+    );
+
+    return [
+      { code: "custom", path, message: `one of: ${worded.join(" | or ")}` },
+    ];
+  });
+}
+
+/**
+ * orders two costs element by element
+ * @param left one cost
+ * @param right the other
+ * @returns negative when left is cheaper, zero when equal
+ */
+function compare(left: readonly number[], right: readonly number[]): number {
+  return (
+    left
+      .map((cost, index) => cost - (right[index] as number))
+      .find((delta) => delta !== 0) ?? 0
+  );
+}
+
+/**
+ * reads the value at an issue's path
+ * @param value the validated value
+ * @param path the path
+ * @returns the value there, undefined when a key is missing
+ */
+function valueAt(value: unknown, path: readonly PropertyKey[]): unknown {
+  return path.reduce<unknown>(
+    (current, key) =>
+      typeof current === "object" && current !== null
+        ? (current as Record<PropertyKey, unknown>)[key]
+        : undefined,
+    value,
+  );
 }

@@ -22,7 +22,7 @@ import { buildProjections } from "./plan-projection.ts";
 import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
-import { DOCUMENT_LIMIT, stageUpdate, stateUpdate } from "./update.ts";
+import { DOCUMENT_LIMIT, grouped, stageUpdate, stateUpdate } from "./update.ts";
 
 import type { Finding } from "../../skills/doctor/scripts/state-doctor.ts";
 import type { PublicationOutcome } from "../state-journals.ts";
@@ -608,7 +608,7 @@ function approvePlan(call: Call): StreamResult {
 
   // a format repair replaces only the text projected; the approved plan stays the evidence the approval binds
   const repair = repaired === plan ? undefined : repaired;
-  // the projections are built from the state as it stands; the helper's check returns an oversize or invalid set as findings before it publishes
+  // the projections are built from the state as it stands; the helper's check returns an invalid set as findings before it publishes, and an oversized one as warnings on its reply
   const documents = { workId, goal: read("goal.mdcx"), state, remainder: read("plan.mdcx"), citations: citationSources(work), now: stampOf(call) };
   const build = (text: string): ProjectionOutcome => buildProjections({ ...documents, plan: text });
   const chosen = chooseProjection(build, plan, repair);
@@ -876,6 +876,8 @@ function planReply(call: Call, helper: { readonly stdout: string; readonly code:
 
   const generated = Array.isArray(result.generated_files) ? (result.generated_files as string[]) : [];
   const wrote = generated.map((path) => `wrote ${path.replace(`${call.session.root}/`, "")}`);
+  // the helper's soft-limit notices ride whichever reply it gave, since size never decides it
+  const warnings = (Array.isArray(result.warnings) ? result.warnings : []).filter((warning): warning is string => typeof warning === "string").map((warning) => `warning · ${warning}`);
 
   if (repairable || result.status === "recorded") {
     const problems = repairable && Array.isArray(result.findings) ? result.findings.filter((finding): finding is string => typeof finding === "string") : findings;
@@ -885,6 +887,7 @@ function planReply(call: Call, helper: { readonly stdout: string; readonly code:
       text: [
         `needs_repair · approval recorded · approval sha256 ${String(result.sha256)}; no projection was saved`,
         ...problems.map((problem) => `finding · ${problem}`),
+        ...warnings,
         ...notes,
         ...wrote,
         "resend approve-plan with the same plan and source, adding as repaired the plan with only its format fixed; a change to its scope, tasks, owners, or decisions needs the user's new approval instead",
@@ -901,6 +904,7 @@ function planReply(call: Call, helper: { readonly stdout: string; readonly code:
         `ok · plan ${result.status} · approval sha256 ${String(result.sha256)}`,
         ...(typeof result.repair_sha256 === "string" ? [`projected the format repair sha256 ${result.repair_sha256}`] : []),
         ...notes,
+        ...warnings,
         ...projections.map(([name, value]) => `${name} sha256 ${String(value.sha256)}`),
         ...wrote,
       ].join("\n"),
@@ -1933,7 +1937,7 @@ function previewText(call: Call): string | undefined {
 /**
  * previews a plan's projections without taking a lease or consuming approval
  * @param call the call
- * @returns a refusal naming every finding, or ok when the projections would save
+ * @returns a refusal naming every finding, or ok when the projections would save; either lists the size warnings the save would give
  */
 function checkPlan(call: Call): StreamResult {
   const { workId, work, session } = call;
@@ -1947,14 +1951,11 @@ function checkPlan(call: Call): StreamResult {
     remainder: files.content(prefix + "plan.mdcx"), citations: citationSources(work), now: stampOf(call) });
   if (built.status === "refused") return refused(built.findings.join("\n"));
   const documents = new Map([[prefix + "goal.mdcx", built.goal], [prefix + "state.mdcx", built.state], [prefix + "plan.mdcx", built.remainder]]);
-  const findings: string[] = [];
-  for (const [path, content] of documents) {
-    const bytes = Buffer.byteLength(content);
-    if (path !== prefix + "state.mdcx" && bytes > DOCUMENT_LIMIT)
-      findings.push(path.slice(prefix.length) + " is " + bytes + " bytes, over the " + DOCUMENT_LIMIT + "-byte work-Markdown limit");
-  }
+  // the size limit is soft and the task registry is exempt, so an oversized charter or plan warns as the save would, and never refuses; the advice is output-manifest.md's charter-and-plan row
+  const warnings = [...documents]
+    .filter(([path, content]) => path !== prefix + "state.mdcx" && Buffer.byteLength(content) > DOCUMENT_LIMIT)
+    .map(([path, content]) => `warning · ${path.slice(prefix.length)} is ${grouped(Buffer.byteLength(content))} bytes, over its ${grouped(DOCUMENT_LIMIT)}-byte soft limit; condense its sections without changing what they commit to`);
   const invalid = checkStateTransaction({ workDirectory: work, documents });
-  if (invalid) findings.push(...invalid.issues.map(issue => issue.message));
-  if (findings.length) return refused(findings.join("\n"));
-  return { status: "ok", text: ["Plan projections validated", ...built.notes].join("\n") };
+  if (invalid) return refused([...invalid.issues.map(issue => issue.message), ...warnings].join("\n"));
+  return { status: "ok", text: ["Plan projections validated", ...built.notes, ...warnings].join("\n") };
 }
