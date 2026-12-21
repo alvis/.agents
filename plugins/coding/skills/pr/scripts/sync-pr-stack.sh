@@ -23,6 +23,10 @@ pr_readback=
 readback_base=
 readback_base_oid=
 jj_push_operation=
+stack_status=not_applicable
+stack_number=
+stack_detail=
+stack_index=
 
 bookmarks=()
 expected_local_oids=()
@@ -134,8 +138,111 @@ emit_json() {
   items_json=$(render_items_json)
   errors_json=$(render_errors_json)
   jq -cn --arg vcs "$vcs" --argjson items "$items_json" \
-    --argjson errors "$errors_json" \
-    '{vcs: $vcs, items: $items, errors: $errors}'
+    --argjson errors "$errors_json" --arg stack_status "$stack_status" \
+    --arg stack_number "$stack_number" --arg stack_detail "$stack_detail" '
+      {
+        vcs: $vcs,
+        items: $items,
+        errors: $errors,
+        stack: {
+          status: $stack_status,
+          number:
+            (if $stack_number == "" then null else ($stack_number | tonumber) end),
+          detail: (if $stack_detail == "" then null else $stack_detail end)
+        }
+      }
+    '
+}
+
+fail_stack() {
+  stack_status=failed
+  stack_number=${2-$stack_number}
+  stack_detail=${3-}
+  fail_with 1 "$1" "$repository"
+}
+
+# Reads every page of the receiving repository's Stacks REST inventory into
+# stack_index: one row per stack with its open flag, member PR numbers bottom to
+# top, and the head branch of its top member.
+read_stack_inventory() {
+  # GitHub's largest REST page, so the inventory takes the fewest requests
+  stack_pages=$(gh api --hostname "$repository_host" --paginate --slurp \
+    -H 'Accept: application/vnd.github+json' \
+    "repos/$repository_path/stacks?per_page=100") || return 1
+  stack_index=$(jq -ce '
+    if type == "array" and all(.[]; type == "array") then
+      [.[][] | {
+        number,
+        open,
+        prs: [.pull_requests[].number],
+        top_head: (.pull_requests[-1].head.ref // null)
+      }] |
+      if all(.[]; (.number | type) == "number" and (.open | type) == "boolean")
+      then . else error("unreadable stack") end
+    else error("unreadable inventory") end
+  ' <<<"$stack_pages" 2>/dev/null)
+}
+
+# Decides how the selected PR numbers relate to the open stacks: already a
+# contiguous bottom-to-top run of one, an extension of one's top with the
+# members it lacks, a new stack, or a conflict with membership elsewhere.
+# `gh stack link --help` states that stack and PR numbers never overlap, so a
+# new stack's first PR number is never read as a stack.
+plan_stack_link() {
+  jq -c --argjson sel "$1" --arg base "$root_base" '
+    def has($list; $n): any($list[]; . == $n);
+    def holds_run($prs):
+      ($sel | length) as $n |
+      any(range(0; ($prs | length) - $n + 1); . as $i | $prs[$i:$i + $n] == $sel);
+    def extends_top($prs):
+      any(range(1; $sel | length); . as $k |
+        $prs[-$k:] == $sel[:$k] and all($sel[$k:][]; has($prs; .) | not));
+    def numbers($stacks): [$stacks[] | "#\(.number)"] | join(", ");
+    def plan($decision; $stack; $detail):
+      {decision: $decision, number: $stack.number, detail: $detail,
+       add: [$sel[] | select(has($stack.prs // []; .) | not)]};
+    [.[] | select(.open)] as $open |
+    [$open[] | select(.prs as $prs | any($sel[]; has($prs; .)))] as $holders |
+    if ($holders | length) > 1 then
+      plan("conflict"; null; "the selection spans open stacks \(numbers($holders))")
+    elif ($holders | length) == 1 then
+      $holders[0] as $stack |
+      if holds_run($stack.prs) then plan("already_linked"; $stack; null)
+      elif extends_top($stack.prs) then plan("extend"; $stack; null)
+      else plan("conflict"; $stack;
+        "open stack #\($stack.number) holds \($stack.prs | map("#\(.)") | join(", ")) bottom to top, which the selection neither continues nor matches")
+      end
+    else
+      [$open[] | select(.top_head == $base)] as $tops |
+      if ($tops | length) == 1 then plan("extend"; $tops[0]; null)
+      elif ($tops | length) > 1 then
+        plan("conflict"; null; "open stacks \(numbers($tops)) all end at \($base)")
+      else plan("new"; null; null)
+      end
+    end
+  ' <<<"$stack_index"
+}
+
+# Succeeds when a failed link could not run in this environment: gh reports
+# no `stack` command because the gh-stack extension is missing, or the coding
+# route detection selects REST because GraphQL, which gh-stack needs, is
+# blocked here.
+link_cannot_run() {
+  case "$1" in
+    *'unknown command "stack" for "gh"'*) return 0 ;;
+  esac
+  bun --eval "import { detectRoute } from '$CODING_SCRIPTS/gh/detect.ts'; process.exit(detectRoute(process.env) === 'rest' ? 0 : 1)"
+}
+
+# Prints the number of the one open stack that holds the selection as a
+# contiguous bottom-to-top run, or fails when none or several do.
+linked_stack_number() {
+  jq -er --argjson sel "$1" '
+    ($sel | length) as $n |
+    [.[] | select(.open and (.prs as $prs |
+      any(range(0; ($prs | length) - $n + 1); . as $i | $prs[$i:$i + $n] == $sel)))] |
+    if length == 1 then .[0].number else error("not linked") end
+  ' <<<"$stack_index" 2>/dev/null
 }
 
 add_error() {
@@ -718,5 +825,73 @@ for index in ${live_indices[@]+"${live_indices[@]}"}; do
     mark_base_failure "$index" pr_base_oid_mismatch
   base_statuses[index]=verified
 done
+
+# Phase 4: group two or more verified live heads on GitHub by PR number, so the
+# link neither pushes nor creates PRs; `--open` is never passed. A link that
+# cannot run, such as a missing gh-stack extension or blocked GraphQL, leaves the
+# published stack ungrouped and is reported rather than failing publication.
+if [ "${#live_indices[@]}" -ge 2 ]; then
+  selection='[]'
+  for index in "${live_indices[@]}"; do
+    # discovery refuses a closed PR at the bound head as pr_closed, so a live
+    # head is OPEN or has no PR yet, and the latter is grouped by a rerun once
+    # its creation verifies
+    if [ "${pr_states[$index]}" = NONE ]; then
+      stack_status=deferred
+      emit_json
+      exit 0
+    fi
+    selection=$(jq -c --argjson number "${pr_numbers[$index]}" '. + [$number]' \
+      <<<"$selection")
+  done
+  read_stack_inventory || fail_stack stack_inventory_failed
+  plan=$(plan_stack_link "$selection") || fail_stack stack_inventory_failed
+  decision=$(jq -r '.decision' <<<"$plan")
+  stack_number=$(jq -r '.number // ""' <<<"$plan")
+  case "$decision" in
+    already_linked)
+      stack_status=already_linked
+      emit_json
+      exit 0
+      ;;
+    conflict)
+      fail_stack stack_conflict "$stack_number" "$(jq -r '.detail' <<<"$plan")"
+      ;;
+  esac
+  # an extension names the stack and only the members it lacks, and takes its
+  # base from the stack, so it passes no --base
+  if [ "$decision" = extend ]; then
+    link_args=(stack link --remote "$remote" "$stack_number")
+    members=$(jq -r '.add[]' <<<"$plan")
+  else
+    link_args=(stack link --base "$root_base" --remote "$remote")
+    members=$(jq -r '.[]' <<<"$selection")
+  fi
+  while IFS= read -r number; do
+    link_args[${#link_args[@]}]=$number
+  done <<<"$members"
+  inventory_before=$(jq -cS 'sort_by(.number)' <<<"$stack_index")
+  if ! link_error=$(gh "${link_args[@]}" 2>&1 >/dev/null); then
+    printf '%s\n' "$link_error" >&2
+    stack_detail=${link_error:-gh stack link failed}
+    # only a link that cannot run here and changed nothing leaves publication
+    # whole; a transient failure or a partial link must not merge layer by layer
+    if link_cannot_run "$link_error" && read_stack_inventory &&
+      [ "$(jq -cS 'sort_by(.number)' <<<"$stack_index")" = "$inventory_before" ]; then
+      stack_status=unavailable
+      emit_json
+      exit 0
+    fi
+    fail_stack stack_link_failed "$stack_number" "$stack_detail"
+  fi
+  read_stack_inventory || fail_stack stack_verification_failed "$stack_number"
+  linked=$(linked_stack_number "$selection") ||
+    fail_stack stack_verification_failed "$stack_number"
+  if [ "$decision" = extend ] && [ "$linked" != "$stack_number" ]; then
+    fail_stack stack_verification_failed "$stack_number"
+  fi
+  stack_number=$linked
+  stack_status=linked
+fi
 
 emit_json

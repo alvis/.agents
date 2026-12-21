@@ -268,7 +268,7 @@ if SYNC_RECEIPT=$(bash "${CODING_PR_SKILL_DIR}/scripts/sync-pr-stack.sh" \
 then SYNC_STATUS=0
 else SYNC_STATUS=$?
 fi
-jq -e '(.vcs == "git" or .vcs == "jj") and (.items|type == "array") and (.errors|type == "array")' >/dev/null <<<"$SYNC_RECEIPT" || exit 1
+jq -e '(.vcs == "git" or .vcs == "jj") and (.items|type == "array") and (.errors|type == "array") and (.stack.status|type == "string")' >/dev/null <<<"$SYNC_RECEIPT" || exit 1
 [ "$SYNC_STATUS" -eq 0 ] || { jq '{items, errors}' <<<"$SYNC_RECEIPT" >&2; exit "$SYNC_STATUS"; }
 ```
 
@@ -296,6 +296,19 @@ bun "${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-ready.ts" "$PR" --undo
 ```
 
 Read back the same metadata after an update and require the bound head/base pair, `state: OPEN`, and `isDraft: true`. A successful mutation command alone does not establish publication or draft state.
+
+#### Group a stack on GitHub
+
+After a successful non-dry run with two or more live heads, the helper groups their PRs on GitHub by number as [Create, extend, and publish](../references/github-stacks.md#create-extend-and-publish) describes, then verifies the grouping in the [List and land](../references/github-stacks.md#list-and-land) inventory. Read the receipt's `stack.status`; `stack.number` names the stack it found, linked, or conflicted with, and `stack.detail` carries the conflict or the link's error output, each `null` otherwise:
+
+- `not_applicable`: a dry run, fewer than two live heads, or a failure before grouping; nothing was linked.
+- `deferred`: a live head has no open PR yet. Once every created PR verifies below, rerun the helper with the same heads, each bound to its now-published remote OID, so it links them.
+- `already_linked`: an open stack already holds the selection bottom to top as a contiguous run; nothing was linked.
+- `linked`: the helper created or extended stack `stack.number` and verified it.
+- `unavailable`: `gh stack link` cannot run here, because the gh-stack extension is missing or GraphQL is blocked, and the reread inventory shows it changed nothing; publication still succeeded and exits zero. Report `stack.detail`. No stack holds the selection as one run, and a stack it would have extended keeps only its earlier members. Selected PRs that no open stack lists land as a conventional linear stack through [merge.md](merge.md); members of an open stack still land only through `gh stack merge`. Rerun the helper with the same heads where gh-stack runs to link them.
+- `failed`: grouping did not verify or conflicts with an existing stack; recover through the matching row below.
+
+[Land a stack](landing.md#land-a-stack) merges a grouped stack only through `gh stack merge`.
 
 #### Verify issue Development links
 
@@ -328,7 +341,7 @@ if SYNC_RECEIPT=$(bash "${CODING_PR_SKILL_DIR}/scripts/sync-pr-stack.sh" \
 then SYNC_STATUS=0
 else SYNC_STATUS=$?
 fi
-jq -e '(.vcs == "git" or .vcs == "jj") and (.items|type == "array") and (.errors|type == "array")' >/dev/null <<<"$SYNC_RECEIPT" || exit 1
+jq -e '(.vcs == "git" or .vcs == "jj") and (.items|type == "array") and (.errors|type == "array") and (.stack.status|type == "string")' >/dev/null <<<"$SYNC_RECEIPT" || exit 1
 [ "$SYNC_STATUS" -eq 0 ] || { jq '{items, errors}' <<<"$SYNC_RECEIPT" >&2; exit "$SYNC_STATUS"; }
 ```
 
@@ -373,6 +386,10 @@ Supply every selected bookmark explicitly in bottom-up order with the exact loca
 | `pr_head_mismatch` | Preserve the observed PR head, reconcile it with the remote, and restart discovery. |
 | `pr_base_name_mismatch` | Read the numeric PR, resolve its actual base, and restart discovery. |
 | `pr_base_oid_mismatch` | Preserve the advanced base, re-evaluate topology, and bind a new snapshot. |
+| `stack_inventory_failed` | Restore read access to the Stacks REST inventory, then rerun the helper with the same heads; heads and bases are already verified. |
+| `stack_conflict` | `stack.detail` names the open stacks the selection collides with. When the selection belongs in one of them, rerun with heads that continue that stack's order bottom to top from its top member; when the existing grouping is wrong, remove it through [Restructure or remove grouping](../references/github-stacks.md#restructure-or-remove-grouping), verify the unstack, and rerun. |
+| `stack_link_failed` | `gh stack link` failed for another reason, such as a transient API error, or changed the inventory before failing; `stack.detail` carries its error output. Reread the Stacks REST inventory to see what it linked, repair access, and rerun the helper with the same heads; never merge the layers one by one while the grouping is unknown. |
+| `stack_verification_failed` | Reread the Stacks REST inventory; never retry the link blind, because membership is additive. |
 | PR creation authentication failure | Run `gh api user --jq .login`; report a user/external blocker. |
 | Bookmark or branch conflict | Confirm the intended change, then rerun the selected action against that exact head. |
 | Conventional title invalid | Reword through `coding:commit`, then restart that iteration. |

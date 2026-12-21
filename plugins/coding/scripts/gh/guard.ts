@@ -32,6 +32,8 @@ export type Harness = "claude" | "codex" | "grok";
 const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
 // a leading shell assignment such as `FOO=1`, which still leaves the command at the command position
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
+// text the shell expands after a guard has read the command, so a word holding it names nothing the guard can check
+export const UNEXPANDED = /[$`]/u;
 // whitespace between words, including a backslash-newline line continuation
 const GAP = String.raw`(?:\s|\\\n)+`;
 // repository flags gh accepts around a command group, each followed by its gap
@@ -421,6 +423,88 @@ export function runsGhCommand(command: string, sets: readonly GhCommandSet[]): b
     }
   }
   return false;
+}
+
+/** one gh invocation with the directory it runs in */
+export interface PinnedInvocation {
+  readonly invocation: GhInvocation;
+  /** the directory it runs in, or null when a `cd`, `pushd`, `popd`, or `env -C` left it unknown */
+  readonly cwd: string | null;
+}
+
+/** what reading a shell command for one gh subcommand found */
+export type InvocationScan =
+  | { readonly status: "pinned"; readonly invocations: readonly PinnedInvocation[] }
+  /** the command, or a segment running the subcommand, could not be parsed */
+  | { readonly status: "unreadable"; readonly error: Error }
+  /** the subcommand runs inside another command, such as `sudo` or `xargs`, so its arguments cannot be pinned */
+  | { readonly status: "nested" }
+  /** a `GH_REPO` or `GH_HOST` assignment changes which repository it runs in */
+  | { readonly status: "retargeted" };
+
+// an assignment that silently changes which repository gh runs in
+const TARGET_ASSIGNMENT = /^GH_(?:REPO|HOST)=/u;
+// an env option that runs the command in another directory
+const CHDIR = /^(?:-C|--chdir(?:=.*)?)$/u;
+
+/**
+ * finds every run of one `gh` subcommand, or its coding drop-in, in a shell command and pins each to the directory it runs in,
+ * so a guard can check the exact pull request each one targets
+ * @param command exact command string supplied to the shell tool
+ * @param group the gh command group, such as `pr`
+ * @param subcommands the subcommands to find, such as `close`
+ * @param cwd the directory the command starts in
+ * @returns the pinned runs, or why they cannot be pinned
+ */
+export function scanGhInvocations(command: string, group: string, subcommands: readonly string[], cwd: string): InvocationScan {
+  const text = ghCommandText(group, subcommands);
+  if (!text.test(command)) return { status: "pinned", invocations: [] };
+  let segments: readonly ShellSegment[];
+  try {
+    segments = splitShellSegments(command);
+  } catch (error) {
+    // a heredoc or substitution that only mentions the subcommand, such as a commit message, runs nothing
+    return ghCommandAtPosition(group, subcommands).test(command) ? { status: "unreadable", error: error as Error } : { status: "pinned", invocations: [] };
+  }
+  const invocations: PinnedInvocation[] = [];
+  let directory: string | null = cwd;
+  for (const segment of segments) {
+    let words: readonly string[];
+    let unwrapped: readonly string[];
+    try {
+      words = parseShellWords(segment.text);
+      unwrapped = unwrapCommand(words);
+    } catch (error) {
+      if (text.test(segment.text)) return { status: "unreadable", error: error as Error };
+      continue;
+    }
+    if (unwrapped[0] === "pushd" || unwrapped[0] === "popd") {
+      directory = null;
+      continue;
+    }
+    if (unwrapped[0] === "cd") {
+      const target = unwrapped[1];
+      directory = directory !== null && unwrapped.length === 2 && target !== "-" && !/[$`~]/u.test(target!) ? joinDirectory(directory, target!) : null;
+      continue;
+    }
+    const invocation = findGhInvocation(unwrapped, group, subcommands);
+    if (invocation === null) continue;
+    if (!unwrapped.slice(0, invocation.index).every((word) => ASSIGNMENT.test(word))) return { status: "nested" };
+    if (words.some((word) => TARGET_ASSIGNMENT.test(word))) return { status: "retargeted" };
+    const moved = words[0] === "env" && words.some((word) => CHDIR.test(word));
+    invocations.push({ invocation, cwd: moved ? null : directory });
+  }
+  return { status: "pinned", invocations };
+}
+
+/**
+ * resolves a `cd` target against the directory it runs in, without importing a runtime path module
+ * @param directory the current directory
+ * @param target the `cd` operand
+ * @returns the directory the `cd` enters
+ */
+function joinDirectory(directory: string, target: string): string {
+  return target.startsWith("/") ? target : `${directory.replace(/\/+$/u, "")}/${target}`;
 }
 
 /**
