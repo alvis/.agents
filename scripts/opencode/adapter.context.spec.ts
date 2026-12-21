@@ -161,7 +161,7 @@ describe("opencode adapter context and prompt", () => {
       await host.invoke("session", "prompt", { sessionID: "root", messageID: "msg_next", prompt: { text: "Explain the alternatives." } });
       const next = await requestContext(host, "root");
 
-      expect(first).toContain('Approval source: opencode:UserPromptSubmit:"session:root:message:msg_approved".');
+      expect(first).toContain("Approval source: `opencode:UserPromptSubmit:session:root:message:msg_approved`.");
       expect(second).toBe(first);
       expect(next).not.toContain("Approval source");
     });
@@ -175,7 +175,7 @@ describe("opencode adapter context and prompt", () => {
       const explicit = await requestContext(host, "root");
 
       expect(contextual).not.toContain("Approval source");
-      expect(explicit).toContain('Approval source: opencode:UserPromptSubmit:"session:root:message:msg_explicit".');
+      expect(explicit).toContain("Approval source: `opencode:UserPromptSubmit:session:root:message:msg_explicit`.");
     });
 
     it("should carry commit backup advice and post-rewrite diagnostics into the turn", async () => {

@@ -32,7 +32,7 @@ function parse(result: ReturnType<typeof spawnSync>): Record<string, unknown> {
 }
 
 function sourceOf(result: ReturnType<typeof spawnSync>): string {
-  return /Approval source: (\S+?)\. /.exec((parse(result).hookSpecificOutput as { additionalContext: string }).additionalContext)?.[1] as string;
+  return /Approval source: `([^`]+)`/.exec((parse(result).hookSpecificOutput as { additionalContext: string }).additionalContext)?.[1] as string;
 }
 
 function withRoot(test: (root: string) => void): void {
@@ -49,7 +49,7 @@ describe("approved plan hook delivery", () => {
 
   it("should retain OpenCode approval provenance although the adapter sets the native root", () => {
     const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: "opencode", approval_reference: "session:current:message:msg_approved", session_id: "current" }));
-    expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining('Approval source: opencode:UserPromptSubmit:"session:current:message:msg_approved".') } });
+    expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("Approval source: `opencode:UserPromptSubmit:session:current:message:msg_approved`.") } });
   });
 
   it.each(["unrecognized-harness", "opencode-v1"])("should ignore the unrecognized provenance override %s", (origin) => {
@@ -76,7 +76,7 @@ describe("approved plan hook delivery", () => {
     const input = { hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", session_id: "claude-session" };
     const sources = [runHook(input, "claude"), runHook(input, "claude")].map(sourceOf);
 
-    expect(sources[0]).toMatch(/^claude:UserPromptSubmit:"session:claude-session:submission:[0-9a-f]{32}"$/);
+    expect(sources[0]).toMatch(/^claude:UserPromptSubmit:session:claude-session:submission:[0-9a-f]{32}$/);
     expect(sources[1]).not.toBe(sources[0]);
   });
 

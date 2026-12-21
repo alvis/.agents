@@ -57,7 +57,12 @@ if [[ -z "$approval_reference" ]]; then
   # beyond any guess, name this one submission, so no other source can claim it.
   approval_reference="session:$session:submission:$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 fi
-source_id="$approval_origin:$event:$(jq -Rn --arg reference "$approval_reference" '$reference')"
+# An identifier-shaped reference stays bare: a quoted source reads as a label around a value, and agents passed the inner value.
+if [[ "$approval_reference" =~ ^[A-Za-z0-9._:@/-]+$ ]]; then
+  source_id="$approval_origin:$event:$approval_reference"
+else
+  source_id="$approval_origin:$event:$(jq -Rn --arg reference "$approval_reference" '$reference')"
+fi
 plan_identity=""
 if [[ "$plan_selector" != empty ]]; then
   record_plan_hash="$(jq -j "$plan_selector" <<<"$payload" | hash_text)"
@@ -75,5 +80,5 @@ record_staged="$(mktemp "$records/records/.pending.XXXXXX")"
 jq -cn --arg source "$source_id" --arg plan "$record_plan_hash" --arg session "$session" --arg event "$event" \
   '{source: $source, plan_sha256: (if $plan == "" then null else $plan end), session: $session, event: $event}' >"$record_staged"
 mv "$record_staged" "$records/records/$(printf '%s' "$source_id" | hash_text).json"
-reason="Plan approval submission detected. Main agent: follow $plugin_root/directions/approve-plan.md and save the plan through state_stream approve-plan before implementation or goal creation. Approval source: $source_id. Pass this source verbatim; it is recorded for this session and approves one stream.$plan_identity Recover the current approved content from this submission or its immediately preceding plan; never select an older plan. Missing content must be resolved before persistence."
+reason="Plan approval submission detected. Main agent: follow $plugin_root/directions/approve-plan.md and save the plan through state_stream approve-plan before implementation or goal creation. Approval source: \`$source_id\`. Pass the text between the backticks as \`source\`, whole and unchanged, prefix included; it is recorded for this session and approves one stream.$plan_identity Recover the current approved content from this submission or its immediately preceding plan; never select an older plan. Missing content must be resolved before persistence."
 output_hook_context "$event" "$reason"

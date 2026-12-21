@@ -80,12 +80,14 @@ interface Clause {
 }
 
 /**
- * removes what the user quotes rather than says: fenced and indented code, inline code, quoted blocks, and quoted strings
+ * removes what the user quotes rather than says: tagged blocks a host attaches, such as T3 Code's `<t3_context>` or pasted content, fenced and indented code, inline code, quoted blocks, and quoted strings
  * @param prompt the submission
  * @returns the user's own words, lowercased
  */
 export function ownWords(prompt: string): string {
   return prompt
+    // a host-attached block's own wording, such as "do not change it unless asked", is not the user's and must not cancel their approval
+    .replace(/^[ \t]*<([a-z][\w:-]*)(?:\s[^>\n]*)?>(?:(?!<\/\1>)[\s\S])*<\/\1>[ \t]*$/gim, " ")
     .replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, " ")
     // an indented code block opens the text or follows a blank line; an indented continuation line is still prose
     .replace(/(^|\n[ \t]*\n)(?: {4}|\t)[^\n]*(?:\n(?: {4}|\t)[^\n]*)*/g, "$1 ")
@@ -147,8 +149,11 @@ export function approvalWording(prompt: string): ApprovalWording | undefined {
   return found;
 }
 
-/** one transcript entry: a user message with its text, or assistant output with the texts and plans it showed */
-type Entry = { readonly role: "user"; readonly text: string } | { readonly role: "assistant"; readonly texts: string[] };
+/** how Claude Code records a slash command the user ran locally and its output */
+const LOCAL_COMMAND = /^\s*<(?:command-name|local-command-stdout|local-command-stderr)>/;
+
+/** one transcript entry: a user message with its text, assistant output with the texts and plans it showed, or an aside that is no conversation turn, such as a compaction summary or a local slash command */
+type Entry = { readonly role: "user"; readonly text: string } | { readonly role: "assistant"; readonly texts: string[] } | { readonly role: "aside" };
 
 /**
  * finds what the assistant showed in its turn just before the current prompt, in a Claude Code or Codex transcript
@@ -158,6 +163,7 @@ type Entry = { readonly role: "user"; readonly text: string } | { readonly role:
  */
 export function lastAssistantTurn(transcript: string, prompt: string): string | undefined {
   const entries: Entry[] = [];
+  let aside = false;
 
   for (const line of transcript.split("\n")) {
     let parsed: Record<string, unknown>;
@@ -173,8 +179,13 @@ export function lastAssistantTurn(transcript: string, prompt: string): string | 
 
     if (entry === undefined) continue;
 
-    if (entry.role === "assistant" && previous?.role === "assistant") previous.texts.push(...entry.texts);
-    else entries.push(entry);
+    // an aside leaves the plan before it as the previous turn, but output after it, such as the reply to `/goal`, is a new turn the user answers instead
+    if (entry.role === "aside") aside = true;
+    else if (entry.role === "assistant" && previous?.role === "assistant" && !aside) previous.texts.push(...entry.texts);
+    else {
+      entries.push(entry);
+      aside = false;
+    }
   }
 
   const last = entries.at(-1);
@@ -206,9 +217,12 @@ function entryOf(entry: Record<string, unknown>): Entry | undefined {
   // claude code: {type: "user" | "assistant", message: {content: string | [{type: "text" | "tool_use" | "tool_result", ...}]}}; a plan shown through ExitPlanMode lives only in its tool input
   if (entry.type === "assistant") return { role: "assistant", texts: [...textsOf(content, "text"), ...exitPlans(content)] };
 
+  // a compaction summary and a local slash command such as `/compact` are not conversation turns: the plan shown before them is still the one the user answers
   if (entry.type !== "user" || entry.isMeta === true) return undefined;
 
-  if (typeof content === "string") return { role: "user", text: content };
+  if (entry.isCompactSummary === true) return { role: "aside" };
+
+  if (typeof content === "string") return LOCAL_COMMAND.test(content) ? { role: "aside" } : { role: "user", text: content };
 
   const texts = textsOf(content, "text");
 
