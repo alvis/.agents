@@ -223,6 +223,53 @@ describe("fn:stateMdcxSchema", () => {
       );
     });
 
+    it("should name the attribute that fails an entity with several shapes, by the shape it comes closest to", () => {
+      const source = edit("review-area", "{severity: P1, status: fixed", "{severity: P9, status: fixed");
+
+      expect(() => validate("review-area", source)).toThrow(
+        violation({ selector: "state:finding", ref: "finding-unbound-locator", attribute: "severity" }),
+      );
+    });
+
+    it.each([
+      [
+        "a fixed finding without evidence",
+        "{severity: P1, status: fixed, summary: Locators were unbound, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]}",
+        "{severity: P2, status: fixed, summary: Locators were unbound}",
+        "evidence",
+      ],
+      [
+        "an acknowledged P1 finding without risk acceptance",
+        "{severity: P1, status: fixed, summary: Locators were unbound, evidence: [{summary: Contract tests pass, locator: {uri: ci/runs/4821, revision: afc05d67}, inputs: [{uri: plugins/essential/scripts/state-model.ts, revision: afc05d67}]}]}",
+        "{severity: P1, status: acknowledged, summary: Locators were unbound, rationale: Low risk, owner: Tech lead, recheck: Next release}",
+        "riskAcceptance",
+      ],
+    ] as const)("should name the missing attribute of %s over a value another shape rejects", (_, from, to, attribute) => {
+      expect(() => validate("review-area", edit("review-area", from, to))).toThrow(
+        violation({ selector: "state:finding", ref: "finding-unbound-locator", attribute }),
+      );
+    });
+
+    it("should name the attribute of every shape an entry comes equally close to", () => {
+      // a path with a publication flag misses the link shape's title and the capability shape's capability, and each shape rejects the other's key
+      const source = edit(
+        "overview",
+        "{capability: \"coding:document\", pendingPublication: true}",
+        "{path: docs/state.md, pendingPublication: true}",
+      );
+      const failure = (() => {
+        try {
+          validate("overview", source);
+        } catch (error) {
+          return error as { readonly issues: readonly { readonly ref?: string; readonly message: string }[] };
+        }
+      })();
+      const message = failure?.issues.find((issue) => issue.ref === "stream-atlas-billing")?.message;
+
+      expect(message).toContain("title");
+      expect(message).toContain("capability");
+    });
+
     it("should reject an entity type the kind does not declare", () => {
       const source = `${read("review")}\n:: state:task {status: planned} #task-ABC\n`;
 
