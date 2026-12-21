@@ -49,6 +49,8 @@ describe("fn:approvalWording", () => {
     ["OK go ahead", "contextual"],
     ["LGTM. Ship it!", "contextual"],
     ["Looks good, let's do it. Also keep the old flag name.", "contextual"],
+    ['approve the plan. see the issue in [Thread: Ladder] too\n\n<t3_context version="1">\n<context kind="thread" id="t">\nThe user attached this thread as reference material. Do not message or change it unless asked.\n</context>\n</t3_context>', "explicit"],
+    ["approve\n<pasted_content id=\"p\">\nnot ready, hold until Monday\n</pasted_content>", "contextual"],
   ] as const)("should read %j as %s approval", (prompt, wording) => {
     expect(approvalWording(prompt)).toBe(wording);
   });
@@ -107,6 +109,9 @@ describe("fn:approvalWording", () => {
     "Approve, then delete the release branch",
     "Go ahead, save for task 3",
     "Go ahead, just not the migration",
+    "approve <b>unless</b> the tests fail",
+    "<t3_context>\napprove the plan\n</t3_context>",
+    "approve the plan\n<b>Note</b>: not the migration, hold until Monday\nthanks <b>a lot</b>",
   ])("should not read %j as approval", (prompt) => {
     expect(approvalWording(prompt)).toBeUndefined();
   });
@@ -137,6 +142,25 @@ describe("fn:lastAssistantTurn", () => {
   it("should fail closed when any user entry separates the plan from the prompt, such as an interruption or injected context", () => {
     expect(lastAssistantTurn(`${PRESENTED}\n${claude("user", [{ type: "text", text: "[Request interrupted by user]" }])}`, "go ahead")).toBeUndefined();
     expect(lastAssistantTurn([codex("assistant", "<proposed_plan>\n</proposed_plan>"), codex("user", "<environment_context>\n</environment_context>")].join("\n"), "go ahead")).toBeUndefined();
+  });
+
+  it("should look past a compaction and the local command that ran it to the plan presented before them", () => {
+    const compacted = [
+      PRESENTED,
+      JSON.stringify({ type: "system", subtype: "compact_boundary", content: "Conversation compacted" }),
+      JSON.stringify({ type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued from a previous conversation." } }),
+      JSON.stringify({ type: "user", isMeta: true, message: { role: "user", content: "<local-command-caveat>The command below was run locally.</local-command-caveat>" } }),
+      claude("user", "<command-name>/compact</command-name>\n<command-message>compact</command-message>"),
+      claude("user", "<local-command-stdout>Compacted</local-command-stdout>"),
+    ].join("\n");
+
+    expect(lastAssistantTurn(compacted, "approve")).toBe(PLAN);
+  });
+
+  it("should answer the reply to a local command such as `/goal`, not the plan presented before it", () => {
+    const redirected = [PRESENTED, claude("user", "<command-name>/goal</command-name>\n<command-args>fix the flaky test first</command-args>"), claude("assistant", [{ type: "text", text: "Goal set. The flaky test is fixed; shall I proceed?" }])].join("\n");
+
+    expect(lastAssistantTurn(redirected, "go ahead")).toBe("Goal set. The flaky test is fixed; shall I proceed?");
   });
 
   it("should read a Codex rollout", () => {
