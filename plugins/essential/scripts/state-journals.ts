@@ -1,8 +1,9 @@
 /**
- * publishes a completed stream's retrospective and refreshes its derived history
- * views — the `journals.mdcx` index and the overview's recently-landed entries —
- * all read and written through the state codec, as one state transaction that
- * the caller's lease authorizes
+ * publishes a completed or parked stream's retrospective and refreshes its
+ * derived history views — the `journals.mdcx` index and the overview's
+ * recently-landed entries — all read and written through the state codec, as
+ * one state transaction that the caller's lease authorizes; staging alone
+ * returns those documents for a caller that commits them beside its own
  * @module
  */
 
@@ -43,7 +44,7 @@ export type PublicationRefusalCode =
 export interface PublishRetrospectiveParams {
   /** normalized absolute state root */
   readonly stateRoot: string;
-  /** identity of the completed stream, whose directory sits at `works/<workId>` */
+  /** identity of the completed or parked stream, whose directory sits at `works/<workId>` */
   readonly workId: string;
   /** the retrospective, filed verbatim; it must be well-formed UTF-8 */
   readonly retrospective: string | Uint8Array;
@@ -51,6 +52,32 @@ export interface PublishRetrospectiveParams {
   readonly token: string;
   /** applies each write; defaults to the lease-verified `state-write` that every state write uses */
   readonly writer?: StateWriter;
+}
+
+/** what staging a publication takes: the stream, its retrospective, and the stream root it checks */
+export interface StagePublicationParams {
+  /** normalized absolute state root */
+  readonly stateRoot: string;
+  /** identity of the stream, whose directory sits at `works/<workId>` */
+  readonly workId: string;
+  /** the retrospective, filed verbatim; it must be well-formed UTF-8 */
+  readonly retrospective: string | Uint8Array;
+  /** the decoded stream root as it stands once the publication commits, which may be staged beside it rather than on disk */
+  readonly stream: DecodedDocument<"stream">;
+  /** the `overview.mdcx` source the caller stages beside the publication, which the landed entries are written into; defaults to the file on disk */
+  readonly overview?: string;
+}
+
+/** a publication staged but not written */
+export interface StagedPublication {
+  readonly status: "staged";
+  readonly workId: string;
+  /** state-root-relative path the retrospective is filed at */
+  readonly target: string;
+  /** retrospectives the refreshed index holds */
+  readonly entries: number;
+  /** state-root-relative path → document source, in write order, of the retrospective, `journals.mdcx`, and `overview.mdcx`; one already holding its publication is left out, so a resend stages none */
+  readonly documents: ReadonlyMap<string, string>;
 }
 
 /** a retrospective filed, with the index and the overview refreshed */
@@ -68,7 +95,7 @@ export interface PublishedRetrospective {
 /** a publication that stopped before writing anything */
 export interface PublicationRefusal {
   readonly status: "refused";
-  readonly code: Exclude<PublicationRefusalCode, "invalid_lease" | "write_failed">;
+  readonly code: RefusalCode;
   readonly message: string;
 }
 
@@ -97,6 +124,12 @@ export interface LegacyStreamRefusal {
   readonly issues: readonly StateIssue[];
 }
 
+/** how staging a publication ended; nothing is written either way */
+export type StagingOutcome =
+  | StagedPublication
+  | PublicationRefusal
+  | LegacyStreamRefusal;
+
 /** how a publication ended */
 export type PublicationOutcome =
   | PublishedRetrospective
@@ -104,6 +137,9 @@ export type PublicationOutcome =
   | LeaseLostRefusal
   | WriteFailedRefusal
   | LegacyStreamRefusal;
+
+/** why a publication stopped before writing anything; only a commit loses its lease or fails a write */
+type RefusalCode = Exclude<PublicationRefusalCode, "invalid_lease" | "write_failed">;
 
 /** one retrospective and where it is filed */
 interface Summary {
@@ -126,32 +162,24 @@ const RECENT_LIMIT = 5;
 /** a work ID or journal domain */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** what a {@link PublicationError} carries beyond its message */
-interface PublicationEvidence {
-  /** the codec issues behind a `legacy_stream` refusal */
-  readonly issues?: readonly StateIssue[];
-  /** state-root-relative paths a lease loss left written or a failed write left unrestored */
-  readonly paths?: readonly string[];
-}
-
-/** the refusal that unwinds a publication to {@link publishRetrospective} */
+/** the refusal that unwinds a publication, before it writes, to {@link publishRetrospective} or {@link stagePublication} */
 class PublicationError extends Error {
-  readonly issues: readonly StateIssue[];
-  readonly paths: readonly string[];
-
+  /**
+   * @param code why the publication stopped
+   * @param message what stopped it
+   * @param issues the codec issues behind a `legacy_stream` refusal
+   */
   constructor(
-    readonly code: PublicationRefusalCode | "legacy_stream",
+    readonly code: RefusalCode | "legacy_stream",
     message: string,
-    { issues = [], paths = [] }: PublicationEvidence = {},
+    readonly issues: readonly StateIssue[] = [],
   ) {
     super(message);
-    this.issues = issues;
-    this.paths = paths;
   }
 }
 
 /**
- * publishes a completed stream's retrospective, rebuilds the journals index, and
+ * publishes a completed or parked stream's retrospective, rebuilds the journals index, and
  * refreshes the overview's landed entries as one state transaction; the lease is
  * verified by the writer on every write, as for every other state write
  * @param params the stream, its retrospective, and the held lease token
@@ -164,24 +192,32 @@ export function publishRetrospective(
     return publish(params);
   } catch (error) {
     if (!(error instanceof PublicationError)) throw error;
-    const { code, message, issues, paths } = error;
-    switch (code) {
-      case "legacy_stream":
-        return { status: "legacy_stream", issues };
-      case "invalid_lease":
-        return { status: "refused", code, message, written: paths };
-      case "write_failed":
-        return { status: "refused", code, message, unrestored: paths };
-      default:
-        return { status: "refused", code, message };
-    }
+    return refusalOf(error);
+  }
+}
+
+/**
+ * stages a publication without writing it: checks the retrospective against
+ * the given stream root, reads the filed history, and returns the documents a
+ * caller commits in one state transaction, beside any document of its own
+ * @param params the stream, its retrospective, and the stream root it checks
+ * @returns the documents to write, or why nothing may be published; a file system failure outside those refusals throws
+ */
+export function stagePublication(
+  params: StagePublicationParams,
+): StagingOutcome {
+  try {
+    return stage(params);
+  } catch (error) {
+    if (!(error instanceof PublicationError)) throw error;
+    return refusalOf(error);
   }
 }
 
 /**
  * runs one publication, unwinding with a {@link PublicationError} on a refusal
  * @param params the stream, its retrospective, and the held lease token
- * @returns the files written
+ * @returns the files written, or the refusal of a commit that lost its lease or failed a write
  */
 function publish({
   stateRoot,
@@ -189,40 +225,70 @@ function publish({
   retrospective,
   token,
   writer,
-}: PublishRetrospectiveParams): PublishedRetrospective {
-  if (!isAbsolute(stateRoot) || stateRoot !== resolve(stateRoot))
-    fail("unsafe_path", "state root must be a normalized absolute path");
-  if (!SLUG.test(workId)) fail("invalid_work_id", "work ID must be a safe slug");
+}: PublishRetrospectiveParams):
+  | PublishedRetrospective
+  | LeaseLostRefusal
+  | WriteFailedRefusal {
+  requireIdentity(stateRoot, workId);
   const workDirectory = join(stateRoot, "works", workId);
   inspectPath(workDirectory, "directory", true);
+  const staged = stage({
+    stateRoot,
+    workId,
+    retrospective,
+    stream: readStreamRoot(stateRoot, workId),
+  });
+  const lost =
+    staged.documents.size === 0
+      ? undefined
+      : commitPublication({
+          workDirectory,
+          token,
+          documents: staged.documents,
+          // exactOptionalPropertyTypes rejects `writer: undefined`
+          ...(writer === undefined ? {} : { writer }),
+        });
+  return lost ?? {
+    status: "published",
+    workId,
+    target: staged.target,
+    entries: staged.entries,
+    generatedFiles: [...staged.documents.keys()],
+  };
+}
+
+/**
+ * stages one publication, unwinding with a {@link PublicationError} on a refusal
+ * @param params the stream, its retrospective, and the stream root it checks
+ * @returns the documents to write
+ */
+function stage({
+  stateRoot,
+  workId,
+  retrospective,
+  stream,
+  overview,
+}: StagePublicationParams): StagedPublication {
+  requireIdentity(stateRoot, workId);
   const summary = parseSummary(bytesOf(retrospective));
   if (summary.workId !== workId)
     fail("invalid_summary", "summary work-id differs from selected workstream");
-  readCompletion(stateRoot, workId);
-  const publication = preparePublication(stateRoot, workId, summary);
-  // a resend of what is already in place writes nothing, and a partial earlier publication writes only what it left out
-  const staged: ReadonlyMap<string, string> = new Map([
+  requireDeparture(stream, summary.outcome);
+  const publication = preparePublication(stateRoot, workId, summary, overview);
+  // a resend of what is already in place stages nothing, and a partial earlier publication stages only what it left out
+  const filed: ReadonlyMap<string, string> = new Map([
     [summary.target, summary.file.toString("utf8")],
     ["journals.mdcx", publication.index],
     ["overview.mdcx", publication.overview],
   ]);
-  const documents = new Map(
-    [...staged].filter(([path, content]) => currentContent(stateRoot, path) !== content),
-  );
-  if (documents.size > 0)
-    commitPublication({
-      workDirectory,
-      token,
-      documents,
-      // exactOptionalPropertyTypes rejects `writer: undefined`
-      ...(writer === undefined ? {} : { writer }),
-    });
   return {
-    status: "published",
+    status: "staged",
     workId,
     target: summary.target,
     entries: publication.entries,
-    generatedFiles: [...documents.keys()],
+    documents: new Map(
+      [...filed].filter(([path, content]) => currentContent(stateRoot, path) !== content),
+    ),
   };
 }
 
@@ -238,12 +304,34 @@ function currentContent(stateRoot: string, path: string): string | undefined {
   return existsSync(absolute) ? readFileSync(absolute, "utf8") : undefined;
 }
 
-function fail(
-  code: PublicationRefusalCode,
-  message: string,
-  evidence?: PublicationEvidence,
-): never {
-  throw new PublicationError(code, message, evidence);
+/**
+ * maps a refusal that wrote nothing to its outcome
+ * @param error the refusal
+ * @returns the outcome a caller reads
+ */
+function refusalOf({
+  code,
+  message,
+  issues,
+}: PublicationError): PublicationRefusal | LegacyStreamRefusal {
+  return code === "legacy_stream"
+    ? { status: "legacy_stream", issues }
+    : { status: "refused", code, message };
+}
+
+/**
+ * fails unless the state root is a normalized absolute path and the work ID a safe slug
+ * @param stateRoot state root as given
+ * @param workId stream identity as given
+ */
+function requireIdentity(stateRoot: string, workId: string): void {
+  if (!isAbsolute(stateRoot) || stateRoot !== resolve(stateRoot))
+    fail("unsafe_path", "state root must be a normalized absolute path");
+  if (!SLUG.test(workId)) fail("invalid_work_id", "work ID must be a safe slug");
+}
+
+function fail(code: RefusalCode, message: string): never {
+  throw new PublicationError(code, message);
 }
 
 /**
@@ -254,7 +342,7 @@ function refuseLegacyStream(issues: readonly StateIssue[]): never {
   throw new PublicationError(
     "legacy_stream",
     issues.map(describeIssue).join("; "),
-    { issues },
+    issues,
   );
 }
 
@@ -284,7 +372,7 @@ function decode<Kind extends DocumentKind>(
   source: Buffer | string,
   kind: Kind,
   path: string,
-  code: PublicationRefusalCode,
+  code: RefusalCode,
 ): DecodedDocument<Kind> {
   const text = source.toString();
   if (typeof source !== "string" && !Buffer.from(text, "utf8").equals(source))
@@ -356,31 +444,73 @@ function refuseLegacy(stateRoot: string, path: string): void {
 }
 
 /**
- * requires a completed stream root that records its completion
+ * reads the stream root a publication from disk checks
  * @param stateRoot absolute state root
  * @param workId stream identity
+ * @returns the decoded `works/<workId>/state.mdcx`
  */
-function readCompletion(stateRoot: string, workId: string): void {
+function readStreamRoot(
+  stateRoot: string,
+  workId: string,
+): DecodedDocument<"stream"> {
   const path = `works/${workId}/state.mdcx`;
   refuseLegacy(stateRoot, path);
   inspectPath(join(stateRoot, path), "file", true);
-  const root = decode(
+  return decode(
     readFileSync(join(stateRoot, path)),
     "stream",
     path,
     "invalid_state",
   );
-  if (root.attributes.role !== "root" || root.attributes.phase !== "completed")
-    fail("incomplete_work", "workstream phase must be completed");
-  if (!entitiesOf(root, "completion").length)
-    fail("incomplete_work", "workstream needs a completion entity");
 }
 
+/**
+ * requires a stream root that left live work — completed with its completion,
+ * or parked with its parking receipt — and a retrospective naming that outcome
+ * @param root the decoded stream root
+ * @param outcome the outcome the retrospective names
+ */
+function requireDeparture(
+  root: DecodedDocument<"stream">,
+  outcome: Summary["outcome"],
+): void {
+  const phase = root.attributes.role === "root" ? root.attributes.phase : undefined;
+  if (phase !== "completed" && phase !== "parked")
+    fail("incomplete_work", "workstream phase must be completed or parked");
+  const receipt = phase === "parked" ? "parking" : "completion";
+  if (!entitiesOf(root, receipt).length)
+    fail("incomplete_work", `a ${phase} workstream needs a ${receipt} entity`);
+  if (outcome !== phase)
+    fail("invalid_summary", `a ${phase} workstream publishes an outcome: ${phase} retrospective, not ${outcome}`);
+}
+
+/**
+ * tells whether a retrospective takes over an earlier one's index entry: a
+ * parked stream that parks again, or unparks and completes, files its later
+ * retrospective in the same journal domain
+ * @param later the retrospective being indexed
+ * @param earlier the retrospective already filed for the same stream
+ * @returns true when the later one replaces the earlier one's entry
+ */
+function replaces(later: Summary, earlier: Summary): boolean {
+  return (
+    earlier.outcome === "parked" &&
+    later.domain === earlier.domain &&
+    Date.parse(later.completed) > Date.parse(earlier.completed)
+  );
+}
+
+/**
+ * reads every filed retrospective, one per stream as the index lists them: a
+ * parked retrospective a later one replaced stays filed but unlisted
+ * @param stateRoot absolute state root
+ * @returns the retrospectives the index lists
+ */
 function readExistingSummaries(stateRoot: string): Summary[] {
   const journalRoot = join(stateRoot, "journals");
   if (!inspectPath(journalRoot, "directory", false)) return [];
   const summaries: Summary[] = [];
-  const ids = new Set<string>();
+  const byWorkId = new Map<string, Summary>();
   const listing = (folder: string): string[] =>
     readdirSync(folder)
       .filter((name) => !isFilesystemMetadata(name))
@@ -411,13 +541,15 @@ function readExistingSummaries(stateRoot: string): Summary[] {
           "invalid_history",
           `summary path differs from its attributes: ${target}`,
         );
-      if (ids.has(summary.workId))
+      // a domain lists its retrospectives oldest first, so a replacing retrospective follows the parked one
+      const earlier = byWorkId.get(summary.workId);
+      if (earlier && !replaces(summary, earlier))
         fail("invalid_history", `duplicate work-id: ${summary.workId}`);
-      ids.add(summary.workId);
+      byWorkId.set(summary.workId, summary);
       summaries.push(summary);
     }
   }
-  return summaries;
+  return summaries.filter((summary) => byWorkId.get(summary.workId) === summary);
 }
 
 function compareRecent(left: Summary, right: Summary): number {
@@ -516,34 +648,39 @@ function updateOverview(
  * failed write rolls the others back and the stream's graph is checked first;
  * the transaction's writer verifies the lease
  * @param transaction work directory, lease token, staged documents, and optional writer
+ * @returns nothing once committed, or the refusal of a commit that lost its lease or failed a write
  */
-function commitPublication(transaction: StateTransaction): void {
+function commitPublication(
+  transaction: StateTransaction,
+): LeaseLostRefusal | WriteFailedRefusal | undefined {
   const outcome = commitStateTransaction(transaction);
   switch (outcome.status) {
     case "committed":
-      return;
+      return undefined;
     case "legacy_stream":
       refuseLegacyStream(outcome.issues);
     case "invalid":
       fail("invalid_state", outcome.issues.map(describeIssue).join("; "));
     case "lease_lost":
-      fail(
-        "invalid_lease",
-        `lease lost writing ${outcome.failed}${
+      return {
+        status: "refused",
+        code: "invalid_lease",
+        message: `lease lost writing ${outcome.failed}${
           outcome.written.length ? `; written: ${outcome.written.join(", ")}` : ""
         }`,
-        { paths: outcome.written },
-      );
+        written: outcome.written,
+      };
     case "rolled_back":
-      fail(
-        "write_failed",
-        `state-write failed for ${outcome.failed}; ${
+      return {
+        status: "refused",
+        code: "write_failed",
+        message: `state-write failed for ${outcome.failed}; ${
           outcome.unrestored.length
             ? `unrestored: ${outcome.unrestored.join(", ")}`
             : "earlier writes were rolled back"
         }`,
-        { paths: outcome.unrestored },
-      );
+        unrestored: outcome.unrestored,
+      };
   }
 }
 
@@ -551,6 +688,7 @@ function preparePublication(
   stateRoot: string,
   workId: string,
   summary: Summary,
+  base?: string,
 ): { index: string; overview: string; entries: number } {
   refuseLegacy(stateRoot, "overview.mdcx");
   refuseLegacy(stateRoot, "journals.mdcx");
@@ -561,17 +699,15 @@ function preparePublication(
   inspectPath(join(stateRoot, "journals", summary.domain), "directory", false);
   inspectPath(join(stateRoot, summary.target), "file", false);
   const overview = decode(
-    readFileSync(overviewPath),
+    base ?? readFileSync(overviewPath),
     "overview",
     "overview.mdcx",
     "invalid_overview",
   );
   const existing = readExistingSummaries(stateRoot);
   const prior = existing.find((item) => item.workId === workId);
-  if (
-    prior &&
-    (prior.domain !== summary.domain || prior.target !== summary.target)
-  )
+  // a republication keeps its file; only a later same-domain retrospective replaces a parked entry
+  if (prior && prior.target !== summary.target && !replaces(summary, prior))
     fail(
       "identity_conflict",
       "existing summary domain or completion date differs",

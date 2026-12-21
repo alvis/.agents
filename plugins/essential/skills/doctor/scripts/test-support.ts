@@ -158,6 +158,8 @@ export interface StreamOptions {
   readonly charter?: Attributes | false;
   /** instants of the journal's status events; empty writes no journal */
   readonly statusAt?: readonly string[];
+  /** appends a parking entity with these attributes, writing the example approvals and actors its approval link reaches */
+  readonly parking?: Attributes;
 }
 
 /**
@@ -246,8 +248,19 @@ export function stream(
       ([, value]) => value !== undefined,
     ),
   );
+  const parking = options.parking && [
+    { type: "parking", ref: "parking", attributes: options.parking, body: "" } as Block,
+  ];
 
-  state.document(`${work}/state.mdcx`, "stream", rootAttributes, blocks);
+  state.document(`${work}/state.mdcx`, "stream", rootAttributes, [...blocks, ...(parking ?? [])]);
+
+  if (parking) {
+    const approvals = example("approvals");
+    const actors = example("actors");
+
+    state.document(`${work}/approvals.mdcx`, "approvals", { ...approvals.attributes, workId }, approvals.blocks as Block[]);
+    state.document("actors.mdcx", "actors", actors.attributes, actors.blocks as Block[]);
+  }
 
   if (options.charter !== false) {
     const charter = example("charter");

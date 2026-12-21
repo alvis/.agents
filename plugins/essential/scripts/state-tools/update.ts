@@ -239,7 +239,7 @@ const EXEMPT_CEILING = 4 * DOCUMENT_LIMIT;
 const OVERVIEW = "overview.mdcx";
 
 /** what shrinks an overview over its limit, per `essential:directions/stale-streams.md`; the overview never splits into child documents */
-const OVERVIEW_ADVICE = "check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams, tracked in alvis/.agents#533";
+const OVERVIEW_ADVICE = "check stale streams for forgotten updates, such as merged pull requests, so they complete and archive; archive completed streams; park abandoned streams with state_stream park";
 
 /** the most ops one call carries: a real handover writes a few dozen, so a hundred never binds a legitimate call */
 const OP_LIMIT = 100;
@@ -282,7 +282,7 @@ const LEDGER_KINDS: ReadonlySet<DocumentKind> = new Set(["approvals", "actors"])
 const ROUTED_SUBJECTS: ReadonlySet<DocumentKind> = new Set(["plan", "charter"]);
 
 /** a stream's lifecycle, as a front-matter key or a node type, which no generic op writes (SEC-7); `essential:references/state-tools.md` names the routes that move it */
-const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission"]);
+const LIFECYCLE_KEYS: ReadonlySet<string> = new Set(["phase", "completion", "submission", "parking"]);
 
 /** the summary approve-plan journals, `Approved plan <sha256> (approval <marker>)`, which marks an approval as journaled */
 const APPROVAL_SUMMARY = /^Approved plan [0-9a-f]{64} \(/;
@@ -452,6 +452,40 @@ export function stateUpdate(root: string, input: StateUpdateInput, deps: UpdateD
   return { ...result, ...(sections.length ? { text: [result.text, ...sections].join("\n") } : {}),
     ...(readStatuses.length ? { readStatuses } : {}),
     ...(call?.landed.length && result.status !== "ok" && result.status !== "unverified" ? { partial: true } : {}) };
+}
+
+/** a write staged but not committed, for a caller that commits it beside documents of its own in one transaction */
+export interface StagedUpdate {
+  readonly status: "staged";
+  /** state-root-relative path → new source of each document the ops change */
+  readonly documents: ReadonlyMap<string, string>;
+  /** state-root-relative path → SHA-256 hex of the bytes the ops read, or `none`, which the transaction's writes verify */
+  readonly expected: ReadonlyMap<string, string>;
+  /** work IDs whose overview row the staged overview write leaves stale */
+  readonly stale?: readonly string[];
+  /** what the staged write should not stay in, such as an overview over its soft limit */
+  readonly warning?: string;
+}
+
+/**
+ * applies a list of ops as {@link stateUpdate} would and returns what it would write, writing nothing
+ * @param root absolute state root
+ * @param input the stream, document, and ops
+ * @param deps the lease, the citing trace, the caller, and the clock
+ * @returns the staged documents, or the reply of a call the engine refused
+ */
+export function stageUpdate(root: string, input: Omit<StateUpdateInput, "dryRun" | "read">, deps: UpdateDeps): StagedUpdate | StateUpdateResult {
+  const { result, call } = write(root, { ...input, dryRun: true }, deps);
+
+  if (result.status !== "dry_run" || call === undefined) return result;
+
+  return {
+    status: "staged",
+    documents: stagedOf(call),
+    expected: new Map(changedDrafts(call).map((draft) => [draft.path, draft.read ?? "none"])),
+    ...(result.stale === undefined ? {} : { stale: result.stale }),
+    ...(result.warning === undefined ? {} : { warning: result.warning }),
+  };
 }
 
 /**
@@ -1901,7 +1935,7 @@ function refuseLifecycleEdit(document: Mdcx<ParsedNamespace>, op: UpdateOp, inde
     : undefined;
 
   if (touched !== undefined && LIFECYCLE_KEYS.has(touched)) {
-    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream submit, complete, or reopen, or the first start of a planned stream`]));
+    throw new Halt(refusedLines([`op ${index + 1} ${labelOf(op)}: a stream's ${touched} moves only through state_stream submit, complete, reopen, park, or unpark, or the first start of a planned stream`]));
   }
 }
 

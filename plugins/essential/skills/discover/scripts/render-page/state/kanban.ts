@@ -18,6 +18,7 @@ const PHASE_LABELS = {
   reviewing: "Reviewing",
   completed: "Completed",
   archived: "Archived",
+  parked: "Parked",
 } as const satisfies Record<Phase, string>;
 
 /** the phases that always have a lane, in pipeline order; any other gets one only when occupied */

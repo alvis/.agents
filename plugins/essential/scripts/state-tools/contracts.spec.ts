@@ -21,6 +21,16 @@ describe("state wire contracts", () => {
     expect(publish({})).toBe("publish needs retrospective");
     expect(publish({ retrospective: "journals/essential/retrospective.mdcx" })).toBe("publish needs multiline text or an absolute retrospective path");
     expect(publish({ retrospective: "/tmp/retrospective.mdcx", plan: "# Goal\nShip billing" })).toBe("publish does not accept plan");
+    const park = (input: Record<string, string>) => invalidAction(streamSchema.parse({ action: "park", ...input }));
+    expect(park({ reason: "Provider API closed", retrospective: "/tmp/retrospective.mdcx" })).toBeUndefined();
+    expect(park({ reason: "Provider API closed" })).toBe("park needs retrospective");
+    expect(park({ reason: "Provider API closed", retrospective: "retrospective.mdcx" })).toBe("park needs multiline text or an absolute retrospective path");
+    expect(park({ retrospective: "/tmp/retrospective.mdcx" })).toBe("park needs reason");
+    expect(park({ reason: "Provider API closed", retrospective: "/tmp/retrospective.mdcx", summary: "Parked." })).toBe("park does not accept summary");
+    const unpark = (input: Record<string, string>) => invalidAction(streamSchema.parse({ action: "unpark", ...input }));
+    expect(unpark({ stream: "atlas-billing" })).toBeUndefined();
+    expect(unpark({})).toBe("unpark needs stream");
+    expect(unpark({ stream: "atlas-billing", reason: "Resumed." })).toBe("unpark does not accept reason");
   });
 
   it("should take a check scope of work or state, and no stream beside the state scope", () => {

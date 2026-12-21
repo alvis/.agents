@@ -376,6 +376,8 @@ const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
   ],
   reopen: ["summary", "next"],
   publish: ["retrospective"],
+  park: ["reason", "retrospective"],
+  unpark: [],
 };
 export const streamSchema = z
   .strictObject({
@@ -386,7 +388,7 @@ export const streamSchema = z
       .meta({ description: "Lease or checkpoint operation", examples: ["ensure"] })
       .optional(),
     scope: z.enum(["work", "state"]).describe("check scope, default work").optional(),
-    reason: text("Dirty checkpoint reason").optional(),
+    reason: text("Dirty checkpoint or park reason").optional(),
     eventId: text("Deduplication key", "sync-1").optional(),
     generation: z
       .int()
@@ -488,8 +490,10 @@ export function invalidAction(input: z.infer<typeof streamSchema>): string | und
   if (action === "approve-plan" && [input.plan, input.repaired].some(value => value !== undefined && !isTextOrPath(value)))
     return "approve-plan needs multiline text or an absolute approval path";
   if (action === "check" && input.scope === "state" && input.stream !== undefined) return "check scope state takes no stream";
-  if (action === "publish" && !input.retrospective) return "publish needs retrospective";
-  if (action === "publish" && input.retrospective && !isTextOrPath(input.retrospective)) return "publish needs multiline text or an absolute retrospective path";
+  if ((action === "publish" || action === "park") && !input.retrospective) return action + " needs retrospective";
+  if ((action === "publish" || action === "park") && input.retrospective && !isTextOrPath(input.retrospective)) return action + " needs multiline text or an absolute retrospective path";
+  if (action === "park" && !input.reason) return "park needs reason";
+  if (action === "unpark" && !input.stream) return "unpark needs stream";
   if (action === "check-plan" && !input.plan?.trim().includes("\n") && !PLAN_SNAPSHOT.test(input.plan ?? "")) return PLAN_PREVIEW_HINT;
   if (action === "submit" && !submission.safeParse(input.submission).success) return "submit needs a valid submission";
   if (action === "complete") {

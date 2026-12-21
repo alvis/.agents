@@ -605,7 +605,7 @@ describe("fn:stateUpdate intents", () => {
       const before = tree.read(state);
       const result = run(tree, [{ start: "task-REL01" }, { set: "@phase", to: "working" }]);
 
-      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 2 set @phase: a stream's phase moves only through state_stream submit, complete, or reopen, or the first start of a planned stream" });
+      expect(result).toEqual({ status: "refused", text: "refused · nothing written\nop 2 set @phase: a stream's phase moves only through state_stream submit, complete, reopen, park, or unpark, or the first start of a planned stream" });
       expect(tree.read(state)).toBe(before);
     });
 
