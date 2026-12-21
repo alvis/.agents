@@ -7,21 +7,12 @@
  * check. Closes through raw REST or GraphQL calls are outside its reach
  */
 
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { CLOSE_FLAGS, parseArgs, value } from "../../scripts/gh/args.ts";
-import {
-  ASSIGNMENT,
-  findGhInvocation,
-  ghCommandAtPosition,
-  ghCommandText,
-  hookEnvelope,
-  parseShellWords,
-  splitShellSegments,
-  unwrapCommand,
-} from "../../scripts/gh/guard.ts";
+import { UNEXPANDED, hookEnvelope, scanGhInvocations } from "../../scripts/gh/guard.ts";
+import { readCommand } from "../../scripts/gh/read.ts";
 
 import type { GuardDecision, GhInvocation } from "../../scripts/gh/guard.ts";
 
@@ -43,16 +34,6 @@ export type PullChangesReader = (
 
 const DROP_IN = "gh-pr-close.ts";
 const CLOSE = ["close"];
-// matches every spelling this guard governs, so any other command skips parsing
-const CLOSE_TEXT = ghCommandText("pr", CLOSE);
-// a close at a command position, for a command the segment splitter cannot read
-const CLOSE_AT_COMMAND = ghCommandAtPosition("pr", CLOSE);
-// an assignment that silently changes which repository gh closes in
-const TARGET_ASSIGNMENT = /^GH_(?:REPO|HOST)=/u;
-// an env option that runs the close in another directory
-const CHDIR = /^(?:-C|--chdir(?:=.*)?)$/u;
-// text the shell expands after this guard has read the command
-const UNEXPANDED = /[$`]/u;
 // an argument that needs no quoting when shown back as a command
 const PLAIN_ARGUMENT = /^[\w./:@=+-]+$/u;
 // the changed-file read gets 20 seconds, well under Claude Code's 60-second hook timeout: a harness that times a hook out runs the command, so a read that never answers must fail first to refuse the close
@@ -75,52 +56,24 @@ export function classifyPrCloseCommand(
   readChanges: PullChangesReader,
 ): GuardDecision {
   const ignore: GuardDecision = { decision: "ignore", reason: "no close of a pull request with changes" };
-  if (!CLOSE_TEXT.test(command)) return ignore;
-  const unreadable = (error: unknown): GuardDecision => ({
-    decision: "deny",
-    reason: `Close refused: this command could not be read safely (${(error as Error).message}). Run the close as one plain command so the pull request it names can be checked. ${DRAFT_WARNING}`,
-  });
-  let segments: ReturnType<typeof splitShellSegments>;
-  try {
-    segments = splitShellSegments(command);
-  } catch (error) {
-    // a heredoc or substitution that only mentions a close, such as a commit message, runs nothing
-    return CLOSE_AT_COMMAND.test(command) ? unreadable(error) : ignore;
-  }
-  let directory: string | null = cwd;
-  for (const segment of segments) {
-    let words: readonly string[];
-    let unwrapped: readonly string[];
-    try {
-      words = parseShellWords(segment.text);
-      unwrapped = unwrapCommand(words);
-    } catch (error) {
-      if (CLOSE_TEXT.test(segment.text)) return unreadable(error);
-      continue;
-    }
-    if (unwrapped[0] === "pushd" || unwrapped[0] === "popd") {
-      directory = null;
-      continue;
-    }
-    if (unwrapped[0] === "cd") {
-      const target = unwrapped[1];
-      directory = directory !== null && unwrapped.length === 2 && target !== "-" && !/[$`~]/u.test(target!) ? resolve(directory, target!) : null;
-      continue;
-    }
-    const invocation = findGhInvocation(unwrapped, "pr", CLOSE);
-    if (invocation === null) continue;
-    if (!unwrapped.slice(0, invocation.index).every((word) => ASSIGNMENT.test(word)))
-      return {
-        decision: "deny",
-        reason: `Close refused: the close runs inside another command, so the pull request it closes cannot be checked. Run it as one plain command. ${DRAFT_WARNING}`,
-      };
-    if (words.some((word) => TARGET_ASSIGNMENT.test(word)))
-      return {
-        decision: "deny",
-        reason: `Close refused: GH_REPO or GH_HOST changes which repository gh closes in. Name it with --repo [HOST/]OWNER/REPO instead. ${DRAFT_WARNING}`,
-      };
-    const moved = words[0] === "env" && words.some((word) => CHDIR.test(word));
-    const refusal = checkClose(invocation, pluginRoot, moved ? null : directory, readChanges);
+  const scan = scanGhInvocations(command, "pr", CLOSE, cwd);
+  if (scan.status === "unreadable")
+    return {
+      decision: "deny",
+      reason: `Close refused: this command could not be read safely (${scan.error.message}). Run the close as one plain command so the pull request it names can be checked. ${DRAFT_WARNING}`,
+    };
+  if (scan.status === "nested")
+    return {
+      decision: "deny",
+      reason: `Close refused: the close runs inside another command, so the pull request it closes cannot be checked. Run it as one plain command. ${DRAFT_WARNING}`,
+    };
+  if (scan.status === "retargeted")
+    return {
+      decision: "deny",
+      reason: `Close refused: GH_REPO or GH_HOST changes which repository gh closes in. Name it with --repo [HOST/]OWNER/REPO instead. ${DRAFT_WARNING}`,
+    };
+  for (const { invocation, cwd: directory } of scan.invocations) {
+    const refusal = checkClose(invocation, pluginRoot, directory, readChanges);
     if (refusal !== null) return { decision: "deny", reason: refusal };
   }
   return ignore;
@@ -135,7 +88,7 @@ export function classifyPrCloseCommand(
  */
 export function createPullChangesReader(pluginRoot: string, timeoutMs = READ_TIMEOUT_MS): PullChangesReader {
   return (selector, repo, cwd) => {
-    const result = spawnSync(
+    const output = readCommand(
       "bun",
       [
         join(pluginRoot, "scripts/gh-pr-view.ts"),
@@ -144,18 +97,11 @@ export function createPullChangesReader(pluginRoot: string, timeoutMs = READ_TIM
         "--json",
         "number,changedFiles",
       ],
-      { cwd, encoding: "utf8", timeout: timeoutMs },
+      { cwd, timeoutMs, label: "gh pr view" },
     );
-    if (result.error !== undefined)
-      throw new Error(
-        (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT"
-          ? `gh pr view gave no answer within ${timeoutMs / 1000} seconds`
-          : result.error.message,
-      );
-    if (result.status !== 0) throw new Error(result.stderr.trim() || `gh pr view exited ${result.status}`);
-    const parsed = JSON.parse(result.stdout) as Partial<PullChanges>;
+    const parsed = JSON.parse(output) as Partial<PullChanges>;
     if (!Number.isInteger(parsed.number) || !Number.isInteger(parsed.changedFiles))
-      throw new Error(`gh pr view returned no changed-file count: ${result.stdout.trim()}`);
+      throw new Error(`gh pr view returned no changed-file count: ${output.trim()}`);
     return { number: parsed.number!, changedFiles: parsed.changedFiles! };
   };
 }

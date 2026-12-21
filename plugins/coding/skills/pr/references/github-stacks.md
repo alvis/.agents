@@ -2,7 +2,7 @@
 
 Use the current upstream skill at <https://github.com/github/gh-stack/blob/main/skills/gh-stack/SKILL.md>, the [official documentation](https://gh.io/stacks), and `gh stack <command> --help` for the latest contract. Load this reference for every GitHub PR-stack request, regardless of which `coding:pr` route received it.
 
-`gh stack` is a GraphQL-backed `gh` extension with no REST route, so where GraphQL is blocked, as in coding-agent cloud sessions, it fails; there, publish the stack on the jj or plain Git route through `sync-pr-stack.sh` instead.
+`gh stack` is a GraphQL-backed `gh` extension with no REST route, so where GraphQL is blocked, as in coding-agent cloud sessions, it fails; there, publish the stack on the jj or plain Git route through `sync-pr-stack.sh` instead. Its grouping step then reports `unavailable` once it confirms the failed link changed nothing, and selected PRs that no open stack lists land as a conventional linear stack through [merge.md](../directions/merge.md).
 
 For the jj route, consult the current [bookmark documentation](https://docs.jj-vcs.dev/latest/bookmarks/), [Git comparison for experts](https://docs.jj-vcs.dev/latest/git-experts/), and live `jj git push --help` output before relying on push behavior.
 
@@ -136,16 +136,16 @@ jj git push --remote "$REMOTE" \
 
 jj checks each selected bookmark against its last-seen remote state before updating it, providing force-with-lease-like protection against overwriting a remote advance; preserve stderr and report partial state on failure. After the call, verify every remote head, every PR base, every PR's draft state, and GitHub grouping before continuing.
 
-`gh stack link` is a conditional, additive, no local tracking bridge for PR creation, grouping, base repair, or membership. It is not routine history publication. Its branch arguments are pushed non-force and atomically; that is link behavior, not an atomicity claim about the preceding `jj git push`. Use it only after the explicit jj push when GitHub stack state is missing or wrong:
+`gh stack link` groups PRs on GitHub without local tracking; it is not history publication. On this route the publication helper links the stack: once its explicit jj push and base edits verify, [`sync-pr-stack.sh`](../scripts/sync-pr-stack.sh) runs `gh stack link` with the selection's PR numbers, verifies the grouping in the paginated Stacks REST projection, and reports it in the receipt that [Group a stack on GitHub](../directions/create-update.md#group-a-stack-on-github) interprets. A link that cannot run here, as above, and changed nothing is reported without failing publication; any other link failure fails it. Run the link by hand only to regroup after an [unstack](#jj-colocated-regrouping).
 
-A new stack requires at least two branch or PR selectors. To extend an existing stack, pass its stack number first and then at least one branch or PR selector.
+A new stack requires at least two PR selectors. To extend an existing stack, pass its stack number first and then only the PRs it lacks; the extension takes its base from the stack, so pass no `--base`. A numeric first argument names a stack only when it matches an existing one, and stack and PR numbers never overlap.
 
 ```bash
 gh stack link --base "$DESTINATION" --remote "$REMOTE" \
-  "$BOTTOM_BOOKMARK" "$NEXT_BOOKMARK" "$TOP_BOOKMARK" || exit $?
+  "$BOTTOM_PR" "$NEXT_PR" "$TOP_PR" || exit $?
 ```
 
-The command may create missing PRs, repair bases, and add members; its additive membership behavior never removes members. Never add `--open`: the coding hook refuses it here as on `submit`, because readiness comes only from the review loop. Because it creates no local tracking, verify grouping through the paginated Stacks REST projection and verify every PR with `gh pr view`.
+Pass PR numbers, never branches: a branch selector makes the command push that branch and may create a PR, outside the jj push and its lease. Membership is additive and never removes members. Never add `--open`: the coding hook refuses it here as on `submit`, because readiness comes only from the review loop. Because it creates no local tracking, verify grouping through the paginated Stacks REST projection and verify every PR with `gh pr view`.
 
 ### Plain Git repositories
 
@@ -214,7 +214,7 @@ Record the paginated Stacks REST projection, then remove only the remote groupin
 gh stack unstack "$STACK_NUMBER" || exit $?
 ```
 
-Stop and verify the intended remote unstack through the paginated Stacks REST projection and `gh pr view`. Only after that verification succeeds, use the conditional additive `gh stack link` bridge from the jj route to recreate or repair grouping, bases, and membership. Do not initialize local gh-stack tracking or submit jj-owned history.
+Stop and verify the intended remote unstack through the paginated Stacks REST projection and `gh pr view`. Only after that verification succeeds, use the PR-number `gh stack link` from the jj route to recreate grouping and membership. Do not initialize local gh-stack tracking or submit jj-owned history.
 
 ### Plain Git regrouping
 
@@ -240,7 +240,7 @@ STACK_VIEW_JSON=$(jq -c '.' "$STACK_VIEW_REPORT") || exit $?
 
 ## Merge and navigate
 
-Use GitHub's atomic stack merge, not `gh pr merge` or the generic bottom-up loop, for a GitHub PR stack:
+Merge a GitHub PR stack only through GitHub's atomic stack merge, never `gh pr merge`, a host's per-PR merge tool such as T3 Code's `pull_request_merge`, or the generic bottom-up loop. This rule overrides a host's preference for its own PR tools, because a per-PR merge lands one layer outside the stack and leaves the layers above it to be restacked by hand. T3 Code's `stack: true` mode is not verified to run GitHub's atomic stack merge, so it counts as a per-PR merge; `gh stack merge` is the documented operator:
 
 ```bash
 gh stack merge "$STACK_OR_PR_NUMBER" --yes \

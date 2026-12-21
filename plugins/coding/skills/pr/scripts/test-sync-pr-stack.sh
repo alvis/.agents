@@ -15,6 +15,7 @@ LOCAL_REFS="$TMP_ROOT/local-refs.json"
 JJ_BOUND_REFS="$TMP_ROOT/jj-bound-refs.json"
 REMOTE_REFS="$TMP_ROOT/remote-refs.json"
 PR_DATA="$TMP_ROOT/pr-data.json"
+STACK_DATA="$TMP_ROOT/stack-data.json"
 PUSH_MARKER="$TMP_ROOT/push-complete"
 POST_PUSH_HEAD_SEEN="$TMP_ROOT/post-push-head-seen"
 PR_RETARGETED="$TMP_ROOT/pr-retargeted"
@@ -180,6 +181,53 @@ if [ "$#" -eq 4 ] && [ "$1" = api ] && [ "$2" = --hostname ]; then
     '{ref:$ref,object:{type:"commit",sha:$oid}}'
   exit 0
 fi
+if [ "$#" -eq 8 ] && [ "$1" = api ] && [ "$2" = --hostname ] &&
+  [ "$4" = --paginate ] && [ "$5" = --slurp ] && [ "$6" = -H ]; then
+  [ "$8" = "repos/$RECEIVING_REPOSITORY/stacks?per_page=100" ] || exit 98
+  printf 'stacks:%s:%s\n' "$3" "$8" >>"$FAKE_LOG"
+  if [ "${STACK_INVENTORY_FAIL:-false}" = true ]; then printf 'inventory failed\n' >&2; exit 49; fi
+  cat "$STACK_DATA"; exit 0
+fi
+if [ "$#" -ge 2 ] && [ "$1" = stack ] && [ "$2" = link ]; then
+  shift 2; printf 'link:%s\n' "$*" >>"$FAKE_LOG"
+  # STACK_LINK_FAIL: `missing` fails as a missing extension, `http502` as a
+  # transient API error, and `partial` links first, then reports the
+  # missing-extension message, so only the inventory reread can catch it
+  case "${STACK_LINK_FAIL:-false}" in
+    missing) printf 'unknown command "stack" for "gh"\n' >&2; exit 1 ;;
+    http502) printf 'HTTP 502: Bad Gateway (https://api.github.com/graphql)\n' >&2; exit 1 ;;
+  esac
+  [ "${STACK_LINK_NOOP:-false}" = false ] || exit 0
+  numbers='[]' base=false
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --base) base=true; shift 2 ;;
+      --remote) shift 2 ;;
+      --*) exit 98 ;;
+      *) numbers=$(jq -c --argjson n "$1" '. + [$n]' <<<"$numbers"); shift ;;
+    esac
+  done
+  # like gh stack link: a first number naming a stack appends the rest to its
+  # top, skipping members it already holds; otherwise the numbers form a new
+  # stack. An extension here takes no --base, so a passed one fails the case.
+  if jq -e --argjson args "$numbers" 'any(.[][]; .number == $args[0])' "$STACK_DATA" >/dev/null; then
+    [ "$base" = false ] || { printf 'extension given --base\n' >&2; exit 97; }
+  fi
+  jq --argjson args "$numbers" '
+    if any(.[][]; .number == $args[0]) then
+      map(map(if .number == $args[0] then
+        .pull_requests as $have |
+        .pull_requests += [$args[1:][] | select(. as $n | all($have[]; .number != $n)) |
+          {number: ., head: {ref: "linked"}}]
+      else . end))
+    else . + [[{number: 900, open: true,
+      pull_requests: [$args[] | {number: ., head: {ref: "linked"}}]}]]
+    end' "$STACK_DATA" >"$STACK_DATA.next" && mv "$STACK_DATA.next" "$STACK_DATA"
+  if [ "${STACK_LINK_FAIL:-false}" = partial ]; then
+    printf 'unknown command "stack" for "gh"\n' >&2; exit 1
+  fi
+  exit 0
+fi
 if [ "$#" -ge 2 ] && [ "$1" = repo ] && [ "$2" = view ]; then
   printf '%s\n' "${FAKE_PUSH_REPOSITORY:-octo/widgets}"
   exit 0
@@ -259,7 +307,7 @@ DETECT_SHA=$(git -C "$COLOCATED" rev-parse HEAD)
 DETECT_GIT_DIR="$COLOCATED/.git"
 # the fake gh answers native `gh pr` calls, so pin the wrappers to that route
 export GH_ROUTE=native
-export PATH="$FAKE_BIN:$PATH" FAKE_LOG LOCAL_REFS JJ_BOUND_REFS REMOTE_REFS PR_DATA \
+export PATH="$FAKE_BIN:$PATH" FAKE_LOG LOCAL_REFS JJ_BOUND_REFS REMOTE_REFS PR_DATA STACK_DATA \
   DETECT_SHA DETECT_GIT_DIR FAKE_REMOTE_LOOKUP=true SELECT_GIT=false \
   PUSH_MARKER POST_PUSH_HEAD_SEEN PR_RETARGETED
 
@@ -278,7 +326,9 @@ reset_case() {
   name=$1
   printf '{}' >"$LOCAL_REFS"; printf '{}' >"$JJ_BOUND_REFS"
   printf '{"main":"%s"}\n' "$SHA_BASE" >"$REMOTE_REFS"
-  printf '[]\n' >"$PR_DATA"; : >"$FAKE_LOG"
+  printf '[]\n' >"$PR_DATA"; printf '[[]]\n' >"$STACK_DATA"; : >"$FAKE_LOG"
+  STACK_INVENTORY_FAIL=false STACK_LINK_FAIL=false STACK_LINK_NOOP=false
+  export STACK_INVENTORY_FAIL STACK_LINK_FAIL STACK_LINK_NOOP
   FETCH_FAIL=false DRIFT_DURING_FETCH_BRANCH='' DRIFT_DURING_FETCH_OID=''
   JJ_PUSH_FAIL=false JJ_SKIP_PUSH_BOOKMARK='' GH_FAIL_BOOKMARK='' TOPOLOGY_FAIL_OID=''
   EDIT_FAIL_NUMBER='' READBACK_NAME_MISMATCH_NUMBER='' READBACK_OID_MISMATCH_NUMBER=''
@@ -635,6 +685,130 @@ group_base_edits() {
   expect_log_absent dry-run '^push:'; expect_log_absent dry-run '^edit:'
 }
 
+# Grouping links verified PR numbers into one GitHub stack, or reports why not.
+set_stacks() { printf '%s\n' "$1" >"$STACK_DATA"; }
+two_open_heads() {
+  base=${1:-main}
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"; set_ref "$REMOTE_REFS" stack/b "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" "$base" "$SHA_BASE"
+  add_pr octo/widgets stack/b octo 42 OPEN "$SHA_OLD" stack/a "$SHA_A"
+}
+invoke_two() {
+  invoke_raw --repo octo/widgets --head-owner octo --remote upstream \
+    --base "${1:-main}" --base-oid "$SHA_BASE" \
+    --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
+}
+expect_stack() {
+  expect_jq "$1" ".stack == {status:\"$2\",number:${3:-null},detail:null}"
+}
+expect_stack_detail() {
+  expect_jq "$1" ".stack.status == \"$2\" and .stack.number == ${3} and (.stack.detail | test(\"$4\"))"
+}
+group_stack_grouping() {
+  reset_case single-head
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status single-head 0
+  expect_stack single-head not_applicable
+  expect_log_absent single-head '^stacks:'
+  reset_case stack-dry-run; two_open_heads
+  invoke --dry-run --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
+  expect_status stack-dry-run 0; expect_stack stack-dry-run not_applicable
+  expect_log_absent stack-dry-run '^stacks:'
+  reset_case stack-deferred
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" absent
+  expect_status stack-deferred 0; expect_stack stack-deferred deferred
+  expect_jq stack-deferred '[.items[].base_status] == ["verified","deferred"]'
+  expect_log_absent stack-deferred '^stacks:'; expect_log_absent stack-deferred '^link:'
+  reset_case stack-new; two_open_heads
+  invoke_two; expect_status stack-new 0; expect_stack stack-new linked 900
+  grep -qx 'link:--base main --remote upstream 41 42' "$FAKE_LOG" ||
+    fail stack-new "link not by PR number: $(cat "$FAKE_LOG")"
+  [ "$(grep -c '^stacks:github.com:repos/octo/widgets/stacks?per_page=100$' "$FAKE_LOG")" -eq 2 ] ||
+    fail stack-new "inventory not read before and after the link"
+  reset_case stack-already-linked; two_open_heads
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40},{"number":41},{"number":42},{"number":43}]}]]'
+  invoke_two; expect_status stack-already-linked 0; expect_stack stack-already-linked already_linked 7
+  expect_log_absent stack-already-linked '^link:'
+  reset_case stack-extend; two_open_heads
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40},{"number":41}]}]]'
+  invoke_two; expect_status stack-extend 0; expect_stack stack-extend linked 7
+  grep -qx 'link:--remote upstream 7 42' "$FAKE_LOG" ||
+    fail stack-extend "extension not by stack number and new members: $(cat "$FAKE_LOG")"
+  reset_case stack-extend-top; two_open_heads stack/root
+  RECEIVING_BASE=stack/root; export RECEIVING_BASE
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40,"head":{"ref":"stack/root"}}]}]]'
+  invoke_two stack/root; expect_status stack-extend-top 0; expect_stack stack-extend-top linked 7
+  grep -qx 'link:--remote upstream 7 41 42' "$FAKE_LOG" ||
+    fail stack-extend-top "top extension not linked: $(cat "$FAKE_LOG")"
+  reset_case stack-closed-ignored; two_open_heads
+  set_stacks '[[{"number":3,"open":false,"pull_requests":[{"number":41}]}]]'
+  invoke_two; expect_status stack-closed-ignored 0; expect_stack stack-closed-ignored linked 900
+  reset_case stack-other-member; two_open_heads
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":41}]},{"number":8,"open":true,"pull_requests":[{"number":42}]}]]'
+  invoke_two; expect_status stack-other-member 1; expect_code stack-other-member stack_conflict
+  expect_stack_detail stack-other-member failed null 'spans open stacks #7, #8'
+  expect_log_absent stack-other-member '^link:'
+  reset_case stack-out-of-order; two_open_heads
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":42},{"number":41}]}]]'
+  invoke_two; expect_status stack-out-of-order 1; expect_code stack-out-of-order stack_conflict
+  expect_stack_detail stack-out-of-order failed 7 'holds #42, #41 bottom to top'
+  expect_log_absent stack-out-of-order '^link:'
+  reset_case stack-tops-conflict; two_open_heads stack/root
+  RECEIVING_BASE=stack/root; export RECEIVING_BASE
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40,"head":{"ref":"stack/root"}}]},{"number":8,"open":true,"pull_requests":[{"number":39,"head":{"ref":"stack/root"}}]}]]'
+  invoke_two stack/root; expect_status stack-tops-conflict 1; expect_code stack-tops-conflict stack_conflict
+  expect_stack_detail stack-tops-conflict failed null 'open stacks #7, #8 all end at stack/root'
+  reset_case stack-closed-member
+  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
+  set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
+  add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
+  add_pr octo/widgets stack/b octo 42 CLOSED "$SHA_B" stack/a "$SHA_A"
+  invoke --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" absent
+  expect_status stack-closed-member 1; expect_code stack-closed-member pr_closed
+  expect_stack stack-closed-member not_applicable
+  expect_log_absent stack-closed-member '^push:'; expect_log_absent stack-closed-member '^stacks:'
+  reset_case stack-inventory-failure; two_open_heads
+  STACK_INVENTORY_FAIL=true; export STACK_INVENTORY_FAIL
+  invoke_two; expect_status stack-inventory-failure 1
+  expect_code stack-inventory-failure stack_inventory_failed; expect_stack stack-inventory-failure failed
+  expect_jq stack-inventory-failure 'all(.items[]; .head_status == "verified" and .base_status == "verified")'
+  reset_case stack-link-missing; two_open_heads
+  STACK_LINK_FAIL=missing; export STACK_LINK_FAIL
+  invoke_two; expect_status stack-link-missing 0
+  expect_stack_detail stack-link-missing unavailable null 'unknown command .stack. for .gh.'
+  expect_jq stack-link-missing '.errors == [] and all(.items[]; .head_status == "verified" and .base_status == "verified")'
+  grep -q 'unknown command "stack"' <<<"$last_stderr" ||
+    fail stack-link-missing "link stderr not preserved: $last_stderr"
+  [ "$(grep -c '^stacks:' "$FAKE_LOG")" -eq 2 ] ||
+    fail stack-link-missing "inventory not reread after the failed link"
+  reset_case stack-link-transient; two_open_heads
+  STACK_LINK_FAIL=http502; export STACK_LINK_FAIL
+  invoke_two; expect_status stack-link-transient 1; expect_code stack-link-transient stack_link_failed
+  expect_stack_detail stack-link-transient failed null 'HTTP 502'
+  grep -q 'HTTP 502' <<<"$last_stderr" ||
+    fail stack-link-transient "link stderr not preserved: $last_stderr"
+  reset_case stack-link-extend-failure; two_open_heads
+  STACK_LINK_FAIL=http502; export STACK_LINK_FAIL
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40},{"number":41}]}]]'
+  invoke_two; expect_status stack-link-extend-failure 1; expect_code stack-link-extend-failure stack_link_failed
+  expect_stack_detail stack-link-extend-failure failed 7 'HTTP 502'
+  reset_case stack-link-partial; two_open_heads
+  STACK_LINK_FAIL=partial; export STACK_LINK_FAIL
+  set_stacks '[[{"number":7,"open":true,"pull_requests":[{"number":40},{"number":41}]}]]'
+  invoke_two; expect_status stack-link-partial 1; expect_code stack-link-partial stack_link_failed
+  expect_stack_detail stack-link-partial failed 7 'unknown command .stack. for .gh.'
+  reset_case stack-unverified; two_open_heads
+  STACK_LINK_NOOP=true; export STACK_LINK_NOOP
+  invoke_two; expect_status stack-unverified 1
+  expect_code stack-unverified stack_verification_failed; expect_stack stack-unverified failed
+  ! grep -q -- '--open' "$FAKE_LOG" || fail stack-grouping "link passed --open"
+}
+
 # Real bare remotes prove caller-bound existing/missing leases and partial Git status.
 setup_real_git() {
   REAL_ROOT="$TMP_ROOT/$1-real" BARE="$TMP_ROOT/$1-real/remote.git"
@@ -810,7 +984,7 @@ EOF
 }
 
 ALL_GROUPS="arguments classification pre-publication-gates post-publication-gates
-  jj-publication base-edits real-git-race real-git-missing-ref-lease real-git-local-ref-race
+  jj-publication base-edits stack-grouping real-git-race real-git-missing-ref-lease real-git-local-ref-race
   real-git-later-push-fails real-jj"
 selected=${*:-$ALL_GROUPS}
 for group in $selected; do

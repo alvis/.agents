@@ -28,4 +28,4 @@ Before history mutation, read `plugins/coding/standards/commit/write.md`, which 
 
 Ordinary branches are `type/kebab-summary`. Work streams use `type/<work-id>` or `type/<work-id>/NN-<slice>`. Work lands through pull requests, whose titles are also Conventional Commits; a never-merging `direction-review` draft on a `wip/` head is titled `wip` under `coding:directions/staged-delivery.md`.
 
-Tooling is jj-first and Git-compatible. `coding:commit` exclusively owns history mutation, `coding:pr create|update` owns publication and CI, and `coding:pr merge` merges stacks bottom-up. Route those operations through their owners rather than hand-writing commit or pull-request flows.
+Tooling is jj-first and Git-compatible. `coding:commit` exclusively owns history mutation, `coding:pr create|update` owns publication and CI, and `coding:pr merge` owns merging; `coding:skills/pr/references/github-stacks.md` owns how a GitHub PR stack lands. Route those operations through their owners rather than hand-writing commit or pull-request flows.

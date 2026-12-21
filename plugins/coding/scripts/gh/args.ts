@@ -53,6 +53,13 @@ export const CREATE_FLAGS = {
   aliases: { a: "assignee", B: "base", b: "body", F: "body-file", H: "head", l: "label", m: "milestone", p: "project", r: "reviewer", T: "template", t: "title", d: "draft", e: "editor", f: "fill", w: "web" },
 } as const satisfies FlagSpec;
 
+/** the flags `gh pr merge` accepts, shared with the coding PR hook, which reads a merge's target and method through them */
+export const MERGE_FLAGS = {
+  values: ["author-email", "body", "body-file", "match-head-commit", "subject"],
+  booleans: ["admin", "auto", "delete-branch", "disable-auto", "merge", "rebase", "squash"],
+  aliases: { A: "author-email", b: "body", F: "body-file", t: "subject", d: "delete-branch", m: "merge", r: "rebase", s: "squash" },
+} as const satisfies FlagSpec;
+
 /** the flags `gh pr ready` accepts, shared with the coding PR hook, which leaves only `--undo` to raw gh */
 export const READY_FLAGS = {
   booleans: ["undo"],

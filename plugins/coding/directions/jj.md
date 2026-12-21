@@ -79,7 +79,7 @@ jj op log -n1 --no-graph -T 'self.id().short()'
 | Correct already-merged work | create a corrective change unless explicit authority permits rewriting shared history | [merged-change workflow](../skills/commit/directions/merged.md) |
 | Move selected hunks to an existing branch | use the scoped partial-to-branch route; do not improvise a mixed Git/`jj` sequence | [partial-to-branch workflow](../skills/commit/directions/partial.md) |
 | Publish a change or stack | move only selected bookmarks and hand off to `coding:pr create|update` | [PR publication](../skills/pr/directions/create-update.md) |
-| Merge a stack | merge bottom-up and let `coding:pr merge` repair remaining topology | [PR merge](../skills/pr/directions/merge.md) |
+| Merge a stack | land a GitHub PR stack through `gh stack merge`; merge an ungrouped linear stack bottom-up and let `coding:pr merge` repair remaining topology | [GitHub stacks](../skills/pr/references/github-stacks.md#merge-and-navigate), [PR merge](../skills/pr/directions/merge.md) |
 | Retire stale state | inventory registered workspaces and changes; preserve anything dirty, divergent, unreachable, or unproved | `coding:cleanup` |
 </situations>
 

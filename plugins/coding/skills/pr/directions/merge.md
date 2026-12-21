@@ -1,7 +1,7 @@
 # Merge Stacked Pull Requests
 
 <purpose>
-Merge a supplied stack of GitHub PRs bottom-up with `gh`, restacking every remaining downstream branch after each merge so GitHub-generated merge commits or rebased commits do not cause the next PR to replay already-merged work. This skill owns remote PR merges plus descendant branch/bookmark rebases in either git or jj repositories; local commit creation remains `coding:commit`, and code/CI repair remains `coding:fix`.
+Merge a supplied conventional linear stack, one GitHub does not group as a PR stack, bottom-up with `gh`, restacking every remaining downstream branch after each merge so GitHub-generated merge commits or rebased commits do not cause the next PR to replay already-merged work. This skill owns remote PR merges plus descendant branch/bookmark rebases in either git or jj repositories; local commit creation remains `coding:commit`, and code/CI repair remains `coding:fix`.
 
 Load [stacked-prs.md](stacked-prs.md) first for the shared stack contract and jj/git operator map.
 </purpose>
