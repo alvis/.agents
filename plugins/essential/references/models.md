@@ -10,7 +10,7 @@ Agent and skill metadata use portable `requirements.model` (`routine|capable|exp
 | `gpt-6.2-sol` | Capable | `medium` | `high` | `xhigh` |
 | `gpt-6.3-astra` | Expert | `medium` | `high` | `xhigh` |
 | `claude-haiku-4-5` | Routine | Outside normal routing | Extended-thinking budget | Larger extended-thinking budget |
-| `claude-sonnet-5-5` | Capable | `medium` | `high` | `xhigh` |
-| `claude-opus-5-5` | Expert | `medium` | `high` | `xhigh` |
+| `claude-sonnet-5-6` | Capable | `medium` | `high` | `xhigh` |
+| `claude-opus-5-6` | Expert | `medium` | `high` | `xhigh` |
 
 Haiku's effort is budget-based; the table deliberately does not assert a universal token budget. Native API keys remain provider-owned. A harness that cannot expose or set a listed profile does not gain that capability from this descriptive table.
