@@ -66,7 +66,7 @@ export interface StateSession {
   content(path: string): string | undefined;
   /** reads one file's bytes for receipt checks; undefined when absent, "unreadable" when it exists but cannot be read */
   bytes(path: string): Uint8Array | "unreadable" | undefined;
-  /** state-root-relative state documents of a scope, `""` being the root documents */
+  /** state-root-relative state documents of a scope, `""` being the root documents, as its folders stood when the session first listed it */
   documents(scope: string): readonly string[];
   /** stream ids with a live or archived directory, sorted */
   streams(): readonly string[];
@@ -86,6 +86,16 @@ export function openSession(root: string): StateSession {
   const content = (path: string): string | undefined =>
     existsSync(join(root, path)) ? readFileSync(join(root, path), "utf8") : undefined;
 
+  // one call lists its stream several times, and each listing is a request per folder on a network volume
+  const listed = new Map<string, readonly string[]>();
+  const documents = (scope: string): readonly string[] => {
+    const entries = listed.get(scope) ?? scopeFiles(root, scope).entries;
+
+    listed.set(scope, entries);
+
+    return entries;
+  };
+
   const read = new Map<string, Uint8Array | "unreadable" | undefined>();
   const bytes = (path: string): Uint8Array | "unreadable" | undefined => {
     if (!read.has(path)) read.set(path, readBytes(join(root, path)));
@@ -102,7 +112,7 @@ export function openSession(root: string): StateSession {
 
       return parsed.get(path);
     },
-    documents: (scope) => scopeFiles(root, scope).entries,
+    documents,
     streams: () =>
       ["works", "archive"].flatMap((folder) =>
         existsSync(join(root, folder))

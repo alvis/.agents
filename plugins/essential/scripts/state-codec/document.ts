@@ -254,8 +254,17 @@ export function decodeDocument<Kind extends DocumentKind>(
   };
 }
 
+/** results of {@link decodeAnyDocument} by kind, path, and source, least recently used first */
+const decodedResults = new Map<string, AnyDecodeResult>();
+
+/** the source characters `decodedResults` keeps: meant to hold a large stream between the checks of one write; a stream that outgrows it is only decoded again */
+const DECODED_LIMIT = 4_000_000;
+
+/** the source characters it holds now */
+let decodedSize = 0;
+
 /**
- * decodes a document whose kind is known only at run time, as one kind's document
+ * decodes a document whose kind is known only at run time, as one kind's document. Every write decodes its whole stream to check the graph, nearly all of it unchanged since the last check, so an unchanged document's result is reused; callers share it and never modify it
  * @param source MDCX source text
  * @param kind kind the document's location binds
  * @param path state-root-relative path, used to locate issues
@@ -266,12 +275,34 @@ export function decodeAnyDocument(
   kind: DocumentKind,
   path: string,
 ): AnyDecodeResult {
-  const result = decodeDocument(source, kind, path);
+  const key = `${kind}\n${path}\n${source}`;
+  const known = decodedResults.get(key);
 
+  if (known !== undefined) {
+    decodedResults.delete(key);
+    decodedResults.set(key, known);
+
+    return known;
+  }
+
+  const decoded = decodeDocument(source, kind, path);
   // TypeScript relates DecodedDocument<DocumentKind> to the per-kind union only up to 25 kinds; the state model has more
-  return result.status === "decoded"
-    ? { status: "decoded", document: result.document as AnyDecodedDocument }
-    : result;
+  const result: AnyDecodeResult =
+    decoded.status === "decoded"
+      ? { status: "decoded", document: decoded.document as AnyDecodedDocument }
+      : decoded;
+
+  decodedResults.set(key, result);
+  decodedSize += key.length;
+
+  for (const oldest of decodedResults.keys()) {
+    if (decodedSize <= DECODED_LIMIT) break;
+
+    decodedResults.delete(oldest);
+    decodedSize -= oldest.length;
+  }
+
+  return result;
 }
 
 /**

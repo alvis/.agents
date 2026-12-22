@@ -78,6 +78,8 @@ describe("transaction replay", () => {
     function send() {
       return new Requests().run(root, "private-session", input, undefined, (_, stage) => {
         calls++;
+        // the receipt alone claims a fresh key, with no lock beside it, and its header is not yet durable
+        expect(readdirSync(directory).map((name) => readFileSync(join(directory, name), "utf8"))).toEqual([""]);
         expect(send().status.code).toBe("reconcile");
         stage(new Map([["works/demo/state.mdcx", "private content"], ["works/demo/journal.mdcx", "private event"]]));
         writeFileSync(join(root, "works/demo/journal.mdcx"), "private event");

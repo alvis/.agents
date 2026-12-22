@@ -128,9 +128,9 @@ const leaseRecovery = "Wait for release, then resend identical arguments with th
 const refusalRecovery = "Read current state and journal, then use a fresh key for a corrected or reconsidered write";
 
 /**
- * Claim a key exclusively before any lease or state write. An incomplete receipt is a
- * permanent stop, including when the writer dies between the transaction and fsync.
- * Store only hashes, state-relative transaction paths and the outcome code.
+ * claims a key exclusively before any lease or state write. An incomplete receipt, an empty one
+ * included, is a permanent stop, including when the writer dies between the transaction and fsync.
+ * Only hashes, state-relative transaction paths and the outcome code are stored
  * @param root the state root
  * @param stream the work stream
  * @param directory where receipts live
@@ -160,14 +160,15 @@ function keyed(
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const info = lstatSync(directory);
     if (!info.isDirectory() || info.uid !== process.getuid?.() || (info.mode & 0o077)) return uncertain();
-    // Serialize inspection and replacement. A stranded lock never authorizes a retry.
-    guard = openSync(lock, "wx", 0o600);
+    // creating the receipt claims a fresh key by itself: until its verdict is written, every other caller finds it incomplete and stops
     try {
       if (binding) fd = openSync(path, "wx", 0o600);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     if (fd === undefined) {
+      // serialize inspection and replacement of an existing receipt; a stranded lock never authorizes a retry
+      guard = openSync(lock, "wx", 0o600);
       try {
         fd = openSync(path, constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
@@ -204,10 +205,15 @@ function keyed(
       ftruncateSync(fd, 0);
     }
     const claim = fd;
-    writeFileSync(claim, scope + "\n" + binding + "\n");
-    fsyncSync(claim);
-    const parent = openSync(directory, "r");
-    try { fsyncSync(parent); } finally { closeSync(parent); }
+    let head = scope + "\n" + binding + "\n";
+    const persist = (text: string): void => {
+      writeFileSync(claim, head + text);
+      fsyncSync(claim);
+      if (!head) return;
+      head = "";
+      const parent = openSync(directory, "r");
+      try { fsyncSync(parent); } finally { closeSync(parent); }
+    };
     let staged: string | undefined;
     const result = execute((documents) => {
       const disk = openSession(root);
@@ -219,16 +225,15 @@ function keyed(
       if (previous && (previous.size !== proof.length || proof.some(([path, before]) => previous!.get(path) !== before)))
         throw new Error("Transaction inputs changed during lease retry");
       staged = JSON.stringify(proof);
-      writeFileSync(claim, staged + "\n");
-      fsyncSync(claim);
+      // durable before the transaction's first write, so a crash from here on leaves an incomplete receipt
+      persist(staged + "\n");
     });
     const { code, effect } = result.status;
     const unchanged = effect === "unchanged";
     if (unchanged || (effect === "committed" && staged)) {
       const verdict = unchanged ? "unchanged:" + code : code;
       const checksum = digest([id, scope, binding, staged ?? "[]", verdict].join("\n"));
-      writeFileSync(claim, (staged ? "" : "[]\n") + verdict + "\n" + checksum + "\n");
-      fsyncSync(claim);
+      persist((staged ? "" : "[]\n") + verdict + "\n" + checksum + "\n");
     }
     const recovery = unchanged ? (code === "lease_lost" && staged ? leaseRecovery : refusalRecovery) : undefined;
     return { ...result, status: { ...result.status, requestId: id, ...(recovery && { recovery }) } };
