@@ -132,7 +132,7 @@
       "label": "Implementation notes",
       "data": "implementation-notes.json",
       "out": "implementation-notes.html",
-      "blurb": "What was built against what was planned, the departures each one owes an account of, and a quiz on what a merger has to understand first."
+      "blurb": "What was built against what was planned, the departures each one owes an account of, and what folds back into the plan."
     },
     {
       "id": "decision-explainer-agents-v1",

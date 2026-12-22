@@ -3,7 +3,7 @@
 <purpose>
 Use this direction when a newcomer needs the decisions a repository already rests on explained before they can work in it, or when someone must understand an ADR a change proposes before agreeing to it. The page answers, per decision, "what problem was this?", "what did we choose, in plain words?", "what else was on the table?", and "what does it mean for what I do on Monday?" — and lets the reader ask for more on any one of them without having to know what to ask.
 
-It is not the [domain explainer](domain-explainer.md), which makes one unfamiliar mechanism concrete so that a decision can be *taken*. This board explains decisions already taken or proposed by a change, many at once, to someone who was not there; it settles nothing. Its questions are follow-ups and a closing quiz, and agreeing to a proposed record belongs to that change's own review.
+It is not the [domain explainer](domain-explainer.md), which makes one unfamiliar mechanism concrete so that a decision can be *taken*. This board explains decisions already taken or proposed by a change, many at once, to someone who was not there; it settles nothing. Its questions are follow-ups, and agreeing to a proposed record belongs to that change's own review.
 </purpose>
 
 ## Entry conditions
@@ -28,8 +28,7 @@ Reached from the [decisions](../../decisions.md) mode, which owns which records 
    - the record itself as a `source` run, with the files it cites;
    - the follow-up question below.
 4. A superseded decision says what replaced it in a `callout` and links the successor's section when both are on the board.
-5. A closing quiz section of `quiz` blocks, each `explains` naming the decision section that teaches it; with range records, a `gate` follows, worded as [the mode's quiz step](../../decisions.md) requires.
-6. A scope note section when the mode left anything out: unresolved selectors, records outside the `--only` set, records set aside, and index mismatches, each with its reason.
+5. A scope note section when the mode left anything out: unresolved selectors, records outside the `--only` set, records set aside, and index mismatches, each with its reason.
 </composition>
 
 ## The follow-up question
