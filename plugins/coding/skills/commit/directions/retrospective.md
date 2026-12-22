@@ -17,7 +17,7 @@ Single flag, three-stage execution. Subsumes the old commit-old `--retrospective
 <stages>
 The skill tries the cheapest mechanism first and falls through. Snapshot `@`, capture its immutable revision and rollback operation before Stage 1, and apply [backup and recovery](../SKILL.md#backup-and-recovery) before any Git fallback rewrite.
 
-Classify affected changes through the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes) before project-script checks.
+Classify affected changes through the [non-code exemption](../../../directions/validation.md#classify-non-code-changes) before project-script checks.
 
 ### Stage 1 — `jj absorb` (content-matching)
 

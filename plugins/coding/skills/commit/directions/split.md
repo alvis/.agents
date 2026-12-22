@@ -113,7 +113,7 @@ jj new
 ## Verification
 
 <verification>
-Apply the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes) before local project checks.
+Apply the [non-code exemption](../../../directions/validation.md#classify-non-code-changes) before local project checks.
 
 After EACH split + describe pair, run:
 
