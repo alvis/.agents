@@ -100,7 +100,7 @@ export const Revision = z.union([
     .regex(/^(?:[0-9a-f]{7,64}|[k-z]{8,32})$/)
     .brand<"Revision">(),
   z.int().positive(),
-]);
+]).meta({ examples: ["de45d685", 7] });
 
 /** a schemeless path or an http(s) URL; any other scheme is unsafe to render as a link */
 export const Uri = z.union([
@@ -158,6 +158,7 @@ export const DocumentLink = z
   .regex(
     /^(?:\.\.\/)*(?:[A-Za-z0-9_][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.mdcx(?:#[A-Za-z0-9_-]+)?$/,
   )
+  .meta({ examples: ["decisions/billing.mdcx"] })
   .brand<"DocumentLink">();
 
 /** link from a stream document to one task in the root `state.mdcx` */
@@ -201,6 +202,7 @@ export const ActorLink = z
 export const EvidenceLink = z
   .string()
   .regex(nodeLink(`ev-${SLUG}`))
+  .meta({ examples: ["state/001-evidence.mdcx#ev-tests"] })
   .brand<"EvidenceLink">();
 
 /** link to one direction node a later direction replaces */

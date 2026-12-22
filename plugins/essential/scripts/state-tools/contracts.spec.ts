@@ -1,8 +1,99 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod@4.6.7";
-import { findSchema, invalidAction, readSchema, streamSchema, updateSchema, wire } from "./contracts.ts";
-
+import { TaskAttributes } from "../state-model/stream.ts";
+import { findSchema, invalidAction, readSchema, streamSchema, TASK_EXAMPLE, updateSchema, wire } from "./contracts.ts";
 import { PLAN_PREVIEW_HINT } from "./stream.ts";
+
+/** nested fields the definitions leave out: the tools fill them in, and only a migrated document holds an `origin` */
+const FILLED = new Set(["hash", "origin"]);
+
+/** a tool's published inputs, by name */
+type Published = Readonly<Record<string, { readonly enum?: readonly string[]; readonly description?: string }>>;
+
+// `searches` describes a batch, whose own fields must not stand in for those of another
+const { searches, ...FIND } = published(findSchema);
+const READ = published(readSchema);
+
+/** the inputs whose notation sends an agent to others, each with the definitions it then reads */
+const REFERRED: Readonly<Record<string, Published>> = {
+  searches: FIND,
+  items: { ...FIND, ...READ },
+  read: { ...FIND, ...READ },
+  pullRequests: { submission: published(streamSchema).submission ?? {} },
+};
+
+/**
+ * publishes a tool's inputs as an agent receives them
+ * @param schema the tool's contract
+ * @returns each input's definition
+ */
+function published(schema: z.ZodType): Published {
+  return wire(schema)["~standard"].jsonSchema.input().properties as Published;
+}
+
+/**
+ * collects what an input may hold
+ * @param node the input's JSON Schema, or one node of it
+ * @returns the name of every nested field, as often as the shapes that hold it, and every fixed value and example
+ */
+function acceptedBy(node: z.core.JSONSchema.BaseSchema): { readonly fields: readonly string[]; readonly values: readonly string[] } {
+  const named = Object.entries(node.properties ?? {}).filter(([name]) => !FILLED.has(name));
+  const inner = [...named.map(([, field]) => field), ...(node.anyOf ?? node.oneOf ?? []), node.items, node.additionalProperties]
+    .filter((child) => typeof child === "object")
+    .map((child) => acceptedBy(child as z.core.JSONSchema.BaseSchema));
+  const fields = [...named.map(([name]) => name), ...inner.flatMap((child) => child.fields)];
+
+  return {
+    // a notation written by hand names a shape once for every place that takes it
+    fields: "notation" in node ? [...new Set(fields)] : fields,
+    values: [...[...(node.enum ?? []), ...(node.const === undefined ? [] : [node.const]), ...((node.examples ?? []) as unknown[]).flat()].map(String), ...inner.flatMap(({ values }) => values)],
+  };
+}
+
+/**
+ * reads what a description shows an agent
+ * @param description the text
+ * @returns the fields written between the braces of its notation, as often as they are, and the values it quotes, or writes bare as a number or `true`
+ */
+function shownBy(description: string): { readonly fields: readonly string[]; readonly values: ReadonlySet<string> } {
+  let depth = 0;
+  const braced = [...description].filter((character) => {
+    const inside = depth > 0;
+
+    if (character === "{") depth++;
+    if (character === "}") depth--;
+
+    return inside || depth > 0;
+  }).join("");
+
+  return {
+    fields: [...braced.matchAll(/(?<=[{ ])(\w+)\??(?=[:,}])/g)].map(([, name]) => name as string),
+    values: new Set([...[...description.matchAll(/"([^"]*)"/g)].flatMap(([, quoted]) => (quoted as string).split("|")), ...(description.match(/\b(?:true|\d+)\b/g) ?? [])]),
+  };
+}
+
+/**
+ * lists what an agent could not learn about an input
+ * @param input the input's JSON Schema
+ * @param description what its own definition says
+ * @param referred the inputs that definition sends an agent to
+ * @returns each nested field, fixed value and example that is not shown; a field two shapes hold has to be shown twice
+ */
+function unshown(input: z.core.JSONSchema.BaseSchema, description: string, referred: Published = {}): readonly string[] {
+  const accepted = acceptedBy(input);
+  const shown = shownBy([description, ...Object.values(referred).map((other) => other.description ?? "")].join("\n"));
+  const values = new Set([...shown.values, ...Object.values(referred).flatMap((other) => other.enum ?? [])]);
+  const fields = [...Object.keys(referred), ...shown.fields];
+  const missing = accepted.fields.filter((name) => {
+    const at = fields.indexOf(name);
+
+    if (at >= 0) fields.splice(at, 1);
+
+    return at < 0;
+  });
+
+  return [...missing, ...accepted.values.filter((value) => !values.has(value))];
+}
 
 describe("state wire contracts", () => {
   it("should keep absolute approval paths out of check-plan", () => {
@@ -57,6 +148,47 @@ describe("state wire contracts", () => {
         },
       });
     }
+  });
+
+  it.each([
+    { tool: "state_find", schema: findSchema },
+    { tool: "state_read", schema: readSchema },
+    { tool: "state_update", schema: updateSchema },
+    { tool: "state_stream", schema: streamSchema },
+  ])("should show every field, fixed value, and example of each $tool input in its own definition", ({ schema }) => {
+    const accepted = z.toJSONSchema(schema, { io: "input" }).properties ?? {};
+    // each op has its own line, checked below
+    const { ops, ...inputs } = accepted;
+    const definitions = published(schema);
+    const missing = Object.entries(inputs).flatMap(([name, input]) => {
+      const { enum: choices, description = "" } = definitions[name] ?? {};
+
+      return choices === undefined ? unshown(input as z.core.JSONSchema.BaseSchema, description, REFERRED[name]).map((item) => `${name}: ${item}`) : [];
+    });
+
+    expect(Object.keys(definitions).toSorted()).toEqual(Object.keys(accepted).toSorted());
+    expect(missing).toEqual([]);
+  });
+
+  it("should show every field, fixed value, and example of each op on its own line", () => {
+    const { ops } = z.toJSONSchema(updateSchema, { io: "input" }).properties as { readonly ops: { readonly items: { readonly anyOf: readonly z.core.JSONSchema.BaseSchema[] } } };
+    const lines = (published(updateSchema).ops?.description ?? "").split("\n");
+    const terms = new Map(lines.flatMap((line) => (/^[A-Z]: /.test(line) ? [[line[0], line] as const] : [])));
+    const missing = ops.items.anyOf.flatMap((op, index) => {
+      const line = lines[index] ?? "";
+      const used = [...line.matchAll(/(?<=[:[])[A-Z](?=[\],}])/g)].map(([term]) => terms.get(term) ?? "");
+      // the lead of ops says which ops take these two
+      const { doc, slug, ...properties } = op.properties ?? {};
+
+      return unshown({ ...op, properties }, [line, ...used].join("\n")).map((item) => `${line}: ${item}`);
+    });
+
+    expect(lines).toHaveLength(ops.items.anyOf.length + terms.size);
+    expect(missing).toEqual([]);
+  });
+
+  it("should show new tasks by an example the state model accepts", () => {
+    expect(TaskAttributes.safeParse(TASK_EXAMPLE).error).toBeUndefined();
   });
 
   it("should report errors on the intended transition and rejects calendar-only read boundaries", () => {

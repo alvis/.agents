@@ -46,7 +46,7 @@ const owners = new Map<string, StreamSession>();
 const requests = new Requests();
 
 /** the tool descriptions point at the one reference that owns the contract */
-const REFERENCE = "Contract: essential:references/state-tools.md.";
+const REFERENCE = "Send what this describes: a refusal names the fix. Read essential:references/state-tools.md only for what neither says.";
 
 /**
  * builds the server
@@ -140,7 +140,7 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
 
   server.registerTool(
     "state_update",
-    { description: `Apply ops atomically. Intents, append and insert need stream and idempotencyKey. ${REFERENCE}`, inputSchema: wire(updateSchema) },
+    { description: `Change state documents. Put every change of one outcome in one call: its reply confirms them, so do not read them back. ${REFERENCE}`, inputSchema: wire(updateSchema) },
     (args, ctx) => {
       const record = takeCallerRecord("state_update", args, { ...records, ...toolUse(ctx) });
 

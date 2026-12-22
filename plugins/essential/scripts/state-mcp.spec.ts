@@ -274,24 +274,6 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { request, call } = await inProcess(fixture());
     const listed = await request("tools/list", {});
     const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-    for (const { inputSchema } of listed.result.tools) {
-      const references = new Map<string, number>();
-      JSON.stringify(inputSchema, (key, value) => {
-        if (value?.format === "date-time") {
-          const utc = new RegExp(value.pattern);
-          expect(utc.test("2026-12-17T15:56:00Z")).toBe(true);
-          expect(utc.test("2026-12-17T15:56:00+01:00")).toBe(false);
-        }
-        if (key === "$ref") {
-          expect(value).toMatch(/^#\/\$defs\/[a-zA-Z]/);
-          const name = value.split("/").pop();
-          expect(inputSchema.$defs[name]).toBeDefined();
-          references.set(name, (references.get(name) ?? 0) + 1);
-        }
-        return value;
-      });
-      for (const name of Object.keys(inputSchema.$defs ?? {})) expect(references.get(name)).toBeGreaterThan(1);
-    }
     const workload = [
       { name: "state_read", args: { stream: WORK, items: [{ view: "brief" }, { view: "runnable" }] } },
       { name: "state_update", args: update },
@@ -485,18 +467,10 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
     const listed = await request("tools/list", {});
     const tool = listed.result.tools.find((candidate: { name: string }) => candidate.name === "state_stream");
-    const property = (key: string) => {
-      const field = tool.inputSchema.properties[key];
-      return field.$ref ? { ...tool.inputSchema.$defs[field.$ref.split("/").pop()], ...field } : field;
-    };
+    const property = (key: string) => tool.inputSchema.properties[key];
 
     expect(property("action").enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "publish", "park", "unpark", "archive"]));
     expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "reason", "retrospective", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
-    expect(property("submission").oneOf).toHaveLength(2);
-    expect(property("completedAt")).toMatchObject({ format: "date-time", examples: ["2026-12-17T15:56:00Z"] });
-    const summary = new RegExp(property("summary").pattern);
-    expect(summary.test("  synced  ")).toBe(true);
-    expect(summary.test(" \t ")).toBe(false);
     expect(property("action").enum).toContain("check-plan");
   });
 

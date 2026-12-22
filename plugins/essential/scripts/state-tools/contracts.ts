@@ -1,10 +1,13 @@
-/** Wire contracts never normalize values. The guard signs the original arguments. */
+/** wire contracts that never normalize values, because the guard signs the original arguments. An agent reads every example here, and the description of each input, named shape, and alternative: `definition.ts` prints them as the published tool definitions */
 import { z } from "zod@4.6.7";
+import { STATE_DOCUMENTS } from "../state-model.ts";
 import { CalendarDate, REF, Revision, Severity, Timestamp, Uri } from "../state-model/scalars.ts";
 import { CompletionAttributes, stream as model } from "../state-model/stream.ts";
+import { publish } from "./definition.ts";
 import { EVENT_TYPES } from "./intents.ts";
 import { PLAN_PREVIEW_HINT, PLAN_SNAPSHOT, STREAM_ACTIONS } from "./stream.ts";
 import { MAX_ITEMS } from "./batch.ts";
+import { OP_LIMIT } from "./update.ts";
 
 const text = (description: string, example?: string) =>
   z
@@ -21,7 +24,7 @@ const slug = z
   .string()
   .regex(REF.slug)
   .meta({ description: "Lowercase hyphenated slug", examples: ["billing"] });
-const stream = slug.meta({ description: "Work ID, defaults to open stream", examples: ["atlas-billing"] }).optional();
+const stream = z.string().regex(REF.slug).describe("Work ID, default the open stream").optional();
 const ref = z
   .string()
   .regex(/^[\w-]+$/)
@@ -33,55 +36,69 @@ const task = z
 const summary = text("Outcome in one line");
 const uri = Uri.meta({
   description: "Stream-relative proof path or HTTP(S) URL",
-  examples: ["goal.mdcx#sc-1", "https://ci.example.org/1"],
+  examples: ["https://ci.example.org/1", "goal.mdcx#sc-1"],
 });
 const proof = z
   .strictObject({
     uri,
     summary: summary.optional(),
-    revision: Revision.meta({ description: "Immutable Git, jj or numeric revision", examples: ["de45d685", 7] }).optional(),
-  })
-  .describe("New proof");
+    revision: Revision.describe("Immutable Git, jj or numeric revision").optional(),
+  });
 const evidence = z
   .array(
     z.union([
       z
         .string()
         .regex(/^#?ev-[a-z0-9]+(?:-[a-z0-9]+)*$/)
-        .meta({ description: "Evidence ref", examples: ["ev-tests", "#ev-tests"] }),
+        .meta({ description: "Evidence ref", examples: ["ev-tests"] }),
       proof,
-    ]),
+    ]).meta({ term: "E", description: "A ref already held, or a new proof" }),
   )
-  .nonempty()
-  .meta({ description: "Existing evidence refs or new proofs", examples: [["ev-tests"], [{ uri: "goal.mdcx#sc-1" }]] });
-const target = { doc: text("Document kind or relative path", "stream").optional(), slug: slug.optional() };
-const scope = { stream, ...target, agent: slug.describe("Agent memory slug").optional() };
+  .nonempty();
+const target = {
+  doc: text(`Kind or path, default stream, which holds the tasks and evidence. Kinds: ${Object.keys(STATE_DOCUMENTS).join(", ")}`).optional(),
+  slug: z.string().regex(REF.slug).describe("One file of a kind that has several").optional(),
+};
+const scope = { stream, ...target, agent: z.string().regex(REF.slug).describe("Agent whose memory it is").optional() };
 const json = z.json();
-const value = z.unknown().refine((item) => json.safeParse(item).success).meta({ description: "JSON attribute value", examples: ["working"] });
-const attrs = z.record(z.string(), value).meta({ description: "Node attributes", examples: [{ status: "working" }] });
+const value = z.unknown().refine((item) => json.safeParse(item).success).describe("JSON attribute value");
+const attrs = z.record(z.string(), value);
+const newAttrs = attrs.meta({ notation: "{…}" });
 const body = z
   .string()
   .describe("Markdown body")
   .optional();
+
+/** the attributes of a new task, the node agents add most */
+export const TASK_EXAMPLE = {
+  summary: "Ship billing",
+  owner: { role: "coding:tech-lead" },
+  status: "planned",
+  required: true,
+  targets: ["src/billing.ts"],
+  dependsOn: ["task-REL01"],
+  acceptance: ["goal.mdcx#sc-1"],
+};
+
 const node = z
-  .strictObject({ type: text("Node type", "state:task"), ref, attrs: attrs.optional(), body })
-  .describe("New state node");
-const owner = text("Responsible agent", "generalist-engineer").optional();
+  .strictObject({ type: text("Node type", "state:task"), ref, attrs: newAttrs.optional(), body })
+  .meta({ term: "N", description: `A task needs every one of attrs ${JSON.stringify(TASK_EXAMPLE).replaceAll(/"(\w+)":/g, "$1:")}; acceptance links criteria of the goal, or is []` });
+const owner = text("Responsible agent").optional();
 const rationale = text("Reason for the choice");
 const decision = {
   decide: slug,
   status: z
     .enum(["proposed", "accepted", "rejected"])
-    .meta({ description: "Decision disposition", examples: ["accepted"] })
+    .describe("Decision disposition")
     .optional(),
 };
 const finding = z
   .strictObject({
-    ref: ref.optional(),
-    severity: Severity.meta({ description: "Priority P0 through P3", examples: ["P2"] }).optional(),
+    ref: ref.meta({ description: "Held finding to update", examples: ["finding-tests"] }).optional(),
+    severity: Severity.describe("Priority P0 through P3").optional(),
     status: z
       .enum(["open", "deferred", "fixed", "acknowledged", "skipped"])
-      .meta({ description: "Finding disposition", examples: ["fixed"] })
+      .describe("Finding disposition")
       .optional(),
     summary: summary.optional(),
     location: text("File and line", "index.ts:1").optional(),
@@ -94,7 +111,7 @@ const finding = z
     recheck: text("Verification step").optional(),
     riskAcceptance: text("Risk approval").optional(),
   })
-  .describe("New finding or update by ref");
+  .meta({ term: "F", description: "ref names a held finding to update. A new one needs severity, summary and status. fixed needs evidence. acknowledged and skipped need rationale, owner and recheck, and at P0 or P1 riskAcceptance, a link to the user's approval of the risk" });
 const affected = {
   affects: list("Affected refs", "task-REL01").optional(),
   invalidates: list("Stale refs", "ev-tests").optional(),
@@ -109,18 +126,18 @@ const ops = [
       .strictObject({ action: text("Override derived action").optional(), owner })
       .describe("Override next step")
       .optional(),
-  }),
+  }).describe("A leaf task is done"),
   z.strictObject({
     finish: task,
-    proof: evidence.element.describe("One evidence citation. Use evidence and summary for outcome details"),
-  }),
+    proof: evidence.element,
+  }).describe("The same, summary derived"),
   z.strictObject({ start: task }),
   z.strictObject({
-    record: z.enum(EVENT_TYPES).meta({ description: "Journal event type", examples: ["sync"] }),
+    record: z.enum(EVENT_TYPES).describe("Journal event type"),
     subject: text("Event subject", "task-REL01"),
     summary,
     evidence: evidence.optional(),
-  }),
+  }).describe("Adds a journal event. finish, start, decide and review add their own"),
   z.strictObject({
     ...decision,
     headline: text("Decision title"),
@@ -138,12 +155,12 @@ const ops = [
   }),
   z.strictObject({
     decide: slug,
-    status: z.literal("accepted").meta({ description: "Accept existing proposal", examples: ["accepted"] }),
+    status: z.literal("accepted"),
     ...affected,
-  }),
+  }).describe("Accepts a held proposal"),
   z.strictObject({
     decide: slug,
-    status: z.literal("rejected").meta({ description: "Reject existing proposal", examples: ["rejected"] }),
+    status: z.literal("rejected"),
   }),
   z.strictObject({
     review: z
@@ -152,46 +169,42 @@ const ops = [
       .meta({ description: "Review area", examples: ["quality", "coding:security"] }),
     findings: z
       .array(finding)
-      .nonempty()
-      .meta({
-        description: "Findings in this area",
-        examples: [[{ summary: "Missing verification", severity: "P2", status: "open" }]],
-      }),
+      .nonempty(),
     round: z
       .int()
       .positive()
       .describe("Review round")
       .optional(),
     reviewer: z
-      .strictObject({ identity: text("Reviewer"), authority: text("Reviewer role") })
-      .meta({ description: "Required for first review", examples: [{ identity: "Eli", authority: "critic" }] })
+      .strictObject({ identity: text("Reviewer", "coding:code-quality-critic"), authority: text("Reviewer role", "critic") })
       .optional(),
     tasks: z
       .array(task)
       .describe("Reviewed tasks")
       .optional(),
-  }),
+  }).describe("reviewer is needed for a new area"),
   z.strictObject({
     ...target,
-    set: text("ref.attribute or @frontmatter", "@nextOwner"),
-    to: value,
-    expect: value.meta({ description: "Optimistic precondition", examples: ["planned"] }).optional(),
-  }),
+    set: text("ref.attribute or @frontmatter", "task-REL01.status"),
+    to: value.meta({ examples: ["working"] }),
+    expect: value.meta({ description: "Value held now", examples: ["planned"] }).optional(),
+  }).describe('or front matter "@nextAction", "@nextOwner". to null removes the attribute, expect is the value held now. blocked also needs task-REL01.unblock set, cancelled needs task-REL01.required set to false. Cancel a task, never remove it'),
   z.strictObject({
     ...target,
-    replace: ref.or(z.string().regex(/^[\w-]+\.body$/)).meta({ description: "Body ref", examples: ["task-REL01.body"] }),
+    replace: z.string().regex(/^[\w-]+(?:\.body)?$/).meta({ description: "Body ref", examples: ["task-REL01.body"] }),
     old: text("Unique substring"),
     new: z.string().describe("Replacement"),
   }),
   z
     .strictObject({ ...target, insert: node, before: ref.optional(), after: ref.optional() })
-    .refine((o) => !!o.before !== !!o.after, "Choose before or after"),
+    .refine((o) => !!o.before !== !!o.after, "Choose before or after")
+    .describe("Needs before or after, never both"),
   z.strictObject({ ...target, append: node, section: text("Heading", "Evidence").optional() }),
   z.strictObject({ ...target, remove: ref }),
   z.strictObject({
     ...target,
-    create: text("New document kind", "discovery"),
-    attrs,
+    create: text("New document kind", "change"),
+    attrs: newAttrs,
     body,
     nodes: z
       .array(node)
@@ -202,11 +215,11 @@ const ops = [
 
 const terms = z
   .union([z.string(), z.array(z.string()).nonempty()])
-  .meta({ description: "One or more terms", examples: [["billing", "tax"]] });
+  .describe("A term or a list, any of which matches");
 const common = {
   stream,
   type: terms.describe("Node types").optional(),
-  where: attrs.meta({ description: "Equality, any-of or negation", examples: [{ status: { not: "done" } }] }).optional(),
+  where: attrs.describe("Attribute filter: a value, a list for any of, or {not:value}").optional(),
   limit: z
     .int()
     .positive()
@@ -223,20 +236,20 @@ const find = {
   semantic: flag("Include meaning matches"),
   in: z
     .union([slug, z.literal("*")])
-    .meta({ description: "Search scope", examples: ["stream", "root", "*", "atlas-billing"] })
+    .describe("stream (default), root, * for every live stream, or a Work ID")
     .optional(),
   archived: flag("Include archives"),
   kinds: list("Document kinds", "stream").optional(),
   phase: z
-    .union([slug, z.strictObject({ not: slug })])
-    .meta({ description: "Include or exclude phase", examples: [{ not: "completed" }] })
+    .union([slug.meta({ examples: ["working"] }), z.strictObject({ not: slug.meta({ examples: ["completed"] }) })])
+    .describe("Stream phase")
     .optional(),
   context: z
     .int()
     .nonnegative()
     .describe("Adjacent nodes")
     .optional(),
-  refersTo: terms.describe("Trace citations").optional(),
+  refersTo: terms.describe("Refs whose citing nodes to trace").optional(),
   depth: z
     .int()
     .positive()
@@ -250,18 +263,17 @@ export const findSchema = z.strictObject({
     .array(z.strictObject({ ...find, label }))
     .min(1)
     .max(MAX_ITEMS)
-    .describe("Batch searches")
+    .meta({ description: `Batch, at most ${MAX_ITEMS}`, notation: "[{any field above, label?}]" })
     .optional(),
 });
 const span = z
-  .strictObject({ from: ref, to: ref })
-  .meta({ description: "Inclusive sibling range", examples: [{ from: "task-REL01", to: "task-REL02" }] });
+  .strictObject({ from: ref, to: ref.meta({ examples: ["task-REL04"] }) });
 const section = z.union([z.string(), z.strictObject({ path: list("Heading path", "Plan") })]);
 const fields = list("Fields to display", "status");
-const time = Timestamp.meta({ description: "UTC instant ending in Z", examples: ["2026-12-17T15:56:00Z"] });
+const time = Timestamp.meta({ examples: ["2026-12-17T15:56:00Z"] });
 const boundary = z
   .union([time, z.string().regex(/^(?!\d{4}-\d{2}-\d{2}$)[\w-]+$/)])
-  .meta({ description: "UTC instant or node ref", examples: ["2026-12-17T15:56:00Z"] })
+  .meta({ description: "UTC instant or node ref", examples: ["2026-12-17T15:56:00Z", "event-1-1"] })
   .optional();
 const neighbor = z.literal(true).describe("Include these neighbors").optional();
 const extra = z.enum(["plan", "cites", "events", "all"]);
@@ -270,25 +282,25 @@ const read = {
   ...scope,
   view: z
     .enum(["brief", "runnable", "outline", "task"])
-    .meta({ description: "Compact preset", examples: ["brief"] })
+    .meta({ description: "brief is the entry read of a stream, runnable the tasks ready to start, outline the headings, task the task of ref with its context" })
     .optional(),
   ref: z
     .union([ref, z.array(ref).nonempty(), span])
-    .meta({ description: "Node selection", examples: [["task-REL01", "task-REL02"]] })
+    .describe("Node selection")
     .optional(),
-  span: span.optional(),
+  span: span.describe("Inclusive sibling range").optional(),
   fields: z
     .union([fields, z.record(z.string(), fields)])
-    .meta({ description: "Fields globally or by type", examples: [{ task: ["status"] }] })
+    .meta({ description: "Attributes to show, or by node type", notation: '["status"] | {task:["status"]}' })
     .optional(),
   section: z
     .union([section, z.array(section)])
-    .meta({ description: "Heading names or paths", examples: [{ path: ["Plan", "Tasks"] }] })
+    .meta({ description: "Headings", notation: '"Tasks" | {path:["Plan", "Tasks"]} | a list of either' })
     .optional(),
-  row: terms.describe("First table cells").optional(),
+  row: terms.describe("Table rows by first cell").optional(),
   around: z
     .strictObject({ parent: neighbor, children: neighbor, cites: neighbor, citedBy: neighbor, journal: neighbor })
-    .meta({ description: "Neighbors of ref", examples: [{ parent: true }] })
+    .describe("Neighbors of ref")
     .optional(),
   since: boundary,
   until: boundary,
@@ -300,7 +312,7 @@ const read = {
   full: flag("Show all fields"),
   include: z
     .union([extra, z.array(extra).nonempty()])
-    .meta({ description: "Task extras", examples: [["plan", "events"]] })
+    .meta({ description: "Added to view task, one or a list", notation: `"${extra.options.join("|")}"` })
     .optional(),
 };
 const items = z
@@ -312,35 +324,28 @@ const items = z
   )
   .min(1)
   .max(MAX_ITEMS)
-  .meta({ description: "Reads or searches", examples: [[{ view: "runnable" }]] })
+  .meta({ description: `Batch, at most ${MAX_ITEMS}`, notation: '[{any field above, label?} | {find:{text:"billing", or other state_find fields}, label?}]' })
   .optional();
 export const readSchema = z.strictObject({ ...read, items });
 export const updateSchema = z
   .strictObject({
     ...scope,
-    idempotencyKey: z.uuid().meta({
-      description: "Fresh UUID. Retry unchanged",
-      examples: ["6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7"],
-    }).optional(),
+    idempotencyKey: z
+      .uuid()
+      .describe("Fresh UUID, needed with an explicit stream by finish, start, record, decide, review, append and insert. Omit it for agent memory and with dryRun. Resend an unanswered call unchanged")
+      .optional(),
     replay: z
       .uuid()
-      .meta({ description: "Request UUID with stream only", examples: ["6a7ea0d6-4015-4abe-a3fc-30bf94cdd0f7"] })
+      .describe("Request UUID, beside stream only, to look up its outcome")
       .optional(),
     dryRun: flag("Preview without lease"),
     ops: z
       .array(z.union(ops))
       .min(1)
-      .max(100)
-      .meta({
-        description: "Ordered atomic operations",
-        examples: [
-          [{ finish: "task-REL01", proof: "ev-tests" }, { start: "task-REL02" }],
-          [{ decide: "billing", status: "accepted" }],
-          [{ review: "quality", findings: [{ ref: "finding-tests", status: "deferred" }] }],
-        ],
-      })
+      .max(OP_LIMIT)
+      .describe(`At most ${OP_LIMIT}, applied in order, all or none. set, replace, insert, append, remove and create also take doc and slug`)
       .optional(),
-    read: items,
+    read: items.unwrap().meta({ description: `Answered after the write, at most ${MAX_ITEMS}`, notation: '[{view:"runnable"} or another state_read item]' }).optional(),
   })
   .refine(
     (input) => (input.replay ? !!input.stream && Object.keys(input).length === 2 : !!input.ops),
@@ -348,7 +353,7 @@ export const updateSchema = z
   );
 
 const textOrPath = z.string();
-const plan = textOrPath.meta({ description: "Multiline text, stream-relative snapshot for check-plan, or absolute path for approve-plan", examples: ["/tmp/approved.md", "# Goal\nShip billing"] });
+const plan = textOrPath.describe("check-plan: text or stream-relative snapshot. approve-plan: text or absolute path, required");
 const completion = CompletionAttributes.options[0].shape;
 const submission = model.nodes["state:submission"].attributes;
 const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
@@ -379,88 +384,60 @@ const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
   park: ["reason", "retrospective"],
   unpark: [],
 };
+
+/**
+ * describes an input by the actions that take it, so a call that sends it elsewhere is not tried first
+ * @param name the input
+ * @param description what it holds
+ * @returns the published description
+ */
+function taken(name: string, description: string): string {
+  const actions = STREAM_ACTIONS.filter((action) => allowed[action].includes(name));
+
+  return `${actions.join(", ")}: ${description}`;
+}
+
 export const streamSchema = z
   .strictObject({
-    action: z.enum(STREAM_ACTIONS).meta({ description: "Lifecycle action", examples: ["status"] }),
+    action: z.enum(STREAM_ACTIONS),
     stream,
     op: z
       .enum(["ensure", "renew", "release", "track", "dirty", "complete"])
-      .meta({ description: "Lease or checkpoint operation", examples: ["ensure"] })
+      .describe("lease: ensure, renew, release. checkpoint: track, dirty, complete")
       .optional(),
-    scope: z.enum(["work", "state"]).describe("check scope, default work").optional(),
-    reason: text("Dirty checkpoint or park reason").optional(),
-    eventId: text("Deduplication key", "sync-1").optional(),
+    scope: z.enum(["work", "state"]).describe(taken("scope", "default work")).optional(),
+    reason: text(taken("reason", "why, needed by dirty and park")).optional(),
+    eventId: text("dirty: deduplication key", "sync-1").optional(),
     generation: z
       .int()
       .nonnegative()
-      .describe("Checkpoint generation")
+      .describe("checkpoint complete: the generation acknowledged")
       .optional(),
-    files: list("Work-relative files", "goal.mdcx").optional(),
+    files: list("checkpoint complete: more reconciled files", "goal.mdcx").optional(),
     plan: plan.optional(),
-    repaired: plan.describe("Format-only repair").optional(),
-    retrospective: textOrPath.meta({ description: "Retrospective text or absolute path", examples: ["/tmp/retrospective.md"] }).optional(),
-    source: text("Approval hook identity", "submission-1").optional(),
-    summary: summary.optional(),
-    next: text("Next action").max(200).optional(),
+    repaired: plan.describe(taken("repaired", "plan with only its format repaired")).optional(),
+    retrospective: textOrPath.describe(taken("retrospective", "text or absolute path, required")).optional(),
+    source: text(taken("source", "the id the approval hook announced, required"), "submission-1").optional(),
+    summary: text(taken("summary", "what happened, required")).optional(),
+    next: text(taken("next", "next action, up to 200 characters")).max(200).optional(),
     skip: z
       .array(z.enum(["journal", "overview", "checkpoint"]))
-      .meta({ description: "Completed handover steps", examples: [["journal"]] })
+      .describe(taken("skip", "steps already landed"))
       .optional(),
-    takeover: flag("Explicit expired lease takeover only"),
-    blockedOn: text("Unresolved blocker").optional(),
-    submission: submission
-      .meta({
-        description: "Coding pull requests or non-coding deliverables and accepter",
-        examples: [
-          {
-            delivery: "non-coding",
-            deliverables: [{ title: "Report", locator: { uri: "report.md" }, reviewed: true }],
-            accepter: "Owner",
-          },
-        ],
-      })
-      .optional(),
-    landing: completion.landing.meta({ description: "Landing evidence links", examples: [["#ev-tests"]] }).optional(),
-    promotion: completion.promotion
-      .meta({ description: "Promotion paths or not-required proof", examples: [{ mode: "not-required", evidence: "#ev-tests" }] })
-      .optional(),
+    takeover: flag(taken("takeover", "take an expired lease, only when the user asked")),
+    blockedOn: text(taken("blockedOn", "the wait or blocker that remains")).optional(),
+    submission: submission.describe(taken("submission", "required")).optional(),
+    landing: completion.landing.meta({ description: taken("landing", "evidence links, required"), examples: [["state/001-evidence.mdcx#ev-tests"]] }).optional(),
+    promotion: completion.promotion.describe(taken("promotion", "required")).optional(),
     pullRequests: submission.options[0].shape.pullRequests
       .meta({
-        description: "Merged pull request updates",
-        examples: [
-          [
-            {
-              number: 1,
-              url: "https://github.com/org/project/pull/1",
-              repository: "org/project",
-              head: "release",
-              status: "merged",
-              mergedRevision: "de45d685",
-            },
-          ],
-        ],
+        description: taken("pullRequests", "each submitted one, now merged"),
+        notation: "[as in submission]",
       })
       .optional(),
-    outlives: completion.outlives
-      .meta({
-        description: "Durable items with owner and carrier",
-        examples: [[{ summary: "Follow up", owner: "Owner", carrier: { uri: "report.md" } }]],
-      })
-      .optional(),
-    decisionDispositions: completion.decisionDispositions
-      .meta({
-        description: "Decision carriers",
-        examples: [[{ decision: "decisions/billing.mdcx", kind: "adr", carrier: { uri: "adr.md" } }]],
-      })
-      .optional(),
-    completedAt: time.optional(),
-  })
-  .meta({
-    examples: [
-      { action: "lease", op: "ensure" },
-      { action: "lease", op: "ensure", takeover: true },
-      { action: "approve-plan", plan: "/tmp/approved.md", source: "submission-1" },
-    ],
+    outlives: completion.outlives.describe(taken("outlives", "what outlives the stream")).optional(),
+    decisionDispositions: completion.decisionDispositions.describe(taken("decisionDispositions", "where each decision now lives")).optional(),
+    completedAt: time.describe(taken("completedAt", "UTC instant, default now")).optional(),
   });
 
 /** Whether a text-or-path field holds multiline text or an absolute path. */
@@ -504,45 +481,14 @@ export function invalidAction(input: z.infer<typeof streamSchema>): string | und
   }
 }
 
-/** Eliminate Zod's optional wrappers. Keep a local definition only when sharing saves bytes. */
-function compact(schema: z.core.JSONSchema.BaseSchema) {
-  const { $defs = {}, ...root } = schema;
-  const counts = new Map<string, number>();
-  JSON.stringify(schema, (key, value) => {
-    if (key === "$ref") counts.set(value, (counts.get(value) ?? 0) + 1);
-    return value;
-  });
-  const names = new Map<string, string>();
-  const shared: Record<string, unknown> = {};
-  function expand(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(expand);
-    if (!value || typeof value !== "object") return value;
-    const { $ref, ...rest } = value as Record<string, unknown>;
-    // Zod can restore inherited patterns after its override. Keep UTC explicit on the final schema.
-    if (rest.format === "date-time") rest.pattern = "Z$";
-    else if (rest.format === "date" || rest.format === "uuid") delete rest.pattern;
-    if (typeof $ref === "string") {
-      const definition = $defs[$ref.split("/").at(-1)!];
-      if (!definition || typeof definition !== "object") throw new Error("Missing schema " + $ref);
-      const known = names.get($ref);
-      if (known) return { $ref: "#/$defs/" + known, ...rest };
-      const resolved = expand(definition) as Record<string, unknown>;
-      const count = counts.get($ref) ?? 1;
-      const name = "s" + names.size.toString(36);
-      const link = { $ref: "#/$defs/" + name };
-      const bytes = (item: unknown) => Buffer.byteLength(JSON.stringify(item));
-      if (count * (bytes(resolved) - bytes(link)) <= bytes({ [name]: resolved })) return { ...resolved, ...rest };
-      names.set($ref, name);
-      shared[name] = resolved;
-      return { ...link, ...rest };
-    }
-    return Object.fromEntries(Object.entries(rest).map(([key, item]) => [key, expand(item)]));
-  }
-  const result = expand(root) as z.core.JSONSchema.BaseSchema;
-  return Object.keys(shared).length ? { ...result, $defs: shared } : result;
-}
+/** nested fields accepted but not published: the tools fill in `hash`, only a migrated document holds an `origin`, and the description of `ops` names `doc` and `slug` once for every operation that takes them */
+const UNPUBLISHED = new Set(["hash", "origin", "doc", "slug"]);
 
-/** Share repeated field definitions on the wire. Validate the original input without applying model transforms to signed arguments. */
+/**
+ * publishes a contract as its short definition, and validates the original input in full without applying model transforms to signed arguments
+ * @param schema the contract of one tool's input
+ * @returns the schema the server registers
+ */
 export function wire<T extends z.ZodType>(schema: T) {
   const standard = schema["~standard"];
   return {
@@ -550,29 +496,7 @@ export function wire<T extends z.ZodType>(schema: T) {
       ...standard,
       jsonSchema: {
         ...standard.jsonSchema,
-        input: () =>
-          compact(z.toJSONSchema(schema, {
-            io: "input",
-            reused: "ref",
-            override({ jsonSchema, zodSchema }) {
-              // Discovery shows formats and examples. Runtime Zod still checks exact syntax and integer bounds.
-              if (jsonSchema.propertyNames && typeof jsonSchema.propertyNames === "object" && jsonSchema.propertyNames.type === "string" && Object.keys(jsonSchema.propertyNames).length === 1)
-                delete jsonSchema.propertyNames;
-              if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
-              if (jsonSchema.enum || jsonSchema.const !== undefined) {
-                delete jsonSchema.type;
-                delete jsonSchema.examples;
-              }
-              if (schema !== (streamSchema as z.ZodType) || !(zodSchema instanceof z.ZodObject) || "action" in zodSchema.shape) return;
-              for (const [name, field] of Object.entries(jsonSchema.properties ?? {})) {
-                if (typeof field !== "object" || !modelFields[name]) continue;
-                const member = zodSchema.shape[name];
-                const sample = modelExamples[name];
-                const examples = sample !== undefined && member.safeParse(sample).success ? { examples: [sample] } : {};
-                jsonSchema.properties![name] = { ...field, description: modelFields[name], ...examples };
-              }
-            },
-          })),
+        input: () => publish(schema, UNPUBLISHED),
       },
       validate(data: unknown) {
         const result = schema.safeParse(data);
@@ -597,47 +521,5 @@ export function wire<T extends z.ZodType>(schema: T) {
     },
   };
 }
-
-/** Describe nested state-model fields without changing the persisted document codec. */
-const modelFields: Record<string, string> = {
-  origin: "Migration provenance",
-  delivery: "Coding or non-coding submission",
-  pullRequests: "Submitted pull requests",
-  source: "Original document locator",
-  migratedAt: "Migration time in UTC",
-  line: "Original line number",
-  legacyId: "Original identifier",
-  legacyPosition: "Original ordinal",
-  original: "Source attributes before migration",
-  uri: "Relative path or HTTP(S) URL",
-  revision: "Immutable Git, jj or numeric revision",
-  hash: "Content receipt digest",
-  number: "Pull request number",
-  url: "Pull request URL",
-  repository: "Repository owner/name",
-  head: "Source branch",
-  status: "Pull request state",
-  mergedRevision: "Landed revision",
-  deliverables: "Items submitted for acceptance",
-  accepter: "Person accepting delivery",
-  title: "Deliverable name",
-  locator: "Deliverable location",
-  reviewed: "Review completed",
-  mode: "Promotion disposition",
-  paths: "Promoted artifacts",
-  evidence: "Evidence link for waived promotion",
-  summary: "Durable item",
-  owner: "Responsible party",
-  carrier: "Durable record location",
-  decision: "Decision document link",
-  kind: "Disposition category",
-};
-
-const modelExamples: Record<string, unknown> = {
-  migratedAt: "2026-12-17T15:56:00Z",
-  uri: "report.md", revision: "de45d685", hash: "file:sha256:" + "a".repeat(64),
-  url: "https://github.com/org/project/pull/1", repository: "org/project", mergedRevision: "de45d685",
-  evidence: "#ev-tests", decision: "decisions/billing.mdcx",
-};
 
 const opNames = new Set(["finish", "start", "decide", "record", "review", "set", "replace", "insert", "append", "remove", "create"]);
