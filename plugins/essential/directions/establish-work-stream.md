@@ -53,7 +53,7 @@ When choosing a location, never select a provider-specific path such as `.claude
 ## Bootstrap state
 
 <bootstrap>
-Run the resolver with the selected ID. After it returns `resolved`, acquire the main-agent lease and invoke the resolver with `--bootstrap` before creating another work artifact. Replace the generated charter placeholders with the settled goal and behavioral requirements.
+Run the resolver with the selected ID. After it returns `resolved`, call `state_stream` `open` with that ID before creating another work artifact; it takes the main-agent lease and bootstraps the stream. The approved plan writes the settled goal and behavioral requirements into the charter.
 
-[state.md](../references/state.md) owns resolution and lifecycle semantics; [lease.md](./lease.md) owns the lease-verified invocation and no-clobber mechanics.
+[state.md](../references/state.md) owns resolution and lifecycle semantics; [lease.md](./lease.md) owns the no-clobber mechanics, the initial content, and the extra step a repository's first stream needs.
 </bootstrap>

@@ -167,12 +167,15 @@ function usage(): string {
   return `usage: state-checkpoint.ts <action> [options]
 
 owner actions:
-  track | dirty | complete
+  track     --work-dir <path> --token <token> --session <id> [--ttl <seconds>]
+  dirty     the arguments of track, and --reason <text> [--event-id <id>]
+  complete  the arguments of track, and --generation <number> [--file <path>]...
 
-hook actions:
-  turn | stop
+hook actions, which read the hook's JSON from standard input:
+  turn
+  stop      [--prompt <path>]
 
-See directions/checkpoint.md for action-specific arguments.`;
+ESSENTIAL_LEASE_TOKEN supplies the token when --token is omitted.`;
 }
 
 /**

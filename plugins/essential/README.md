@@ -21,14 +21,15 @@ Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLA
 | `directions/decisions.md` | When accepting/superseding/closing work-local decisions | Blast-radius sweep, supersession, decision completion gate |
 | `references/approvals.md` | When recording approvals or durable claims that age | The approval binding tuple, freshness metadata |
 | `references/anchors.md` | For non-git anchors or cross-stream initiatives | Anchor declarations, adapter contract, initiative manifests |
-| `./directions/lease.md` | Before main-agent writes | `ensure` choreography, the main-agent-only first-use bootstrap, the lease-verified write path, release moments |
+| `./directions/lease.md` | On `lease_lost`, when bootstrapping a stream, or before writing a file the state tools do not own | Whose lease may be taken and when, the main-agent-only first-use bootstrap, files written outside the tools, release moments |
 | `references/overviews.md` | When reconciling lazy overviews | Proposals-vs-changes, child statuses, deviation provenance |
 | `references/reviews.md` | When writing review artifacts | The seven review areas plus plugin-namespaced areas, finding lifecycle |
 | `references/spec-lifecycle.md` | When materializing or revalidating specs | Mirrors, freshness sweep, completion verification |
 | `references/durable-documentation.md` | Before writing versioned project documentation | Entrypoint authority, capability/domain content, template ownership, terminology, migration |
 | `references/work-memory-topology.md` | When creating, or locating work files | Commented state-root file map |
 | `references/state-model.md` | When reading or writing typed MDCX state | Document kinds, entity blocks, refs, links, and the executable schema authority |
-| `references/state-tools.md` | Before reading, searching, or changing MDCX work state | The four state tools' inputs, ops, intents, replies, caller rules, and recipes |
+| `references/state-tools.md` | Before reading, searching, or changing MDCX work state | What the four state tools' definitions leave out: ops, intents, effects, replies, caller rules, and recipes |
+| `references/state-recovery.md` | When a state call got no answer, was blocked, or landed only in part | Resending keyed writes, lost leases, interrupted parks and plan saves, unidentified Codex calls, receipt retention |
 | `references/local-retrieval.md` | Before searching the repository's own docs, code, or work state for evidence | The `qmd-index ensure` gate, collection choice, typed qmd queries, opening hits before citing, workspace-change search, the `rg` fallback |
 | `./directions/change-control.md` | On a mid-execution finding | Task-local / plan-level / spec-level routing |
 | `./directions/retirement.md` | When promoting, parking, or retiring | Promotion provenance, idle-stream parking, retirement gates |
