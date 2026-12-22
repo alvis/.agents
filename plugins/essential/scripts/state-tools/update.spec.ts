@@ -4,54 +4,30 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { parse, select } from "contextual-markdown@1.1.0";
-import { describe, expect, it, vi } from "vitest";
+import { parse, patch, select } from "contextual-markdown@1.1.0";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createStateTree, edit, example, WORK } from "../state-codec/test-support.ts";
 import { receiptHash } from "../state-codec/receipt.ts";
 import { stateWriter } from "../state-transaction.ts";
 import { stateRead } from "./read.ts";
+import { replaceFile } from "./replace-file.ts";
 import { stageUpdate, stateUpdate } from "./update.ts";
 
 import type { StagedRemoval, StagedWrite, StateWriter, WriteResult } from "../state-transaction.ts";
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { CitedNode, CitingNode, LeaseGrant, NodeInput, UpdateDeps, UpdateOp } from "./update.ts";
 
-// a race the engine cannot be paused for: each hook runs once, at the replace's start or right after its last look
-const race = vi.hoisted(() => ({ atStart: undefined as (() => void) | undefined, afterLook: undefined as (() => void) | undefined }));
+vi.mock("contextual-markdown@1.1.0", async (original) => {
+  const actual = await original<typeof import("contextual-markdown@1.1.0")>();
+
+  return { ...actual, parse: vi.fn(actual.parse), patch: vi.fn(actual.patch) } satisfies Partial<typeof import("contextual-markdown@1.1.0")>;
+});
 
 vi.mock("./replace-file.ts", async (original) => {
-  const module: typeof import("./replace-file.ts") = await original();
-  const once = (key: "atStart" | "afterLook"): void => {
-    const hook = race[key];
+  const actual = await original<typeof import("./replace-file.ts")>();
 
-    race[key] = undefined;
-    hook?.();
-  };
-
-  return {
-    ...module,
-    replaceFile: (target: string, text: string, options: Parameters<typeof module.replaceFile>[2] = {}): boolean => {
-      once("atStart");
-
-      const unchanged = options.unchanged;
-
-      return module.replaceFile(target, text, {
-        ...options,
-        ...(unchanged === undefined
-          ? {}
-          : {
-              unchanged: () => {
-                const result = unchanged();
-
-                once("afterLook");
-
-                return result;
-              },
-            }),
-      });
-    },
-  };
+  return { ...actual, replaceFile: vi.fn(actual.replaceFile) } satisfies Partial<typeof import("./replace-file.ts")>;
 });
 
 const work = `works/${WORK}`;
@@ -708,7 +684,9 @@ describe("fn:stateUpdate", () => {
     it("should refuse an unknown op", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ frobnicate: "x" } as never] }, depsFor(tree));
+      const op: object = { frobnicate: "x" };
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
 
       expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove, create, finish, start, record. See essential:references/state-tools.md");
     });
@@ -981,14 +959,14 @@ describe("fn:stateUpdate", () => {
       const tree = createStateTree();
       const { caller: _, ...deps } = depsFor(tree);
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps as unknown as UpdateDeps);
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps as Partial<UpdateDeps> as UpdateDeps);
 
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: no caller names who sends this write" });
     });
 
     it.each<[string, Partial<Parameters<typeof stateUpdate>[1]>, string]>([
       ["the stream", { ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, "stream"],
-      ["a finish", { ops: [{ finish: "task-JSN", evidence: [] } as unknown as UpdateOp] }, "stream"],
+      ["a finish", { ops: [{ finish: "task-JSN", evidence: [], summary: "Finished" }] }, "stream"],
       ["the approvals", { doc: "approvals", ops: [{ append: { type: "approval", ref: "approval-new-1", attrs: {} } }] }, "approvals"],
       ["the actors by path", { ops: [{ doc: "../../actors.mdcx", remove: "owner" }] }, "actors"],
       ["a new decision", { ops: [{ create: "decision", slug: "new", attrs: {} }] }, "decision"],
@@ -1113,6 +1091,7 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const target = link.endsWith(".mdcx") ? join(outside, "MEMORY.mdcx") : outside;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       mkdirSync(join(outside, "tech-lead"), { recursive: true });
 
       for (const file of [join(outside, "MEMORY.mdcx"), join(outside, "tech-lead/MEMORY.mdcx")]) writeFileSync(file, example("memory"));
@@ -1125,7 +1104,6 @@ describe("fn:stateUpdate", () => {
       expect(result).toEqual({ status: "refused", text: `refused · nothing written: ${link} is a symbolic link; a memory is written only inside the state root` });
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
       expect(readFileSync(join(outside, "tech-lead/MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it("should refuse a memory whose folder became a symbolic link after the call read it", () => {
@@ -1133,6 +1111,7 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
       writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
 
@@ -1151,7 +1130,6 @@ describe("fn:stateUpdate", () => {
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
       expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it.each([
@@ -1172,22 +1150,25 @@ describe("fn:stateUpdate", () => {
       const tree = createStateTree();
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
+      const replace = vi.mocked(replaceFile).getMockImplementation() as typeof replaceFile;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
       writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
 
       // after every check outside the replace, so only its last look before the rename stands between the write and the link
-      race.atStart = () => {
+      vi.mocked(replaceFile).mockImplementationOnce((...call) => {
         rmSync(folder, { recursive: true });
         symlinkSync(outside, folder);
-      };
+
+        return replace(...call);
+      });
 
       const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
 
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
       expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it("should report where a memory landed when its folder became a symbolic link after the last look", () => {
@@ -1195,14 +1176,25 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
       const moved = join(outside, "tech-lead");
+      const replace = vi.mocked(replaceFile).getMockImplementation() as typeof replaceFile;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
 
       // the folder, temporary file included, moves outside the root and a link takes its place, so the rename follows it
-      race.afterLook = () => {
-        renameSync(folder, moved);
-        symlinkSync(moved, folder);
-      };
+      vi.mocked(replaceFile).mockImplementationOnce((target, text, options) =>
+        replace(target, text, {
+          ...options,
+          unchanged: () => {
+            const same = options?.unchanged?.() ?? true;
+
+            renameSync(folder, moved);
+            symlinkSync(moved, folder);
+
+            return same;
+          },
+        }),
+      );
 
       const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
 
@@ -1210,7 +1202,6 @@ describe("fn:stateUpdate", () => {
         status: "write_failed",
         text: `write failed · the memory landed at ${realpathSync(join(moved, "MEMORY.mdcx"))}, not memories/tech-lead/MEMORY.mdcx under the state root; remove it there and resend`,
       });
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it.each(["../tech-lead", "Tech-Lead", "tech-lead/..", ""])("should refuse the agent %j before touching disk", (agent) => {
@@ -1316,9 +1307,10 @@ describe("fn:stateUpdate", () => {
     it("should let expect null match an absent attribute", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-JSN.blockedBy", to: ["task-LFE"], expect: null }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "@blockedOn", to: "The vendor answers", expect: null }] }, depsFor(tree));
 
-      expect(result.status).not.toBe("stale");
+      expect(result.status, result.text).toBe("ok");
+      expect(tree.read(state)).toMatch(/^blockedOn: The vendor answers$/m);
     });
 
     it.each([
@@ -1556,18 +1548,16 @@ describe("fn:stateUpdate", () => {
 
     it("should leave the roll-up alone when the stream has no review.mdcx", () => {
       const tree = createStateTree();
-      const area = `${work}/reviews/correctness.mdcx`;
-      const status = /status: (open|fixed|acknowledged|deferred|skipped)/.exec(tree.read(area))?.[1] as string;
-      const ref = /#(finding-[A-Za-z0-9-]+)/.exec(tree.read(area))?.[1] as string;
 
       rmSync(join(tree.root, work, "review.mdcx"));
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, doc: "review-area", slug: "correctness", ops: [{ set: `${ref}.status`, to: status === "deferred" ? "open" : "deferred" }] },
+        { stream: WORK, doc: "review-area", slug: "correctness", ops: [{ set: "finding-cross-entity.status", to: "deferred" }] },
         depsFor(tree),
       );
 
+      expect(result.status, result.text).toBe("ok");
       expect(result.text).not.toContain("review.mdcx rebuilt");
     });
 
@@ -2059,38 +2049,6 @@ describe("fn:stateUpdate", () => {
       expect(attributesOf(tree.read(state), "ev-new").locator).toEqual({ uri: "state.mdcx" });
     });
 
-    it.each([false, true])("should fill 40 locators on a large stream for less than twice what the same ops cost without them, mutual citation %s", (mutual) => {
-      const tree = createStateTree();
-      const filler = Array.from({ length: 150 }, (_, index) => `:: state:note {topic: evidence, at: 2026-12-05T18:00:00Z, by: user} #note-fill-${index + 1}\n  Line one of note ${index + 1}, with *emphasis* and \`code\`.\n  Line two keeps going [with a link](https://example.com/${index}).\n`).join("\n");
-      const evidence = Array.from({ length: 40 }, (_, index) => `:: state:evidence {summary: Generated ${index + 1}, locator: {uri: ci/runs/${index + 1}/${"artifacts/".repeat(16)}report.json}, inputs: [{uri: ci/runs/0}]} #ev-g${index + 1}\n`).join("\n");
-
-      tree.write(state, tree.read(state).replace(":: state:submission", `${filler}\n${evidence}\n:: state:submission`));
-
-      const timed = (ops: readonly UpdateOp[]): number => {
-        const started = performance.now();
-        const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops }, depsFor(tree));
-
-        expect(result.status).toBe("dry_run");
-
-        return performance.now() - started;
-      };
-      const summaries = Array.from({ length: 40 }, (_, index) => ({ set: `ev-g${index + 1}.summary`, to: "G" }));
-      const locators = Array.from({ length: 40 }, (_, index) => ({
-        set: `ev-g${index + 1}.locator`,
-        to: { uri: mutual && index < 2 ? `state.mdcx#ev-g${2 - index}` : "state.mdcx#task-LFE" },
-      }));
-      // the fastest of three interleaved runs each, because one run on a loaded CI runner, eight workers on four cores, can stall by seconds
-      const runs = Array.from({ length: 3 }, () => [timed(summaries), timed(locators)] as const);
-      const plain = Math.min(...runs.map(([summary]) => summary));
-      const located = Math.min(...runs.map(([, locator]) => locator));
-
-      // the ops cost the same in both calls, so the difference is what filling 40 hashes costs. it is measured against the
-      // plain call, not in milliseconds, because a CI runner is several times slower than a workstation: filling costs about
-      // half the ops here, while a fill that repeats its pass until nothing changes took tens of seconds on a real stream
-      expect(Buffer.byteLength(tree.read(state))).toBeGreaterThan(30_000);
-      expect(located - plain, `plain ${Math.round(plain)} ms, located ${Math.round(located)} ms`).toBeLessThan(2 * plain);
-    }, 300_000);
-
     it("should leave out hashes that cite each other, naming only the cycle's members, and hash a locator that cites one from outside", () => {
       const tree = createStateTree();
 
@@ -2119,6 +2077,29 @@ describe("fn:stateUpdate", () => {
         "ev-a.locator state.mdcx#ev-b left without a hash: what it cites cites it back",
         "ev-b.locator state.mdcx#ev-a left without a hash: what it cites cites it back",
       ]);
+    });
+
+    it("should fill the hashes of 40 locators in one more patch and one more parse, two that cite each other among them", () => {
+      const tree = createStateTree();
+      const refs = Array.from({ length: 40 }, (_, index) => `ev-g${index + 1}`);
+      const evidence = refs.map((ref) => `:: state:evidence {summary: Generated ${ref}, locator: {uri: ci/runs/${ref}.json}, inputs: [{uri: ci/runs/0}]} #${ref}\n`).join("\n");
+      const counted = (ops: readonly UpdateOp[]): { readonly status: string; readonly patches: number; readonly parses: number } => {
+        const patched = vi.mocked(patch).mock.calls.length;
+        const parsed = vi.mocked(parse).mock.calls.length;
+        const { status } = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops }, depsFor(tree));
+
+        return { status, patches: vi.mocked(patch).mock.calls.length - patched, parses: vi.mocked(parse).mock.calls.length - parsed };
+      };
+
+      tree.write(state, tree.read(state).replace(":: state:submission", `${evidence}\n:: state:submission`));
+      // the first call parses the stream's other documents, which later calls find decoded
+      counted([{ set: "ev-g1.summary", to: "First" }]);
+
+      const plain = counted(refs.map((ref) => ({ set: `${ref}.summary`, to: "G" })));
+      const located = counted(refs.map((ref, index) => ({ set: `${ref}.locator`, to: { uri: index < 2 ? `state.mdcx#ev-g${2 - index}` : "state.mdcx#task-LFE" } })));
+
+      expect(plain.status).toBe("dry_run");
+      expect(located).toEqual({ status: "dry_run", patches: plain.patches + 1, parses: plain.parses + 1 });
     });
 
     it("should stamp the update time of every changed document whose root carries one", () => {
@@ -2399,7 +2380,7 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(written).toMatch(/:: state:finding \{[^\n]*\} #finding-lease\n(?: {2}:: common:\n)? {2}The commit trusts the lease\./);
-      expect(locator?.hash).toBe(receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state))).hash);
+      expect(receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state)))).toEqual({ status: "hashed", hash: locator?.hash });
     });
 
     it("should refuse a create that gives one ref twice", () => {
@@ -2892,7 +2873,13 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
+        {
+          stream: WORK,
+          ops: [
+            { set: "task-LFE.summary", to: "Define the typed contract" },
+            { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "main-agent", capability: "essential:state-stream", eventType: "status", subject: WORK, summary: "Define the typed contract" } } },
+          ],
+        },
         {
           ...deps,
           writer: () => (operation) => {
@@ -2904,7 +2891,7 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("unverified");
-      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again\nunverified · state\/journal\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
       expect(result.text).toContain("\n## state.mdcx (on disk)\ntask-LFE · Status: done\nTampered");
       expect(result.text).not.toMatch(/^verified/m);
     });

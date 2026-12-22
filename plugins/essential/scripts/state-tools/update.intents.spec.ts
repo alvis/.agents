@@ -5,26 +5,17 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createStateTree, WORK } from "../state-codec/test-support.ts";
+import { readBatch } from "./read.ts";
 import { workingStream } from "./release-test-support.ts";
 import { stateUpdate } from "./update.ts";
 
 import type { StateTree } from "../state-codec/test-support.ts";
-import type { StateUpdateResult, UpdateDeps, UpdateOp } from "./update.ts";
-
-/** whether `readBatch` throws, so a spec can break every render after the commit */
-const reads = vi.hoisted(() => ({ fail: false }));
+import type { StateUpdateInput, StateUpdateResult, UpdateDeps, UpdateOp } from "./update.ts";
 
 vi.mock("./read.ts", async (original) => {
   const actual = await original<typeof import("./read.ts")>();
 
-  return {
-    ...actual,
-    readBatch: (...parameters: Parameters<typeof actual.readBatch>) => {
-      if (reads.fail) throw new Error("render broke");
-
-      return actual.readBatch(...parameters);
-    },
-  };
+  return { ...actual, readBatch: vi.fn(actual.readBatch) } satisfies Partial<typeof import("./read.ts")>;
 });
 
 const work = `works/${WORK}`;
@@ -36,6 +27,9 @@ const decisionsIndex = `${work}/decisions.mdcx`;
 const decision = (slug: string): string => `${work}/decisions/${slug}.mdcx`;
 const reviewRollUp = `${work}/review.mdcx`;
 const area = (name: string): string => `${work}/reviews/${name}.mdcx`;
+
+/** a finish of the first subtask with one file-backed evidence entry */
+const FINISH_NOTES: UpdateOp = { finish: "task-REL01", evidence: [{ uri: "goal.mdcx#sc-1" }], summary: "Release notes written" };
 
 /**
  * an evidence-log document
@@ -57,9 +51,8 @@ function evidenceNode(ref: string, body = "The run."): string {
   return `\n:: state:evidence {summary: Earlier proof, locator: {uri: "https://ci.example.com/runs/9"}, inputs: [{uri: "https://ci.example.com/runs/9"}]} #${ref}\n  ${body}\n`;
 }
 
-/** a release parent with two subtasks in a chain, and a changelog task waiting on the whole release */
 /**
- * a state tree whose stream is working on the release
+ * a state tree whose stream is working on the release: a parent with two subtasks in a chain, and a changelog task waiting on the whole release
  * @returns the tree
  */
 function releaseTree(): StateTree {
@@ -98,8 +91,15 @@ function depsFor(tree: StateTree): UpdateDeps {
  * @param extra the rest of the call
  * @returns the reply
  */
-function run(tree: StateTree, ops: readonly UpdateOp[], extra: { readonly dryRun?: boolean; readonly read?: readonly object[] } = {}): StateUpdateResult {
-  return stateUpdate(tree.root, { stream: WORK, ops, ...extra } as never, depsFor(tree));
+function run(tree: StateTree, ops: readonly UpdateOp[], extra: Pick<StateUpdateInput, "dryRun" | "read"> = {}): StateUpdateResult {
+  return stateUpdate(tree.root, { stream: WORK, ops, ...extra }, depsFor(tree));
+}
+
+/** breaks every render, which a call makes only after its commit */
+function breakRenders(): void {
+  vi.mocked(readBatch).mockImplementation(() => {
+    throw new Error("render broke");
+  });
 }
 
 /**
@@ -140,9 +140,6 @@ function segmentsIn(source: string): unknown {
   return (select(parse(source), { node: "state:evidence-log" }).find((match) => match.path.length === 0)?.node as { readonly attributes?: { readonly segments?: unknown } } | undefined)?.attributes?.segments;
 }
 
-/** a finish of the first subtask with one file-backed evidence entry */
-const FINISH_NOTES: UpdateOp = { finish: "task-REL01", evidence: [{ uri: "goal.mdcx#sc-1" }], summary: "Release notes written" };
-
 describe("fn:stateUpdate intents", () => {
   describe("finish", () => {
     it("should write the task, its evidence, its event, the roll-up and the next action under one revision, replying with each change and the next runnable task", () => {
@@ -166,7 +163,6 @@ describe("fn:stateUpdate intents", () => {
       });
       expect(segmentsIn(tree.read(evidenceIndex))).toEqual(["001-evidence.mdcx"]);
       expect(attributesOf(source, "task-REL")).toMatchObject({ status: "working" });
-      expect(attributesOf(source, "")).toBeDefined();
       expect(source).toContain("nextAction: \"task-REL02: Tag the release\"");
       expect(source).toContain("nextOwner: devops");
       expect(source).toContain("stateRevision: 8");
@@ -217,46 +213,38 @@ describe("fn:stateUpdate intents", () => {
     it("should keep a committed finish's outcome when a render after the commit fails", () => {
       const tree = releaseTree();
 
-      reads.fail = true;
+      breakRenders();
 
-      try {
-        const result = run(tree, [FINISH_NOTES]);
+      const result = run(tree, [FINISH_NOTES]);
 
-        expect(result.status).toBe("ok");
-        expect(result.text).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
-        expect(result.text).toMatch(/^next runnable not rendered: render broke$/m);
-        expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ status: "done" });
-      } finally {
-        reads.fail = false;
-      }
+      expect(result.status).toBe("ok");
+      expect(result.text).toContain("verified · state.mdcx, state/001-evidence.mdcx, state/evidence.mdcx, state/journal.mdcx");
+      expect(result.text).toMatch(/^next runnable not rendered: render broke$/m);
+      expect(attributesOf(tree.read(state), "task-REL01")).toMatchObject({ status: "done" });
     });
 
     it("should keep an unverified outcome when rendering what disk holds fails", () => {
       const tree = releaseTree();
       const deps = depsFor(tree);
 
-      reads.fail = true;
+      breakRenders();
 
-      try {
-        const result = stateUpdate(
-          tree.root,
-          { stream: WORK, ops: [FINISH_NOTES] },
-          {
-            ...deps,
-            writer: () => (operation) => {
-              if (!("remove" in operation)) tree.write(operation.path, operation.path === state ? `${operation.content}\nStray.\n` : operation.content);
+      const result = stateUpdate(
+        tree.root,
+        { stream: WORK, ops: [FINISH_NOTES] },
+        {
+          ...deps,
+          writer: () => (operation) => {
+            if (!("remove" in operation)) tree.write(operation.path, operation.path === state ? `${operation.content}\nStray.\n` : operation.content);
 
-              return { status: "written" };
-            },
+            return { status: "written" };
           },
-        );
+        },
+      );
 
-        expect(result.status).toBe("unverified");
-        expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
-        expect(result.text).toMatch(/^state\.mdcx \(on disk\) not rendered: render broke$/m);
-      } finally {
-        reads.fail = false;
-      }
+      expect(result.status).toBe("unverified");
+      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+      expect(result.text).toMatch(/^state\.mdcx \(on disk\) not rendered: render broke$/m);
     });
 
     it("should leave the next runnable task to a read the call already asks for", () => {

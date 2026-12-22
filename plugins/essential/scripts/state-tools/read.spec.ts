@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { select } from "contextual-markdown@1.1.0";
 import { describe, expect, it, vi } from "vitest";
 
 import { WORK, createStateTree, edit, example } from "../state-codec/test-support.ts";
@@ -14,28 +15,16 @@ import * as receipt from "../state-codec/receipt.ts";
 
 import type { DocumentKind } from "../state-model.ts";
 
-const failure = vi.hoisted(() => ({ when: undefined as undefined | ((query: Record<string, unknown>) => boolean) }));
-
 vi.mock("contextual-markdown@1.1.0", async (original) => {
   const actual = await original<typeof import("contextual-markdown@1.1.0")>();
 
-  return {
-    ...actual,
-    select: (document: never, query: Record<string, unknown>) => {
-      if (failure.when?.(query)) {
-        failure.when = undefined;
-        throw new Error("library bug");
-      }
-
-      return actual.select(document, query as never);
-    },
-  };
+  return { ...actual, select: vi.fn(actual.select) as typeof actual.select } satisfies Partial<typeof import("contextual-markdown@1.1.0")>;
 });
 
 vi.mock("../state-codec/receipt.ts", async (original) => {
   const actual = await original<typeof import("../state-codec/receipt.ts")>();
 
-  return { ...actual, verifyReceipt: vi.fn(actual.verifyReceipt) };
+  return { ...actual, verifyReceipt: vi.fn(actual.verifyReceipt) } satisfies Partial<typeof import("../state-codec/receipt.ts")>;
 });
 
 const HEAD = `---
@@ -281,7 +270,7 @@ describe("fn:stateRead", () => {
     });
 
     it("should show only the fields asked for, per type when the read returns several", () => {
-      const result = readTree({ type: ["task", "note"], ref: undefined, fields: { task: ["dependsOn"], note: ["topic"] } }, busy);
+      const result = readTree({ type: ["task", "note"], fields: { task: ["dependsOn"], note: ["topic"] } }, busy);
 
       expect(lines(result)).toEqual([
         "task: ref | dependsOn",
@@ -563,7 +552,7 @@ describe("fn:stateRead", () => {
     });
 
     it("should strip markup and escapes from a body", () => {
-      expect(readTree({ ref: "note-a" }, busy).text).toEqual("note-a · Topic: decision · By: user · At: 2026-12-05T18:00:00Z\nKeep reads narrow, see the ADR and a link.".replace("note-a · Topic: decision · By: user · At: 2026-12-05T18:00:00Z\n", "note-a\n"));
+      expect(readTree({ ref: "note-a" }, busy).text).toBe("note-a\nKeep reads narrow, see the ADR and a link.");
     });
   });
 
@@ -582,6 +571,7 @@ describe("fn:stateRead", () => {
       expect(() => readTree({ type: "task", where: { get summary(): string { throw new Error("boom"); } } }, busy)).toThrow("boom");
     });
   });
+
   describe("neighbours of an around read", () => {
     const review = `---
 kind: state
@@ -790,10 +780,15 @@ area: correctness
 
   describe("failures that are not query errors", () => {
     it("should let an error from the library through, whether the query or the time bound raised it", () => {
-      failure.when = (query) => Array.isArray(query.node) && query.node.includes("state:task");
-      expect(() => readTree({ type: "task" }, busy)).toThrow("library bug");
+      const query = vi.mocked(select).getMockImplementation() as typeof select;
 
-      failure.when = (query) => query.ref === "event-1";
+      vi.mocked(select).mockImplementation((document, wanted) => {
+        if (wanted.ref === "event-1" || [wanted.node].flat().includes("state:task")) throw new Error("library bug");
+
+        return query(document, wanted);
+      });
+
+      expect(() => readTree({ type: "task" }, busy)).toThrow("library bug");
       expect(() => readTree({ doc: "journal", type: "event", since: "event-1" }, busy)).toThrow("library bug");
     });
   });
@@ -893,11 +888,7 @@ describe("sparse and unusual documents", () => {
 
     chmodSync(target, 0o000);
 
-    try {
-      expect(openSession(tree.root).bytes(`works/${WORK}/state/working.mdcx`)).toEqual(process.getuid?.() === 0 ? expect.anything() : "unreadable");
-    } finally {
-      chmodSync(target, 0o644);
-    }
+    expect(openSession(tree.root).bytes(`works/${WORK}/state/working.mdcx`)).toEqual(process.getuid?.() === 0 ? expect.anything() : "unreadable");
   });
 });
 
@@ -928,8 +919,6 @@ describe("receipt verification cache", () => {
     const cite = (ref: string): string =>
       `:: state:evidence {summary: ${ref}, locator: {uri: "state.mdcx#note-a", hash: "${zero}"}} #${ref}\n\n`;
     const body = `---\nkind: state\ntype: stream\nschema: essential.state/v1\nworkId: ${WORK}\nrole: root\nphase: working\n---\n# S\n\n:: state:note {topic: x} #note-a\n  n.\n\n${cite("ev-1")}${cite("ev-2")}${cite("ev-3")}`;
-
-    vi.mocked(receipt.verifyReceipt).mockClear();
 
     const result = readTree({ type: "evidence", fields: ["summary", "locator"] }, { [`works/${WORK}/state.mdcx`]: body });
 

@@ -73,19 +73,19 @@ function read(input: StateReadInput) {
 }
 
 describe("evidence in rolling segments", () => {
-  it("reads the segment as a document of the evidence-log kind, and lists the files of the kind", () => {
+  it("should read the segment as a document of the evidence-log kind, and list the files of the kind", () => {
     expect(read({ doc: "evidence-log", slug: "001-evidence", ref: "ev-seg" }).text).toContain("Segment proof of the migration");
     expect(read({ doc: "evidence-log" }).text).toContain("001-evidence");
   });
 
-  it("finds the cited evidence of a task whether it lives in the registry or in a segment", () => {
+  it("should find the cited evidence of a task whether it lives in the registry or in a segment", () => {
     const text = read({ ref: "task-SEG", around: { cites: true } }).text;
 
     expect(text).toContain("Segment proof of the migration");
     expect(text).toContain("Old proof in the registry");
   });
 
-  it("shows the segment evidence in a task view's cites", () => {
+  it("should show the segment evidence in a task view's cites", () => {
     const text = read({ view: "task", ref: "task-SEG", include: "cites" }).text;
 
     expect(text).toContain("Cites:");
@@ -93,14 +93,14 @@ describe("evidence in rolling segments", () => {
     expect(text).toContain("Old proof in the registry");
   });
 
-  it("finds a text hit in a segment, and the task that cites a segment's node", () => {
+  it("should find a text hit in a segment, and the task that cites a segment's node", () => {
     const { root } = tree();
 
     expect(stateFind(root, { stream: WORK, text: "migration", kinds: ["evidence-log"] }).text).toContain("ev-seg");
     expect(stateFind(root, { stream: WORK, refersTo: "ev-seg" }).text).toContain("task-SEG");
   });
 
-  it("does not count a segment's evidence among the registry's tasks", () => {
+  it("should not count a segment's evidence among the registry's tasks", () => {
     expect(read({ view: "brief" }).text).toContain("Tasks: 1 done");
   });
 });

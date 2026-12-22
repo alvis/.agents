@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod@4.6.7";
+
 import { publish } from "./definition.ts";
 
 /** the description one field is published with */
@@ -7,7 +8,7 @@ function described(field: z.ZodType, unpublished?: ReadonlySet<string>): string 
   return (publish(z.strictObject({ field }), unpublished).properties.field as { description?: string }).description;
 }
 
-describe("published tool definitions", () => {
+describe("fn:publish", () => {
   it("should keep the name, type and description of a plain field, and which are required", () => {
     expect(publish(z.strictObject({ stream: z.string().describe("Work ID"), limit: z.int().positive().optional() }))).toEqual({
       type: "object",

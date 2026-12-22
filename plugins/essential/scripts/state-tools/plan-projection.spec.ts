@@ -5,6 +5,7 @@ import { decodeDocument, encodeDocument } from "../state-codec.ts";
 import { buildProjections } from "./plan-projection.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
 
+import type { DocumentInput } from "../state-codec.ts";
 import type { PlanOptions } from "./plan-projection-test-support.ts";
 import type { ProjectionInput } from "./plan-projection.ts";
 
@@ -39,12 +40,12 @@ function built(input: ProjectionInput) {
  * @param text the document
  * @returns the re-encoded text
  */
-function reencoded(kind: "charter" | "stream" | "plan", text: string): string {
+function reencoded<Kind extends "charter" | "stream" | "plan">(kind: Kind, text: string): string {
   const decoded = decodeDocument(text, kind, `works/approved-hook/${kind === "charter" ? "goal" : kind === "stream" ? "state" : "plan"}.mdcx`);
 
   if (decoded.status !== "decoded") throw new Error(JSON.stringify(decoded.issues));
 
-  return encodeDocument(kind, { attributes: decoded.document.attributes as never, blocks: decoded.document.blocks as never });
+  return encodeDocument(kind, decoded.document as DocumentInput<Kind>);
 }
 
 /** one decoded entity, as the specs compare it */
@@ -66,7 +67,7 @@ function entitiesOf(kind: "charter" | "stream" | "plan", text: string): { readon
 
   if (decoded.status !== "decoded") throw new Error(JSON.stringify(decoded.issues));
 
-  return { front: decoded.document.attributes as unknown as Record<string, unknown>, entities: (decoded.document.blocks as unknown as Record<string, unknown>[]).filter((block) => "type" in block) as unknown as Entity[] };
+  return { front: decoded.document.attributes as Record<string, unknown>, entities: decoded.document.blocks.filter((block) => "type" in block) };
 }
 
 describe("fn:buildProjections", () => {
@@ -216,8 +217,7 @@ describe("fn:buildProjections stable ids", () => {
   it("should refuse to hand a cited id to reworded text, naming the id and its citers", () => {
     const outcome = buildProjections(inputOf({}, { plan: REPLACED }));
 
-    expect(outcome).toMatchObject({ status: "refused" });
-    expect((outcome as { findings: string[] }).findings).toEqual([expect.stringMatching(/^sc-1 is cited by state\.mdcx \(\d+\)/)]);
+    expect(outcome).toEqual({ status: "refused", findings: [expect.stringMatching(/^sc-1 is cited by state\.mdcx \(\d+\)/)] });
   });
 
   it("should keep the id and the evidence of a cited requirement the plan marks with its id, and drop the marker from the text", () => {
@@ -230,8 +230,7 @@ describe("fn:buildProjections stable ids", () => {
   it("should refuse a replacement whose only citer is a decision, review, or journal segment", () => {
     const outcome = buildProjections(inputOf({}, { plan: REPLACED, goal: charter("Approved hook.").replaceAll("sc-1", "sc-3"), citations: [{ path: "reviews/eng.md", text: "Finding against sc-3." }] }));
 
-    expect(outcome).toMatchObject({ status: "refused" });
-    expect((outcome as { findings: string[] }).findings).toEqual([expect.stringContaining("reviews/eng.md (1)")]);
+    expect(outcome).toEqual({ status: "refused", findings: [expect.stringContaining("reviews/eng.md (1)")] });
   });
 
   it("should let an id nothing cites follow an edit in place", () => {

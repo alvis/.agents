@@ -477,6 +477,7 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     const decision = `works/${WORK}/decisions/zod-only.mdcx`;
 
     tree.write(decision, tree.read(decision).replace("status: superseded\nsupersededBy: zod-only.mdcx\n", "status: accepted\n"));
+
     expect(tree.read(decision)).toMatch(/^status: accepted$/m);
     expect(tree.read(`works/${WORK}/reviews/correctness.mdcx`)).toMatch(/status: open/);
     expect(tree.read(`works/${WORK}/state/unresolved.mdcx`)).toMatch(/^:: state:question \{(?:(?!resolvedAt).)*\} #q-1$/m);
@@ -659,6 +660,7 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
     parked(tree);
     // the move landed and the process died before the transaction
     renameSync(join(tree.root, "archive", WORK), join(tree.root, "works", WORK));
+
     expect(rootOf(tree, "works").phase).toBe("parked");
 
     const resent = stateStream(sessionOn(tree.root), { action: "unpark", stream: WORK });
