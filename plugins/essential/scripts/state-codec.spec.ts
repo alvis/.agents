@@ -26,6 +26,7 @@ import {
   WORK,
 } from "./state-codec/test-support.ts";
 
+import { decodeAnyDocument } from "./state-codec/document.ts";
 import { linksOf } from "./state-codec/links.ts";
 import { ApprovalLink, DocumentLink, TaskLink } from "./state-model/scalars.ts";
 import { z } from "zod@4.6.7";
@@ -82,6 +83,36 @@ const issue = (
     ...(ref ? { ref } : {}),
     message: expect.any(String),
   });
+
+describe("fn:decodeAnyDocument", () => {
+  const path = "works/atlas-billing/state.mdcx";
+
+  it("should reuse the result of an unchanged document", () => {
+    expect(decodeAnyDocument(example("stream"), "stream", path)).toBe(decodeAnyDocument(example("stream"), "stream", path));
+  });
+
+  it("should decode again once the source, the path, or the kind differs", () => {
+    const first = decodeAnyDocument(example("stream"), "stream", path);
+
+    expect(decodeAnyDocument(`${example("stream")}\n`, "stream", path)).not.toBe(first);
+    expect(decodeAnyDocument(example("stream"), "stream", `archive/${path.slice("works/".length)}`)).toMatchObject({ document: { path: "archive/atlas-billing/state.mdcx" } });
+    expect(decodeAnyDocument(example("stream"), "journal", path).status).toBe("invalid");
+  });
+
+  it("should let go of the results used longest ago, and keep one still in use", () => {
+    const used = decodeAnyDocument(example("stream"), "stream", path);
+    const unused = decodeAnyDocument(example("plan"), "plan", "works/atlas-billing/plan.mdcx");
+
+    // more source than a stream holds, read between two uses of the same document
+    for (let index = 0; index < 50; index++) {
+      decodeAnyDocument(`${index}${"x".repeat(100_000)}`, "plan", "works/atlas-billing/plan.mdcx");
+
+      expect(decodeAnyDocument(example("stream"), "stream", path)).toBe(used);
+    }
+
+    expect(decodeAnyDocument(example("plan"), "plan", "works/atlas-billing/plan.mdcx")).not.toBe(unused);
+  });
+});
 
 describe("fn:isFilesystemMetadata", () => {
   it.each([

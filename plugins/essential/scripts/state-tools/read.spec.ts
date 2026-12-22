@@ -931,6 +931,17 @@ describe("fn:openSession", () => {
 
     expect(session.bytes(`works/${WORK}/state.mdcx`)).toBe(first);
   });
+
+  it("should list a scope's folders once per session", () => {
+    const tree = createStateTree();
+    const session = openSession(tree.root);
+    const first = session.documents(`works/${WORK}`);
+
+    tree.write(`works/${WORK}/decisions/later.mdcx`, "");
+
+    expect(session.documents(`works/${WORK}`)).toBe(first);
+    expect(openSession(tree.root).documents(`works/${WORK}`)).toContain(`works/${WORK}/decisions/later.mdcx`);
+  });
 });
 
 describe("receipt verification cache", () => {
