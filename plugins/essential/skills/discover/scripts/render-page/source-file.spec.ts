@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { malformed, temporaryDirectory } from "../test-support.ts";
 import { readSources, sourcesOf } from "./source-file.ts";
 
 import type { PageData } from "./types.ts";
@@ -14,15 +14,7 @@ import type { PageData } from "./types.ts";
  * @returns the board's data
  */
 function board(blocks: unknown[]): PageData {
-  return { sections: [{ blocks }] } as unknown as PageData;
-}
-
-/**
- * makes an empty directory nothing else writes into
- * @returns its path
- */
-async function scratch(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "asset-test-"));
+  return { sections: [{ blocks }] } as PageData;
 }
 
 describe("fn:sourcesOf", () => {
@@ -33,14 +25,6 @@ describe("fn:sourcesOf", () => {
       { src: "a.svg", type: "svg", path: "sections[0].blocks[0]" },
       { src: "b.png", type: "image", path: "sections[0].blocks[1]" },
     ]);
-  });
-
-  // one drawing used twice is one read, and one entry in the map the renderer
-  // looks it up in
-  it("should name a repeated src once", () => {
-    expect(
-      sourcesOf(board([{ type: "svg", src: "a.svg" }, { type: "svg", src: "a.svg" }])),
-    ).toHaveLength(1);
   });
 
   // the same bytes cannot be both a packed document and an encoded picture,
@@ -54,47 +38,17 @@ describe("fn:sourcesOf", () => {
 
   // a drawing reused as a captioned picture is the same read either way, so
   // refusing the pair would refuse a board that is perfectly satisfiable
-  it("should allow one svg named by both an svg block and an image block", () => {
-    expect(
-      sourcesOf(board([{ type: "svg", src: "a.svg" }, { type: "image", src: "a.svg" }])),
-    ).toHaveLength(1);
+  it.each([
+    ["two svg blocks", "svg"],
+    ["both an svg block and an image block", "image"],
+  ])("should allow one svg named by %s", (_, type) => {
+    expect(sourcesOf(board([{ type: "svg", src: "a.svg" }, { type, src: "a.svg" }]))).toHaveLength(1);
   });
 
   it("should still refuse an svg one block would encode and another inline", () => {
     expect(() =>
       sourcesOf(board([{ type: "svg", src: "a.svg" }, { type: "embed", src: "a.svg" }])),
     ).toThrow(/read as markup by the svg block .* and as packed by this embed block/);
-  });
-
-  it("should find a file a container nests, not only a top-level one", () => {
-    // E-118 — the walk was flat, so a picture behind a disclosure was never
-    // resolved and never inlined; the board then referenced a file it had not
-    // read, and nothing anywhere said why
-    expect(
-      sourcesOf(
-        board([
-          { type: "disclosure", summary: "Detail", blocks: [{ type: "image", src: "deep.png" }] },
-        ]),
-      ),
-    ).toStrictEqual([
-      { src: "deep.png", type: "image", path: "sections[0].blocks[0].blocks[0]" },
-    ]);
-  });
-
-  it("should keep descending however deep the containers go", () => {
-    expect(
-      sourcesOf(
-        board([
-          {
-            type: "disclosure",
-            summary: "Outer",
-            blocks: [
-              { type: "disclosure", summary: "Inner", blocks: [{ type: "svg", src: "a.svg" }] },
-            ],
-          },
-        ]),
-      ).map(({ path }) => path),
-    ).toStrictEqual(["sections[0].blocks[0].blocks[0].blocks[0]"]);
   });
 
   it("should find a picture held by a variant, at the path that item gives it", () => {
@@ -117,6 +71,22 @@ describe("fn:sourcesOf", () => {
     ]);
   });
 
+  it("should keep descending however deep the containers go", () => {
+    expect(
+      sourcesOf(
+        board([
+          {
+            type: "disclosure",
+            summary: "Outer",
+            blocks: [
+              { type: "disclosure", summary: "Inner", blocks: [{ type: "svg", src: "a.svg" }] },
+            ],
+          },
+        ]),
+      ).map(({ path }) => path),
+    ).toStrictEqual(["sections[0].blocks[0].blocks[0].blocks[0]"]);
+  });
+
   it("should ignore blocks that name no file", () => {
     expect(sourcesOf(board([{ type: "prose", text: "hello" }]))).toStrictEqual([]);
   });
@@ -137,13 +107,13 @@ describe("fn:sourcesOf", () => {
       { sections: [{ blocks: [{ type: "disclosure", blocks: "not-an-array" }] }] },
     ],
   ])("should walk past blocks that are not a list, in %s", (_, data) => {
-    expect(sourcesOf(data as unknown as PageData)).toEqual([]);
+    expect(sourcesOf(malformed(data))).toEqual([]);
   });
 });
 
 describe("fn:readSources", () => {
   it("should key the contents by the src the author wrote", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await mkdir(join(base, "art"), { recursive: true });
     await writeFile(join(base, "art", "mark.svg"), "<svg></svg>", "utf8");
 
@@ -153,7 +123,7 @@ describe("fn:readSources", () => {
   });
 
   it("should encode a picture as a data url", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await writeFile(join(base, "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
     expect(await readSources(board([{ type: "image", src: "shot.png" }]), base)).toStrictEqual({
@@ -164,7 +134,7 @@ describe("fn:readSources", () => {
   // smaller than base64 and themeable, which is the whole reason the two are
   // read differently
   it("should inline an image block's svg as markup rather than encoding it", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await writeFile(join(base, "mark.svg"), "<svg>ok</svg>", "utf8");
 
     expect(await readSources(board([{ type: "image", src: "mark.svg" }]), base)).toStrictEqual({
@@ -173,7 +143,7 @@ describe("fn:readSources", () => {
   });
 
   it("should refuse a picture whose extension it cannot name a type for", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await writeFile(join(base, "shot.tiff"), "x", "utf8");
 
     await expect(readSources(board([{ type: "image", src: "shot.tiff" }]), base)).rejects.toThrow(
@@ -182,7 +152,7 @@ describe("fn:readSources", () => {
   });
 
   it("should refuse a picture above its budget, saying what it would cost", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await writeFile(join(base, "big.png"), Buffer.alloc(2 * 1024 * 1024 + 1));
 
     await expect(readSources(board([{ type: "image", src: "big.png" }]), base)).rejects.toThrow(
@@ -191,7 +161,7 @@ describe("fn:readSources", () => {
   });
 
   it("should pack an embed's document rather than reading it verbatim", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
     await writeFile(join(base, "style.css"), "b{color:red}", "utf8");
     await writeFile(
       join(base, "app.html"),
@@ -205,7 +175,7 @@ describe("fn:readSources", () => {
   });
 
   it("should name both the written path and where it looked", async () => {
-    const base = await scratch();
+    const base = await temporaryDirectory();
 
     await expect(readSources(board([{ type: "svg", src: "absent.svg" }]), base)).rejects.toThrow(
       /cannot read "absent.svg" at .*absent\.svg/,

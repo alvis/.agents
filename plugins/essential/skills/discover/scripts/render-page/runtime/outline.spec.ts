@@ -1,23 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { dispositionOf } from "./disposition.ts";
 import { installOutline, sectionState } from "./outline.ts";
 
 import type { AnswerLine } from "./reply.ts";
-
-/** the page the outline is installed over, which the stubbed document searches */
-let root: StubElement;
-
-beforeEach(() => {
-  globalThis.document = {
-    querySelectorAll: (selector: string) => root.querySelectorAll(selector),
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
 
 /** one heading chip and the question field it stands for. */
 interface Asked {
@@ -72,17 +59,29 @@ function line(overrides: Partial<AnswerLine> = {}): AnswerLine {
   };
 }
 
+/**
+ * opens a page for the outline to be installed over
+ * @param parts what the page holds, in document order
+ */
+function openPage(parts: StubElement[]): void {
+  const root = new StubElement("body", {}, parts);
+
+  vi.stubGlobal("document", {
+    querySelectorAll: (selector: string) => root.querySelectorAll(selector),
+  });
+}
+
 /** one answered line, which every disposition other than open reads from */
 const ANSWERED = line({ value: "Yes", touched: true });
 
 describe("fn:installOutline", () => {
   it("should give a heading chip the status and word the answer has", () => {
     const { field, chip, word } = ask("a");
-    root = new StubElement("body", {}, [
+    openPage([
       new StubElement("section", { "data-section": "", "data-section-id": "s" }, [field]),
       chip,
     ]);
-    const paint = installOutline([field as unknown as HTMLElement]);
+    const paint = installOutline([presentAs(field)]);
 
     paint([ANSWERED]);
 
@@ -94,7 +93,7 @@ describe("fn:installOutline", () => {
   it("should say a section is open, then settled, as its questions are answered", () => {
     const [one, two] = [ask("a"), ask("b")];
     const { link: nav, tally } = link("s");
-    root = new StubElement("body", {}, [
+    openPage([
       new StubElement("section", { "data-section": "", "data-section-id": "s" }, [
         one.field,
         // nested in a container, which still belongs to the section holding it
@@ -104,7 +103,7 @@ describe("fn:installOutline", () => {
       two.chip,
       nav,
     ]);
-    const paint = installOutline([one.field, two.field] as unknown as HTMLElement[]);
+    const paint = installOutline(presentAs([one.field, two.field]));
 
     paint([line(), line()]);
     expect([nav.getAttribute("data-nav-state"), tally.textContent]).toEqual(["open", "2 open"]);
@@ -120,7 +119,7 @@ describe("fn:installOutline", () => {
     const [here, there] = [ask("a"), ask("b")];
     const first = link("first");
     const second = link("second");
-    root = new StubElement("body", {}, [
+    openPage([
       new StubElement("section", { "data-section": "", "data-section-id": "first" }, [here.field]),
       new StubElement("section", { "data-section": "", "data-section-id": "second" }, [there.field]),
       here.chip,
@@ -129,7 +128,7 @@ describe("fn:installOutline", () => {
       second.link,
     ]);
 
-    installOutline([here.field, there.field] as unknown as HTMLElement[])([ANSWERED, line()]);
+    installOutline(presentAs([here.field, there.field]))([ANSWERED, line()]);
 
     expect(first.link.getAttribute("data-nav-state")).toBe("settled");
     expect(second.link.getAttribute("data-nav-state")).toBe("open");
@@ -140,11 +139,11 @@ describe("fn:installOutline", () => {
     // drawer link still states where it stands
     const { field } = ask("a");
     const nav = link("s");
-    root = new StubElement("body", {}, [
+    openPage([
       new StubElement("section", { "data-section": "", "data-section-id": "s" }, [field]),
       nav.link,
     ]);
-    const paint = installOutline([field as unknown as HTMLElement]);
+    const paint = installOutline([presentAs(field)]);
 
     paint([line()]);
     expect([nav.link.getAttribute("data-nav-state"), nav.tally.textContent]).toEqual([
@@ -159,14 +158,14 @@ describe("fn:installOutline", () => {
   it("should leave a section that asks nothing with no state and no tally", () => {
     const { field, chip } = ask("a");
     const bare = link("bare");
-    root = new StubElement("body", {}, [
+    openPage([
       new StubElement("section", { "data-section": "", "data-section-id": "s" }, [field]),
       new StubElement("section", { "data-section": "", "data-section-id": "bare" }, []),
       chip,
       bare.link,
     ]);
 
-    installOutline([field as unknown as HTMLElement])([ANSWERED]);
+    installOutline([presentAs(field)])([ANSWERED]);
 
     expect([bare.link.getAttribute("data-nav-state"), bare.tally.textContent]).toEqual([
       "none",

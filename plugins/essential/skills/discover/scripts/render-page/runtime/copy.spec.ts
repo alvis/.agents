@@ -1,10 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installCopy } from "./copy.ts";
 
 /** the throwaway field the fallback copies through. */
-class StubField {
+class CopyField {
   /** the text the field holds */
   value = "";
   /** whether the field refuses typing */
@@ -27,110 +27,76 @@ class StubField {
   }
 }
 
-/** every field the run created, in creation order */
-let fields: StubField[];
-/** what `document.execCommand("copy")` should do */
-let command: () => boolean;
-/** the pending report timer, so a test can run it on demand */
-let expire: (() => void) | null;
-/** what the async clipboard should do, or null where it is absent */
-let clipboard: { writeText(text: string): Promise<void> } | null;
-
-beforeEach(() => {
-  fields = [];
-  command = () => true;
-  expire = null;
-  clipboard = { writeText: () => Promise.resolve() };
-  globalThis.document = {
-    createElement: () => {
-      const field = new StubField();
-      fields.push(field);
-
-      return field;
-    },
-    body: {
-      append: (field: StubField) => {
-        field.attached = true;
-      },
-    },
-    execCommand: () => command(),
-  } as unknown as Document;
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    get: () => (clipboard ? { clipboard } : {}),
-  });
-  globalThis.setTimeout = ((run: () => void) => {
-    expire = run;
-
-    return 0;
-  }) as unknown as typeof setTimeout;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
-
-/** the control and the reply it copies. */
-interface Parts {
+/** the control, and what the page did for it. */
+interface Installed {
   /** the copy control in the collapsed bar */
   button: StubElement;
   /** the span the outcome is reported through */
   status: StubElement;
-  /** the element holding the text to copy */
-  reply: StubElement;
+  /** every throwaway field the run created, in creation order */
+  fields: CopyField[];
+  /** runs the pending report timer, as the browser does once its time is up */
+  expire: () => void;
 }
 
 /**
- * builds the copy control as the renderer emits it
- * @returns the control, its status span, and the reply
+ * presses the copy control as the renderer emits it, and lets the clipboard promise settle
+ * @param page what the browser offers for copying
+ * @param page.writeText what the async clipboard does, or null where it is absent
+ * @param page.command what `document.execCommand("copy")` does
+ * @returns the control and what the page did for it
  */
-function parts(): Parts {
+async function pressCopy({
+  writeText = () => Promise.resolve(),
+  command = () => true,
+}: {
+  writeText?: ((text: string) => Promise<void>) | null;
+  command?: () => boolean;
+}): Promise<Installed> {
+  const fields: CopyField[] = [];
+  const timers: (() => void)[] = [];
+  vi.stubGlobal("document", {
+    createElement: () => {
+      const field = new CopyField();
+      fields.push(field);
+
+      return field;
+    },
+    body: { append: (field: CopyField) => void (field.attached = true) },
+    execCommand: command,
+  });
+  vi.stubGlobal("navigator", writeText ? { clipboard: { writeText } } : {});
+  vi.stubGlobal("setTimeout", (run: () => void) => timers.push(run));
   const status = new StubElement("span", { "data-copy-status": "" });
   const button = new StubElement("button", { "data-copy": "" }, [status]);
   const reply = new StubElement("pre", { "data-reply": "" });
   reply.textContent = "the reply";
+  installCopy(presentAs(button), presentAs(reply));
 
-  return { button, status, reply };
-}
-
-/**
- * presses the control and lets the clipboard promise settle
- * @param button the control to press
- */
-async function pressCopy(button: StubElement): Promise<void> {
   button.dispatch("click");
   await Promise.resolve();
   await Promise.resolve();
+
+  return { button, status, fields, expire: () => timers.forEach((run) => run()) };
 }
 
 describe("fn:installCopy", () => {
   it("should copy the reply and report it without touching the control's own name", async () => {
     // the control is a glyph, so its accessible name has to keep saying what
     // pressing it does while the tick says what pressing it did
-    const { button, status, reply } = parts();
-    const written: string[] = [];
-    clipboard = {
-      writeText: (text) => {
-        written.push(text);
+    const writeText = vi.fn(async (_text: string) => {});
 
-        return Promise.resolve();
-      },
-    };
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
+    const { button, status } = await pressCopy({ writeText });
 
-    await pressCopy(button);
-
-    expect(written).toStrictEqual(["the reply"]);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("the reply");
     expect(status.textContent).toBe("Copied");
     expect(button.dataset.copyState).toBe("copied");
   });
 
   it("should return the control to its resting state once the report expires", async () => {
-    const { button, status, reply } = parts();
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-    await pressCopy(button);
+    const { button, status, expire } = await pressCopy({});
 
-    expire?.();
+    expire();
 
     expect(status.textContent).toBe("");
     expect(button.dataset.copyState).toBeUndefined();
@@ -141,57 +107,51 @@ describe("fn:installCopy", () => {
     // undefined throws before any rejection handler could run. The reply itself
     // may be `display:none` behind the collapsed bar, and a range over a hidden
     // element selects nothing, which would report a copy that never happened
-    const { button, status, reply } = parts();
-    clipboard = null;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
+    const { status, fields } = await pressCopy({ writeText: null });
 
     expect(status.textContent).toBe("Copied");
-    expect(fields[0]?.value).toBe("the reply");
-    expect(fields[0]?.style.cssText).toContain("position:fixed");
-    expect(fields[0]?.selected).toBe(true);
-    expect(fields[0]?.readOnly).toBe(true);
-    expect(fields[0]?.attached).toBe(false);
+    expect(fields).toMatchObject([
+      {
+        value: "the reply",
+        style: { cssText: expect.stringContaining("position:fixed") },
+        selected: true,
+        readOnly: true,
+        attached: false,
+      },
+    ]);
   });
 
   it("should fall back where the async clipboard refuses", async () => {
-    const { button, status, reply } = parts();
-    clipboard = { writeText: () => Promise.reject(new Error("denied")) };
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
+    const { status } = await pressCopy({
+      writeText: () => Promise.reject(new Error("denied")),
+    });
 
     expect(status.textContent).toBe("Copied");
   });
 
   it("should name the shortcut when the field copy fails too, and keep the field while the message shows", async () => {
-    const { button, status, reply } = parts();
-    clipboard = null;
-    command = () => false;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
+    const { button, status, fields, expire } = await pressCopy({
+      writeText: null,
+      command: () => false,
+    });
 
     expect(status.textContent).toBe("Press ⌘C to copy");
     expect(button.dataset.copyState).toBe("manual");
     // the named keys need a selection to act on
     expect(fields[0]?.attached).toBe(true);
 
-    expire?.();
+    expire();
 
     expect(fields[0]?.attached).toBe(false);
   });
 
   it("should read a throwing execCommand as a failed copy, not a crash", async () => {
-    const { button, status, reply } = parts();
-    clipboard = null;
-    command = () => {
-      throw new Error("unsupported");
-    };
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
+    const { status } = await pressCopy({
+      writeText: null,
+      command: () => {
+        throw new Error("unsupported");
+      },
+    });
 
     expect(status.textContent).toBe("Press ⌘C to copy");
   });

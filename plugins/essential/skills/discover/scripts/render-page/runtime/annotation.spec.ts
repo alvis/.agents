@@ -100,19 +100,19 @@ describe("fn:dropExcerpt", () => {
     expect(excerptsOf(held, "scope")).toStrictEqual([{ id: "e2", quote: "b", note: "two" }]);
   });
 
+  it("should do nothing when the note is already gone", () => {
+    const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
+    dropExcerpt(held, "scope", "gone");
+
+    expect(excerptsOf(held, "scope")).toHaveLength(1);
+  });
+
   it("should drop the section key once its last note goes", () => {
     // an empty list reads back as a section that has excerpts
     const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
     dropExcerpt(held, "scope", "e1");
 
     expect("scope" in held.excerpts).toBe(false);
-  });
-
-  it("should do nothing when the note is already gone", () => {
-    const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
-    dropExcerpt(held, "scope", "gone");
-
-    expect(excerptsOf(held, "scope")).toHaveLength(1);
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf, without } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
 import { emptyContext } from "../context.ts";
 
@@ -29,7 +30,7 @@ function withFile(src: string, body: string): PageContext {
   return { ...emptyContext(), files: { [src]: body } };
 }
 
-describe("fn:renderBlock image", () => {
+describe("images", () => {
   it("should draw an encoded picture with its own description", () => {
     const out = html({ type: "image", src: "shot.png", alt: "The orders screen" }, withFile("shot.png", PIXEL));
 
@@ -56,15 +57,17 @@ describe("fn:renderBlock image", () => {
     ).toContain(`<figcaption class="image-caption">Taken 3 June</figcaption>`);
   });
 
-  it("should refuse a picture the CLI layer never read", () => {
-    expect(() => html({ type: "image", src: "absent.png", alt: "a" })).toThrow(/no file was read/);
-  });
-
   // a bare path here would be a subresource, which is exactly what a
   // self-contained board must not carry
   it("should refuse a picture handed over as anything but a data url", () => {
     expect(() => html({ type: "image", src: "shot.png", alt: "a" }, withFile("shot.png", "shot.png"))).toThrow(
       /other than a data URL/,
+    );
+  });
+
+  it("should refuse a picture the CLI layer never read", () => {
+    expect(refusalOf(() => html({ type: "image", src: "absent.png", alt: "a" }))).toMatch(
+      /^b\.src: no file was read for "absent\.png"/,
     );
   });
 
@@ -82,7 +85,7 @@ describe("fn:renderBlock image", () => {
   });
 });
 
-describe("fn:renderBlock embed", () => {
+describe("embedded prototypes", () => {
   const document = "<html><body>hello</body></html>";
   const block = {
     type: "embed",
@@ -116,6 +119,12 @@ describe("fn:renderBlock embed", () => {
 
     expect(out).toContain(`srcdoc="&lt;html&gt;&lt;body&gt;hello&lt;/body&gt;&lt;/html&gt;"`);
     expect(out).not.toContain(`src="app.html"`);
+  });
+
+  it("should refuse a document the CLI layer never packed", () => {
+    expect(refusalOf(() => html({ ...block, src: "absent.html" }))).toMatch(
+      /^b\.src: no file was read for "absent\.html"/,
+    );
   });
 
   it("should draw a button for each viewport, the first already pressed", () => {
@@ -169,18 +178,14 @@ describe("fn:renderBlock embed", () => {
   });
 
   it("should drop the chrome when the author asked for none", () => {
-    expect(embed({ chrome: undefined })).toContain("data-embed-bare");
+    expect(html(without(block, "chrome"), withFile("app.html", document))).toContain("data-embed-bare");
   });
 
   it("should fall back to a stated ratio when no viewport is declared", () => {
-    const out = embed({ viewports: undefined });
+    const out = html(without(block, "viewports"), withFile("app.html", document));
 
     expect(out).toContain("data-embed-fluid");
     expect(out).not.toContain("data-embed-viewport");
-  });
-
-  it("should refuse a document the CLI layer never packed", () => {
-    expect(() => html({ ...block, src: "absent.html" })).toThrow(/no file was read/);
   });
 
   it.each([

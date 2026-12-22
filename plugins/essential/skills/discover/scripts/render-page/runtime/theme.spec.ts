@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import {
   installScheme,
   readScheme,
@@ -47,7 +47,7 @@ describe("fn:installScheme", () => {
   it("should show and apply the saved scheme before any press, and cycle on from it", () => {
     const root = new StubElement("html");
     const button = control();
-    installScheme(button, root, store({ [SCHEME_KEY]: "light" }));
+    installScheme(presentAs(button), presentAs(root), store({ [SCHEME_KEY]: "light" }));
 
     expect(root.attributes["data-theme"]).toBe("light");
     expect(button.children[0].textContent).toBe("Light");
@@ -65,7 +65,7 @@ describe("fn:installScheme", () => {
     const root = new StubElement("html");
     const button = control();
     const kept = store();
-    installScheme(button, root, kept);
+    installScheme(presentAs(button), presentAs(root), kept);
 
     const walked: (string | undefined)[] = [];
     for (let press = 0; press < 4; press += 1) {

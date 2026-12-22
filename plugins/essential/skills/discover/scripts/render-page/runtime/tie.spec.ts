@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installTies } from "./tie.ts";
 
 describe("fn:installTies", () => {
@@ -9,7 +9,7 @@ describe("fn:installTies", () => {
     const card = new StubElement("li", { "data-sync": "pin:1" });
     const tie = new StubElement("span", { "data-sync": "tie:1" });
     const root = new StubElement("div", {}, [pin, card, tie]);
-    installTies(root as unknown as ParentNode);
+    installTies(presentAs(root));
 
     pin.dispatch("mouseenter");
 
@@ -20,7 +20,7 @@ describe("fn:installTies", () => {
   it("should make a tied span reachable without a pointer", () => {
     const term = new StubElement("span", { "data-sync": "term:quorum" });
     const root = new StubElement("div", {}, [term]);
-    installTies(root as unknown as ParentNode);
+    installTies(presentAs(root));
 
     expect(term.tabIndex).toBe(0);
   });

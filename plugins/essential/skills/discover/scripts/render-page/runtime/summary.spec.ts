@@ -1,21 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { paintSummary } from "./summary.ts";
 
 import type { NoteRow } from "./note-view.ts";
 import type { AnswerLine } from "./reply.ts";
 import type { SummaryTargets } from "./summary.ts";
-
-beforeEach(() => {
-  globalThis.document = {
-    createElement: (tag: string) => new StubElement(tag),
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
 
 /** the drawer's elements, and how often the live region was rewritten. */
 interface Drawer {
@@ -37,6 +27,9 @@ interface Drawer {
  * @returns the drawer's elements
  */
 function drawer(template = "{{summary}}\n\n{{answers}}"): Drawer {
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => new StubElement(tag),
+  });
   const list = new StubElement("ul", { "data-summaries": "" });
   const count = new StubElement("p", { "data-unanswered-count": "" });
   const reply = new StubElement("pre", { "data-reply": "", "data-template": template });
@@ -54,11 +47,7 @@ function drawer(template = "{{summary}}\n\n{{answers}}"): Drawer {
   });
 
   return {
-    targets: {
-      list,
-      count,
-      reply,
-    } as unknown as SummaryTargets,
+    targets: presentAs<SummaryTargets>({ list, count, reply }),
     list,
     count,
     reply,
@@ -79,6 +68,7 @@ function line(change: Partial<AnswerLine> = {}): AnswerLine {
     response: "decision",
     recommended: [],
     touched: true,
+    defaults: false,
     ...change,
   };
 }

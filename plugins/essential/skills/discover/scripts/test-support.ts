@@ -3,6 +3,10 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { onTestFinished } from "vitest";
+
+import { RenderError } from "./render-page/error.ts";
+
 /** Result of one Bun subprocess run, mirroring spawnSync's observed fields. */
 interface BunRunResult {
   exitCode: number;
@@ -11,18 +15,54 @@ interface BunRunResult {
 }
 
 /**
- * creates a unique temporary directory for one test's fixtures.
+ * creates a unique temporary directory that is removed when the test calling it finishes.
  * @returns absolute path of the created directory
  */
 export async function temporaryDirectory(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "discover-test-"));
+  const path = await mkdtemp(join(tmpdir(), "discover-test-"));
+  onTestFinished(() => rm(path, { force: true, recursive: true }));
+
+  return path;
 }
 /**
- * removes a directory created by temporaryDirectory.
- * @param path directory to delete along with all of its contents
+ * passes a value off as the type it fails to be.
+ *
+ * a board is JSON written by hand, so the renderer meets shapes the compiler
+ * would never let a caller build. Naming that once keeps the wrong value
+ * visible in the test and the cast out of it.
+ * @param value the wrong value, as the data file would hold it
+ * @returns the same value under the type the code under test asks for
  */
-export async function removeDirectory(path: string): Promise<void> {
-  await rm(path, { force: true, recursive: true });
+export function malformed<T>(value: unknown): T {
+  return value as T;
+}
+/**
+ * copies a record without one of its fields, as an author who forgot it would write it.
+ * @param record the complete record, left as it is
+ * @param field the field to leave out
+ * @returns the copy, which holds no such key at all
+ */
+export function without<T extends object>(record: T, field: keyof T): T {
+  const { [field]: _, ...rest } = record;
+
+  return malformed(rest);
+}
+/**
+ * runs a call that must be refused, and returns what the refusal says.
+ *
+ * only a `RenderError` is a refusal: it is what the command line prints to the
+ * author. Anything else is a crash, so it is thrown again as it came.
+ * @param draw the call under test
+ * @returns the message the author would read
+ */
+export function refusalOf(draw: () => unknown): string {
+  try {
+    draw();
+  } catch (error) {
+    if (error instanceof RenderError) return error.message;
+    throw error;
+  }
+  throw new Error("the call was accepted but should have been refused");
 }
 /**
  * writes one fixture file below a test root, creating parent directories.

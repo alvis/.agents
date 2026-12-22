@@ -1,47 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installJumps, isFolded, reveal } from "./fold.ts";
-
-/** every click handler the installer put on the document. */
-let clicks: ((event: unknown) => void)[];
-
-/** every hashchange handler the installer put on the window. */
-let arrivals: (() => void)[];
-
-/** the elements the stubbed document can find by id. */
-let byId: Record<string, StubElement>;
-
-/** the address bar's fragment, which a test sets before arriving. */
-let hash: string;
-
-beforeEach(() => {
-  clicks = [];
-  arrivals = [];
-  byId = {};
-  hash = "";
-  globalThis.document = {
-    addEventListener: (type: string, handler: (event: unknown) => void) => {
-      if (type === "click") clicks.push(handler);
-    },
-    getElementById: (id: string) => byId[id] ?? null,
-  } as unknown as Document;
-  globalThis.window = {
-    addEventListener: (type: string, handler: () => void) => {
-      if (type === "hashchange") arrivals.push(handler);
-    },
-  } as unknown as Window & typeof globalThis;
-  Object.defineProperty(globalThis, "location", {
-    configurable: true,
-    get: () => ({ hash }),
-  });
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { window?: unknown }).window;
-  delete (globalThis as { location?: unknown }).location;
-});
 
 /**
  * puts a question inside the given number of closed disclosures
@@ -60,13 +20,67 @@ function folded(depth: number): { field: StubElement; folds: StubElement[] } {
   return { field, folds };
 }
 
+/** one jump, as the installer reports it to its caller. */
+interface Jump {
+  target: unknown;
+  link: unknown;
+}
+
+/** a page with the jumps installed over it. */
+interface Page {
+  /** every jump the caller was told of, in order */
+  seen: Jump[];
+  /** clicks an element the way the document would see it, with any modifier the click carried */
+  click: (target: StubElement, modifiers?: Record<string, boolean>) => void;
+  /** moves the address bar to a fragment, as back and forward do */
+  arrive: (hash: string) => void;
+}
+
 /**
- * clicks an element the way the document would see it
- * @param target the element the pointer landed on
- * @param modifiers any modifier the click carried, or `defaultPrevented`
+ * installs the jumps on a page holding one question, `qs-q1`
+ * @param field the question
+ * @param hash the fragment the page loads at
+ * @returns the page
  */
-function click(target: StubElement, modifiers: Record<string, boolean> = {}): void {
-  for (const handler of clicks) handler({ target, ...modifiers });
+function installed(field: StubElement, hash = ""): Page {
+  const clicks: ((event: unknown) => void)[] = [];
+  const arrivals: (() => void)[] = [];
+  const location = { hash };
+  vi.stubGlobal("location", location);
+  vi.stubGlobal("document", {
+    addEventListener: (type: string, handler: (event: unknown) => void) => {
+      if (type === "click") clicks.push(handler);
+    },
+    getElementById: (id: string) => (id === "qs-q1" ? field : null),
+  });
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, handler: () => void) => {
+      if (type === "hashchange") arrivals.push(handler);
+    },
+  });
+  const seen: Jump[] = [];
+  installJumps((target, link) => seen.push({ target, link }));
+
+  return {
+    seen,
+    click: (target, modifiers = {}) =>
+      clicks.forEach((handler) => handler({ target, ...modifiers })),
+    arrive: (next) => {
+      location.hash = next;
+      arrivals.forEach((handler) => handler());
+    },
+  };
+}
+
+/**
+ * installs the jumps over a question inside one closed disclosure
+ * @param hash the fragment the page loads at
+ * @returns the page, the question and its disclosure
+ */
+function wired(hash = ""): Page & { field: StubElement; fold: StubElement } {
+  const { field, folds } = folded(1);
+
+  return { ...installed(field, hash), field, fold: folds[0]! };
 }
 
 describe("fn:isFolded", () => {
@@ -74,14 +88,14 @@ describe("fn:isFolded", () => {
     const { field, folds } = folded(2);
     folds[0]!.open = true;
 
-    expect(isFolded(field as unknown as Element)).toBe(true);
+    expect(isFolded(presentAs(field))).toBe(true);
   });
 
   it("should say a question inside only open disclosures is not", () => {
     const { field, folds } = folded(2);
     for (const fold of folds) fold.open = true;
 
-    expect(isFolded(field as unknown as Element)).toBe(false);
+    expect(isFolded(presentAs(field))).toBe(false);
   });
 });
 
@@ -89,34 +103,16 @@ describe("fn:reveal", () => {
   it("should open every disclosure around an element", () => {
     const { field, folds } = folded(3);
 
-    reveal(field as unknown as Element);
+    reveal(presentAs(field));
 
     expect(folds.map((fold) => fold.open)).toEqual([true, true, true]);
-    expect(isFolded(field as unknown as Element)).toBe(false);
+    expect(isFolded(presentAs(field))).toBe(false);
   });
 });
 
 describe("fn:installJumps", () => {
-  /**
-   * wires a jump over a folded question and reports what the handler saw
-   * @returns the question, its disclosure and every jump the handler was told of
-   */
-  function wired(): {
-    field: StubElement;
-    fold: StubElement;
-    seen: { target: unknown; link: unknown }[];
-  } {
-    const { field, folds } = folded(1);
-    field.attributes.id = "qs-q1";
-    byId["qs-q1"] = field;
-    const seen: { target: unknown; link: unknown }[] = [];
-    installJumps((target, link) => seen.push({ target, link }));
-
-    return { field, fold: folds[0]!, seen };
-  }
-
   it("should open the fold when the pointer lands on something inside the link", () => {
-    const { fold } = wired();
+    const { fold, click } = wired();
     const label = new StubElement("span");
     new StubElement("a", { href: "#qs-q1", class: "q-chip" }, [label]);
 
@@ -126,7 +122,7 @@ describe("fn:installJumps", () => {
   });
 
   it("should tell the caller which question and which link", () => {
-    const { field, seen } = wired();
+    const { field, seen, click } = wired();
     const link = new StubElement("a", { href: "#qs-q1" });
 
     click(link);
@@ -139,7 +135,7 @@ describe("fn:installJumps", () => {
     (modifier) => {
       // a new tab or window, or a click something else has handled: the
       // question is not being arrived at on this page
-      const { fold, seen } = wired();
+      const { fold, seen, click } = wired();
 
       click(new StubElement("a", { href: "#qs-q1" }), { [modifier]: true });
 
@@ -149,7 +145,7 @@ describe("fn:installJumps", () => {
   );
 
   it("should leave every other link alone", () => {
-    const { fold, seen } = wired();
+    const { fold, seen, click } = wired();
 
     click(new StubElement("a", { href: "#s-intro" }));
     click(new StubElement("a", { href: "#qs-gone" }));
@@ -161,28 +157,9 @@ describe("fn:installJumps", () => {
   });
 });
 
-describe("fn:installJumps arriving by fragment", () => {
-  /**
-   * wires the jumps over a folded question the address bar may name
-   * @returns the question, its disclosure and every jump the handler was told of
-   */
-  function wired(): {
-    field: StubElement;
-    fold: StubElement;
-    seen: { target: unknown; link: unknown }[];
-  } {
-    const { field, folds } = folded(1);
-    byId["qs-q1"] = field;
-    const seen: { target: unknown; link: unknown }[] = [];
-    installJumps((target, link) => seen.push({ target, link }));
-
-    return { field, fold: folds[0]!, seen };
-  }
-
+describe("arriving at a question by its address", () => {
   it("should open the question the page loads at, and tell the caller it came by no link", () => {
-    hash = "#qs-q1";
-
-    const { field, fold, seen } = wired();
+    const { field, fold, seen } = wired("#qs-q1");
 
     // the browser scrolled to the summary before any script ran, so the card
     // is brought into view again once it is open
@@ -194,10 +171,9 @@ describe("fn:installJumps arriving by fragment", () => {
   });
 
   it("should take the same step when back or forward lands on a question", () => {
-    const { field, fold, seen } = wired();
+    const { field, fold, seen, arrive } = wired();
 
-    hash = "#qs-q1";
-    for (const arrive of arrivals) arrive();
+    arrive("#qs-q1");
 
     expect(fold.open).toBe(true);
     expect(field.scrolled).toBe(true);
@@ -206,23 +182,17 @@ describe("fn:installJumps arriving by fragment", () => {
 
   it("should not pull a reader back to a question that was never folded, but still tell the caller", () => {
     const field = new StubElement("fieldset");
-    byId["qs-q1"] = field;
-    hash = "#qs-q1";
-    const seen: unknown[] = [];
 
-    installJumps((target) => seen.push(target));
+    const { seen } = installed(field, "#qs-q1");
 
     expect(field.scrolled).toBe(false);
-    expect(seen).toEqual([field]);
+    expect(seen).toEqual([{ target: field, link: null }]);
   });
 
   it("should leave every other fragment, and an empty one, alone", () => {
-    const { field, fold, seen } = wired();
+    const { field, fold, seen, arrive } = wired();
 
-    for (const other of ["", "#s-intro", "#qs-gone"]) {
-      hash = other;
-      for (const arrive of arrivals) arrive();
-    }
+    for (const other of ["", "#s-intro", "#qs-gone"]) arrive(other);
 
     expect(fold.open).toBe(false);
     expect(field.scrolled).toBe(false);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RenderError } from "./error.ts";
+import { refusalOf } from "../test-support.ts";
 import { renderTheme } from "./theme.ts";
 
 /**
@@ -71,7 +71,7 @@ describe("fn:renderTheme", () => {
   });
 
   it("should refuse a theme that is not an object", () => {
-    expect(() => css([])).toThrow(RenderError);
+    expect(refusalOf(() => css([]))).toBe("theme: required object, received []");
     expect(() => css("dark")).toThrow("theme: required object");
   });
 
@@ -125,7 +125,7 @@ describe("fn:renderTheme", () => {
 
   it("should refuse a token value that fetches through a function url( never named", () => {
     // E-114 — the denylist this replaced blocked `url(` and nothing else, so a
-    // board broke R6 with a token value and the suite had nothing to say
+    // board could still fetch through any other function
     expect(() =>
       css({ light: { "--ui-canvas": 'image-set("https://evil.example/bg.png" 1x)' } }),
     ).toThrow('theme.light.--ui-canvas: "image-set(" is not a permitted function');

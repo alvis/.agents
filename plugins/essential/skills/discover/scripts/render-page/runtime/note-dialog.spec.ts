@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installNoteDialog } from "./note-dialog.ts";
 
 import type { NoteRequest, NoteResult } from "./note-dialog.ts";
 
 /** the note field, with the caret surface the runtime moves. */
-class StubField extends StubElement {
+class NoteField extends StubElement {
   /** where the caret was last put, as `[start, end]` */
   caret: [number, number] | null = null;
 
@@ -34,7 +34,7 @@ interface Parts {
   /** the passage the note is about */
   quote: StubElement;
   /** the field the note is written in */
-  text: StubField;
+  text: NoteField;
   /** the control that removes the note */
   remove: StubElement;
   /** the control that abandons the edit */
@@ -50,7 +50,7 @@ interface Parts {
 function parts(): Parts {
   const title = new StubElement("h2", { "data-note-title": "" });
   const quote = new StubElement("q", { "data-note-quote": "" });
-  const text = new StubField();
+  const text = new NoteField();
   const remove = new StubElement("button", { "data-note-remove": "" });
   const cancel = new StubElement("button", { "data-note-cancel": "" });
   const form = new StubElement("form", { "data-note-form": "" }, [
@@ -92,7 +92,7 @@ function open(change: Partial<NoteRequest> = {}): Parts & {
   answer: Promise<NoteResult | null>;
 } {
   const held = parts();
-  const ask = installNoteDialog(held.dialog as unknown as HTMLDialogElement);
+  const ask = installNoteDialog(presentAs(held.dialog));
 
   return { ...held, answer: ask(request(change)) };
 }
@@ -192,7 +192,7 @@ describe("fn:installNoteDialog", () => {
 
   it("should settle the previous request when opened again", async () => {
     const held = parts();
-    const ask = installNoteDialog(held.dialog as unknown as HTMLDialogElement);
+    const ask = installNoteDialog(presentAs(held.dialog));
     const first = ask(request());
 
     ask(request({ title: "Note on Intro" }));

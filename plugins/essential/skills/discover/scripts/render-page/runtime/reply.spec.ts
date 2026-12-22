@@ -75,15 +75,15 @@ describe("fn:decisionAnswer", () => {
     expect(decisionAnswer("approve", "stale note")).toBe("Approve");
   });
 
+  it("should count a bare change, because the note is prompted not required", () => {
+    expect(decisionAnswer("change", "")).toBe("Change");
+    expect(decisionAnswer("change", "   \n  ")).toBe("Change");
+  });
+
   it("should carry a change note into the answer", () => {
     expect(decisionAnswer("change", "hold the flag open")).toBe(
       "Change — hold the flag open",
     );
-  });
-
-  it("should count a bare change, because the note is prompted not required", () => {
-    expect(decisionAnswer("change", "")).toBe("Change");
-    expect(decisionAnswer("change", "   \n  ")).toBe("Change");
   });
 
   it("should print the words a board put on its buttons", () => {
@@ -138,7 +138,7 @@ describe("fn:formatNotes", () => {
   });
 });
 
-describe("fn:formatNotes location", () => {
+describe("where a note in the reply says it was taken", () => {
   it("should say which section title and question a selection note sits in", () => {
     // the reply is read away from the page, so a note has to carry enough to
     // find its passage again without it

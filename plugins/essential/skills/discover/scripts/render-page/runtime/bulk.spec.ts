@@ -1,28 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installBulkApprove } from "./bulk.ts";
-
-/** what the reader answered the confirm with. */
-let agrees: boolean;
-/** what the confirm asked. */
-let asked: string;
-
-beforeEach(() => {
-  agrees = true;
-  asked = "";
-  globalThis.window = {
-    confirm: (message: string) => {
-      asked = message;
-
-      return agrees;
-    },
-  } as unknown as Window & typeof globalThis;
-});
-
-afterEach(() => {
-  delete (globalThis as { window?: unknown }).window;
-});
 
 /**
  * builds a decision question
@@ -71,19 +50,31 @@ function choice(checked = "", recommends = true): StubElement {
 /**
  * installs the offer over some questions
  * @param fields the questions
- * @returns the button and the repaint
+ * @param agrees what the reader answers the confirm with
+ * @returns the button, the repaint, and what each confirm asked
  */
-function install(fields: StubElement[]): {
+function install(
+  fields: StubElement[],
+  agrees = true,
+): {
   button: StubElement;
   paint: () => void;
+  asked: string[];
 } {
   const button = new StubElement("button");
+  const asked: string[] = [];
+  vi.stubGlobal("window", {
+    confirm: (message: string) => {
+      asked.push(message);
+
+      return agrees;
+    },
+  });
 
   return {
     button,
-    paint: installBulkApprove(button as unknown as HTMLElement, [
-      ...(fields as unknown as HTMLElement[]),
-    ]),
+    paint: installBulkApprove(presentAs(button), presentAs(fields)),
+    asked,
   };
 }
 
@@ -150,13 +141,14 @@ describe("fn:installBulkApprove", () => {
   });
 
   it("should say how many it will answer before it answers them", () => {
-    install([decision(), choice()]).button.click();
+    const { button, asked } = install([decision(), choice()]);
 
-    expect(asked).toContain("2 questions");
+    button.click();
+
+    expect(asked).toEqual([expect.stringContaining("2 questions")]);
   });
 
   it("should do nothing when the reader declines", () => {
-    agrees = false;
     const fields = [decision()];
     let pressed = false;
     fields[0]!
@@ -165,7 +157,7 @@ describe("fn:installBulkApprove", () => {
         pressed = true;
       });
 
-    install(fields).button.click();
+    install(fields, false).button.click();
 
     expect(pressed).toBe(false);
   });

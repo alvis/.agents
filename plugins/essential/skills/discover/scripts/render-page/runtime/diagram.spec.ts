@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installMermaid } from "./diagram.ts";
 
 /**
@@ -22,7 +22,7 @@ function figure(source: string): StubElement {
  * @param message what Mermaid reports when asked to render
  */
 function page(graph: StubElement, message: string): void {
-  globalThis.document = {
+  vi.stubGlobal("document", {
     documentElement: graph,
     querySelectorAll: () => [graph],
     // the theme is resolved by painting each token onto a canvas, so the
@@ -39,27 +39,21 @@ function page(graph: StubElement, message: string): void {
             }),
           }
         : new StubElement(tag),
-  } as unknown as Document;
-  (globalThis as { getComputedStyle?: unknown }).getComputedStyle = () => ({
-    getPropertyValue: () => "#000000",
   });
-  (globalThis as { MutationObserver?: unknown }).MutationObserver = class {
-    observe(): void {
-      return undefined;
-    }
-  };
-  (globalThis as { mermaid?: unknown }).mermaid = {
+  vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "#000000" }));
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      observe(): void {
+        return undefined;
+      }
+    },
+  );
+  vi.stubGlobal("mermaid", {
     initialize: () => undefined,
     render: () => Promise.reject(new Error(message)),
-  };
+  });
 }
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
-  delete (globalThis as { MutationObserver?: unknown }).MutationObserver;
-  delete (globalThis as { mermaid?: unknown }).mermaid;
-});
 
 describe("fn:installMermaid", () => {
   // Mermaid quotes the offending line of the diagram back in its message, so
@@ -69,7 +63,7 @@ describe("fn:installMermaid", () => {
     const graph = figure("flowchart TD\n  A --> B");
     page(graph, '<img src=x onerror="alert(1)">');
 
-    await installMermaid(graph);
+    await installMermaid(presentAs(graph));
 
     const [canvas] = graph.children;
     const [notice] = canvas!.children;

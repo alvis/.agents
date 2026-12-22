@@ -1,7 +1,7 @@
 import { mkdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { encodeDocument } from "../../../../../scripts/state-codec.ts";
 import {
@@ -14,7 +14,6 @@ import {
 import { readTree } from "./read.ts";
 import {
   fixture,
-  removeDirectory,
   temporaryDirectory,
 } from "../../test-support.ts";
 
@@ -22,9 +21,6 @@ import type { Phase } from "../../../../../scripts/state-model.ts";
 
 /** the moment every case below is read at. */
 const NOW = new Date("2026-12-06T12:00:00Z");
-
-/** the tree each case builds its fixtures under. */
-let root: string;
 
 /**
  * encodes a link-free root registry the codec accepts
@@ -53,29 +49,38 @@ function registry(workId: string, phase: Phase, updated = "2026-12-06T09:00:00Z"
 
 /**
  * writes one workstream's root registry
+ * @param root the tree
  * @param at the stream directory, relative to the tree
  * @param phase the lifecycle phase it reports
  * @param updated when it says it was last written
  * @returns the file's path
  */
-async function stream(at: string, phase: Phase, updated?: string): Promise<string> {
+async function stream(
+  root: string,
+  at: string,
+  phase: Phase,
+  updated?: string,
+): Promise<string> {
   return fixture(root, `${at}/state.mdcx`, registry(at.split("/").at(-1)!, phase, updated));
 }
 
-beforeEach(async () => {
-  root = await temporaryDirectory();
+/**
+ * creates an empty tree under a home of its own, removed when the test ends
+ * @returns the tree, which is also the reader's home
+ */
+async function openTree(): Promise<string> {
+  const root = await temporaryDirectory();
   // the home state root is `~/.agents/states`, so the fixture home is the temp root
   vi.stubEnv("HOME", root);
-});
 
-afterEach(async () => {
-  await removeDirectory(root);
-});
+  return root;
+}
 
 describe("fn:readTree", () => {
   it("should name the project by its key under the home state root", async () => {
+    const root = await openTree();
     const stateRoot = ".agents/states/GitHub.com/Some Org/Some.Project";
-    await stream(`${stateRoot}/works/one`, "working");
+    await stream(root, `${stateRoot}/works/one`, "working");
 
     const tree = await readTree(join(root, stateRoot), NOW);
 
@@ -85,14 +90,16 @@ describe("fn:readTree", () => {
   });
 
   it("should not treat a repository's own .agents/states folder as the home state root", async () => {
+    const root = await openTree();
     const stateRoot = "repos/.agents/states/github.com/alvis/presetter";
-    await stream(`${stateRoot}/works/one`, "working");
+    await stream(root, `${stateRoot}/works/one`, "working");
 
     expect((await readTree(join(root, stateRoot), NOW)).project).toBe("presetter");
   });
 
   it("should name a tree outside the home layout by its own folder", async () => {
-    await stream("Plain Tree/works/one", "working");
+    const root = await openTree();
+    await stream(root, "Plain Tree/works/one", "working");
 
     expect((await readTree(join(root, "Plain Tree"), NOW)).project).toBe("plain-tree");
   });
@@ -109,8 +116,9 @@ describe("fn:readTree", () => {
   });
 
   it("should read every live workstream, in a fixed order", async () => {
-    await stream("works/zulu", "working");
-    await stream("works/alpha", "reviewing");
+    const root = await openTree();
+    await stream(root, "works/zulu", "working");
+    await stream(root, "works/alpha", "reviewing");
 
     const tree = await readTree(root, NOW);
 
@@ -121,8 +129,9 @@ describe("fn:readTree", () => {
   });
 
   it("should never look in the archive, whatever it holds", async () => {
-    await stream("works/live", "working");
-    await stream("archive/retired", "working");
+    const root = await openTree();
+    await stream(root, "works/live", "working");
+    await stream(root, "archive/retired", "working");
     await fixture(root, "archive/legacy/state.md", "# Work state\n");
 
     const tree = await readTree(root, NOW);
@@ -134,13 +143,15 @@ describe("fn:readTree", () => {
   });
 
   it("should keep a finished stream that was touched inside the window", async () => {
-    await stream("works/just-done", "completed", "2026-12-03T12:00:00Z");
+    const root = await openTree();
+    await stream(root, "works/just-done", "completed", "2026-12-03T12:00:00Z");
 
     expect((await readTree(root, NOW)).streams.map(({ id }) => id)).toStrictEqual(["just-done"]);
   });
 
   it("should set aside a finished stream nobody has touched for three days", async () => {
-    await stream("works/long-done", "completed", "2026-12-03T11:59:00Z");
+    const root = await openTree();
+    await stream(root, "works/long-done", "completed", "2026-12-03T11:59:00Z");
 
     const tree = await readTree(root, NOW);
 
@@ -149,13 +160,15 @@ describe("fn:readTree", () => {
   });
 
   it("should keep an unfinished stream however old it is", async () => {
-    await stream("works/stalled", "working", "2026-01-01T00:00:00Z");
+    const root = await openTree();
+    await stream(root, "works/stalled", "working", "2026-01-01T00:00:00Z");
 
     expect((await readTree(root, NOW)).streams.map(({ id }) => id)).toStrictEqual(["stalled"]);
   });
 
   it("should set aside a legacy state.md as needing migration, and still read the rest", async () => {
-    await stream("works/live", "working");
+    const root = await openTree();
+    await stream(root, "works/live", "working");
     await fixture(root, "works/old/state.md", "# Work state\n\n- Phase: `working`\n");
 
     const tree = await readTree(root, NOW);
@@ -167,6 +180,7 @@ describe("fn:readTree", () => {
   });
 
   it("should set aside a registry the codec refuses, with the codec's issue", async () => {
+    const root = await openTree();
     await fixture(
       root,
       "works/broken/state.mdcx",
@@ -179,6 +193,7 @@ describe("fn:readTree", () => {
   });
 
   it("should draw a registry whose links dangle and flag its issues", async () => {
+    const root = await openTree();
     // the example registry links its goal and decisions, which this directory lacks
     await fixture(root, "works/orphan/state.mdcx", edit("stream", `workId: ${WORK}`, "workId: orphan"));
 
@@ -209,7 +224,8 @@ describe("fn:readTree", () => {
   });
 
   it("should draw a stream beside a legacy document without flagging it", async () => {
-    await stream("works/live", "working");
+    const root = await openTree();
+    await stream(root, "works/live", "working");
     await fixture(root, "works/live/state/plan.md", "# Plan\n");
 
     const tree = await readTree(root, NOW);
@@ -219,7 +235,8 @@ describe("fn:readTree", () => {
   });
 
   it("should report legacy state at the state root", async () => {
-    await stream("works/live", "working");
+    const root = await openTree();
+    await stream(root, "works/live", "working");
     await fixture(root, "backlogs.md", "# Backlogs\n");
 
     expect((await readTree(root, NOW)).legacy).toMatchObject([
@@ -228,11 +245,12 @@ describe("fn:readTree", () => {
   });
 
   it("should not follow a state.mdcx linked into the archive", async () => {
+    const root = await openTree();
     // the board states its own exclusion as a fact — that it never looks in the
     // directory archived streams are in — and following a link would make that
     // untrue while filing the archived work under a live directory's name
-    await stream("works/live", "working");
-    const archived = await stream("archive/retired", "working");
+    await stream(root, "works/live", "working");
+    const archived = await stream(root, "archive/retired", "working");
     await mkdir(join(root, "works", "borrowed"), { recursive: true });
     await symlink(archived, join(root, "works", "borrowed", "state.mdcx"));
 
@@ -245,6 +263,7 @@ describe("fn:readTree", () => {
   });
 
   it("should set aside a child mirror sitting where a root registry belongs", async () => {
+    const root = await openTree();
     await fixture(
       root,
       "works/mirror/state.mdcx",
@@ -268,7 +287,8 @@ describe("fn:readTree", () => {
   });
 
   it("should say which directory held no state file", async () => {
-    await stream("works/real", "working");
+    const root = await openTree();
+    await stream(root, "works/real", "working");
     await fixture(root, "works/hollow/notes.md", "not a state file\n");
 
     const tree = await readTree(root, NOW);
@@ -280,7 +300,8 @@ describe("fn:readTree", () => {
   });
 
   it("should ignore a loose file sitting beside the workstreams", async () => {
-    await stream("works/real", "working");
+    const root = await openTree();
+    await stream(root, "works/real", "working");
     await fixture(root, "works/README.md", "# not a workstream\n");
 
     const tree = await readTree(root, NOW);
@@ -290,7 +311,8 @@ describe("fn:readTree", () => {
   });
 
   it("should ignore AppleDouble sidecars of the workstreams and their files and folders", async () => {
-    await stream("works/real", "working");
+    const root = await openTree();
+    await stream(root, "works/real", "working");
     for (const path of ["._works", "works/._real", "works/real/._state.mdcx", "works/real/._state.md", "works/real/._state", "._overview.md"])
       await fixture(root, path, APPLE_DOUBLE);
 
@@ -300,11 +322,12 @@ describe("fn:readTree", () => {
   });
 
   it("should refuse a directory that is not a state tree, naming what it looked for", async () => {
+    const root = await openTree();
     await expect(readTree(root, NOW)).rejects.toThrow(join(root, "works"));
   });
 });
 
-describe("fn:readTree leases", () => {
+describe("the leases on a tree's streams", () => {
   /** a lease that runs past the moment every case is read at. */
   const LIVE = {
     work_id: "alpha",
@@ -314,7 +337,8 @@ describe("fn:readTree leases", () => {
   };
 
   it("should read who holds a live stream's lease and until when", async () => {
-    await stream("works/alpha", "working");
+    const root = await openTree();
+    await stream(root, "works/alpha", "working");
     await fixture(root, "works/alpha/lease.json", JSON.stringify(LIVE));
 
     const tree = await readTree(root, NOW);
@@ -326,7 +350,8 @@ describe("fn:readTree leases", () => {
   });
 
   it("should read a stream with no lease file as unheld rather than unreadable", async () => {
-    await stream("works/alpha", "working");
+    const root = await openTree();
+    await stream(root, "works/alpha", "working");
 
     const tree = await readTree(root, NOW);
 
@@ -335,7 +360,8 @@ describe("fn:readTree leases", () => {
   });
 
   it("should not follow a lease file that is a link", async () => {
-    await stream("works/alpha", "working");
+    const root = await openTree();
+    await stream(root, "works/alpha", "working");
     const elsewhere = await fixture(root, "elsewhere.json", JSON.stringify(LIVE));
     await symlink(elsewhere, join(root, "works", "alpha", "lease.json"));
 
@@ -346,8 +372,9 @@ describe("fn:readTree leases", () => {
   });
 
   it("should say which lease it could not read rather than guess a holder", async () => {
-    await stream("works/alpha", "working");
-    await stream("works/beta", "working");
+    const root = await openTree();
+    await stream(root, "works/alpha", "working");
+    await stream(root, "works/beta", "working");
     await fixture(root, "works/alpha/lease.json", "{ not json");
     await fixture(
       root,

@@ -49,6 +49,15 @@ describe("fn:buildAssets", () => {
     ]);
   });
 
+  it("should wire the verdict buttons into the runtime", async () => {
+    const { runtime } = await buildAssets();
+
+    // a button fires neither `input` nor `change`, so without this wiring the
+    // tally and the reply never move. The bundler drops what `start` does not
+    // call, and nothing runs `start`, so the name is the only sign of it
+    expect(runtime).toContain("function installVerdicts(");
+  });
+
   it("should bundle the same bytes every time", async () => {
     const [first, second] = await Promise.all([buildAssets(), buildAssets()]);
 
@@ -61,7 +70,7 @@ describe("fn:buildAssets", () => {
   });
 });
 
-describe("fn:renderPage assets", () => {
+describe("the assets a page is given", () => {
   it("should emit exactly the assets it is given, the boot script ahead of the body", () => {
     const html = renderPage(page(), {
       css: "CSS_MARKER{}",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RenderError } from "../error.ts";
+import { malformed, refusalOf } from "../../test-support.ts";
 import { renderDiff } from "./diff.ts";
 import { changedLines, commonPairs, diffWords, pairParagraphs } from "./diff-text.ts";
 
@@ -183,7 +183,6 @@ describe("fn:renderDiff", () => {
       "blocks[0].panels[0].highlight[0]",
     ],
   ])("should refuse %s by its JSON path", (_, block, message) => {
-    expect(() => html(block as never)).toThrow(RenderError);
-    expect(() => html(block as never)).toThrow(message);
+    expect(refusalOf(() => html(malformed(block)))).toContain(message);
   });
 });

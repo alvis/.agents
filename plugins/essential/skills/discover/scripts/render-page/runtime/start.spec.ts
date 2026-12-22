@@ -105,7 +105,7 @@ const ASKING = markup([
 /** a board that only reads. */
 const READING = markup([{ type: "prose", text: "A sentence." }] as Block[]);
 
-describe("fn:start hooks", () => {
+describe("the hooks the runtime demands", () => {
   it("should draw every hook the runtime demands, whether the board asks or reads", () => {
     // a demanded hook that is missing throws on load and leaves the board dead
     const missing = [ASKING, READING].flatMap((html) =>

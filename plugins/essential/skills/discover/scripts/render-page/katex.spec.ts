@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import {
   acceptKatexFile,
@@ -12,7 +13,7 @@ import {
 } from "./katex.ts";
 
 import type { Katex } from "./katex.ts";
-import type { Block, PageData } from "./types.ts";
+import type { PageData } from "./types.ts";
 
 /** a bundle that publishes the one function this build asks a bundle for. */
 const TOY = `
@@ -39,7 +40,7 @@ const katex = katexOnce();
  * @returns the board
  */
 function board(blocks: unknown[]): PageData {
-  return { sections: [{ blocks: blocks as Block[] }] } as unknown as PageData;
+  return { sections: [{ blocks }] } as PageData;
 }
 
 /**
@@ -61,8 +62,7 @@ async function familiesFor(tex: string): Promise<string[]> {
 
 describe("fn:acceptKatexFile", () => {
   it("should name the digest it got, so the pin can be checked by hand", () => {
-    expect(() => acceptKatexFile("katex.min.css")("x")).toThrow(RenderError);
-    expect(() => acceptKatexFile("katex.min.css")("x")).toThrow(
+    expect(refusalOf(() => acceptKatexFile("katex.min.css")("x"))).toMatch(
       /hashes to 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, not the pinned 00e0b094/,
     );
   });
@@ -111,7 +111,7 @@ describe("fn:evaluateKatex", () => {
     expect(() => evaluateKatex("var katex = {};")).toThrow(
       "the KaTeX bundle ran but published no renderToString function",
     );
-    expect(() => evaluateKatex("var notKatex = 1;")).toThrow(RenderError);
+    expect(refusalOf(() => evaluateKatex("var notKatex = 1;"))).toBe("the KaTeX bundle ran but published no renderToString function, so it is not the typesetter");
   });
 
   it("should keep the bundle's globals apart from this process's", () => {

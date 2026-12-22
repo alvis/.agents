@@ -7,8 +7,8 @@ describe("fn:mimeOf", () => {
     ["a.JPG", "image/jpeg"],
     ["a.svg", "image/svg+xml"],
     ["a.webp", "image/webp"],
-  ])("should name %s as %s", (file, mime) => {
-    expect(mimeOf(file, "b")).toEqual(mime);
+  ])("should name %s as %s", (path, type) => {
+    expect(mimeOf(path, "b")).toEqual(type);
   });
 
   // a wrong type produces a broken picture at read time with nothing to say

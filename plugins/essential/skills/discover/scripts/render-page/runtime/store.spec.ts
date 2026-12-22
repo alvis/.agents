@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { parseState } from "./store-read.ts";
 import { emptyState, hasAnswer, loadState, safeStore, saveState, storageKey } from "./store.ts";
@@ -186,50 +186,23 @@ describe("fn:saveState", () => {
 });
 
 describe("fn:safeStore", () => {
-  /** whatever `localStorage` held before a test replaced it. */
-  let held: unknown;
-
-  beforeEach(() => {
-    held = Reflect.get(globalThis, "localStorage");
-  });
-
-  afterEach(() => {
-    if (held === undefined) Reflect.deleteProperty(globalThis, "localStorage");
-    else Reflect.set(globalThis, "localStorage", held);
-  });
-
   it("should hand back the browser's store when it works", () => {
-    const kept = new Map<string, string>();
-    Reflect.set(globalThis, "localStorage", {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    });
+    const kept = memory();
+    vi.stubGlobal("localStorage", kept);
 
     safeStore().setItem("k", "v");
 
-    expect(kept.get("k")).toBe("v");
-  });
-
-  it("should fall back when reading the store throws at all", () => {
-    // a board is a file, and a file opened from disk is where the property
-    // itself is refused; without the fallback the runtime dies on line one
-    Reflect.deleteProperty(globalThis, "localStorage");
-    const store = safeStore();
-    store.setItem("k", "v");
-
-    expect(store.getItem("k")).toBe("v");
+    expect(kept.entries.get("k")).toBe("v");
   });
 
   it("should fall back when the store accepts reads but refuses writes", () => {
     // private browsing hands back a store that looks usable and throws on the
     // first write, so a read-only probe would not have caught it
-    Reflect.set(globalThis, "localStorage", {
-      getItem: () => null,
+    vi.stubGlobal("localStorage", {
+      ...memory(),
       setItem: () => {
         throw new Error("QuotaExceededError");
       },
-      removeItem: () => undefined,
     });
     const store = safeStore();
     store.setItem("k", "v");
@@ -241,30 +214,26 @@ describe("fn:safeStore", () => {
     // E-115 — the probe was `storageKey("")` plus "probe", which spells
     // `storageKey("probe")` exactly, so a board with that id had its whole
     // saved state removed by the probe's own cleanup on every single load
-    const kept = new Map([[storageKey("probe"), "saved"]]);
-    Reflect.set(globalThis, "localStorage", {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    });
+    const kept = memory({ [storageKey("probe")]: "saved" });
+    vi.stubGlobal("localStorage", kept);
+
     safeStore();
 
-    expect([...kept]).toStrictEqual([[storageKey("probe"), "saved"]]);
+    expect([...kept.entries]).toStrictEqual([[storageKey("probe"), "saved"]]);
   });
 
   it("should survive a store that only refuses once it is full", () => {
     // E-116 — the probe passes on an empty quota and says nothing about the
     // write that fills it; unguarded, that write throws out of the module body
     // and every install after it never runs
-    const kept = new Map<string, string>();
+    const kept = memory();
     let accepting = true;
-    Reflect.set(globalThis, "localStorage", {
-      getItem: (key: string) => kept.get(key) ?? null,
+    vi.stubGlobal("localStorage", {
+      ...kept,
       setItem: (key: string, value: string) => {
         if (!accepting) throw new Error("QuotaExceededError");
-        kept.set(key, value);
+        kept.setItem(key, value);
       },
-      removeItem: (key: string) => void kept.delete(key),
     });
     const store = safeStore();
     accepting = false;
@@ -274,17 +243,30 @@ describe("fn:safeStore", () => {
     expect(store.getItem("k")).toBe("v");
   });
 
-  it("should forget everything the stand-in was told to drop", () => {
-    Reflect.deleteProperty(globalThis, "localStorage");
+  it.each([
+    ["the page has no store at all", () => null],
+    [
+      "reading the store throws",
+      () => {
+        throw new Error("SecurityError");
+      },
+    ],
+  ])("should hold everything in memory where %s", (_, read) => {
+    // a board is a file, and a file opened from disk is where the property
+    // itself is refused; without the fallback the runtime dies on line one
+    vi.stubGlobal("localStorage", undefined);
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, get: read });
     const store = safeStore();
     store.setItem("k", "v");
+    const kept = store.getItem("k");
     store.removeItem("k");
 
+    expect(kept).toBe("v");
     expect(store.getItem("k")).toBeNull();
   });
 });
 
-describe("fn:parseState annotations", () => {
+describe("saved annotations as they are read", () => {
   it("should read a board saved before notes and probes existed as simply having none", () => {
     // this is the whole of that migration: the keys are absent, not wrong
     expect(parseState('{"answers":{},"touched":["pick"]}')).toStrictEqual({
@@ -321,7 +303,7 @@ describe("fn:parseState annotations", () => {
   });
 });
 
-describe("fn:saveState annotations", () => {
+describe("saved annotations as they are written", () => {
   it("should drop a section note the reader emptied", () => {
     const store = memory();
 
@@ -357,7 +339,7 @@ describe("fn:saveState annotations", () => {
   });
 });
 
-describe("fn:saveState orders", () => {
+describe("saved orders", () => {
   it("should keep a ranking the reader made, so a reload does not undo it", () => {
     const store = memory();
 
@@ -380,7 +362,7 @@ describe("fn:saveState orders", () => {
   });
 });
 
-describe("fn:parseState excerpt location", () => {
+describe("where a saved excerpt sits", () => {
   it("should keep where a passage sits and the card holding it across a reload", () => {
     const { excerpts } = parseState(
       JSON.stringify({

@@ -31,10 +31,10 @@ describe("fn:collectClaims", () => {
   it("should keep reading order, not scale order", () => {
     expect(
       collectClaims([
-        { kind: "provenance", level: "invented", text: "second" },
-        { kind: "provenance", level: "measured", text: "first drawn" },
+        { kind: "provenance", level: "invented", text: "first read" },
+        { kind: "provenance", level: "measured", text: "second" },
       ]).map(({ subject }) => subject),
-    ).toEqual(["second", "first drawn"]);
+    ).toEqual(["first read", "second"]);
   });
 
   it("should ignore a level outside the scale", () => {
@@ -53,16 +53,16 @@ describe("fn:formatClaims", () => {
     ).toBe("- measured: a\n- assumed: b\n- invented: c");
   });
 
+  it("should render nothing when the page claims nothing", () => {
+    expect(formatClaims([])).toBe("");
+  });
+
   it("should mark a claim naming no subject rather than dropping it", () => {
     // a claim with nothing to point at still tells the reader the page rests
     // on something unnamed, which is worth more than a silently shorter list
     expect(formatClaims([{ level: "assumed", subject: "" }])).toBe(
       "- assumed: (unattributed)",
     );
-  });
-
-  it("should render nothing when the page claims nothing", () => {
-    expect(formatClaims([])).toBe("");
   });
 });
 

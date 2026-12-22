@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed, refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import { asksIn, questionsOf, renderReply, replyTemplate } from "./reply.ts";
 
@@ -28,6 +29,7 @@ describe("fn:replyTemplate", () => {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               {
@@ -59,8 +61,8 @@ describe("fn:replyTemplate", () => {
   });
 
   it("should refuse a template that is not a string", () => {
-    expect(() => replyTemplate(page(undefined as never))).toThrow(
-      new RenderError("reply.template: required non-empty string, received undefined"),
+    expect(() => replyTemplate(page(malformed(7)))).toThrow(
+      new RenderError("reply.template: required non-empty string, received 7"),
     );
   });
 });
@@ -72,6 +74,7 @@ describe("fn:renderReply", () => {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               { type: "note", id: "q1", ref: "Q1", label: "Owner", ask: "Who?" },
@@ -101,6 +104,7 @@ describe("fn:renderReply", () => {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               {
@@ -189,27 +193,18 @@ describe("fn:questionsOf", () => {
 });
 
 describe("fn:asksIn", () => {
-  /**
-   * builds a list holding one malformed question at the given depth
-   * @returns the blocks, with the question inside a disclosure
-   */
-  function malformed(): Block[] {
-    return [
+  it("should name a refused question by its own path rather than its list's", () => {
+    const blocks: Block[] = [
       { type: "prose", text: "before" },
       {
         type: "disclosure",
         summary: "Working",
         blocks: [
-          { type: "note", id: "held", ref: "Q1", label: "Held", ask: "?", response: "maybe" },
+          malformed({ type: "note", id: "held", ref: "Q1", label: "Held", ask: "?", response: "maybe" }),
         ],
       },
-    ] as Block[];
-  }
+    ];
 
-  it("should name a refused question by its own path rather than its list's", () => {
-    expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(
-      /^sections\[1\]\.blocks\[1\]\.blocks\[0\]\.response:/,
-    );
-    expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(RenderError);
+    expect(refusalOf(() => asksIn(blocks, "sections[1].blocks"))).toBe('sections[1].blocks[1].blocks[0].response: required one of "decision", "follow-up", received "maybe"');
   });
 });

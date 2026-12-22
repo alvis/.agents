@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { RenderError } from "../error.ts";
 import { placeSelections } from "./code-select.ts";
 
@@ -64,8 +65,7 @@ describe("fn:placeSelections", () => {
   });
 
   it("should refuse a run that is not there", () => {
-    expect(() => place([{ text: "const c = 3;", note: "n" }])).toThrow(RenderError);
-    expect(() => place([{ text: "const c = 3;", note: "n" }])).toThrow(
+    expect(refusalOf(() => place([{ text: "const c = 3;", note: "n" }]))).toMatch(
       /^blocks\[0\]\.selections\[0\]\.text: not found/,
     );
   });
@@ -85,8 +85,7 @@ describe("fn:placeSelections", () => {
     // author a third run straddling the two they can see
     const rule = "a----b";
 
-    expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(RenderError);
-    expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(AMBIGUOUS);
+    expect(refusalOf(() => place([{ text: "--", note: "n" }], rule))).toMatch(AMBIGUOUS);
     expect(place([{ text: "--", occurrence: 2, note: "n" }], rule)[0].start).toBe(3);
   });
 
@@ -105,7 +104,9 @@ describe("fn:placeSelections", () => {
       ),
     );
     expect(() => place([{ text: "const", occurrence: 1.5, note: "n" }])).toThrow(
-      RenderError,
+      new RenderError(
+        "blocks[0].selections[0].occurrence: required a match number of 1 or more, received 1.5",
+      ),
     );
   });
 
@@ -125,24 +126,23 @@ describe("fn:placeSelections", () => {
   it("should allow two selections that merely touch", () => {
     expect(
       place([
-        { text: "const a", note: "n" },
-        { text: "= 1;", note: "n" },
+        { text: "const a = 1", note: "n" },
+        { text: ";", occurrence: 1, note: "n" },
       ]),
     ).toHaveLength(2);
   });
 
   it("should refuse text that names no run at all", () => {
-    expect(() => place([{ text: "   ", note: "n" }])).toThrow(RenderError);
-    expect(() => place([{ text: "   ", note: "n" }])).toThrow(
+    expect(refusalOf(() => place([{ text: "   ", note: "n" }]))).toMatch(
       /^blocks\[0\]\.selections\[0\]\.text: is only whitespace/,
     );
   });
 
   it("should refuse a selection that is not an object", () => {
-    expect(() => place(["const a"])).toThrow(RenderError);
+    expect(refusalOf(() => place(["const a"]))).toBe('blocks[0].selections[0]: required object, received "const a"');
   });
 
   it("should refuse selections that are not an array", () => {
-    expect(() => place({ text: "const a" })).toThrow(RenderError);
+    expect(refusalOf(() => place({ text: "const a" }))).toBe('blocks[0].selections: required array, received {"text":"const a"}');
   });
 });

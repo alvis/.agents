@@ -1,33 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installKeys } from "./keys.ts";
-
-/** every handler the installer put on the document, by event type. */
-let handlers: Record<string, ((event: unknown) => void)[]>;
-
-/** the badges the installer asked the document to create. */
-let badges: StubElement[];
-
-beforeEach(() => {
-  handlers = {};
-  badges = [];
-  globalThis.document = {
-    addEventListener: (type: string, handler: (event: unknown) => void) => {
-      (handlers[type] ??= []).push(handler);
-    },
-    createElement: (tag: string) => {
-      const made = new StubElement(tag);
-      badges.push(made);
-
-      return made;
-    },
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
 
 /**
  * builds a choice question with three options
@@ -87,27 +61,62 @@ function decision(id: string): StubElement {
 }
 
 /**
- * raises a key on the document
- * @param key the key pressed
- * @param extra anything else the event carries
+ * folds a question inside a disclosure that starts closed
+ * @param field the question
+ * @returns the disclosure, which holds the question
  */
-function press(key: string, extra: Record<string, unknown> = {}): void {
-  for (const handler of handlers.keydown ?? [])
-    handler({ key, target: null, preventDefault: () => undefined, ...extra });
+function fold(field: StubElement): StubElement {
+  return new StubElement("details", {}, [field]);
+}
+
+/** the page the keys were installed on. */
+interface Installed {
+  /** the event types the installer listens for */
+  listening: string[];
+  /** the badges the installer asked the document to create */
+  badges: StubElement[];
+  /** raises an event on the document */
+  raise: (type: string, event: Record<string, unknown>) => void;
+  /** presses a key on the document, with anything else the event carries */
+  press: (key: string, event?: Record<string, unknown>) => void;
 }
 
 /**
  * installs the keys over some questions
  * @param fields the questions
+ * @returns the page they were installed on
  */
-function install(fields: StubElement[]): void {
-  installKeys(fields as unknown as HTMLElement[]);
+function install(fields: StubElement[]): Installed {
+  const handlers: Record<string, ((event: unknown) => void)[]> = {};
+  const badges: StubElement[] = [];
+  vi.stubGlobal("document", {
+    addEventListener: (type: string, handler: (event: unknown) => void) => {
+      (handlers[type] ??= []).push(handler);
+    },
+    createElement: (tag: string) => {
+      const made = new StubElement(tag);
+      badges.push(made);
+
+      return made;
+    },
+  });
+  installKeys(presentAs(fields));
+  const raise: Installed["raise"] = (type, event) =>
+    handlers[type]?.forEach((handler) => handler(event));
+
+  return {
+    listening: Object.keys(handlers),
+    badges,
+    raise,
+    press: (key, event = {}) =>
+      raise("keydown", { key, target: null, preventDefault: () => undefined, ...event }),
+  };
 }
 
 describe("fn:installKeys", () => {
   it("should move to the first question on the first arrow", () => {
     const fields = [choice("a"), choice("b")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
 
@@ -117,7 +126,7 @@ describe("fn:installKeys", () => {
 
   it("should walk forward one question at a time", () => {
     const fields = [choice("a"), choice("b")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
     press("ArrowRight");
@@ -127,7 +136,7 @@ describe("fn:installKeys", () => {
 
   it("should stop at the last question rather than wrapping", () => {
     const fields = [choice("a"), choice("b")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
     press("ArrowRight");
@@ -140,17 +149,18 @@ describe("fn:installKeys", () => {
 
   it("should choose an option by its letter", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
-    press("b");
+    // the arrow put focus on the question, so that is where the letter lands
+    press("b", { target: fields[0] });
 
     expect(fields[0]!.querySelectorAll("input")[1]!.checked).toBe(true);
   });
 
   it("should raise the events the page records an answer from", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
     const seen: string[] = [];
     for (const type of ["click", "input", "change"])
       fields[0]!.querySelectorAll("input")[0]!.addEventListener(type, () => seen.push(type));
@@ -163,7 +173,7 @@ describe("fn:installKeys", () => {
 
   it("should leave an accepted decision accepted on a second A", () => {
     const fields = [decision("d")];
-    install(fields);
+    const { press } = install(fields);
     const approve = fields[0]!.querySelector('[data-verdict="approve"]')!;
     let presses = 0;
     approve.addEventListener("click", () => {
@@ -183,7 +193,7 @@ describe("fn:installKeys", () => {
 
   it("should read A as the first option where a question has options", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
     press("A");
@@ -193,7 +203,7 @@ describe("fn:installKeys", () => {
 
   it("should do nothing until the reader has said which question they are in", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
 
     press("b");
 
@@ -202,8 +212,8 @@ describe("fn:installKeys", () => {
 
   it("should take focus as a statement of where the reader is", () => {
     const fields = [choice("a"), choice("b")];
-    install(fields);
-    for (const handler of handlers.focusin ?? []) handler({ target: fields[1] });
+    const { raise, press } = install(fields);
+    raise("focusin", { target: fields[1] });
 
     press("a");
 
@@ -212,7 +222,7 @@ describe("fn:installKeys", () => {
 
   it("should stay out of the way while the reader is typing", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
     const box = new StubElement("textarea");
 
     press("ArrowRight");
@@ -225,7 +235,7 @@ describe("fn:installKeys", () => {
     // a modal traps focus but not keystrokes, and the board behind it is not
     // what the reader is looking at
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
     const inside = new StubElement("button", {}, []);
     new StubElement("dialog", { open: "" }, [inside]);
 
@@ -237,7 +247,7 @@ describe("fn:installKeys", () => {
 
   it("should still answer once the dialog is closed", () => {
     const fields = [choice("a")];
-    install(fields);
+    const { press } = install(fields);
     const inside = new StubElement("button", {}, []);
     const dialog = new StubElement("dialog", { open: "" }, [inside]);
     dialog.close();
@@ -250,34 +260,35 @@ describe("fn:installKeys", () => {
 
   it("should leave a modified key to the browser", () => {
     const fields = [choice("a"), choice("b")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight", { metaKey: true });
 
     expect(fields[0]!.focused).toBe(false);
   });
 
-  it("should ignore a letter past the end of a question's options", () => {
-    const fields = [choice("a")];
-    install(fields);
+  it.each([
+    ["a letter past the end of a question's options", choice, "z"],
+    ["a number past the end of a scale", scale, "9"],
+  ])("should ignore %s", (_, question, key) => {
+    const field = question("a");
+    const { press } = install([field]);
 
     press("ArrowRight");
-    press("z");
+    press(key);
 
-    expect(fields[0]!.querySelectorAll("input").some((option) => option.checked)).toBe(
-      false,
-    );
+    expect(field.querySelectorAll("input").some((option) => option.checked)).toBe(false);
   });
 
   it("should label each option with the letter that chooses it", () => {
-    install([choice("a")]);
+    const { badges } = install([choice("a")]);
 
     expect(badges.map((badge) => badge.textContent)).toEqual(["a", "b", "c"]);
   });
 
   it("should choose a scale point by its own number", () => {
     const fields = [scale("s")];
-    install(fields);
+    const { press } = install(fields);
 
     press("ArrowRight");
     press("4");
@@ -286,44 +297,23 @@ describe("fn:installKeys", () => {
   });
 
   it("should not letter a scale, whose points already carry their numbers", () => {
-    install([scale("s")]);
+    const { badges } = install([scale("s")]);
 
     expect(badges).toEqual([]);
   });
 
-  it("should ignore a number past the end of a scale", () => {
-    const fields = [scale("s")];
-    install(fields);
-
-    press("ArrowRight");
-    press("9");
-
-    expect(fields[0]!.querySelectorAll("input").some((point) => point.checked)).toBe(
-      false,
-    );
-  });
-
   it("should leave a page with no questions alone", () => {
-    expect(() => install([])).not.toThrow();
-    expect(handlers.keydown).toBeUndefined();
+    const { listening } = install([]);
+
+    expect(listening).toEqual([]);
   });
 });
 
-/**
- * folds a question inside a disclosure
- * @param field the question
- * @param open whether the disclosure starts open
- * @returns the disclosure, which holds the question
- */
-function fold(field: StubElement, open = false): StubElement {
-  return new StubElement("details", open ? { open: "" } : {}, [field]);
-}
-
-describe("fn:installKeys folded questions", () => {
+describe("a folded question", () => {
   it("should open the disclosure around a question it arrows onto", () => {
     const field = choice("a");
     const details = fold(field);
-    install([field]);
+    const { press } = install([field]);
 
     press("ArrowRight");
 
@@ -338,17 +328,18 @@ describe("fn:installKeys folded questions", () => {
     const field = choice("a");
     const inner = fold(field);
     const outer = fold(inner);
-    install([field]);
+    const { press } = install([field]);
 
     press("ArrowRight");
 
     expect([inner.open, outer.open]).toEqual([true, true]);
   });
 
-  it("should open nothing for a question that is not folded", () => {
+  it("should leave a disclosure the reader already opened open", () => {
     const field = choice("a");
-    const details = fold(field, true);
-    install([field]);
+    const details = fold(field);
+    details.open = true;
+    const { press } = install([field]);
 
     press("ArrowRight");
 
@@ -359,7 +350,7 @@ describe("fn:installKeys folded questions", () => {
   it("should not answer a question whose disclosure was closed after the arrow", () => {
     const field = choice("a");
     const details = fold(field);
-    install([field]);
+    const { press } = install([field]);
     press("ArrowRight");
     details.open = false;
 
@@ -371,7 +362,7 @@ describe("fn:installKeys folded questions", () => {
   it("should not accept a decision whose disclosure was closed after the arrow", () => {
     const field = decision("d");
     const details = fold(field);
-    install([field]);
+    const { press } = install([field]);
     let pressed = false;
     field.querySelector('[data-verdict="approve"]')!.addEventListener("click", () => {
       pressed = true;
@@ -387,7 +378,7 @@ describe("fn:installKeys folded questions", () => {
   it("should answer again once the question is open", () => {
     const field = choice("a");
     const details = fold(field);
-    install([field]);
+    const { press } = install([field]);
     press("ArrowRight");
     details.open = false;
     press("b");

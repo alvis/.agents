@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installSyncGroup } from "./sync.ts";
 
 import type { SyncMember } from "./sync.ts";
@@ -11,7 +11,7 @@ import type { SyncMember } from "./sync.ts";
  * @returns the member, and the element behind it
  */
 function member(key: string): SyncMember {
-  return { element: new StubElement("span") as unknown as HTMLElement, key };
+  return { element: presentAs(new StubElement("span")), key };
 }
 
 /**
@@ -29,7 +29,7 @@ function lit(members: SyncMember[]): boolean[] {
  * @param type the event type
  */
 function raise(held: SyncMember, type: string): void {
-  (held.element as unknown as StubElement).dispatch(type);
+  presentAs<StubElement>(held.element).dispatch(type);
 }
 
 describe("fn:installSyncGroup", () => {
@@ -68,7 +68,7 @@ describe("fn:installSyncGroup", () => {
   });
 
   it("should neither light a member carrying no key nor give it a focus order", () => {
-    const orphan = { element: new StubElement("span") as unknown as HTMLElement, key: "" };
+    const orphan = member("");
     const members = [member("a"), orphan];
     installSyncGroup(members, { focusable: true });
 

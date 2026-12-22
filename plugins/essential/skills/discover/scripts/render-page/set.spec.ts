@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { RenderError } from "./error.ts";
+import { refusalOf } from "../test-support.ts";
 import { renderBoardSet } from "./set.ts";
 
 import type { BoardSet } from "./types/set.ts";
@@ -51,8 +51,7 @@ describe("fn:renderBoardSet", () => {
 
   it("should refuse a set that does not list the board being drawn", () => {
     // the reader would be on a board whose own set cannot say where they are
-    expect(() => renderBoardSet(setOf(2), "board-9")).toThrow(RenderError);
-    expect(() => renderBoardSet(setOf(2), "board-9")).toThrow(
+    expect(refusalOf(() => renderBoardSet(setOf(2), "board-9"))).toMatch(
       /does not list the board being rendered/u,
     );
   });
@@ -73,7 +72,9 @@ describe("fn:renderBoardSet", () => {
     const set = setOf(2);
     set.boards[1].href = href;
 
-    expect(() => renderBoardSet(set, "board-0")).toThrow(RenderError);
+    expect(refusalOf(() => renderBoardSet(set, "board-0"))).toBe(
+      `set.boards[1].href: "${href}" leaves the run; a board set links boards of the same run by relative path`,
+    );
   });
 
   it("should escape a label rather than letting it close the anchor", () => {

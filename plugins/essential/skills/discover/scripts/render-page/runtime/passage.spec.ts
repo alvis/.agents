@@ -31,10 +31,7 @@ describe("fn:findPassage", () => {
   it("should find a passage saved with no span by its first occurrence", () => {
     const text = CELLS.join("");
 
-    expect(findPassage(text, "five")).toStrictEqual({
-      start: text.indexOf("five"),
-      end: text.indexOf("five") + 4,
-    });
+    expect(findPassage(text, "The service")).toStrictEqual({ start: 0, end: 11 });
   });
 
   it("should mark the kept start of a quote that was truncated", () => {
@@ -55,10 +52,11 @@ describe("fn:findPassage", () => {
 
 describe("fn:piecesOf", () => {
   it("should split a span across the text nodes it covers", () => {
-    const lengths = CELLS.map((piece) => piece.length);
     const start = CELLS.join("").indexOf("three");
 
-    expect(piecesOf(lengths, { start, end: start + 23 })).toStrictEqual([
+    expect(
+      piecesOf(CELLS.map(({ length }) => length), { start, end: start + 23 }),
+    ).toStrictEqual([
       { index: 1, from: 0, to: 5 },
       { index: 2, from: 0, to: 7 },
       { index: 3, from: 0, to: 11 },

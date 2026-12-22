@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../dom-support.ts";
+import { presentAs, StubElement } from "../dom-support.ts";
+import { refusalOf } from "../test-support.ts";
 import { renderCode } from "./block/code.ts";
 import { renderDiagram } from "./diagram.ts";
-import { RenderError } from "./error.ts";
 import { renderInline } from "./inline.ts";
 import { installDiagramDetail } from "./runtime/detail.ts";
 import { installTies } from "./runtime/tie.ts";
@@ -41,13 +41,7 @@ function diagram(overrides: Record<string, unknown> = {}): DiagramBlock {
  * @returns the message of the raised RenderError
  */
 function refusal(block: DiagramBlock): string {
-  try {
-    renderDiagram(block, at);
-  } catch (error) {
-    expect(error).toBeInstanceOf(RenderError);
-    return (error as Error).message;
-  }
-  throw new Error("the block was accepted but should have been refused");
+  return refusalOf(() => renderDiagram(block, at));
 }
 
 describe("fn:renderDiagram", () => {
@@ -139,7 +133,7 @@ describe("fn:renderDiagram", () => {
   });
 });
 
-describe("fn:renderDiagram refusals", () => {
+describe("diagrams it refuses", () => {
   it("should refuse a title that is not a non-empty string", () => {
     expect(refusal(diagram({ title: 7 }))).toBe(
       `${at}.title: required non-empty string, received 7`,
@@ -152,28 +146,33 @@ describe("fn:renderDiagram refusals", () => {
     ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
   });
 
+  it("should refuse the first offence of two", () => {
+    expect(
+      refusal(
+        diagram({
+          nodes: [
+            { id: "a", label: 7, layer: 0 },
+            { id: "b", label: "Beta", layer: -3 },
+          ],
+        }),
+      ),
+    ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
+  });
+
   it("should refuse a node id that is not a non-empty string", () => {
     expect(
       refusal(diagram({ nodes: [{ id: "", label: "Alpha", layer: 0 }] })),
     ).toBe(`${at}.nodes[0].id: required non-empty string, received ""`);
   });
 
-  it("should refuse a layer that is not an integer", () => {
+  it.each([
+    ["a missing layer", {}, "undefined"],
+    ["a layer that is not an integer", { layer: 1.5 }, "1.5"],
+    ["a negative layer", { layer: -1 }, "-1"],
+  ])("should refuse %s", (_, layer, received) => {
     expect(
-      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", layer: 1.5 }] })),
-    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received 1.5`);
-  });
-
-  it("should refuse a negative layer", () => {
-    expect(
-      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", layer: -1 }] })),
-    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received -1`);
-  });
-
-  it("should refuse a missing layer", () => {
-    expect(refusal(diagram({ nodes: [{ id: "a", label: "Alpha" }] }))).toBe(
-      `${at}.nodes[0].layer: required non-negative integer, received undefined`,
-    );
+      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", ...layer }] })),
+    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received ${received}`);
   });
 
   it("should refuse a duplicate node id", () => {
@@ -191,14 +190,6 @@ describe("fn:renderDiagram refusals", () => {
     );
   });
 
-  it("should refuse a node note that is not a non-empty string", () => {
-    expect(
-      refusal(
-        diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: 7 }] }),
-      ),
-    ).toBe(`${at}.nodes[0].note: required non-empty string, received 7`);
-  });
-
   it("should refuse an explicitly null node note rather than dropping it", () => {
     // null is not "field absent": the reader asked for a note and gave an
     // unusable one, so it must be named, not silently discarded by the
@@ -208,6 +199,14 @@ describe("fn:renderDiagram refusals", () => {
         diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: null }] }),
       ),
     ).toBe(`${at}.nodes[0].note: required non-empty string, received null`);
+  });
+
+  it("should refuse a node note that is not a non-empty string", () => {
+    expect(
+      refusal(
+        diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: 7 }] }),
+      ),
+    ).toBe(`${at}.nodes[0].note: required non-empty string, received 7`);
   });
 
   it("should refuse an unknown node role", () => {
@@ -228,19 +227,12 @@ describe("fn:renderDiagram refusals", () => {
     );
   });
 
-  it("should refuse an edge whose source names no declared node", () => {
-    expect(
-      refusal(diagram({ edges: [{ from: "zz", to: "b" }] })),
-    ).toBe(
-      `${at}.edges[0].from: required the id of a declared node, received "zz" which no node declares`,
-    );
-  });
-
-  it("should refuse an edge whose target names no declared node", () => {
-    expect(
-      refusal(diagram({ edges: [{ from: "a", to: "zz" }] })),
-    ).toBe(
-      `${at}.edges[0].to: required the id of a declared node, received "zz" which no node declares`,
+  it.each([
+    ["source", "from", { from: "zz", to: "b" }],
+    ["target", "to", { from: "a", to: "zz" }],
+  ])("should refuse an edge whose %s names no declared node", (_, end, edge) => {
+    expect(refusal(diagram({ edges: [edge] }))).toBe(
+      `${at}.edges[0].${end}: required the id of a declared node, received "zz" which no node declares`,
     );
   });
 
@@ -271,23 +263,9 @@ describe("fn:renderDiagram refusals", () => {
       `${at}.nodes: required non-empty array, received []`,
     );
   });
-
-  it("should refuse the first offence and render nothing", () => {
-    // two faults; only the earlier one is reported
-    expect(
-      refusal(
-        diagram({
-          nodes: [
-            { id: "a", label: 7, layer: 0 },
-            { id: "b", label: "Beta", layer: -3 },
-          ],
-        }),
-      ),
-    ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
-  });
 });
 
-describe("fn:renderDiagram pins", () => {
+describe("pins on a diagram", () => {
   it("should place the pins inside the scroller, against the drawing", () => {
     const html = renderDiagram(
       diagram({ pins: [{ x: 20, y: 40, text: "The seam" }] }),
@@ -342,7 +320,7 @@ describe("fn:renderDiagram pins", () => {
   });
 });
 
-describe("fn:renderDiagram details", () => {
+describe("the detail of a node", () => {
   it("should mark the same nodes the templates were written for", () => {
     const html = renderDiagram(
       diagram({
@@ -388,7 +366,7 @@ describe("fn:renderDiagram details", () => {
   });
 });
 
-describe("fn:renderDiagram marks", () => {
+describe("the marks of a node", () => {
   /** a graph whose middle node carries every mark a node may. */
   const marked = () =>
     diagram({
@@ -441,8 +419,8 @@ describe("fn:renderDiagram marks", () => {
     const host = new StubElement("div", { "data-diagram-detail-host": "" });
     const figure = new StubElement("figure", { class: "diagram" }, [node, host]);
     const page = new StubElement("div", {}, [figure]);
-    installTies(page as unknown as ParentNode);
-    installDiagramDetail(page as unknown as ParentNode);
+    installTies(presentAs(page));
+    installDiagramDetail(presentAs(page));
 
     node.dispatch("mouseenter");
     node.dispatch("click");
@@ -472,7 +450,7 @@ describe("fn:renderDiagram marks", () => {
     ) as [StubElement, StubElement, StubElement];
     const bystander = new StubElement("span", { "data-sync": "tie:other" });
     const page = new StubElement("div", {}, [run, line, node, bystander]);
-    installTies(page as unknown as ParentNode);
+    installTies(presentAs(page));
 
     node.dispatch("mouseenter");
 

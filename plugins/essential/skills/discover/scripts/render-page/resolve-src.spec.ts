@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { temporaryDirectory } from "../test-support.ts";
 import { resolveSrc } from "./resolve-src.ts";
 
 describe("fn:resolveSrc", () => {
@@ -30,27 +30,27 @@ describe("fn:resolveSrc", () => {
 
   // a packed document's own files resolve against it, but may not climb above
   // the directory the board is allowed to read
-  it("should refuse a symlink that points out of the root", () => {
+  it("should refuse a symlink that points out of the root", async () => {
     // E-117 — the comparison was lexical, so a link sitting beside the data
     // file passed every string test while opening whatever it pointed at. This
     // needs real files: nothing about a symlink is visible to path arithmetic
-    const tmp = mkdtempSync(join(tmpdir(), "resolve-src-"));
-    const root = join(tmp, "board");
+    const directory = await temporaryDirectory();
+    const root = join(directory, "board");
     mkdirSync(root);
-    writeFileSync(join(tmp, "secret.png"), "x");
-    symlinkSync(join(tmp, "secret.png"), join(root, "beside.png"));
+    writeFileSync(join(directory, "secret.png"), "x");
+    symlinkSync(join(directory, "secret.png"), join(root, "beside.png"));
 
     expect(() => resolveSrc("beside.png", root, "b")).toThrow(/resolves outside/);
   });
 
-  it("should still accept a symlink that stays inside the root", () => {
+  it("should still accept a symlink that stays inside the root", async () => {
     // following links must not become a reason to refuse an ordinary one
-    const tmp = mkdtempSync(join(tmpdir(), "resolve-src-"));
-    mkdirSync(join(tmp, "art"));
-    writeFileSync(join(tmp, "art", "real.png"), "x");
-    symlinkSync(join(tmp, "art", "real.png"), join(tmp, "beside.png"));
+    const directory = await temporaryDirectory();
+    mkdirSync(join(directory, "art"));
+    writeFileSync(join(directory, "art", "real.png"), "x");
+    symlinkSync(join(directory, "art", "real.png"), join(directory, "beside.png"));
 
-    expect(resolveSrc("beside.png", tmp, "b")).toBe(join(tmp, "beside.png"));
+    expect(resolveSrc("beside.png", directory, "b")).toBe(join(directory, "beside.png"));
   });
 
   it("should judge escape against the root rather than the base", () => {

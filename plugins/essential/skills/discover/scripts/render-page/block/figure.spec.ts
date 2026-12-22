@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
 import { emptyContext } from "../context.ts";
 import { RenderError } from "../error.ts";
@@ -27,16 +28,9 @@ function withFile(src: string, body: string): PageContext {
   return { ...emptyContext(), files: { [src]: body } };
 }
 
-describe("fn:renderBlock tree", () => {
-  it("should escape a name that would otherwise be markup", () => {
-    const drawn = html({ type: "tree", root: "<root>", items: [{ name: "<x>" }] });
-
-    expect(drawn).toContain("&lt;root&gt;");
-    expect(drawn).toContain("&lt;x&gt;");
-  });
-
+describe("file trees", () => {
   it("should refuse a tree with no entries", () => {
-    expect(() => html({ type: "tree", root: "a/", items: [] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ type: "tree", root: "a/", items: [] }))).toBe("b.items: required non-empty array, received []");
   });
 
   it("should draw a tree that carries no status exactly as it always was", () => {
@@ -53,9 +47,16 @@ describe("fn:renderBlock tree", () => {
       '<figure class="tree-figure"><figcaption class="tree-title">Layout</figcaption><pre class="tree">a/\n├── b/     <span class="tree-note">dir</span>\n│   └── c\n└── d</pre></figure>',
     );
   });
+
+  it("should escape a name that would otherwise be markup", () => {
+    const drawn = html({ type: "tree", root: "<root>", items: [{ name: "<x>" }] });
+
+    expect(drawn).toContain("&lt;root&gt;");
+    expect(drawn).toContain("&lt;x&gt;");
+  });
 });
 
-describe("fn:renderBlock tree status", () => {
+describe("the status of a tree entry", () => {
   const sections = new Set(["why", "how"]);
   const page = (): PageContext => ({ ...emptyContext(), sections });
 
@@ -215,13 +216,14 @@ describe("fn:renderBlock tree status", () => {
       page(),
     );
 
+    expect(drawn).toContain("&lt;r&gt;");
     expect(drawn).toContain("&lt;x&gt;");
     expect(drawn).toContain("&lt;n&gt;");
     expect(drawn).not.toContain("<x>");
   });
 });
 
-describe("fn:renderBlock mermaid", () => {
+describe("Mermaid graphs", () => {
   const graph = {
     type: "mermaid",
     title: "Flow",
@@ -255,7 +257,7 @@ describe("fn:renderBlock mermaid", () => {
   });
 });
 
-describe("fn:renderBlock svg", () => {
+describe("SVG drawings", () => {
   const drawing = '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>';
   const block = { type: "svg", title: "Mark", src: "mark.svg", alt: "a circle" };
 
@@ -315,9 +317,9 @@ describe("fn:renderBlock svg", () => {
     // R2-INL-02: a closing quote separates two attributes, so a pattern that
     // demands whitespace before the handler never sees this one
     ['<svg><g id="a"onclick="alert(1)"><text>x</text></g></svg>', /carries an inline event handler/],
-    ['<svg><use href="&#104;ttps://evil.test/p#a" /></svg>', /may only point within the page/],
     // R2-INL-03: the parser resolves the reference and a check on the raw bytes
     // does not, so the scheme reaching the browser is not the one that was read
+    ['<svg><use href="&#104;ttps://evil.test/p#a" /></svg>', /may only point within the page/],
     ['<svg><use href="&#106;avascript:alert(1)" /></svg>', /may only point within the page/],
     ['<svg><text>R&D</text></svg>', /character reference this does not resolve/],
     // R2-INL-04: the check asked only what the file began with, so anything

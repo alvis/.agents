@@ -42,39 +42,29 @@ describe("fn:allowedHref", () => {
 });
 
 describe("fn:localHref", () => {
-  it.each([" #a", "\t#a"])("should call %j local to the page", (href) => {
-    expect(localHref(href)).toBe(true);
-  });
-
-  it.each(["/a.png", "https://x/y#a", ""])(
-    "should not call %j local to the page",
+  it.each([" #a", "\t#a"])(
+    "should call the fragment %j local to the page, past what a browser strips",
     (href) => {
-      expect(localHref(href)).toBe(false);
+      expect(localHref(href)).toBe(true);
     },
   );
+
+  it.each(["https://x/y#a", "/a.png", ""])("should not call %j local to the page", (href) => {
+    expect(localHref(href)).toBe(false);
+  });
 });
 
 describe("fn:remoteHref", () => {
-  it.each(["data:text/plain,x", "mailto:a@b"])(
-    "should call %s remote",
-    (src) => {
-      expect(remoteHref(src)).toBe(true);
-    },
-  );
-
-  it.each(["/a.png"])(
-    "should call %s local",
-    (src) => {
-      expect(remoteHref(src)).toBe(false);
-    },
-  );
-
   // the reason there is one reader rather than two: the pattern this replaced
-  // was anchored on the raw string, so every one of these read as local
-  it.each([" https://x/y", "http\t://x/y", " //x/y"])(
-    "should see through %j",
+  // was anchored on the raw string, so a leading space made a URL read as local
+  it.each(["data:text/plain,x", "mailto:a@b", " https://x/y", "http\t://x/y", " //x/y"])(
+    "should call %j remote",
     (src) => {
       expect(remoteHref(src)).toBe(true);
     },
   );
+
+  it("should call a path from the root local", () => {
+    expect(remoteHref("/a.png")).toBe(false);
+  });
 });

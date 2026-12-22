@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf, without } from "../../test-support.ts";
 import { renderDeviations } from "./deviation.ts";
-import { RenderError } from "../error.ts";
 
 import type { Block, Deviation } from "../types.ts";
 
@@ -82,22 +82,17 @@ describe("fn:renderDeviations", () => {
   });
 
   it("should refuse a block with no departures in it", () => {
-    expect(() => draw({ items: [] })).toThrow(RenderError);
-    expect(() => draw({ items: [] })).toThrow(
+    expect(refusalOf(() => draw({ items: [] }))).toBe(
       "sections[0].blocks[0].items: required non-empty array, received []",
     );
   });
 
   it("should name the departure that is missing a title, by its own path", () => {
-    expect(() =>
-      draw({ items: [ENTRY, { ...ENTRY, title: undefined } as Deviation] }),
-    ).toThrow("sections[0].blocks[0].items[1].title");
+    expect(() => draw({ items: [ENTRY, without(ENTRY, "title")] })).toThrow("sections[0].blocks[0].items[1].title");
   });
 
   it("should name the side that was left out, by its own path", () => {
-    expect(() =>
-      draw({ items: [{ ...ENTRY, found: undefined } as unknown as Deviation] }),
-    ).toThrow("sections[0].blocks[0].items[0].found");
+    expect(() => draw({ items: [without(ENTRY, "found")] })).toThrow("sections[0].blocks[0].items[0].found");
   });
 
   it("should escape a title rather than letting it become markup", () => {

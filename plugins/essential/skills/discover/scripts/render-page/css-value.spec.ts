@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { readCssValue } from "./css-value.ts";
-import { RenderError } from "./error.ts";
 
 describe("fn:readCssValue", () => {
   it("should accept the shapes a colour is ordinarily written in", () => {
@@ -39,12 +39,10 @@ describe("fn:readCssValue", () => {
       ["#fff/*", "*"],
       ["u\\72 l(https://x/y.png)", "\\"],
       ["1px;background-image:url(https://evil.example/p.png)", ";"],
-    ] as const) {
-      expect(() => readCssValue(value, "p")).toThrow(RenderError);
-      expect(() => readCssValue(value, "p")).toThrow(
+    ] as const)
+      expect(refusalOf(() => readCssValue(value, "p"))).toContain(
         `p: ${JSON.stringify(shown)} is not part of a colour, length, keyword, or permitted function`,
       );
-    }
   });
 
   it("should refuse every function that can reach the network", () => {

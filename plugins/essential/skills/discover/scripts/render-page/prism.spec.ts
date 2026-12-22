@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import {
   acceptPrismRuntime,
@@ -40,7 +41,7 @@ function ranges(node: Parameters<typeof flattenTokens>[0]): TokenSpan[] {
  * @returns the board
  */
 function board(blocks: Block[]): PageData {
-  return { sections: [{ blocks }] } as unknown as PageData;
+  return { sections: [{ blocks }] } as PageData;
 }
 
 describe("fn:flattenTokens", () => {
@@ -94,8 +95,7 @@ describe("fn:acceptPrismRuntime", () => {
   it("should name the digest it got, so the pin can be checked by hand", () => {
     // a version pin says which release was asked for; only a digest says which
     // one arrived, and the builder runs these bytes rather than inlining them
-    expect(() => acceptPrismRuntime("x")).toThrow(RenderError);
-    expect(() => acceptPrismRuntime("x")).toThrow(
+    expect(refusalOf(() => acceptPrismRuntime("x"))).toMatch(
       /hashes to 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, not the pinned/,
     );
   });
@@ -107,10 +107,6 @@ describe("fn:acceptPrismRuntime", () => {
 });
 
 describe("fn:evaluatePrism", () => {
-  it("should measure nothing for a language the bundle has no grammar for", () => {
-    expect(evaluatePrism(TOY).tokenize("const x", "cobol")).toStrictEqual([]);
-  });
-
   it("should resolve a language the grammar set spells differently", () => {
     const prism = evaluatePrism(TOY.replace("toy:", "bash:"));
 
@@ -126,6 +122,10 @@ describe("fn:evaluatePrism", () => {
     const prism = evaluatePrism(TOY.replace("toy:", "constructor:"));
 
     expect(prism.tokenize("const x", "constructor")).toHaveLength(1);
+  });
+
+  it("should measure nothing for a language the bundle has no grammar for", () => {
+    expect(evaluatePrism(TOY).tokenize("const x", "cobol")).toStrictEqual([]);
   });
 
   it("should measure nothing for a grammar only Object.prototype answers to", () => {
@@ -204,13 +204,13 @@ describe("fn:highlighterOnce", () => {
 
 describe("fn:colourCodeBlocks", () => {
   /** a highlighter that colours the first two characters of anything. */
-  const stub: Highlighter = {
+  const highlighter: Highlighter = {
     tokenize: () => [{ start: 0, end: 2, kind: "keyword" }],
   };
 
   it("should write the ranges the renderer reads", () => {
     const data = board([{ type: "code", language: "toy", code: "abcd" }]);
-    colourCodeBlocks(data, stub);
+    colourCodeBlocks(data, highlighter);
 
     expect((data.sections[0].blocks[0] as { tokens: TokenSpan[] }).tokens).toStrictEqual([
       { start: 0, end: 2, kind: "keyword" },
@@ -245,7 +245,7 @@ describe("fn:colourCodeBlocks", () => {
         ],
       },
     ]);
-    colourCodeBlocks(data, stub);
+    colourCodeBlocks(data, highlighter);
     const { panels } = data.sections[0].blocks[0] as {
       panels: { tokens: TokenSpan[] }[];
     };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installProbes } from "./probe.ts";
 
 /**
@@ -42,7 +42,7 @@ function install(
   let changes = 0;
 
   const read = installProbes(
-    probes as unknown as HTMLElement[],
+    presentAs(probes),
     saved,
     () => {
       changes += 1;
@@ -168,8 +168,9 @@ describe("fn:installProbes", () => {
     const one = probe();
     const { changes } = install([one]);
 
-    arrow(one, 0, "ArrowRight");
+    arrow(one, 1, "ArrowRight");
 
+    expect(order(one)).toEqual(["Index", "Cache", "Shard"]);
     expect(changes()).toBe(0);
   });
 
@@ -208,8 +209,7 @@ describe("fn:installProbes", () => {
     const one = probe();
     install([one], { "first-try": ["first-try-2", "first-try-0"] });
 
-    expect(order(one)).toContain("Cache");
-    expect(order(one)).toHaveLength(3);
+    expect(order(one)).toEqual(["Cache", "Shard", "Index"]);
   });
 
   it("should tell the page each time an order settles", () => {
@@ -223,7 +223,7 @@ describe("fn:installProbes", () => {
   });
 });
 
-describe("fn:installProbes dragging", () => {
+describe("dragging a probe item", () => {
   it("should drop it above when released over the upper half", () => {
     const one = probe();
     layout(one);

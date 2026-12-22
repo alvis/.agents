@@ -9,9 +9,10 @@ import { RenderError } from "./render-page/error.ts";
 import { PAGE_KINDS } from "./render-page/types/page.ts";
 import { renderPage } from "./render-page/page.ts";
 import { CHOICE_TAGS } from "./render-page/types.ts";
-import { removeDirectory, ruleFor, temporaryDirectory } from "./test-support.ts";
+import { malformed, refusalOf, ruleFor, temporaryDirectory, without } from "./test-support.ts";
 
-import type { Block, Choice, PageData } from "./render-page/types.ts";
+import type { Block, Choice, PageData, Rich } from "./render-page/types.ts";
+import type { Question } from "./render-page/vocabulary.ts";
 
 const discover = resolve(import.meta.dirname, "..");
 const dataPath = join(discover, "examples/data/ranked-options.json");
@@ -35,19 +36,6 @@ function render(data: PageData): string {
 
 async function loadExample(): Promise<PageData> {
   return JSON.parse(await readFile(dataPath, "utf8")) as PageData;
-}
-
-/**
- * reads the runtime the page carries.
- *
- * a page holds two scripts — the scheme boot in the head and the runtime at
- * the end of the body — so a test that wants the runtime must say which, or it
- * silently asserts against the wrong one.
- * @param html the rendered page
- * @returns the last script's body
- */
-function runtimeOf(html: string): string {
-  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1] ?? "";
 }
 
 /**
@@ -306,8 +294,7 @@ describe("fn:renderPage", () => {
     // so a whole-page search would find them however the drawer was drawn
     const markup = markupOf(
       render(
-        page({
-          reply: undefined,
+        without(page({
           sections: [
             {
               id: "s",
@@ -316,7 +303,7 @@ describe("fn:renderPage", () => {
               blocks: [{ type: "callout", title: "h", text: "b" }],
             },
           ],
-        }),
+        }), "reply"),
       ),
     );
 
@@ -329,43 +316,6 @@ describe("fn:renderPage", () => {
     // about answering, and a reading board still needs them
     expect(markup).toContain("data-drawer-toggle");
     expect(markup).not.toContain('aria-describedby="drawer-count"');
-  });
-
-  it("should hold the bar's controls at its far end whether or not it asks", async () => {
-    const reading = render(
-      page({
-        reply: undefined,
-        sections: [
-          {
-            id: "s",
-            label: "S",
-            title: "T",
-            blocks: [{ type: "callout", title: "h", text: "b" }],
-          },
-        ],
-      }),
-    );
-    const asking = render(await loadExample());
-    const controls = /\.drawer-controls\{([^}]*)\}/.exec(stylesheet(asking))?.[1] ?? "";
-
-    // the scheme control and the expand hint belong at the far end of the bar.
-    // Carried there by the chip strip's flex-grow they arrive only on a board
-    // that draws a strip: the hub asks nothing, so it drew neither strip nor
-    // counters and the whole group collapsed back against the title. The group
-    // pushes itself instead, which is a rule the page cannot fail to emit
-    expect(controls).toMatch(/margin-inline-start:\s*auto/);
-    for (const html of [reading, asking]) {
-      const group =
-        /<div class="drawer-controls">([\s\S]*?)<\/div>/.exec(markupOf(html))?.[1] ?? "";
-
-      expect(group).toContain("data-scheme-toggle");
-      expect(group).toContain("data-drawer-toggle");
-    }
-    // and the strip, when there is one, still sits before them rather than
-    // being what puts them there
-    expect(markupOf(asking).indexOf("data-chip-strip")).toBeLessThan(
-      markupOf(asking).indexOf('<div class="drawer-controls">'),
-    );
   });
 
   it("should draw the run's other boards below the drawer's three columns", () => {
@@ -540,7 +490,7 @@ describe("fn:renderPage", () => {
   it("should refuse a tag outside the vocabulary naming the offending field", () => {
     expect(() =>
       render(
-        choicePage({ value: "only", tags: ["Blessed" as never] }),
+        choicePage({ value: "only", tags: [malformed("Blessed")] }),
       ),
     ).toThrow(
       new RenderError(
@@ -581,7 +531,7 @@ describe("fn:renderPage", () => {
 
   it("should refuse a non-string trade-off clause naming the offending field", () => {
     expect(() =>
-      render(choicePage({ value: "only", pros: [7 as never] })),
+      render(choicePage({ value: "only", pros: [malformed(7)] })),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].choices[0].pros[0]: required non-empty string, received 7",
@@ -673,7 +623,7 @@ describe("fn:renderPage", () => {
       describedBy: "qo-c-0-summary qo-c-0",
       description: "Short. Cons slow",
     },
-  ] as const)(
+  ])(
     "should describe an option carrying $name by exactly what it has",
     ({ choice, describedBy, description }) => {
       const html = render(choicePage(choice as Choice));
@@ -686,7 +636,7 @@ describe("fn:renderPage", () => {
   );
 
   it("should keep option ids apart from every id another question can claim", () => {
-    const option = { value: "v", summary: "Short.", pros: ["fast"], tags: ["Ideal"] };
+    const option: Choice = { value: "v", summary: "Short.", pros: ["fast"], tags: ["Ideal"] };
     const note = (id: string, ref: string): Block => ({ type: "note", id, ref, label: "N", ask: "A" });
     // each note's id spells an id an option drew under the old `q-` scheme,
     // and the notes come first so a browser resolving the first match would
@@ -745,7 +695,7 @@ describe("fn:renderPage", () => {
 
   it("should refuse a non-string recommendation naming the offending field", () => {
     expect(() =>
-      render(choicePage({ value: "only" }, { recommendation: 7 as never })),
+      render(choicePage({ value: "only" }, { recommendation: malformed(7) })),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].recommendation: required non-empty string, received 7",
@@ -814,7 +764,7 @@ describe("fn:renderPage", () => {
               title: "T",
               // deliberately not a name the vocabulary is likely to grow
               // into: this fixture named "timeline" until timeline shipped
-              blocks: [{ type: "hologram" } as never],
+              blocks: [malformed({ type: "hologram" })],
             },
           ],
         }),
@@ -829,7 +779,7 @@ describe("fn:renderPage", () => {
       render(
         page({
           sections: [
-            { id: "s", label: "S", title: undefined as never, blocks: [] },
+            malformed({ id: "s", label: "S", blocks: [] }),
           ],
         }),
       ),
@@ -842,7 +792,7 @@ describe("fn:renderPage", () => {
     // quoted from PAGE_KINDS rather than spelled out: the list grew from four
     // to fifteen in stage 4, and a spelled-out copy fails on the growth
     // rather than on the behaviour
-    expect(() => render(page({ kind: "mood-board" as never }))).toThrow(
+    expect(() => render(page({ kind: malformed("mood-board") }))).toThrow(
       new RenderError(
         `kind: required one of ${QUOTED_KINDS}, received "mood-board"`,
       ),
@@ -859,7 +809,6 @@ describe("fn:main", () => {
 
     expect(code).toBe(0);
     expect(await readFile(out, "utf8")).toContain("<!doctype html>");
-    await removeDirectory(directory);
   });
 
   it("should reject an invocation missing the output flag", async () => {
@@ -874,22 +823,27 @@ describe("fn:main", () => {
     expect(await main([dataPath, dataPath, "-o", "/tmp/unused.html"])).toBe(2);
   });
 
+  it("should reject a run invocation naming two run files", async () => {
+    expect(await main(["--set", "a.json", "b.json", "-o", "/tmp/out"])).toBe(2);
+  });
+
   it("should report a data file that is not valid JSON", async () => {
     const directory = await temporaryDirectory();
     const broken = join(directory, "broken.json");
     await writeFile(broken, "{ not json", "utf8");
 
     expect(await main([broken, "-o", join(directory, "o.html")])).toBe(1);
-    await removeDirectory(directory);
   });
 
-  it("should report an unreadable data file", async () => {
+  it.each([
+    ["data file", []],
+    ["run file", ["--set"]],
+  ])("should report an unreadable %s", async (_, flags) => {
     const directory = await temporaryDirectory();
 
     expect(
-      await main([join(directory, "absent.json"), "-o", join(directory, "o.html")]),
+      await main([...flags, join(directory, "absent.json"), "-o", join(directory, "o.html")]),
     ).toBe(1);
-    await removeDirectory(directory);
   });
 
   it("should render a whole run from one invocation", async () => {
@@ -924,19 +878,10 @@ describe("fn:main", () => {
     expect(await readFile(join(out, "b.html"), "utf8")).toContain(
       'data-board-link="a"',
     );
-    await removeDirectory(directory);
-  });
-
-  it("should reject a run invocation naming two run files", async () => {
-    expect(await main(["--set", "a.json", "b.json", "-o", "/tmp/out"])).toBe(2);
-  });
-
-  it("should report an unreadable run file", async () => {
-    expect(await main(["--set", "/nowhere/run.json", "-o", "/tmp/out"])).toBe(1);
   });
 });
 
-describe("fn:renderPage kinds", () => {
+describe("the architecture board", () => {
   it("should render the architecture-board example end to end", async () => {
     const data = JSON.parse(
       await readFile(join(discover, "examples/data/architecture-board.json"), "utf8"),
@@ -956,19 +901,19 @@ function withBlocks(...blocks: Block[]): Partial<PageData> {
   return { sections: [{ id: "s", label: "S", title: "T", lede: CASE, blocks }] };
 }
 
-describe("fn:renderPage validation floor", () => {
+describe("fields an author got wrong", () => {
   // SC-2: every author-supplied value is refused by its own JSON path. Before
   // this, an unguarded field reached escapeHtml and threw a bare
   // "value.replaceAll is not a function" naming nothing the author could find.
   it.each([
     [
       "callout.title",
-      withBlocks({ type: "callout", title: 7 as never, text: "b" }),
+      withBlocks({ type: "callout", title: malformed(7), text: "b" }),
       "sections[0].blocks[0].title: required non-empty string, received 7",
     ],
     [
       "callout.text",
-      withBlocks({ type: "callout", title: "h", text: null as never }),
+      withBlocks({ type: "callout", title: "h", text: malformed(null) }),
       "sections[0].blocks[0].text: required non-empty string, received null",
     ],
     [
@@ -976,32 +921,18 @@ describe("fn:renderPage validation floor", () => {
       withBlocks({
         type: "table",
         columns: ["a"],
-        rows: [[{ text: undefined as never }]],
+        rows: [[malformed({})]],
       }),
       "sections[0].blocks[0].rows[0][0].text: required non-empty string, received undefined",
     ],
     [
       "choice.id",
-      withBlocks({
-        type: "choice",
-        id: undefined as never,
-      ref: "Q6",
-        label: "L",
-        ask: "A",
-        choices: [{ value: "v" }],
-      }),
+      withBlocks(malformed({ type: "choice", ref: "Q6", label: "L", ask: "A", choices: [{ value: "v" }] })),
       "sections[0].blocks[0].id: required non-empty string, received undefined",
     ],
     [
       "choice.label",
-      withBlocks({
-        type: "choice",
-        id: "c",
-      ref: "Q7",
-        label: "" as never,
-        ask: "A",
-        choices: [{ value: "v" }],
-      }),
+      withBlocks({ type: "choice", id: "c", ref: "Q7", label: "", ask: "A", choices: [{ value: "v" }] }),
       'sections[0].blocks[0].label: required non-empty string, received ""',
     ],
     [
@@ -1012,23 +943,23 @@ describe("fn:renderPage validation floor", () => {
       ref: "Q9",
         label: "L",
         ask: "A",
-        choices: [{ value: "v", summary: 3 as never }],
+        choices: [{ value: "v", summary: malformed(3) }],
       }),
       "sections[0].blocks[0].choices[0].summary: required non-empty string, received 3",
     ],
     [
       "note.id",
-      withBlocks({ type: "note", id: 1 as never, ref: "Q10", label: "L", ask: "A" }),
+      withBlocks({ type: "note", id: malformed(1), ref: "Q10", label: "L", ask: "A" }),
       "sections[0].blocks[0].id: required non-empty string, received 1",
     ],
     [
       "note.label",
-      withBlocks({ type: "note", id: "n", ref: "Q11", label: null as never, ask: "A" }),
+      withBlocks({ type: "note", id: "n", ref: "Q11", label: malformed(null), ask: "A" }),
       "sections[0].blocks[0].label: required non-empty string, received null",
     ],
     [
       "note.ask",
-      withBlocks({ type: "note", id: "n", ref: "Q12", label: "L", ask: undefined as never }),
+      withBlocks(malformed({ type: "note", id: "n", ref: "Q12", label: "L" })),
       "sections[0].blocks[0].ask: required non-empty string, received undefined",
     ],
     [
@@ -1039,23 +970,28 @@ describe("fn:renderPage validation floor", () => {
       ref: "Q13",
         label: "L",
         ask: "A",
-        placeholder: false as never,
+        placeholder: malformed(false),
       }),
       "sections[0].blocks[0].placeholder: required non-empty string, received false",
     ],
     [
       "masthead",
-      { masthead: "not an object" as never },
+      malformed<Partial<PageData>>({ masthead: "not an object" }),
       'masthead: required object, received "not an object"',
     ],
     [
       "sections",
-      { sections: {} as never },
+      malformed<Partial<PageData>>({ sections: {} }),
       "sections: required array, received {}",
     ],
     [
+      "section.id",
+      { sections: [{ id: "", label: "A", title: "A", blocks: [] }] },
+      'sections[0].id: required non-empty string, received ""',
+    ],
+    [
       "block.type",
-      withBlocks({ type: 9 } as never),
+      withBlocks(malformed({ type: 9 })),
       "sections[0].blocks[0].type: required non-empty string, received 9",
     ],
     [
@@ -1085,17 +1021,14 @@ describe("fn:renderPage validation floor", () => {
     // never obliged to reply in the first place
     expect(() =>
       render(
-        page({
-          ...withBlocks({
+        without(page(withBlocks({
             type: "note",
             id: "n",
             ref: "N1",
             label: "L",
             ask: "A",
             placeholder: "P",
-          }),
-          reply: undefined,
-        }),
+          })), "reply"),
       ),
     ).toThrow(new RenderError("reply: required object, received undefined"));
   });
@@ -1126,7 +1059,7 @@ describe("fn:renderPage validation floor", () => {
     // the code is how a reader names the question in the reply they send back,
     // so a board that omits one asks for an answer nobody can cite
     expect(() =>
-      render(page(withBlocks({ type: "note", id: "n", label: "L", ask: "A" } as never))),
+      render(page(withBlocks(malformed({ type: "note", id: "n", label: "L", ask: "A" })))),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].ref: required non-empty string, received undefined",
@@ -1234,21 +1167,6 @@ describe("fn:renderPage validation floor", () => {
     ).toThrow(
       new RenderError(
         'sections[0].blocks[0].id: question id "gate#1" must match [A-Za-z0-9_-]+ to be a safe URL fragment',
-      ),
-    );
-  });
-
-  it("should refuse an empty section id", () => {
-    // the empty string is refused, but by the upstream non-empty guard rather
-    // than the fragment check — it never reaches it. asserted here so the
-    // floor stays covered wherever the refusal is actually seated
-    expect(() =>
-      render(
-        page({ sections: [{ id: "", label: "A", title: "A", blocks: [] }] }),
-      ),
-    ).toThrow(
-      new RenderError(
-        'sections[0].id: required non-empty string, received ""',
       ),
     );
   });
@@ -1375,7 +1293,7 @@ const NEW_BLOCKS = {
   },
 } as const satisfies Record<string, Block>;
 
-describe("fn:renderPage new blocks", () => {
+describe("steps, findings, checklists and scales", () => {
   it("should state a step's progress as a word in an ordered list", () => {
     const html = render(page(withBlocks(NEW_BLOCKS.steps)));
 
@@ -1454,20 +1372,9 @@ describe("fn:renderPage new blocks", () => {
     // the stylesheet still carries the rule; the markup must not use it
     expect(html).not.toContain('<p class="scale-anchors">');
   });
-
-  it("should ship the delegated verdict click branch in the page runtime", () => {
-    const script = runtimeOf(render(page(withBlocks(NEW_BLOCKS.decision))));
-
-    // the trap: refresh is wired to "input" and "change", and a button fires
-    // neither, so without this branch the tally and the reply never move. What
-    // the branch *does* is executed in render-page/runtime/verdict.spec.ts;
-    // this asserts only that the bundle the page carries still contains it.
-    expect(script).toContain("function installVerdicts(");
-    expect(script).toContain("installVerdicts(");
-  });
 });
 
-describe("fn:renderPage single-reply round trip", () => {
+describe("the round trip of one reply", () => {
   const questions = page({
     sections: [
       {
@@ -1538,7 +1445,7 @@ describe("fn:renderPage single-reply round trip", () => {
   });
 });
 
-describe("fn:renderPage questions inside a variant", () => {
+describe("questions inside a variant", () => {
   const compared = page({
     sections: [
       {
@@ -1601,7 +1508,7 @@ describe("fn:renderPage questions inside a variant", () => {
   });
 });
 
-describe("fn:renderPage section outline", () => {
+describe("the outline of a section", () => {
   /** a decision that agrees with its own default, so a fresh page reads it as settled */
   const settled = {
     type: "decision",
@@ -1757,17 +1664,16 @@ describe("fn:renderPage section outline", () => {
 
   it("should leave the navigation as plain links on a board that asks nothing", () => {
     const html = render(
-      page({
+      without(page({
         sections: [{ id: "s", label: "S", title: "T", blocks: [{ type: "prose", text: "x" }] }],
-        reply: undefined,
-      }),
+      }), "reply"),
     );
 
     expect(html).toContain('<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3><a href="#s-s">S</a></nav>');
   });
 });
 
-describe("fn:renderPage new-block validation", () => {
+describe("wrong fields in steps, findings, checklists, scales and decisions", () => {
   it.each([
     [
       "steps.items",
@@ -1781,7 +1687,7 @@ describe("fn:renderPage new-block validation", () => {
     ],
     [
       "steps.items[i].text",
-      { type: "steps", items: [{ title: "t", text: undefined }] },
+      { type: "steps", items: [{ title: "t" }] },
       "sections[0].blocks[0].items[0].text: required non-empty string, received undefined",
     ],
     [
@@ -1880,13 +1786,13 @@ describe("fn:renderPage new-block validation", () => {
       "sections[0].blocks[0].placeholder: required non-empty string, received 1",
     ],
   ])("should refuse a bad %s naming its path", (_field, block, message) => {
-    expect(() => render(page(withBlocks(block as never)))).toThrow(
+    expect(() => render(page(withBlocks(malformed(block))))).toThrow(
       new RenderError(message),
     );
   });
 });
 
-describe("fn:renderPage examples", () => {
+describe("the shipped examples", () => {
   /** loads one of the shipped example data files by kind. */
   async function loadKind(kind: string): Promise<PageData> {
     return JSON.parse(
@@ -1898,7 +1804,7 @@ describe("fn:renderPage examples", () => {
     const data = await loadKind("guided-interview");
     const html = render(data);
     const questions = data.sections.flatMap((section) =>
-      section.blocks.filter((block: Block) =>
+      section.blocks.filter((block): block is Question =>
         ["choice", "note", "checklist", "scale"].includes(block.type),
       ),
     );
@@ -1955,7 +1861,7 @@ describe("fn:renderPage examples", () => {
   });
 });
 
-describe("fn:renderPage theming", () => {
+describe("theming", () => {
   it("should let a board carry its own palette in both schemes", () => {
     const html = render(
       page({ theme: { accent: 265, dark: { "--ui-canvas": "#05040a" } } }),
@@ -1975,7 +1881,7 @@ describe("fn:renderPage theming", () => {
   });
 
   it("should refuse a bad theme by its JSON path, like every other field", () => {
-    expect(() => render(page({ theme: { accent: 400 } as never }))).toThrow(
+    expect(() => render(page({ theme: malformed({ accent: 400 }) }))).toThrow(
       "theme.accent: required number between 0 and 360",
     );
   });
@@ -2007,13 +1913,29 @@ describe("fn:renderPage theming", () => {
     expect(toggle).not.toContain("data-scheme-toggle");
   });
 
+  it("should group the bar's controls whether or not the board asks", async () => {
+    const reading = render(without(page({ sections: [] }), "reply"));
+    const asking = render(await loadExample());
+
+    // carried to the far end by the chip strip, the controls arrived there only
+    // on a board that draws a strip: the hub asks nothing, so they fell back
+    // against the title. The group is what the sheet pushes to the end instead
+    for (const html of [reading, asking]) {
+      const group =
+        /<div class="drawer-controls">([\s\S]*?)<\/div>/.exec(markupOf(html))?.[1] ?? "";
+
+      expect(group).toContain("data-scheme-toggle");
+      expect(group).toContain("data-drawer-toggle");
+    }
+  });
+
   it("should offer copy from the collapsed bar, between count and scheme", async () => {
     const html = render(await loadExample());
     const bar = html.slice(
       html.indexOf('<div class="drawer-bar"'),
       html.indexOf('<div class="drawer-panel"'),
     );
-    const order = ["data-unanswered-count", "data-copy", "data-scheme-toggle"];
+    const order = ["data-chip-strip", "data-unanswered-count", "data-copy", "data-scheme-toggle"];
 
     // reading order is the tab order here, and the reader asked for copy to
     // sit between the count and the scheme control
@@ -2087,21 +2009,21 @@ describe("fn:renderPage theming", () => {
   });
 
   it("should honour a manual choice over the system's, in either direction", () => {
-    const html = render(page());
+    const css = stylesheet(render(page()));
 
     // the built-in dark palette has to be reachable by choice, and the system
     // rule has to step aside for a reader who chose light on a dark machine
-    expect(html).toContain(':root[data-theme="dark"]{');
-    expect(html).toContain(
+    expect(css).toContain(':root[data-theme="dark"]{');
+    expect(css).toContain(
       '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){',
     );
-    expect(html).toContain(':root[data-theme="light"]{color-scheme:light}');
+    expect(css).toContain(':root[data-theme="light"]{color-scheme:light}');
   });
 });
 
-describe("fn:renderPage rich text", () => {
+describe("rich text", () => {
   it("should accept runs wherever a rich-text value is read", () => {
-    const runs = [
+    const runs: Rich = [
       "budget is ",
       { kind: "provenance", text: "4.2 ms p99", level: "measured" },
       " per ",
@@ -2125,7 +2047,7 @@ describe("fn:renderPage rich text", () => {
             ],
           },
         ],
-      } as never),
+      }),
     );
 
     // read the markup alone: the inlined stylesheet carries its own
@@ -2146,16 +2068,16 @@ describe("fn:renderPage rich text", () => {
               id: "s",
               label: "S",
               title: "T",
-              blocks: [{ type: "prose", text: ["a", { kind: "bold", text: "b" }] }],
+              blocks: [malformed({ type: "prose", text: ["a", { kind: "bold", text: "b" }] })],
             },
           ],
-        } as never),
+        }),
       ),
     ).toThrow("sections[0].blocks[0].text[1].kind: required one of");
   });
 });
 
-describe("fn:renderPage Mermaid runtime", () => {
+describe("the Mermaid runtime", () => {
   /** builds a board whose only graph sits behind a disclosure. */
   function nested(): PageData {
     return page({
@@ -2239,7 +2161,7 @@ describe("fn:renderPage Mermaid runtime", () => {
   });
 });
 
-describe("fn:renderPage KaTeX stylesheet", () => {
+describe("the KaTeX stylesheet", () => {
   /**
    * builds a board whose only equation is a run inside a section's lede
    * @returns the board, already typeset
@@ -2280,10 +2202,10 @@ describe("fn:renderPage KaTeX stylesheet", () => {
   });
 });
 
-describe("fn:renderPage malformed blocks", () => {
+describe("blocks that are not a list", () => {
   /** builds a board whose blocks, at one level or the other, are not a list. */
   function broken(where: "section" | "disclosure" | "variant"): PageData {
-    const inner = "not-an-array" as unknown as PageData["sections"][number]["blocks"];
+    const inner = malformed<Block[]>("not-an-array");
     const held = {
       section: inner,
       disclosure: [{ type: "disclosure", summary: "Working", blocks: inner }],
@@ -2299,7 +2221,7 @@ describe("fn:renderPage malformed blocks", () => {
     } as const;
 
     return page({
-      sections: [{ id: "s", label: "S", title: "T", blocks: held[where] as never }],
+      sections: [{ id: "s", label: "S", title: "T", blocks: malformed(held[where]) }],
     });
   }
 
@@ -2308,12 +2230,10 @@ describe("fn:renderPage malformed blocks", () => {
   // refuses by name must not crash that walk first: it did, with a TypeError
   // naming a function body rather than the board
   it.each([
-    ["a section", "section", "sections[0].blocks"],
-    ["a disclosure", "disclosure", "sections[0].blocks[0].blocks"],
-    ["a variant", "variant", "sections[0].blocks[0].items[1].blocks"],
-  ])("should name the path when %s holds blocks that are not a list", (_, where, at) => {
-    expect(() => render(broken(where as "section" | "disclosure" | "variant"))).toThrow(
-      new RegExp(`${at.replace(/[[\]]/g, "\\$&")}: required (?:non-empty )?array`),
-    );
+    ["a section", "section", 'sections[0].blocks: required array, received "not-an-array"'],
+    ["a disclosure", "disclosure", 'sections[0].blocks[0].blocks: required array, received "not-an-array"'],
+    ["a variant", "variant", 'sections[0].blocks[0].items[1].blocks: required array, received "not-an-array"'],
+  ] as const)("should name the path when %s holds blocks that are not a list", (_, where, refusal) => {
+    expect(refusalOf(() => render(broken(where)))).toBe(refusal);
   });
 });

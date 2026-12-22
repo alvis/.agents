@@ -32,7 +32,7 @@ function html(blocks: Block[], overrides: Partial<Section> = {}): string {
   return renderSection({ id: "s", label: "S", title: "T", blocks, ...overrides }, 0, emptyContext());
 }
 
-describe("fn:renderSection standalone questions", () => {
+describe("questions that stand on their own", () => {
   it("should accept a question whose section lede states its case", () => {
     expect(html([CHOICE], { lede: "B-tree is the only engine that never loses a write." })).toContain(
       'data-question-ref="D1"',

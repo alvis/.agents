@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
-import { RenderError } from "../error.ts";
-import { freshIds } from "../id.ts";
+import { emptyContext } from "../context.ts";
 import { VARIANTS_CSS } from "../style/variants.ts";
 
 import type { PageContext } from "../context.ts";
@@ -23,9 +23,7 @@ const PLAIN = [
  * @returns the HTML
  */
 function html(fields: Record<string, unknown> = {}): string {
-  const context: PageContext = { ids: freshIds(), files: {} };
-
-  return renderBlock({ type: "variants", items: PLAIN, ...fields } as Block, at, context);
+  return renderBlock({ type: "variants", items: PLAIN, ...fields } as Block, at, emptyContext());
 }
 
 /**
@@ -67,7 +65,7 @@ describe("fn:renderVariants", () => {
   });
 });
 
-describe("fn:renderVariants density", () => {
+describe("the density of a grid", () => {
   it.each([
     ["table", { type: "table", columns: [{ label: "A" }], rows: [[{ text: "b" }]] }],
     ["diagram", { type: "diagram", title: "d", nodes: [{ id: "a", label: "A", layer: 0 }, { id: "b", label: "B", layer: 1 }], edges: [{ from: "a", to: "b" }] }],
@@ -75,7 +73,7 @@ describe("fn:renderVariants density", () => {
     ["image", { type: "image", src: "a.png", alt: "a" }],
   ])("should choose the wide track when a panel holds %s", (_, held) => {
     const context: PageContext = {
-      ids: freshIds(),
+      ...emptyContext(),
       files: { "a.svg": "<svg></svg>", "a.png": "data:image/png;base64,AA==" },
     };
     const drawn = renderBlock(
@@ -107,21 +105,14 @@ describe("fn:renderVariants density", () => {
   });
 });
 
-describe("fn:renderVariants refusals", () => {
+describe("variants it refuses", () => {
   /**
    * renders and returns the refusal raised
    * @param fields the block's fields beyond its type
    * @returns the message of the raised RenderError
    */
   function refusal(fields: Record<string, unknown>): string {
-    try {
-      html(fields);
-    } catch (error) {
-      expect(error).toBeInstanceOf(RenderError);
-
-      return (error as Error).message;
-    }
-    throw new Error("the block was accepted but should have been refused");
+    return refusalOf(() => html(fields));
   }
 
   it("should refuse fewer than two alternatives, because one is a section", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed, refusalOf } from "../../test-support.ts";
 import { RenderError } from "../error.ts";
 import { pinFrame, renderPins } from "./pin.ts";
 
@@ -50,13 +51,15 @@ describe("fn:renderPins", () => {
   });
 
   it("should refuse a position written as text, which would reach the style attribute", () => {
-    expect(() =>
-      renderPins([{ x: "0;background:url(http://x)" as unknown as number, y: 1, text: "n" }], "blocks[0].pins", "im-1"),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() =>
+        renderPins([{ x: malformed("0;background:url(http://x)"), y: 1, text: "n" }], "blocks[0].pins", "im-1"),
+      ),
+    ).toBe('blocks[0].pins[0].x: required a number, received "0;background:url(http://x)"');
   });
 
   it("should refuse a pin that is not an object", () => {
-    expect(() => renderPins(["1"], "blocks[0].pins", "im-1")).toThrow(RenderError);
+    expect(refusalOf(() => renderPins(["1"], "blocks[0].pins", "im-1"))).toBe('blocks[0].pins[0]: required object, received "1"');
   });
 });
 

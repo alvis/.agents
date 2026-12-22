@@ -1,22 +1,23 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { StubElement } from "../../dom-support.ts";
 import { installQuiz } from "./quiz.ts";
 
-/** the page every case below is installed over. */
-let page: StubElement;
-
-beforeEach(() => {
-  globalThis.document = {
+/**
+ * puts a page in place for the quiz to be installed over
+ * @param parts what the page holds, in document order
+ * @returns the page
+ */
+function openPage(parts: StubElement[]): StubElement {
+  const page = new StubElement("body", {}, parts);
+  vi.stubGlobal("document", {
     createElement: (tag: string) => new StubElement(tag),
     querySelector: (selector: string) => page.querySelector(selector),
     querySelectorAll: (selector: string) => page.querySelectorAll(selector),
-  } as unknown as Document;
-});
+  });
 
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
+  return page;
+}
 
 /**
  * builds one quiz question inside the card the gate reads its label from
@@ -43,6 +44,8 @@ function question(ref: string, explains: string): StubElement {
 
 /** the elements the gate repaints, named as the runtime finds them. */
 interface Gate {
+  /** the page holding the questions and the gate */
+  page: StubElement;
   /** the gate itself, whose state is the verdict */
   gate: StubElement;
   /** the live region carrying how far the reader has got */
@@ -72,7 +75,7 @@ function build(explains = ["deviations", "code"]): Gate {
     misses,
   ]);
   pass.hidden = true;
-  page = new StubElement("body", {}, [
+  const page = openPage([
     new StubElement("section", {
       "data-section-id": "deviations",
       "data-section-label": "Deviations",
@@ -85,15 +88,16 @@ function build(explains = ["deviations", "code"]): Gate {
     gate,
   ]);
 
-  return { gate, progress, pass, fail, misses };
+  return { page, gate, progress, pass, fail, misses };
 }
 
 /**
  * answers one question
+ * @param page the page holding it
  * @param index which question, 0-based
  * @param right whether to pick the answer the change actually has
  */
-function answer(index: number, right: boolean): void {
+function answer(page: StubElement, index: number, right: boolean): void {
   const quiz = page.querySelectorAll("[data-quiz]")[index]!;
   const input = quiz.querySelectorAll("input")[right ? 0 : 1]!;
   for (const option of quiz.querySelectorAll("input")) option.checked = false;
@@ -102,7 +106,7 @@ function answer(index: number, right: boolean): void {
 
 describe("fn:installQuiz", () => {
   it("should do nothing at all on a board that holds no gate", () => {
-    page = new StubElement("body", {}, [question("Q1", "deviations")]);
+    openPage([question("Q1", "deviations")]);
 
     expect(installQuiz()).toBeUndefined();
   });
@@ -123,7 +127,7 @@ describe("fn:installQuiz", () => {
   });
 
   it("should count answers rather than verdicts while the reader is still going", () => {
-    const { gate, progress, misses } = build();
+    const { page, gate, progress, misses } = build();
     const paint = installQuiz()!;
 
     paint();
@@ -132,18 +136,18 @@ describe("fn:installQuiz", () => {
     // a question not answered yet is not one the reader got wrong
     expect(misses.querySelectorAll("a")).toHaveLength(0);
 
-    answer(0, true);
+    answer(page, 0, true);
     paint();
     expect(gate.dataset.gateState).toBe("open");
     expect(progress.textContent).toBe("1 of 2 answered so far.");
   });
 
   it("should clear the merge only once every question is answered right", () => {
-    const { gate, progress, pass, fail } = build();
+    const { page, gate, progress, pass, fail } = build();
     const paint = installQuiz()!;
 
-    answer(0, true);
-    answer(1, true);
+    answer(page, 0, true);
+    answer(page, 1, true);
     paint();
 
     expect(gate.dataset.gateState).toBe("cleared");
@@ -153,11 +157,11 @@ describe("fn:installQuiz", () => {
   });
 
   it("should block the merge on a wrong answer, whatever else is right", () => {
-    const { gate, progress, pass, fail } = build();
+    const { page, gate, progress, pass, fail } = build();
     const paint = installQuiz()!;
 
-    answer(0, true);
-    answer(1, false);
+    answer(page, 0, true);
+    answer(page, 1, false);
     paint();
 
     expect(gate.dataset.gateState).toBe("blocked");
@@ -169,10 +173,10 @@ describe("fn:installQuiz", () => {
   });
 
   it("should send a wrong answer back to the section that explains it", () => {
-    const { misses } = build();
+    const { page, misses } = build();
     const paint = installQuiz()!;
 
-    answer(1, false);
+    answer(page, 1, false);
     paint();
 
     const rows = misses.querySelectorAll("a");
@@ -184,15 +188,15 @@ describe("fn:installQuiz", () => {
   });
 
   it("should clear a miss the reader has since corrected", () => {
-    const { misses, gate } = build();
+    const { page, misses, gate } = build();
     const paint = installQuiz()!;
 
-    answer(0, false);
-    answer(1, true);
+    answer(page, 0, false);
+    answer(page, 1, true);
     paint();
     expect(misses.querySelectorAll("a")).toHaveLength(1);
 
-    answer(0, true);
+    answer(page, 0, true);
     paint();
     expect(misses.querySelectorAll("a")).toHaveLength(0);
     expect(gate.dataset.gateState).toBe("cleared");
@@ -222,10 +226,10 @@ describe("fn:installQuiz", () => {
   });
 
   it("should fall back to the section's own id when the board names no label", () => {
-    build(["absent"]);
+    const { page } = build(["absent"]);
     const paint = installQuiz()!;
 
-    answer(0, false);
+    answer(page, 0, false);
     paint();
 
     expect(page.querySelector("[data-gate-misses] a")?.textContent).toBe(

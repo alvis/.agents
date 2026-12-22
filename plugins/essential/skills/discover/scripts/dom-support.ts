@@ -81,15 +81,6 @@ function detach(node: StubElement): void {
 }
 
 /**
- * a minimal element stand-in for exercising the runtime's field logic.
- *
- * this repository ships no dependencies, so there is no DOM to test against.
- * The stub covers only what `render-page/runtime/answer.ts` reaches for: a
- * tag, attributes, a dataset, text, listeners, and the handful of selectors
- * those modules use. It proves the branching, not the browser — layout,
- * cascade, and focus order are proven by driving a rendered page instead.
- */
-/**
  * names the attribute a dataset key stands for
  * @param key the camel-cased dataset key
  * @returns the `data-*` attribute name
@@ -146,6 +137,15 @@ function datasetOf(attributes: Record<string, string>): Record<string, string> {
   });
 }
 
+/**
+ * a minimal element stand-in for exercising the runtime's field logic.
+ *
+ * this repository ships no dependencies, so there is no DOM to test against.
+ * The stub covers only what `render-page/runtime/answer.ts` reaches for: a
+ * tag, attributes, a dataset, text, listeners, and the handful of selectors
+ * those modules use. It proves the branching, not the browser — layout,
+ * cascade, and focus order are proven by driving a rendered page instead.
+ */
 export class StubElement {
   /** the element's tag name, lowercased */
   readonly tag: string;
@@ -577,4 +577,30 @@ export class StubElement {
   setAttribute(name: string, held: string): void {
     this.attributes[name] = held;
   }
+}
+
+/** the note pill, with the one measure of its layout the runtime reads. */
+export class PillElement extends StubElement {
+  /** builds the pill as `createElement("button")` would. */
+  constructor() {
+    super("button");
+  }
+
+  /** how wide the pill measures, which is nothing while it is hidden */
+  get offsetWidth(): number {
+    return this.hidden ? 0 : 120;
+  }
+}
+
+/**
+ * presents a stand-in as the type the code under test asks for.
+ *
+ * a stand-in keeps plain records and arrays where the DOM keeps live
+ * collections, so it can never be assigned to a DOM type. This is the one place
+ * that gap is crossed, in either direction, so no spec has to cross it itself.
+ * @param standIn the stand-in, or a list of them
+ * @returns the same object, under the wanted type
+ */
+export function presentAs<T = HTMLElement>(standIn: object): T {
+  return standIn as Partial<T> as T;
 }

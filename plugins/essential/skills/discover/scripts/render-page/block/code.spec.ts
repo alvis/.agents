@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed, refusalOf } from "../../test-support.ts";
 import { RenderError } from "../error.ts";
 import { renderCode, renderCodePair } from "./code.ts";
 
@@ -92,7 +93,7 @@ describe("fn:renderCode", () => {
   });
 
   it("should refuse a line number that is not a whole number", () => {
-    expect(() => html({ highlight: [1.5] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ highlight: [1.5] }))).toBe("blocks[0].highlight[0]: required a line number of 1 or more, received 1.5");
   });
 
   it("should refuse a line number below one", () => {
@@ -108,13 +109,13 @@ describe("fn:renderCode", () => {
   });
 
   it("should refuse a tie covering no lines at all", () => {
-    expect(() => html({ ties: [{ key: "ack", lines: [] }] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ ties: [{ key: "ack", lines: [] }] }))).toBe("blocks[0].ties[0].lines: required non-empty array, received []");
   });
 
   it("should refuse a severity outside the ranking", () => {
-    expect(() =>
-      html({ comments: [{ line: 1, text: "n", severity: "urgent" as "high" }] }),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() => html({ comments: [{ line: 1, text: "n", severity: malformed("urgent") }] })),
+    ).toBe('blocks[0].comments[0].severity: required one of "critical", "high", "medium", "low", received "urgent"');
   });
 
   it("should escape a line's own text even when it is annotated", () => {
@@ -139,7 +140,7 @@ describe("fn:renderCode", () => {
   });
 });
 
-describe("fn:renderCode selections", () => {
+describe("colours and selections in an excerpt", () => {
   it("should cut colour and selection into one flat list, never nest them", () => {
     // N2 — two runs that start together and end apart cannot nest without
     // emitting `<a><b></a></b>`, so the piece they share carries both names
@@ -212,9 +213,9 @@ describe("fn:renderCode selections", () => {
   });
 
   it("should refuse a colour that ends before it starts", () => {
-    expect(() =>
-      html({ code: "abc", tokens: [{ start: 2, end: 2, kind: "keyword" }] }),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() => html({ code: "abc", tokens: [{ start: 2, end: 2, kind: "keyword" }] })),
+    ).toBe("blocks[0].tokens[0].end: required an offset past 2, received 2");
   });
 
   it("should draw a selection on every line it crosses", () => {
@@ -303,12 +304,6 @@ describe("fn:renderCodePair", () => {
     );
   });
 
-  it("should refuse a panel that is not an object", () => {
-    expect(() =>
-      pair({ panels: ["x", "y"] as unknown as Extract<Block, { type: "codepair" }>["panels"] }),
-    ).toThrow(RenderError);
-  });
-
   it("should name each panel's own file and language", () => {
     const drawn = pair({
       panels: [
@@ -319,5 +314,9 @@ describe("fn:renderCodePair", () => {
 
     expect(drawn).toContain('<span class="code-path-file">before.ts</span>');
     expect(drawn).toContain('<span class="code-path-language">rust</span>');
+  });
+
+  it("should refuse a panel that is not an object", () => {
+    expect(refusalOf(() => pair({ panels: malformed(["x", "y"]) }))).toBe('blocks[0].panels[0]: required object, received "x"');
   });
 });

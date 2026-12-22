@@ -1,74 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { fit, installEmbeds } from "./embed.ts";
-
-describe("fn:fit", () => {
-  it("should leave a viewport narrower than the column at its own size", () => {
-    expect(fit(390, 700, 1231)).toStrictEqual({ scale: 1, left: 421, height: 700 });
-  });
-
-  // the case the whole scaling exists for: a desktop design read in a column
-  // that is nowhere near a desktop wide
-  it("should scale a wide viewport down to the column", () => {
-    expect(fit(1440, 800, 1231)).toStrictEqual({
-      scale: 1231 / 1440,
-      left: 0,
-      height: Math.round((800 * 1231) / 1440),
-    });
-  });
-
-  // a stage measured before layout has run reports zero, and dividing by it
-  // would put the frame at an infinite scale
-  it.each([
-    ["a column of zero width", 390, 700, 0],
-    ["a viewport of zero width", 0, 700, 800],
-  ])("should fall back to natural size for %s", (_, width, height, available) => {
-    expect(fit(width, height, available).scale).toEqual(1);
-  });
-});
-
-/** one observation, as the runtime's callback reads it. */
-interface Entry {
-  contentRect: { width: number };
-}
-
-/** every observer `installEmbeds` created, in the order it created them. */
-const observers: ((entries: Entry[]) => void)[] = [];
-
-/**
- * stands in for the layout observer the runtime measures with.
- *
- * a test drives it directly rather than waiting for a layout that never
- * happens here, which is what lets the width guard be observed at all.
- */
-class StubResizeObserver {
-  private readonly callback: (entries: Entry[]) => void;
-
-  /**
-   * records the callback so a test can fire it
-   * @param callback what the runtime wants told about a resize
-   */
-  constructor(callback: (entries: Entry[]) => void) {
-    this.callback = callback;
-    observers.push(callback);
-  }
-
-  /** accepts a target, as the DOM's own observer does. */
-  observe(): void {
-    // nothing observes here; the test decides when a measurement arrives
-  }
-}
-
-const held = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
-
-beforeAll(() => {
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = StubResizeObserver;
-});
-
-afterAll(() => {
-  (globalThis as { ResizeObserver?: unknown }).ResizeObserver = held;
-});
 
 /**
  * builds one embedded figure with its stage, frame, and viewport controls
@@ -104,20 +37,41 @@ function figure(
 /**
  * wires a figure inside a root, as the page's own call would
  * @param one the figure
+ * @returns reports a width to every observer that was created, as the layout would
+ */
+function wire(one: StubElement): (width: number) => void {
+  const observers: ((entries: { contentRect: { width: number } }[]) => void)[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: (typeof observers)[number]) {
+        observers.push(callback);
+      }
+      observe(): void {
+        // nothing is laid out here; the test decides when a measurement arrives
+      }
+    },
+  );
+  installEmbeds(presentAs(new StubElement("main", {}, [one])));
+
+  return (width) => observers.forEach((notify) => notify([{ contentRect: { width } }]));
+}
+
+/**
+ * wires a figure that has every part
+ * @param one the figure
  * @param column the width of the column it is read in
- * @returns the figure's stage and frame
+ * @returns the figure's stage and frame, and a way to report the stage's width
  */
 function install(
   one: StubElement,
   column = 1440,
-): { stage: StubElement; frame: StubElement } {
+): { stage: StubElement; frame: StubElement; measure: (width: number) => void } {
   const stage = one.querySelector("[data-embed-stage]")!;
   stage.clientWidth = column;
-  installEmbeds(
-    new StubElement("main", {}, [one]) as unknown as ParentNode,
-  );
+  const measure = wire(one);
 
-  return { stage, frame: one.querySelector("[data-embed-frame]")! };
+  return { stage, frame: one.querySelector("[data-embed-frame]")!, measure };
 }
 
 /**
@@ -128,6 +82,31 @@ function install(
 function press(one: StubElement, selector: string): void {
   one.querySelector(selector)!.dispatch("click");
 }
+
+describe("fn:fit", () => {
+  it("should leave a viewport narrower than the column at its own size", () => {
+    expect(fit(390, 700, 1231)).toStrictEqual({ scale: 1, left: 421, height: 700 });
+  });
+
+  // the case the whole scaling exists for: a desktop design read in a column
+  // that is nowhere near a desktop wide
+  it("should scale a wide viewport down to the column", () => {
+    expect(fit(1440, 800, 1231)).toStrictEqual({
+      scale: 1231 / 1440,
+      left: 0,
+      height: Math.round((800 * 1231) / 1440),
+    });
+  });
+
+  // a stage measured before layout has run reports zero, and dividing by it
+  // would put the frame at an infinite scale
+  it.each([
+    ["a column of zero width", 390, 0],
+    ["a viewport of zero width", 0, 800],
+  ])("should fall back to natural size for %s", (_, width, available) => {
+    expect(fit(width, 700, available).scale).toEqual(1);
+  });
+});
 
 describe("fn:installEmbeds", () => {
   it("should open on the first viewport the author declared, and say so", () => {
@@ -183,14 +162,13 @@ describe("fn:installEmbeds", () => {
   // sets the stage's height, which the observer reports back as a resize
   it("should re-measure only when the column's width actually changed", () => {
     const one = figure();
-    const { stage, frame } = install(one);
-    const measure = observers.at(-1)!;
+    const { stage, frame, measure } = install(one);
 
-    measure([{ contentRect: { width: 1440 } }]);
+    measure(1440);
     stage.clientWidth = 720;
-    measure([{ contentRect: { width: 1440 } }]);
+    measure(1440);
     const ignored = frame.style.transform;
-    measure([{ contentRect: { width: 720 } }]);
+    measure(720);
 
     expect(ignored).toBe("");
     expect(frame.style.transform).toBe(`scale(${720 / 1440})`);
@@ -228,9 +206,7 @@ describe("fn:installEmbeds", () => {
   ])("should leave a figure with %s alone", (_, children) => {
     const one = new StubElement("figure", { "data-embed": "" }, children);
 
-    expect(() =>
-      installEmbeds(new StubElement("main", {}, [one]) as unknown as ParentNode),
-    ).not.toThrow();
+    expect(() => wire(one)).not.toThrow();
     expect(one.querySelector("[data-embed-frame]")?.style ?? {}).toStrictEqual({});
   });
 });

@@ -1,33 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { DRAWER_CSS } from "../style/drawer.ts";
 import { QUESTION_CSS } from "../style/question.ts";
 import { ruleFor } from "../../test-support.ts";
 import { installChips } from "./chips.ts";
 
 import type { AnswerLine } from "./reply.ts";
-
-/** the window-level handlers the strip registers, by event type */
-let listening: Record<string, (() => void)[]>;
-
-beforeEach(() => {
-  listening = {};
-  globalThis.document = {
-    createElement: (tag: string) => new StubElement(tag),
-  } as unknown as Document;
-  globalThis.window = {
-    innerHeight: 1000,
-    addEventListener: (type: string, handler: () => void) => {
-      (listening[type] ??= []).push(handler);
-    },
-  } as unknown as Window & typeof globalThis;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { window?: Window }).window;
-});
 
 /**
  * builds one question as the renderer emits it
@@ -61,23 +40,56 @@ function line(overrides: Partial<AnswerLine> = {}): AnswerLine {
     response: "decision",
     recommended: [],
     touched: false,
+    defaults: false,
     ...overrides,
   };
 }
 
-/** raises a scroll, as the browser does when the reader moves the page. */
-function scroll(): void {
-  for (const handler of listening.scroll ?? []) handler();
+/** the strip as installed, and what drives it. */
+interface Installed {
+  /** the strip holding one chip per question */
+  strip: StubElement;
+  /** repaints the chips from the answers */
+  paint: ReturnType<typeof installChips>;
+  /** raises a scroll, as the browser does when the reader moves the page */
+  scroll: () => void;
+}
+
+/**
+ * installs the strip over some questions, in a window 1000px tall
+ * @param fields the questions' cards
+ * @param box where the strip sits, where the test reads its layout
+ * @returns the strip and what drives it
+ */
+function install(
+  fields: StubElement[],
+  box: Partial<StubElement["box"]> = {},
+): Installed {
+  const scrolled: (() => void)[] = [];
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => new StubElement(tag),
+  });
+  vi.stubGlobal("window", {
+    innerHeight: 1000,
+    addEventListener: (type: string, handler: () => void) => {
+      if (type === "scroll") scrolled.push(handler);
+    },
+  });
+  const strip = new StubElement("div", { "data-chip-strip": "" });
+  strip.box = { ...strip.box, ...box };
+
+  return {
+    strip,
+    paint: installChips(presentAs(strip), presentAs(fields)),
+    scroll: () => {
+      for (const handler of scrolled) handler();
+    },
+  };
 }
 
 describe("fn:installChips", () => {
   it("should draw one chip per question, in reading order", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-
-    installChips(strip as unknown as HTMLElement, [
-      question("gate", "D1"),
-      question("owner", "N2"),
-    ] as unknown as HTMLElement[]);
+    const { strip } = install([question("gate", "D1"), question("owner", "N2")]);
 
     expect(strip.children.map((chip) => chip.textContent)).toEqual(["D1", "N2"]);
     // an anchor to the card, so the chip is the same jump the drawer's rows
@@ -96,12 +108,11 @@ describe("fn:installChips", () => {
   });
 
   it("should paint each chip with where its answer stands", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    const paint = installChips(strip as unknown as HTMLElement, [
+    const { strip, paint } = install([
       question("a", "D1"),
       question("b", "D2"),
       question("c", "D3"),
-    ] as unknown as HTMLElement[]);
+    ]);
 
     paint([
       line({ value: "yes", recommended: ["yes"], touched: true }),
@@ -117,7 +128,6 @@ describe("fn:installChips", () => {
   });
 
   it("should draw each standing its own way", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
     const lines = [
       line({ value: "yes", recommended: ["yes"], touched: true }),
       line({ value: "no", recommended: ["yes"], touched: true }),
@@ -125,9 +135,8 @@ describe("fn:installChips", () => {
       line({ recommended: ["yes"] }),
       line(),
     ];
-    const paint = installChips(
-      strip as unknown as HTMLElement,
-      lines.map((_, index) => question(`q${index}`, `D${index}`)) as unknown as HTMLElement[],
+    const { strip, paint } = install(
+      lines.map((_, index) => question(`q${index}`, `D${index}`)),
     );
 
     paint(lines);
@@ -143,10 +152,7 @@ describe("fn:installChips", () => {
     (verdict) => {
       // the two were once the wrong way round, so an approved decision showed a
       // green button over a chip in another colour
-      const strip = new StubElement("div", { "data-chip-strip": "" });
-      const paint = installChips(strip as unknown as HTMLElement, [
-        question("a", "D1"),
-      ] as unknown as HTMLElement[]);
+      const { strip, paint } = install([question("a", "D1")]);
 
       paint([line({ value: verdict, recommended: ["approve"], touched: true })]);
       const status = strip.children[0].getAttribute("data-status");
@@ -160,10 +166,7 @@ describe("fn:installChips", () => {
   it("should repaint in place rather than rebuilding the strip", () => {
     // the chips are anchors: rebuilding them drops the one under the pointer
     // and loses the keyboard from whichever the reader had reached
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    const paint = installChips(strip as unknown as HTMLElement, [
-      question("a", "D1"),
-    ] as unknown as HTMLElement[]);
+    const { strip, paint } = install([question("a", "D1")]);
     const first = strip.children[0];
 
     paint([line({ value: "yes", touched: true })]);
@@ -175,12 +178,8 @@ describe("fn:installChips", () => {
 
   it("should mark the chip for the question nearest the reading line", () => {
     // 300px down a 1000px viewport, so the second card is the one being read
-    const strip = new StubElement("div", { "data-chip-strip": "" });
     const fields = [question("a", "D1", -400), question("b", "D2", 320)];
-    installChips(
-      strip as unknown as HTMLElement,
-      fields as unknown as HTMLElement[],
-    );
+    const { strip, scroll } = install(fields);
 
     scroll();
 
@@ -191,12 +190,8 @@ describe("fn:installChips", () => {
   });
 
   it("should mark only one chip as the reader moves down the page", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
     const fields = [question("a", "D1", 280), question("b", "D2", 1400)];
-    installChips(
-      strip as unknown as HTMLElement,
-      fields as unknown as HTMLElement[],
-    );
+    const { strip, scroll } = install(fields);
     scroll();
 
     fields[0].box = { ...fields[0].box, top: -900 };
@@ -210,10 +205,7 @@ describe("fn:installChips", () => {
   });
 
   it("should report nothing hidden while every chip fits the bar", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    installChips(strip as unknown as HTMLElement, [
-      question("a", "D1"),
-    ] as unknown as HTMLElement[]);
+    const { strip } = install([question("a", "D1")]);
 
     strip.clientWidth = 200;
     strip.scrollWidth = 200;
@@ -227,10 +219,7 @@ describe("fn:installChips", () => {
   });
 
   it("should report whichever end of the strip is hiding a chip", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    installChips(strip as unknown as HTMLElement, [
-      question("a", "D1"),
-    ] as unknown as HTMLElement[]);
+    const { strip } = install([question("a", "D1")]);
     strip.clientWidth = 200;
     strip.scrollWidth = 500;
 
@@ -248,10 +237,7 @@ describe("fn:installChips", () => {
   });
 
   it("should fade the strip at whichever end hides a chip", () => {
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    installChips(strip as unknown as HTMLElement, [
-      question("a", "D1"),
-    ] as unknown as HTMLElement[]);
+    const { strip } = install([question("a", "D1")]);
     strip.clientWidth = 200;
     strip.scrollWidth = 500;
 
@@ -277,13 +263,8 @@ describe("fn:installChips", () => {
     // centring scrolls the strip itself, and the browser raises that scroll
     // asynchronously behind scroll-behavior:smooth — the state has to be right
     // from the moment the chip moves, not one frame later
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    strip.box = { ...strip.box, left: 0, width: 200 };
     const fields = [question("a", "D1", 300), question("b", "D2", 1400)];
-    installChips(
-      strip as unknown as HTMLElement,
-      fields as unknown as HTMLElement[],
-    );
+    const { strip, scroll } = install(fields, { width: 200 });
     strip.clientWidth = 200;
     strip.scrollWidth = 500;
     strip.children[1].box = { ...strip.children[1].box, left: 240, width: 40 };
@@ -302,13 +283,7 @@ describe("fn:installChips", () => {
   it("should leave the strip alone while the reader stays on one question", () => {
     // a reader who has scrolled the strip by hand to look ahead is not fought
     // by every scroll event the page raises
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    strip.box = { ...strip.box, left: 0, width: 200 };
-    const fields = [question("a", "D1", 300)];
-    installChips(
-      strip as unknown as HTMLElement,
-      fields as unknown as HTMLElement[],
-    );
+    const { strip, scroll } = install([question("a", "D1", 300)], { width: 200 });
     strip.children[0].box = { ...strip.children[0].box, left: 240, width: 40 };
     scroll();
     strip.scrollLeft = 0;
