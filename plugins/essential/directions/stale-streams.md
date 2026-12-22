@@ -21,7 +21,7 @@ It writes nothing and infers nothing. A fact it cannot source is returned as unk
 <record>
 Only the main agent writes, under the stream's lease, and every write's `summary` says the stale check found the evidence, so the journal tells a forgotten update from a reported one.
 
-1. For each merged pull request found, record its merge as an evidence node, then record the pull request with `state_stream submit` when the stream is `planned` or `working`, or pass it to `complete` when it is `reviewing` ([state-tools.md](../references/state-tools.md)).
+1. For each merged pull request found, plan its merge as an evidence node. When the stream can complete, pass those nodes as the `ops` of the `complete` in step 2, with the pull requests as `pullRequests` when it is `reviewing`, or as `submission` when it was never submitted; otherwise record them with `state_update`, or as the `ops` of the `submit` a finished `planned` or `working` stream takes ([state-tools.md](../references/state-tools.md)).
 2. When every [completion gate](stream-completion.md#completed-requires-landing-evidence) then passes, complete the stream without asking: landing evidence, the promotion receipt, and every accepted decision's disposition under [the completion gate](decisions.md#completion-gate). Completing [publishes the retrospective](journals.md) as it does for any completion, and the stream archives on the normal schedule in [retirement.md](retirement.md).
 3. When a gate fails, the evidence is ambiguous, or the stream looks abandoned with nothing landed, leave the stream as it is and put the finding in front of the user. An abandoned stream is a [park](retirement.md#parking-idle-streams) candidate, and parking always asks the user.
 

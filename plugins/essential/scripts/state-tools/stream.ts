@@ -22,7 +22,7 @@ import { buildProjections } from "./plan-projection.ts";
 import { fieldText } from "./prose.ts";
 import { stateRead } from "./read.ts";
 import { describeLoss, isoSeconds, SessionLeases } from "./stream-lease.ts";
-import { DOCUMENT_LIMIT, grouped, stageUpdate, stateUpdate } from "./update.ts";
+import { DOCUMENT_LIMIT, grouped, nextEventSequence, stageUpdate, stateUpdate } from "./update.ts";
 
 import type { Finding } from "../../skills/doctor/scripts/state-doctor.ts";
 import type { PublicationOutcome } from "../state-journals.ts";
@@ -40,7 +40,7 @@ export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan"
 export type StreamAction = (typeof STREAM_ACTIONS)[number];
 
 /** how an action ended */
-export type StreamStatus = "ok" | "refused" | "not_found" | "lease_lost" | "partial" | "failed" | "legacy_stream" | "needs_repair";
+export type StreamStatus = "ok" | "refused" | "stale" | "not_found" | "lease_lost" | "partial" | "failed" | "legacy_stream" | "needs_repair";
 
 /** the `state_stream` input */
 export interface StreamInput {
@@ -71,7 +71,9 @@ export interface StreamInput {
   readonly summary?: string;
   /** `handover`: the next action for the overview row, at most 200 characters; `submit`, `complete`, `reopen`: replaces the next action the move derives */
   readonly next?: string;
-  /** `submit`: the `state:submission` attributes, `{ delivery: "coding", pullRequests }` or `{ delivery: "non-coding", deliverables, accepter }` */
+  /** `submit`, `complete`: `state_update` ops applied first, in the write that moves the phase; the move's gates judge the stream as they leave it */
+  readonly ops?: readonly UpdateOp[];
+  /** `submit`, and `complete` on a stream that was never submitted: the `state:submission` attributes, `{ delivery: "coding", pullRequests }` or `{ delivery: "non-coding", deliverables, accepter }` */
   readonly submission?: Readonly<Record<string, StateValue>>;
   /** `submit`: the landing or acceptance wait; `complete`: a separate blocker that is still unresolved */
   readonly blockedOn?: string;
@@ -1231,24 +1233,20 @@ function appendEvent(call: Call, event: StreamEvent): string {
  * plans the journal events of one write, numbered after the events of the revision it will carry
  * @param call the call
  * @param events what happened, in order
+ * @param staged the ops the same write applies first, whose events come before these
  * @returns the append ops
  * @throws when the journal is missing
  */
-function eventOps(call: Call, events: readonly StreamEvent[]): readonly UpdateOp[] {
+function eventOps(call: Call, events: readonly StreamEvent[], staged?: StagedUpdate): readonly UpdateOp[] {
   const { session, workId } = call;
   const opened = openSession(session.root);
-  const journal = opened.load(`works/${workId}/state/journal.mdcx`);
 
-  if (journal === undefined) throw new Error(`works/${workId}/state/journal.mdcx is missing; open the stream first`);
+  if (opened.load(`works/${workId}/state/journal.mdcx`) === undefined) throw new Error(`works/${workId}/state/journal.mdcx is missing; open the stream first`);
 
-  // the refs come from the decoded documents, never from counting raw text: the revision the append will carry, then the next ordinal among that revision's events
   const stream = decodeDocument(opened.content(`works/${workId}/state.mdcx`) ?? "", "stream", `works/${workId}/state.mdcx`);
-  const held = decodeDocument(opened.content(`works/${workId}/state/journal.mdcx`) ?? "", "journal", `works/${workId}/state/journal.mdcx`);
   const current = stream.status === "decoded" ? Number((stream.document.attributes as { stateRevision?: number }).stateRevision ?? 0) : 0;
   const revision = current + 1;
-  const used = held.status === "decoded" ? held.document.blocks.flatMap((block) => ("ref" in block && typeof block.ref === "string" ? [block.ref] : [])) : [];
-  const ordinals = used.flatMap((ref) => (ref.startsWith(`event-${revision}-`) ? [Number(ref.slice(`event-${revision}-`.length))] : [])).filter(Number.isInteger);
-  const first = Math.max(0, ...ordinals) + 1;
+  const first = nextEventSequence(opened, `works/${workId}`, revision, staged?.documents);
 
   return events.map((event, index) => ({
     doc: "journal",
@@ -1416,7 +1414,7 @@ type Node = { readonly type: string; readonly ref: string; readonly attributes: 
 
 /** the stream root as the phase moves and the archive gates read it */
 interface StreamView {
-  readonly attributes: { readonly phase?: string; readonly blockedOn?: string };
+  readonly attributes: { readonly phase?: string; readonly blockedOn?: string; readonly nextAction?: string };
   readonly nodes: readonly Node[];
 }
 
@@ -1429,12 +1427,13 @@ const COMPLETION = CompletionAttributes.options[0];
 /**
  * reads the stream root through the codec
  * @param call the call
+ * @param staged the ops applied first, whose stream root is read in place of the one on disk
  * @returns its front matter and nodes, or the refusal when it is missing or does not parse
  */
-function streamOf(call: Call): StreamView | StreamResult {
+function streamOf(call: Call, staged?: StagedUpdate): StreamView | StreamResult {
   const { session, workId } = call;
   const path = `works/${workId}/state.mdcx`;
-  const text = openSession(session.root).content(path);
+  const text = staged?.documents.get(path) ?? openSession(session.root).content(path);
   const decoded = text === undefined ? undefined : decodeDocument(text, "stream", path);
 
   if (decoded === undefined || decoded.status !== "decoded") return refused(`${workId}'s state.mdcx is missing or does not parse; run check first`);
@@ -1447,12 +1446,11 @@ function streamOf(call: Call): StreamView | StreamResult {
 
 /** what a phase move writes beside its journal event, the root's phase, blocker and next action, and the overview row */
 interface Move {
-  readonly phase: "reviewing" | "completed" | "working";
   /** the stream document's own ops, such as the submission it records */
   readonly ops: readonly UpdateOp[];
-  /** the blocker the stream carries after the move; undefined clears it */
+  /** the blocker the stream carries after the move; undefined clears it, unless the caller's ops set one */
   readonly blockedOn?: string;
-  /** the next action the move derives, which `next` replaces */
+  /** the next action the move derives, which one the caller's ops set, or the call's own `next`, replaces */
   readonly next: string;
 }
 
@@ -1466,11 +1464,11 @@ function submit(call: Call): StreamResult {
 
   if (input.submission === undefined) return refused("submit needs submission: { delivery: \"coding\", pullRequests } or { delivery: \"non-coding\", deliverables, accepter }");
 
-  const checked = SUBMISSION.safeParse(input.submission);
+  const malformed = checkSubmission(input);
 
-  if (!checked.success) return refused(`submission does not meet the schema: ${schemaMessage(checked.error)}; nothing was written`);
+  if (malformed !== undefined) return malformed;
 
-  return moveStream(call, (stream) => {
+  return moveStream(call, "reviewing", (stream) => {
     const { phase } = stream.attributes;
 
     if (phase !== "planned" && phase !== "working" && phase !== "reviewing") return refused(`${workId} is ${phase}; submit takes a planned or working stream, or a reviewing one whose submission it replaces`);
@@ -1484,7 +1482,6 @@ function submit(call: Call): StreamResult {
     const blockedOn = input.blockedOn ?? stream.attributes.blockedOn;
 
     return {
-      phase: "reviewing",
       ops: singletonOps(stream, "submission", input.submission as Readonly<Record<string, StateValue>>),
       ...(blockedOn === undefined ? {} : { blockedOn }),
       next: fitted(`Await ${wait}, then state_stream complete with the landing evidence, or reopen if the verdict sends the work back.`, "Await the landing that blockedOn names, then state_stream complete, or reopen if the verdict sends the work back."),
@@ -1493,7 +1490,18 @@ function submit(call: Call): StreamResult {
 }
 
 /**
- * moves a reviewing stream to `completed` on its landing evidence, recording the completion receipt
+ * refuses a submission the schema does not accept
+ * @param input the call's input, whose submission may be absent
+ * @returns the refusal, or undefined when there is no submission or it is valid
+ */
+function checkSubmission(input: StreamInput): StreamResult | undefined {
+  const checked = input.submission === undefined ? undefined : SUBMISSION.safeParse(input.submission);
+
+  return checked === undefined || checked.success ? undefined : refused(`submission does not meet the schema: ${schemaMessage(checked.error)}; nothing was written`);
+}
+
+/**
+ * moves a stream to `completed` on its submission and landing evidence, recording the completion receipt; a stream that was never submitted passes its submission here, so work that already landed takes one call
  * @param call the call
  * @returns the reply listing every write, or the gate that failed
  */
@@ -1518,14 +1526,25 @@ function complete(call: Call): StreamResult {
   // a landing time ahead of the clock is no landing yet; a backdated one shortens archive's rest, but a stream submitted after its merge lands earlier than it completes, so no lower bound holds
   if (Date.parse(completion.completedAt) > nowOf(call).getTime()) return refused(`completedAt ${completion.completedAt} is in the future; give the time the work landed`);
 
-  return moveStream(call, (stream) => {
-    if (stream.attributes.phase !== "reviewing") return refused(`${workId} is ${stream.attributes.phase}; complete takes a reviewing stream, which submit makes`);
+  const malformed = checkSubmission(input);
+
+  if (malformed !== undefined) return malformed;
+
+  return moveStream(call, "completed", (stream) => {
+    const { phase } = stream.attributes;
+
+    if (phase !== "reviewing" && (input.submission === undefined || (phase !== "planned" && phase !== "working"))) return refused(`${workId} is ${phase}; complete takes a reviewing stream, or a planned or working one with the submission it never recorded`);
 
     const pending = pendingRefusal(stream, "completing");
 
     if (pending !== undefined) return pending;
 
-    const recorded = stream.nodes.find((node) => node.type === "submission")?.attributes;
+    const submitted = stream.nodes.find((node) => node.type === "submission")?.attributes;
+
+    // the gate reads the pull requests already recorded, so a call never replaces them and completes at once
+    if (submitted !== undefined && input.submission !== undefined) return refused(`${workId} already records its submission; ${phase === "reviewing" ? "pass what merged in pullRequests, or submit again to replace it" : "submit it again, then complete it"}`);
+
+    const recorded = submitted ?? input.submission;
 
     if (recorded === undefined) return refused(`${workId} records no submission; submit it first`);
 
@@ -1538,8 +1557,8 @@ function complete(call: Call): StreamResult {
     if (unmerged !== undefined) return refused(`pull request #${unmerged.number} is ${unmerged.status}, not merged; coding work completes only once every recorded pull request merged, so pass each one in pullRequests as merged with its mergedRevision`);
 
     return {
-      phase: "completed",
       ops: [
+        ...(input.submission === undefined ? [] : singletonOps(stream, "submission", input.submission)),
         ...(pulls.written === undefined ? [] : [{ doc: "stream", set: "submission.pullRequests", to: pulls.written } as UpdateOp]),
         ...singletonOps(stream, "completion", completion as Readonly<Record<string, StateValue>>),
       ],
@@ -1602,27 +1621,27 @@ function pendingRefusal(stream: StreamView, doing: string): StreamResult | undef
 function reopen(call: Call): StreamResult {
   const { workId } = call;
 
-  return moveStream(call, (stream) => {
+  return moveStream(call, "working", (stream) => {
     if (stream.attributes.phase !== "reviewing") return refused(`${workId} is ${stream.attributes.phase}; reopen takes a reviewing stream whose verdict sent the work back`);
 
     // a reviewing stream's blocker is the submission's wait, which the verdict answered
-    return { phase: "working", ops: [], next: "Plan the work the review sent back, then state_stream submit again." };
+    return { ops: [], next: "Plan the work the review sent back, then state_stream submit again." };
   });
 }
 
 /**
- * runs a phase move in one engine call under the held lease: the move's own ops, the root's phase, blocker and next
- * action, the journal event, and the overview row, all or none
+ * runs a phase move in one engine call under the held lease: the caller's ops, the move's own, the root's phase, blocker
+ * and next action, the journal event, and the overview row, all or none
  * @param call the call
- * @param gate checks the move against the stream as it stands and plans it, or refuses
+ * @param phase the phase the stream moves to
+ * @param gate checks the move against the stream as the caller's ops leave it and plans it, or refuses
  * @returns the reply listing every write, or why nothing was written
  */
-function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResult): StreamResult {
+function moveStream(call: Call, phase: "reviewing" | "completed" | "working", gate: (stream: StreamView) => Move | StreamResult): StreamResult {
   const { workId, work, input } = call;
+  const ops = input.ops ?? [];
 
   if (input.summary === undefined || input.summary.trim() === "") return refused(`${input.action} needs summary: what happened, for the journal event`);
-
-  if (input.next !== undefined && input.next.length > NEXT_ACTION_LIMIT) return refused(`next is ${input.next.length} characters; an overview row takes at most ${NEXT_ACTION_LIMIT}`);
 
   if (!existsSync(work)) return noStream(call);
 
@@ -1630,7 +1649,19 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if (held.status !== "held") return held;
 
-  const stream = streamOf(call);
+  const before = streamOf(call);
+
+  if ("status" in before) return before;
+
+  // the phase the first send left is what stops a resend from applying the ops twice
+  if (input.ops !== undefined && before.attributes.phase === phase) return refused(`${workId} is already ${phase}, so these ops may have landed with the ${input.action} that moved it; read what they change, and send what is missing with state_update`);
+
+  // staged outside the lifecycle route, so an op of the caller that moves a phase is refused here as state_update refuses it
+  const staged = input.ops === undefined ? undefined : stageStream(call, ops);
+
+  if (staged !== undefined && staged.status !== "staged") return staged;
+
+  const stream = staged === undefined ? before : streamOf(call, staged);
 
   if ("status" in stream) return stream;
 
@@ -1638,16 +1669,23 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if ("status" in move) return move;
 
-  const next = input.next ?? move.next;
+  // a next action or blocker the caller's ops name stands, unless the call's own input replaces it
+  const named = ops.some((op) => ("set" in op && op.set === "@nextAction") || ("next" in op && op.next?.action !== undefined)) ? stream.attributes.nextAction : undefined;
+  const next = input.next ?? named ?? move.next;
+
+  if (next.length > NEXT_ACTION_LIMIT) return refused(`next is ${next.length} characters; an overview row takes at most ${NEXT_ACTION_LIMIT}`);
+
+  const blockedOn = move.blockedOn ?? (ops.some((op) => "set" in op && op.set === "@blockedOn") ? stream.attributes.blockedOn : undefined);
   const reply = update(
     call,
     [
+      ...ops,
       ...move.ops,
-      { doc: "stream", set: "@phase", to: move.phase },
-      ...(move.blockedOn === undefined && stream.attributes.blockedOn === undefined ? [] : [{ doc: "stream", set: "@blockedOn", to: move.blockedOn ?? null } as UpdateOp]),
+      { doc: "stream", set: "@phase", to: phase },
+      ...(blockedOn === undefined && stream.attributes.blockedOn === undefined ? [] : [{ doc: "stream", set: "@blockedOn", to: blockedOn ?? null } as UpdateOp]),
       { doc: "stream", set: "@nextAction", to: next },
-      ...eventOps(call, [{ eventType: "status", summary: input.summary.slice(0, 200) }]),
-      ...overviewOps(call, { next, phase: move.phase, ...(move.blockedOn === undefined ? {} : { blockedOn: move.blockedOn }) }).ops,
+      ...eventOps(call, [{ eventType: "status", summary: input.summary.slice(0, 200) }], staged),
+      ...overviewOps(call, { next, phase, ...(blockedOn === undefined ? {} : { blockedOn }) }).ops,
     ],
     undefined,
     { lifecycle: true },
@@ -1655,11 +1693,11 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if (reply.status !== "ok") return { status: STREAM_STATUS[reply.status] ?? "failed", text: reply.text };
 
-  return { status: "ok", text: [`ok · ${workId} is ${move.phase}`, ...reply.text.split("\n")].join("\n"), ...flagsOf(reply) };
+  return { status: "ok", text: [`ok · ${workId} is ${phase}`, ...reply.text.split("\n")].join("\n"), ...flagsOf(reply) };
 }
 
 /** the engine statuses a phase move passes on as they are; any other is a failure */
-const STREAM_STATUS: Partial<Record<StateUpdateResult["status"], StreamStatus>> = { refused: "refused", not_found: "not_found", lease_lost: "lease_lost", legacy_stream: "legacy_stream" };
+const STREAM_STATUS: Partial<Record<StateUpdateResult["status"], StreamStatus>> = { refused: "refused", stale: "stale", not_found: "not_found", lease_lost: "lease_lost", legacy_stream: "legacy_stream" };
 
 /**
  * plans a singleton node's write: the node replaces the one the stream holds, or is added
@@ -1943,7 +1981,7 @@ function parkCapabilities(call: Call): ParkCapabilities {
     leaseRefusal: (outcome) => leaseRefusal(call, outcome),
     journal: (summary, label, replaced) => eventOps(call, [...(replaced === undefined ? [] : [replaced]), ...(pendingEvent(call, label) ? [] : [{ eventType: "status", summary } as const])]),
     stamp: () => stampOf(call),
-    stage: (ops) => stageStream(call, ops),
+    stage: (ops) => stageStream(call, ops, { lifecycle: true }),
     published: () => retrospectiveGap(call.session.root, call.workId, "parked"),
     occupied: () => archiveOccupied(call),
     retire: () => retire(call),
@@ -1962,7 +2000,7 @@ function unparkCapabilities(call: Call): UnparkCapabilities {
   return {
     leaseRefusal: (outcome) => leaseRefusal(call, outcome),
     journal: (summary, label) => (pendingEvent(call, label) ? [] : eventOps(call, [{ eventType: "status", summary }])),
-    stage: (ops) => stageStream(call, ops),
+    stage: (ops) => stageStream(call, ops, { lifecycle: true }),
     occupied: () => (existsSync(work) || isLink(work) ? refused(`works/${workId} already exists`) : undefined),
     row: ({ summary, phase, next, blockedOn }) => {
       // a parked root that records no next action gets the one every unparked stream starts from
@@ -2007,12 +2045,13 @@ function restore(call: Call): StreamResult | undefined {
 }
 
 /**
- * stages ops on the stream through the write engine on the lifecycle route, writing nothing
+ * stages ops on the stream through the write engine, writing nothing
  * @param call the call
  * @param ops the ops
+ * @param route the lifecycle route, for the ops of an action that writes the lifecycle keys itself
  * @returns the staged documents, or the engine's refusal
  */
-function stageStream(call: Call, ops: readonly UpdateOp[]): StagedUpdate | StreamResult {
+function stageStream(call: Call, ops: readonly UpdateOp[], route: { readonly lifecycle?: true } = {}): StagedUpdate | StreamResult {
   const staged = stageUpdate(
     call.session.root,
     { stream: call.workId, ops },
@@ -2021,7 +2060,7 @@ function stageStream(call: Call, ops: readonly UpdateOp[]): StagedUpdate | Strea
       caller: call.session.caller,
       citing: (session, refs, depth) => citingNodes(session, refs, depth),
       ...(call.deps.now === undefined ? {} : { now: call.deps.now }),
-      lifecycle: true,
+      ...route,
     },
   );
 
