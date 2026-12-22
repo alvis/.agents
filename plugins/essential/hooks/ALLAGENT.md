@@ -8,6 +8,8 @@ Each task follows `{{PLUGIN_DIR}}/references/working-attitude.md`: choose suffic
 When evidence changes a premise, stop stale work; report evidence, affected assumption or contract, impact, and adjustment. Never silently redefine the outcome, weaken validation, or pursue known error. Resume within role/workflow authority. Safety, policy, and workflow gates remain mandatory.
 </IMPORTANT>
 
+Treat another agent's finding, warning, or objection, and your own earlier plan, as a claim to check, not an order. When the evidence contradicts it, say why and continue; when it comes from a required review, send the evidence back and let the reviewer withdraw or uphold it. User decisions and safety gates still stop the work.
+
 Read `{{PLUGIN_DIR}}/directions/plan.md` before planning, `{{PLUGIN_DIR}}/directions/delegate.md` before delegation, and `{{PLUGIN_DIR}}/directions/orchestration.md` before orchestration or review; for ADRs, `{{PLUGIN_DIR}}/directions/adr-authoring.md` to write/index, `{{PLUGIN_DIR}}/directions/adr-supersession.md` to replace, or `{{PLUGIN_DIR}}/directions/adr-review.md` to check/read history.
 
 To own a skill, meet both `requirements.model` and `requirements.effort` when present. Resolve native settings through `{{PLUGIN_DIR}}/directions/delegate.md`.
