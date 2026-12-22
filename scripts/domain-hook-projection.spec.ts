@@ -75,12 +75,23 @@ describe("fn:projectDomainHooks", () => {
                 ],
               },
             ],
+            PostToolUse: [
+              {
+                matcher: "*",
+                hooks: [
+                  {
+                    type: "command",
+                    command: "bun /scripts/domain-context.ts PostToolUse",
+                  },
+                ],
+              },
+            ],
           },
         }),
       );
 
       for (const marker of ["first", "revised"]) {
-        const source = `export function runNativeDomainHook(root, event, payload) {\n  process.stdout.write(JSON.stringify([${JSON.stringify(marker)}, root, event, payload]));\n}\nif (import.meta.main) runNativeDomainHook(process.argv[2], process.argv[3], process.argv[4]);\n`;
+        const source = `process.stdout.write(JSON.stringify([${JSON.stringify(marker)}, ...process.argv.slice(2)]));\n`;
         writeFileSync(canonical, source);
         expect(projectDomainHooks(root)).toEqual([
           join(pluginRoot, "hooks/hooks.json"),
@@ -118,8 +129,15 @@ describe("fn:projectDomainHooks", () => {
           return JSON.parse(result.stdout);
         });
         expect(outputs).toEqual([
-          [marker, pluginRoot, "SessionStart", "ALLAGENT"],
+          [marker, pluginRoot, "SessionStart", "ALLAGENT", "--enroll"],
         ]);
+        expect(
+          Object.entries(hooks.hooks)
+            .filter(([, entries]) =>
+              JSON.stringify(entries).includes("domain-context"),
+            )
+            .map(([event]) => event),
+        ).toEqual(["SessionStart", "SubagentStart", "UserPromptSubmit"]);
         const protectedHook = hooks.hooks.PreToolUse.flatMap(
           (entry) => entry.hooks,
         ).find(({ command }) => command === "exit 73");

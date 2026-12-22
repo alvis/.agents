@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SessionStart ALLAGENT"
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SessionStart ALLAGENT --enroll"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SubagentStart ALLAGENT"
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SubagentStart ALLAGENT --enroll"
           }
         ]
       }
@@ -28,18 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" UserPromptSubmit ALLAGENT"
-          }
-        ]
-      }
-    ],
-    "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" PreToolUse ALLAGENT"
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" UserPromptSubmit ALLAGENT --enroll"
           }
         ]
       }

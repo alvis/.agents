@@ -14,7 +14,7 @@ import { delimiter, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { GROK_DELIVERY } from "../plugins/essential/scripts/domain-context.ts";
+import { GROK_DELIVERY, SHARED_DELIVERY } from "../plugins/essential/scripts/domain-context.ts";
 
 type Discovery = "registry" | "cli" | "none";
 
@@ -212,7 +212,7 @@ describe("Grok context delivery on the call after a single hold", () => {
     const reply = runDelivery(
       sandbox,
       { session_id: "main-session", tool_name: "Read", tool_input: {} },
-      { rootVariable: "CLAUDE_PLUGIN_ROOT" },
+      { rootVariable: "CLAUDE_PLUGIN_ROOT", payload: GROK_DELIVERY },
     );
 
     expect(reply).toBeUndefined();
@@ -421,13 +421,14 @@ function runDelivery(
   } = {},
 ): Reply | undefined {
   const root = options.root ?? sandbox.essentialRoot;
+  const event = options.event ?? "PreToolUse";
   const result = spawnSync(
     process.execPath.endsWith("bun") ? process.execPath : "bun",
     [
       join(sandbox.essentialRoot, "scripts/domain-context.ts"),
       root,
-      options.event ?? "PreToolUse",
-      options.payload ?? GROK_DELIVERY,
+      event,
+      options.payload ?? (event === "PreToolUse" ? SHARED_DELIVERY : GROK_DELIVERY),
     ],
     {
       cwd: sandbox.root,

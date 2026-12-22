@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" PreToolUse GROK"
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" PreToolUse SHARED"
           }
         ]
       }

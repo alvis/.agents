@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -16,8 +17,30 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { readGrokPlugins, readGrokRegistryPlugins } from "./grok.ts";
 
-/** payload token of Essential's own registration that carries Grok's delivery */
+/** payload token of Essential's own registration that delivers every plugin's context before a tool call */
+export const SHARED_DELIVERY = "SHARED";
+
+/** payload token of Essential's own registrations on the events that only Grok's delivery needs */
 export const GROK_DELIVERY = "GROK";
+
+/** argument with which a plugin's registration leaves its context on tool calls to {@link SHARED_DELIVERY} */
+export const ENROLLMENT_ARGUMENT = "--enroll";
+
+/**
+ * age behind the session's newest enrollment at which a plugin no longer counts as loaded
+ *
+ * Every loaded plugin renews on the same prompt, so one left behind was disabled, or updated to another root. The hooks
+ * of one prompt start together and Claude Code stops each after 30 seconds, which a minute covers.
+ */
+const ENROLLMENT_LAPSE_MS = 60_000;
+
+/**
+ * time after the newest enrollment during which no plugin counts as left behind
+ *
+ * A background agent can call a tool while a prompt's hooks are still renewing one by one, which takes well under a
+ * second; the prompted agent's own first call waits for a model reply.
+ */
+const ENROLLMENT_SETTLE_MS = 2_000;
 
 type Audience = "main" | "subagent";
 type JsonRecord = Record<string, unknown>;
@@ -37,6 +60,17 @@ interface DeliveryDomain {
 
 type DeliveryDomains = Record<string, DeliveryDomain>;
 
+/** one hook event as Claude Code or Codex described it */
+interface HookCall {
+  readonly harness: "claude" | "codex";
+  readonly event: string;
+  readonly input: JsonRecord;
+  readonly session: string | undefined;
+  readonly actor: string | undefined;
+  readonly audience: Audience;
+  readonly cwd: string;
+}
+
 /** inputs for resolving the domain instructions not yet delivered to an agent */
 export interface DomainContextParams {
   /** enabled plugin roots and their plugin-local routing policies */
@@ -55,6 +89,8 @@ export interface DomainContextParams {
   readonly reconstruct?: boolean;
   /** payload names selected for a per-plugin hook invocation */
   readonly payloadNames?: readonly string[];
+  /** whether to deliver without waiting for evidence that matches a plugin's policy */
+  readonly isUnconditional?: boolean;
 }
 
 /** incremental domain instructions and the receipt that identifies their state */
@@ -115,7 +151,13 @@ export function resolveDomainContext(
         : requireRecord(JSON.parse(policyText), "invalid domain policy");
     const policyHash = hashContext(policyText ?? "universal");
     const prior: DeliveryDomain | undefined = previous[plugin.path];
-    if (policy && !prior && !matchesDomain(policy, evidence)) continue;
+    if (
+      policy &&
+      !prior &&
+      !params.isUnconditional &&
+      !matchesDomain(policy, evidence)
+    )
+      continue;
     const files: Record<string, string> = { ...prior?.files };
     for (const name of payloadNames) {
       if (!["ALLAGENT", "MAINAGENT", "SUBAGENT"].includes(name))
@@ -153,15 +195,17 @@ export function resolveDomainContext(
 }
 
 /**
- * runs one native payload registration without cross-plugin installation assumptions
+ * runs one native context registration: a plugin's own payload, or Essential's delivery for every plugin
  * @param root current plugin root
  * @param event native hook event
- * @param payloadName selected payload basename
+ * @param payloadName selected payload basename or delivery token
+ * @param enrollment {@link ENROLLMENT_ARGUMENT} when the plugin has no registration of its own for tool calls
  */
 export function runNativeDomainHook(
   root: string,
   event: string,
   payloadName: string,
+  enrollment?: string,
 ): void {
   const harness = process.env.PLUGIN_ROOT
     ? "codex"
@@ -181,23 +225,93 @@ export function runNativeDomainHook(
     runGrokDelivery(event, payloadName, input);
     return;
   }
-  // the Grok delivery registration has nothing to deliver under another harness
-  if (payloadName === GROK_DELIVERY) return;
-  const session = nonemptyString(input.session_id ?? input.sessionId);
+  // under another harness Grok's own delivery has nothing to carry, and a finished call activates nothing
+  if (payloadName === GROK_DELIVERY || event === "PostToolUse") return;
   const actor = nonemptyString(input.agent_id ?? input.agentId);
-  const audience =
-    event === "SubagentStart" || actor || input.agent_type || input.subagentType
-      ? "subagent"
-      : "main";
-  if (payloadName === "MAINAGENT" && audience !== "main") return;
-  const cwd = realpathSync(nonemptyString(input.cwd) ?? process.cwd());
+  const call: HookCall = {
+    harness,
+    event,
+    input,
+    session: nonemptyString(input.session_id ?? input.sessionId),
+    actor,
+    audience:
+      event === "SubagentStart" ||
+      actor ||
+      input.agent_type ||
+      input.subagentType
+        ? "subagent"
+        : "main",
+    cwd: realpathSync(nonemptyString(input.cwd) ?? process.cwd()),
+  };
+  if (payloadName === SHARED_DELIVERY) {
+    deliverEnrolledContext(call);
+    return;
+  }
+  // shared delivery cannot reach a plugin that failed to enroll, so its context is delivered now, needed or not
+  const isUnconditional =
+    enrollment === ENROLLMENT_ARGUMENT && !enrollPlugin(call, root);
+  const context = takeNewContext({ call, root, payloadName, isUnconditional });
+  if (context) addContext(event, context);
+}
+
+/**
+ * delivers the newly applicable context of every plugin enrolled in the session
+ *
+ * One plugin's failure is reported and passed over, because its own registrations already fail where the user sees it.
+ * @param call tool call about to run
+ */
+function deliverEnrolledContext(call: HookCall): void {
+  let roots: readonly string[] = [];
+  try {
+    roots = readEnrolledRoots(call);
+  } catch (error) {
+    process.stderr.write(
+      `enrolled context unavailable: ${(error as Error).message}\n`,
+    );
+  }
+  const contexts: string[] = [];
+  for (const root of roots)
+    for (const payloadName of ["ALLAGENT", "MAINAGENT"])
+      try {
+        if (!readdirSync(join(root, "hooks")).includes(`${payloadName}.md`))
+          continue;
+        const context = takeNewContext({ call, root, payloadName });
+        if (context) contexts.push(context);
+      } catch (error) {
+        process.stderr.write(
+          `${payloadName} context of ${root} unavailable: ${(error as Error).message}\n`,
+        );
+      }
+  if (contexts.length > 0) addContext(call.event, contexts.join("\n\n"));
+}
+
+/**
+ * resolves one plugin payload the agent has not been given yet and records it as delivered
+ * @param params payload to resolve and the hook event asking for it
+ * @param params.call hook event that supplies the evidence and the agent's identity
+ * @param params.root plugin root as the harness names it
+ * @param params.payloadName payload basename
+ * @param params.isUnconditional whether to deliver without evidence that matches the plugin's policy
+ * @returns newly applicable context, empty when there is none
+ */
+function takeNewContext({
+  call,
+  root,
+  payloadName,
+  isUnconditional = false,
+}: {
+  readonly call: HookCall;
+  readonly root: string;
+  readonly payloadName: string;
+  readonly isUnconditional?: boolean;
+}): string {
+  const { harness, event, input, session, actor, audience, cwd } = call;
+  if (payloadName === "MAINAGENT" && audience !== "main") return "";
   const canonicalRoot = realpathSync(root);
   const identity: ReceiptIdentity | undefined =
     session && (audience === "main" || actor)
       ? [harness, session, actor ?? null, cwd, canonicalRoot, audience, payloadName]
       : undefined;
-  if (event === "PostToolUse") return;
-  const receipt = identity ? readDomainReceipt(identity) : undefined;
   const result = resolveDomainContext({
     plugins: [{ name: basename(canonicalRoot), path: root }],
     audience,
@@ -208,14 +322,15 @@ export function runNativeDomainHook(
       tool_input: input.tool_input ?? input.toolInput,
       agent_type: input.agent_type ?? input.subagentType,
     },
-    receipt,
+    receipt: identity ? readDomainReceipt(identity) : undefined,
     reset:
       event === "SessionStart" &&
       !["resume", "compact"].includes(nonemptyString(input.source) ?? ""),
     payloadNames: [payloadName],
+    isUnconditional,
   });
   if (identity) writeDomainReceipt(identity, result.receipt);
-  if (result.context) addContext(event, result.context);
+  return result.context;
 }
 
 /** Grok's documented ceiling on one additionalContext delivery */
@@ -246,7 +361,7 @@ interface GrokPending {
 }
 
 /**
- * delivers every enabled Grok plugin's context through Essential's own registration
+ * delivers every enabled Grok plugin's context through Essential's own registrations
  *
  * Grok shows only the first denying hook's reason, cut to about 250 characters,
  * and drops every hook's additionalContext on a denied call, so one hook carries
@@ -264,7 +379,7 @@ interface GrokPending {
  * their call has run; an addition past Grok's cap goes to the context file and
  * holds the same way.
  * @param event native hook event
- * @param payloadName registered payload token; only {@link GROK_DELIVERY} delivers
+ * @param payloadName registered payload token; only {@link SHARED_DELIVERY} and {@link GROK_DELIVERY} deliver
  * @param input hook input Grok wrote to standard input
  */
 function runGrokDelivery(
@@ -272,7 +387,7 @@ function runGrokDelivery(
   payloadName: string,
   input: JsonRecord,
 ): void {
-  if (payloadName !== GROK_DELIVERY) return;
+  if (payloadName !== SHARED_DELIVERY && payloadName !== GROK_DELIVERY) return;
   const session =
     nonemptyString(input.session_id ?? input.sessionId) ??
     nonemptyString(process.env.GROK_SESSION_ID);
@@ -549,6 +664,84 @@ function writeGrokState(path: string, state: string): boolean {
 }
 
 /**
+ * records that shared delivery carries a plugin's context on this session's tool calls
+ *
+ * Each root has its own file, so plugins that enroll at the same moment never overwrite each other. A prompt rewrites
+ * the file even when it exists: macOS purges temporary files left alone for about three days, and the renewal is what
+ * tells a loaded plugin from one the session has since lost.
+ * @param call hook event of the plugin's own registration
+ * @param root plugin root as the harness names it
+ * @returns whether the plugin is enrolled
+ */
+function enrollPlugin(call: HookCall, root: string): boolean {
+  try {
+    // not every plugin registers on a subagent's start, so renewing there would leave the others behind
+    if (call.event === "SubagentStart") {
+      if (readEnrolledRoots(call).includes(root)) return true;
+      throw new Error("the session holds none for this plugin");
+    }
+    const folder = enrollmentFolder(call);
+    makeOwnFolder(receiptFolder());
+    makeOwnFolder(folder);
+    writeOwnRecord(folder, hashContext(realpathSync(root)), {
+      identity: enrollmentIdentity(call),
+      root,
+    });
+    return true;
+  } catch (error) {
+    process.stderr.write(
+      `context enrollment unavailable: ${(error as Error).message}\n`,
+    );
+    return false;
+  }
+}
+
+/**
+ * lists the plugins whose context shared delivery carries in this session
+ * @param call hook event naming the session
+ * @returns plugin roots as their harness names them, in a stable order
+ */
+function readEnrolledRoots(call: HookCall): readonly string[] {
+  const folder = enrollmentFolder(call);
+  for (const path of [receiptFolder(), folder]) {
+    if (!existsSync(path)) return [];
+    if (!isOwnFolder(path)) throw new Error("unsafe receipt directory");
+  }
+  const identity = JSON.stringify(enrollmentIdentity(call));
+  const enrollments = readdirSync(folder)
+    // a file still being written carries a longer name
+    .filter((name) => /^[0-9a-f]{64}\.json$/.test(name))
+    .flatMap((name) => {
+      const stored = readOwnRecord(folder, basename(name, ".json"));
+      return typeof stored?.root === "string" &&
+        JSON.stringify(stored.identity) === identity
+        ? [{ root: stored.root, renewedAt: lstatSync(join(folder, name)).mtimeMs }]
+        : [];
+    });
+  const newest = Math.max(...enrollments.map(({ renewedAt }) => renewedAt));
+  const isSettling = Date.now() - newest <= ENROLLMENT_SETTLE_MS;
+  return enrollments
+    .filter(
+      ({ renewedAt }) => isSettling || newest - renewedAt <= ENROLLMENT_LAPSE_MS,
+    )
+    .map(({ root }) => root)
+    .sort();
+}
+
+function enrollmentIdentity(call: HookCall): readonly string[] {
+  if (!call.session) throw new Error("the hook input names no session");
+  return [call.harness, call.session];
+}
+
+/** a folder per session, so a tool call never lists the receipts of every other session */
+function enrollmentFolder(call: HookCall): string {
+  return join(
+    receiptFolder(),
+    hashContext(JSON.stringify(enrollmentIdentity(call))),
+  );
+}
+
+/**
  * reads an identity-bound receipt, treating absent or corrupt evidence as no delivery
  * @param identity exact harness or projection session identity
  * @returns previously acknowledged delivery
@@ -556,29 +749,14 @@ function writeGrokState(path: string, state: string): boolean {
 export function readDomainReceipt(
   identity: ReceiptIdentity,
 ): string | undefined {
-  try {
-    const folder = receiptFolder();
-    const stat = lstatSync(folder);
-    if (
-      !stat.isDirectory() ||
-      stat.isSymbolicLink() ||
-      stat.uid !== process.getuid?.()
-    )
-      return undefined;
-    const path = join(folder, `${hashContext(JSON.stringify(identity))}.json`);
-    const file = lstatSync(path);
-    if (!file.isFile() || file.isSymbolicLink()) return undefined;
-    const stored = asRecord(JSON.parse(readFileSync(path, "utf8")));
-    if (stored === undefined) return undefined;
-    if (
-      JSON.stringify(stored.identity) !== JSON.stringify(identity) ||
-      typeof stored.receipt !== "string"
-    )
-      return undefined;
-    return stored.receipt;
-  } catch {
-    return undefined;
-  }
+  const stored = readOwnRecord(
+    receiptFolder(),
+    hashContext(JSON.stringify(identity)),
+  );
+  return JSON.stringify(stored?.identity) === JSON.stringify(identity) &&
+    typeof stored?.receipt === "string"
+    ? stored.receipt
+    : undefined;
 }
 
 /**
@@ -593,21 +771,11 @@ export function writeDomainReceipt(
 ): boolean {
   try {
     const folder = receiptFolder();
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const stat = lstatSync(folder);
-    if (
-      !stat.isDirectory() ||
-      stat.isSymbolicLink() ||
-      stat.uid !== process.getuid?.()
-    )
-      throw new Error("unsafe receipt directory");
-    const key = hashContext(JSON.stringify(identity));
-    const temporary = join(folder, `${key}-${randomUUID()}.json`);
-    writeFileSync(temporary, JSON.stringify({ identity, receipt }), {
-      flag: "wx",
-      mode: 0o600,
+    makeOwnFolder(folder);
+    writeOwnRecord(folder, hashContext(JSON.stringify(identity)), {
+      identity,
+      receipt,
     });
-    renameSync(temporary, join(folder, `${key}.json`));
     return true;
   } catch (error) {
     const receiptError = error as Error;
@@ -624,20 +792,43 @@ export function writeDomainReceipt(
  */
 export function deleteDomainReceipt(identity: ReceiptIdentity): void {
   const folder = receiptFolder();
-  const directory = lstatSync(folder, { throwIfNoEntry: false });
-  if (
-    !directory?.isDirectory() ||
-    directory.isSymbolicLink() ||
-    directory.uid !== process.getuid?.()
-  )
-    return;
+  if (!isOwnFolder(folder)) return;
   const path = join(folder, `${hashContext(JSON.stringify(identity))}.json`);
-  const file = lstatSync(path, { throwIfNoEntry: false });
-  if (file?.isFile() && !file.isSymbolicLink()) unlinkSync(path);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isFile()) unlinkSync(path);
 }
 
 function receiptFolder(): string {
   return join(tmpdir(), `alvis-domain-context-${process.getuid?.() ?? "user"}`);
+}
+
+/** whether a path is this user's own directory rather than a link or another user's */
+function isOwnFolder(path: string): boolean {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  return stat?.isDirectory() === true && stat.uid === process.getuid?.();
+}
+
+function makeOwnFolder(path: string): void {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (!isOwnFolder(path)) throw new Error("unsafe receipt directory");
+}
+
+/** reads a stored record, treating an unsafe folder and a missing, linked, or corrupt file as none */
+function readOwnRecord(folder: string, key: string): JsonRecord | undefined {
+  try {
+    const path = join(folder, `${key}.json`);
+    return isOwnFolder(folder) && lstatSync(path).isFile()
+      ? asRecord(JSON.parse(readFileSync(path, "utf8")))
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** writes a record under a temporary name first, so no reader ever sees part of it */
+function writeOwnRecord(folder: string, key: string, record: JsonRecord): void {
+  const temporary = join(folder, `${key}-${randomUUID()}.json`);
+  writeFileSync(temporary, JSON.stringify(record), { flag: "wx", mode: 0o600 });
+  renameSync(temporary, join(folder, `${key}.json`));
 }
 
 function nonemptyString(value: unknown): string | undefined {
@@ -718,5 +909,10 @@ function isDeliveryDomains(value: unknown): value is DeliveryDomains {
 }
 
 if (import.meta.main) {
-  runNativeDomainHook(process.argv[2], process.argv[3], process.argv[4]);
+  runNativeDomainHook(
+    process.argv[2],
+    process.argv[3],
+    process.argv[4],
+    process.argv[5],
+  );
 }

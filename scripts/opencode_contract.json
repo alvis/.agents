@@ -11,14 +11,11 @@
       "ALLAGENT": {
         "SessionStart": ["root"],
         "SubagentStart": ["child"],
-        "UserPromptSubmit": ["root", "child"],
-        "PreToolUse": ["root", "child"],
-        "PostToolUse": ["root", "child"]
+        "UserPromptSubmit": ["root", "child"]
       },
       "MAINAGENT": {
         "SessionStart": ["root"],
-        "UserPromptSubmit": ["root"],
-        "PreToolUse": ["root"]
+        "UserPromptSubmit": ["root"]
       },
       "SUBAGENT": {
         "SubagentStart": ["child"]
