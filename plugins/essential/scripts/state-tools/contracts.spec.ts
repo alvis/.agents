@@ -74,6 +74,15 @@ describe("state wire contracts", () => {
     }
   });
 
+  it("should judge an op by the form the agent wrote, naming each problem once", () => {
+    const judge = (op: unknown) => wire(updateSchema)["~standard"].validate({ ops: [op] });
+    const decision = { decide: "cache", status: "accepted", headline: "Cache in memory", decision: "Cache results.", rationale: "Disk outlives state.", provenance: ["User, in chat"] };
+
+    expect(judge({ ...decision, alternatives: ["No cache"], tradeoffs: ["Stale results"] })).toEqual({ value: expect.anything() });
+    // the acceptance form would blame the headline instead
+    expect(judge({ ...decision, tradeoffs: "Stale results", affects: "task-REL01" })).toMatchObject({ issues: [{ path: ["ops", 0, "tradeoffs"] }, { path: ["ops", 0, "affects"] }] });
+  });
+
   it("should accept a single evidence ref only in an unambiguous finish", () => {
     const finish = { finish: "task-REL01", proof: "ev-tests" };
     const input = { ops: [finish] };

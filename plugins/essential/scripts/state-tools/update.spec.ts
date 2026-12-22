@@ -138,6 +138,18 @@ function attributesOf(source: string, ref: string): Readonly<Record<string, unkn
 }
 
 /**
+ * a state tree whose task-JSN waits on a vendor
+ * @returns the tree
+ */
+function blockedTree(): StateTree {
+  const tree = createStateTree();
+
+  tree.write(state, tree.read(state).replace(/status: superseded, (summary: Generate JSON Schema, .*?), reason: .*?\]\} #task-JSN/, "status: blocked, unblock: The vendor answers, $1} #task-JSN"));
+
+  return tree;
+}
+
+/**
  * writes evidence nodes into the registry as a stream written before evidence segments holds them, since new evidence
  * now goes to a segment
  * @param tree the state tree
@@ -1408,6 +1420,83 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-JSN.blockedBy", to: ["task-LFE"], expect: null }] }, depsFor(tree));
 
       expect(result.status).not.toBe("stale");
+    });
+
+    it.each([
+      ["alone", [{ set: "task-JSN.status", to: "cancelled" }]],
+      ["before an op that clears it as read", [{ set: "task-JSN.status", to: "cancelled" }, { set: "task-JSN.unblock", to: null, expect: "The vendor answers" }]],
+      ["after an op that clears it", [{ set: "task-JSN.unblock", to: null }, { set: "task-JSN.status", to: "cancelled" }]],
+    ] as const)("should clear a task's unblock condition with the status that ends it, %s", (_, ops) => {
+      const tree = blockedTree();
+
+      expect(attributesOf(tree.read(state), "task-JSN").unblock).toBe("The vendor answers");
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops }, depsFor(tree));
+
+      expect(result.status, result.text).toBe("ok");
+      expect(result.text.match(/task-JSN\.unblock → absent/g)).toHaveLength(1);
+      expect(attributesOf(tree.read(state), "task-JSN")).toMatchObject({ status: "cancelled" });
+      expect(attributesOf(tree.read(state), "task-JSN")).not.toHaveProperty("unblock");
+    });
+
+    it("should clear the unblock condition of a child document's task with the status that ends it", () => {
+      const tree = createStateTree();
+      const child = `works/${WORK}/state/task-LFE.mdcx`;
+
+      tree.write(
+        child,
+        [
+          "---",
+          "kind: state",
+          "type: stream",
+          "schema: essential.state/v1",
+          `workId: ${WORK}`,
+          "role: child",
+          "parentTask: task-LFE",
+          "stateRevision: 1",
+          "updated: 2026-12-06T09:00:00Z",
+          "---",
+          "# Parser tasks",
+          "",
+          ":: state:task {status: blocked, unblock: The vendor answers, summary: Follow up, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Tech lead}} #task-LFE01",
+          "",
+        ].join("\n"),
+      );
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ doc: "state/task-LFE", set: "task-LFE01.status", to: "planned" }] }, depsFor(tree));
+
+      expect(result.status, result.text).toBe("ok");
+      expect(attributesOf(tree.read(child), "task-LFE01")).toMatchObject({ status: "planned" });
+      expect(attributesOf(tree.read(child), "task-LFE01")).not.toHaveProperty("unblock");
+    });
+
+    it.each([
+      ["a stale op", { set: "task-LFE.summary", to: "New", expect: "Not what it says" }, "stale"],
+      ["an invalid op", { set: "task-LFE.status", to: "nonsense" }, "refused"],
+    ] as const)("should name %s after a status that ends a block, not the status", (_, op, status) => {
+      const tree = blockedTree();
+      const before = tree.read(state);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-JSN.status", to: "cancelled" }, op] }, depsFor(tree));
+
+      expect(result.status).toBe(status);
+      expect(result.text).toContain(`op 2 set ${op.set}`);
+      expect(result.text).not.toContain("op 1");
+      expect(tree.read(state)).toBe(before);
+    });
+
+    it.each([
+      ["after", [{ set: "task-JSN.status", to: "cancelled" }, { set: "task-JSN.unblock", to: "The vendor confirms" }]],
+      ["before", [{ set: "task-JSN.unblock", to: "The vendor confirms" }, { set: "task-JSN.status", to: "cancelled" }]],
+    ] as const)("should refuse an unblock condition set %s the status that ends the block, dropping nothing", (_, ops) => {
+      const tree = blockedTree();
+      const before = tree.read(state);
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops }, depsFor(tree));
+
+      expect(result.status).toBe("refused");
+      expect(result.text).toContain("unblock");
+      expect(tree.read(state)).toBe(before);
     });
 
     it("should refuse more than 100 ops before parsing anything", () => {

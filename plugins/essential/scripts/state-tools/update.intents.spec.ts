@@ -830,6 +830,15 @@ describe("fn:stateUpdate intents", () => {
     const VENDOR: UpdateOp = { decide: "vendor-zod", headline: "Vendor Zod", decision: "Vendor Zod 4 into the plugin.", rationale: "The registry was down twice.", provenance: ["User approval 2026-12-13"] };
     const SWEEP: UpdateOp = { ...VENDOR, status: "accepted", affects: ["task-LFE@7"], invalidates: ["state.mdcx#ev-contract-tests"] } as UpdateOp;
 
+    it("should write alternatives given as a list one to a bullet", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [{ ...VENDOR, alternatives: ["Keep the registry.", "Mirror it."] } as UpdateOp]);
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(decision("vendor-zod")).split("## ")[3]?.match(/Keep the registry\.|Mirror it\.|- /g)).toEqual(["- ", "Keep the registry.", "- ", "Mirror it."]);
+    });
+
     it("should write the decision from the template, its overview row and its event under one revision", () => {
       const tree = releaseTree();
 
@@ -1147,7 +1156,7 @@ describe("fn:stateUpdate intents", () => {
       [
         "a P1 skipped without risk acceptance",
         { severity: "P1", status: "skipped", summary: "Gap", rationale: "Low risk", owner: "Tech lead", recheck: "Next release" },
-        "finding 1 (finding-gap): skipped at P1 needs riskAcceptance, the approval accepting the risk",
+        "finding 1 (finding-gap): skipped at P1 needs riskAcceptance, a link to the approval accepting the risk, such as ../approvals.mdcx#approval-risk-1",
       ],
       ["no severity", { status: "open", summary: "Gap" }, "finding 1 (finding-gap): give a severity of P0, P1, P2 or P3"],
     ] as const)("should refuse a finding %s, writing nothing", (_, finding, reason) => {
@@ -1163,12 +1172,41 @@ describe("fn:stateUpdate intents", () => {
     it.each([
       ["an area outside the seven and no plugin", { review: "audit", reviewer: REVIEWER }, "no review area 'audit'; name alignment, correctness, security, quality, testing, docs, style, or <plugin>:<area>"],
       ["a new area without a reviewer", { review: "testing" }, "name the reviewer {identity, authority} of a new area; reviews/testing.mdcx does not exist yet"],
+      ["an area that exists, by a reviewer who is no agent's capability", { review: "correctness", reviewer: { ...REVIEWER, identity: "Marcus" } }, "reviewer.identity 'Marcus' is not an agent's capability, such as coding:code-quality-critic"],
     ] as const)("should refuse a review of %s", (_, change, reason) => {
       const tree = releaseTree();
 
       const result = run(tree, [{ findings: [{ severity: "P2", status: "open", summary: "Gap" }], ...change } as UpdateOp]);
 
       expect(result).toEqual({ status: "refused", text: `refused · nothing written\nop 1 review ${change.review}: ${reason}` });
+    });
+
+    it("should name everything to correct in a review in one refusal", () => {
+      const tree = releaseTree();
+
+      const result = run(tree, [
+        {
+          review: "testing",
+          reviewer: { identity: "Marcus", authority: "critic" },
+          findings: [
+            { severity: "P2", status: "fixed", summary: "Gap" },
+            { severity: "P1", status: "acknowledged", summary: "Flake", rationale: "Rare", riskAcceptance: "agreed in chat" },
+            { severity: "P3", status: "skipped", summary: "Typo", rationale: "Rare", owner: "docs", recheck: "next release", riskAcceptance: "agreed in chat" },
+            { severity: "P3", status: "open", summary: "Wording" },
+          ],
+        } as UpdateOp,
+      ]);
+
+      expect(result).toEqual({
+        status: "refused",
+        text: [
+          "refused · nothing written",
+          "op 1 review testing: reviewer.identity 'Marcus' is not an agent's capability, such as coding:code-quality-critic",
+          "finding 1 (finding-gap): fixed is closed only by evidence of the fix",
+          "finding 2 (finding-flake): riskAcceptance must link the approval accepting the risk, such as ../approvals.mdcx#approval-risk-1; acknowledged needs a rationale, an owner and a recheck; missing owner, recheck",
+          "finding 3 (finding-typo): riskAcceptance must link the approval accepting the risk, such as ../approvals.mdcx#approval-risk-1, or be left out",
+        ].join("\n"),
+      });
     });
 
     it("should fix a finding with evidence in an area past the size limit, with a warning", () => {

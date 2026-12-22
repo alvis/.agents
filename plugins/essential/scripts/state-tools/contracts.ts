@@ -128,7 +128,7 @@ const ops = [
     rationale,
     provenance: list("Approval or source references", "submission-1"),
     owner,
-    alternatives: text("Other options").optional(),
+    alternatives: z.union([text("Other options"), list("Other options", "Keep the registry")]).optional(),
     tradeoffs: list("Costs", "Lock time").optional(),
     impact: text("Consequences").optional(),
     evidence: evidence.optional(),
@@ -577,20 +577,16 @@ export function wire<T extends z.ZodType>(schema: T) {
       validate(data: unknown) {
         const result = schema.safeParse(data);
         if (result.success) return { value: data as z.output<T> };
+        const judged = new Set<number>();
         return {
-          issues: result.error.issues.map((issue) => {
+          issues: result.error.issues.flatMap((issue) => {
             const [field, index] = issue.path;
-            if (field !== "ops" || typeof index !== "number" || issue.code !== "invalid_union") return issue;
-            const item = (data as { ops: unknown[] }).ops[index];
-            if (!item || typeof item !== "object") return issue;
-            const branch = ops.findIndex(({ shape }) => {
-              if ("finish" in item && "proof" in item) return "proof" in shape;
-              if ("decide" in item && "decide" in shape && "status" in item && !("headline" in item || "decision" in item || "provenance" in item || "rationale" in item))
-                return shape.status instanceof z.ZodLiteral && shape.status.value === item.status;
-              return Object.keys(shape).some((key) => key in item && opNames.has(key));
-            });
-            const detail = issue.errors[branch]?.[0];
-            return detail ? { path: [...issue.path, ...detail.path], message: detail.message } : issue;
+            if (field !== "ops" || typeof index !== "number") return [issue];
+            if (judged.has(index)) return [];
+            judged.add(index);
+            // Zod may blame an op form the agent did not write, so the form it did write is judged on its own
+            const found = intended((data as { ops: unknown[] }).ops[index]);
+            return found?.map(({ path, message }) => ({ path: [field, index, ...path], message })) ?? [issue];
           }),
         };
       },
@@ -641,3 +637,19 @@ const modelExamples: Record<string, unknown> = {
 };
 
 const opNames = new Set(["finish", "start", "decide", "record", "review", "set", "replace", "insert", "append", "remove", "create"]);
+
+/**
+ * judges an op against the one form its keys show the agent meant
+ * @param item the op as sent
+ * @returns everything wrong with it, or undefined when its keys name no op
+ */
+function intended(item: unknown): readonly z.core.$ZodIssue[] | undefined {
+  if (!item || typeof item !== "object") return undefined;
+  const form = ops.find(({ shape }) => {
+    if ("finish" in item && "proof" in item) return "proof" in shape;
+    if ("decide" in item && "decide" in shape && "status" in item && !("headline" in item || "decision" in item || "provenance" in item || "rationale" in item))
+      return shape.status instanceof z.ZodLiteral && shape.status.value === item.status;
+    return Object.keys(shape).some((key) => key in item && opNames.has(key));
+  });
+  return form?.safeParse(item).error?.issues;
+}

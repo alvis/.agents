@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { parse, select } from "contextual-markdown@1.1.0";
 
-import { REF } from "../state-model/scalars.ts";
+import { ApprovalLink, CapabilityId, REF } from "../state-model/scalars.ts";
 import { journal } from "../state-model/stream.ts";
 import { progressDate } from "./ages.ts";
 import { fieldText } from "./prose.ts";
@@ -69,7 +69,7 @@ export interface DecideOp {
   readonly status?: "proposed" | "accepted" | "rejected";
   /** default the main agent */
   readonly owner?: string;
-  readonly alternatives?: string;
+  readonly alternatives?: string | readonly string[];
   readonly tradeoffs?: readonly string[];
   readonly impact?: string;
   /** proof the decision rests on, cited from its Evidence section */
@@ -619,8 +619,8 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
   const sections: readonly (readonly [string, string | undefined])[] = [
     ["✅ Decision", op.decision],
     ["🧭 Rationale", op.rationale],
-    ["🔀 Alternatives considered", op.alternatives],
-    ["🤝 Accepted Trade Offs", op.tradeoffs?.map((tradeoff) => `- ${tradeoff}`).join("\n")],
+    ["🔀 Alternatives considered", typeof op.alternatives === "string" ? op.alternatives : bulleted(op.alternatives)],
+    ["🤝 Accepted Trade Offs", bulleted(op.tradeoffs)],
     ["🧪 Evidence", proof.cited.length === 0 ? undefined : proof.cited.map((cited) => `- [${cited.ref}](${linkFrom(own, cited)})`).join("\n")],
     ["⚖️ Impact", op.impact],
   ];
@@ -652,6 +652,15 @@ function planDecide(state: IntentState, op: DecideOp): IntentPlan {
       ...sweep,
     ],
   };
+}
+
+/**
+ * writes a list as Markdown bullets
+ * @param items the list
+ * @returns one bullet a line, or undefined for no list
+ */
+function bulleted(items: readonly string[] | undefined): string | undefined {
+  return items?.map((item) => `- ${item}`).join("\n");
 }
 
 /** the fields of a new decision's text and provenance, which settling a proposed decision keeps as written */
@@ -864,15 +873,20 @@ function planReview(state: IntentState, op: ReviewOp): IntentPlan {
   // every finding's status once the op has run, for the area's counts
   const statuses = new Map([...held].map(([ref, attributes]) => [ref, String(attributes.status)]));
   const changed: string[] = [];
+  // collected, so one refusal names everything to correct instead of one thing a call
+  const problems = reviewerProblems(op, area, source === undefined);
 
   for (const [position, finding] of op.findings.entries()) {
     const ref = finding.ref === undefined ? unused(`finding-${slugOf(finding.summary ?? "")}`, taken) : finding.ref.startsWith("finding-") ? finding.ref : `finding-${finding.ref}`;
     const before = held.get(ref);
     const given = findingAttributes(state, finding, `${folder}/reviews`);
     const merged: Record<string, StateValue> = { ...before, ...given };
-    const problem = dispositionProblem(merged);
+    const wrong = dispositionProblems(merged);
 
-    if (problem !== undefined) return refused(`finding ${position + 1} (${ref}): ${problem}`);
+    if (wrong.length > 0) {
+      problems.push(`finding ${position + 1} (${ref}): ${wrong.join("; ")}`);
+      continue;
+    }
 
     statuses.set(ref, String(merged.status));
     taken.add(ref);
@@ -885,6 +899,8 @@ function planReview(state: IntentState, op: ReviewOp): IntentPlan {
 
     for (const key of FINDING_KEYS.filter((name) => !isDeepStrictEqual(before[name], merged[name]))) ops.push({ doc: path, set: `${ref}.${key}`, to: merged[key] as StateValue });
   }
+
+  if (problems.length > 0) return refused(problems.join("\n"));
 
   const root = source === undefined ? {} : rootAttributes(source, "state:review-area");
   // a later review keeps the area's task binding unless it names its own, and rehashes what those tasks now define
@@ -907,9 +923,7 @@ function planReview(state: IntentState, op: ReviewOp): IntentPlan {
   };
 
   if (source === undefined) {
-    if (op.reviewer === undefined) return refused(`name the reviewer {identity, authority} of a new area; reviews/${area}.mdcx does not exist yet`);
-
-    ops.unshift({ create: "review-area", slug: area, attrs: { area, ...scope, ...binding, reviewer: op.reviewer }, body: `# ${titled(area)}`, nodes: added });
+    ops.unshift({ create: "review-area", slug: area, attrs: { area, ...scope, ...binding, reviewer: op.reviewer as NonNullable<ReviewOp["reviewer"]> }, body: `# ${titled(area)}`, nodes: added });
   } else {
     const rebound = Object.entries({ ...scope, ...binding, ...(op.reviewer === undefined ? {} : { reviewer: op.reviewer }) }).filter(([key, value]) => key in scope || !isDeepStrictEqual(root[key], value));
 
@@ -947,28 +961,50 @@ function findingAttributes(state: IntentState, finding: FindingInput, folder: st
 }
 
 /**
+ * checks who a review says reviewed, which only an area already on file may leave out
+ * @param op the review
+ * @param area the area
+ * @param opens whether the review opens the area
+ * @returns what to correct, empty when nothing
+ */
+function reviewerProblems(op: ReviewOp, area: string, opens: boolean): string[] {
+  if (op.reviewer === undefined) return opens ? [`name the reviewer {identity, authority} of a new area; reviews/${area}.mdcx does not exist yet`] : [];
+
+  return CapabilityId.safeParse(op.reviewer.identity).success ? [] : [`reviewer.identity '${op.reviewer.identity}' is not an agent's capability, such as coding:code-quality-critic`];
+}
+
+/**
  * checks a finding against the disposition rules of `essential:references/reviews.md`
  * @param finding the attributes it would hold
- * @returns what is missing, or undefined
+ * @returns everything to correct, empty when nothing
  */
-function dispositionProblem(finding: Readonly<Record<string, StateValue>>): string | undefined {
+function dispositionProblems(finding: Readonly<Record<string, StateValue>>): readonly string[] {
   const status = String(finding.status);
+  const severity = String(finding.severity);
+  const severe = ["P0", "P1"].includes(severity);
+  const problems: string[] = [];
 
-  if (!/^P[0-3]$/.test(String(finding.severity))) return "give a severity of P0, P1, P2 or P3";
+  if (!/^P[0-3]$/.test(severity)) problems.push("give a severity of P0, P1, P2 or P3");
 
-  if (typeof finding.summary !== "string" || finding.summary.trim() === "") return "give a summary";
+  if (typeof finding.summary !== "string" || finding.summary.trim() === "") problems.push("give a summary");
 
-  if (!FINDING_STATUSES.includes(status)) return `status '${status}' is not one of ${FINDING_STATUSES.join(", ")}`;
+  if (!FINDING_STATUSES.includes(status)) problems.push(`status '${status}' is not one of ${FINDING_STATUSES.join(", ")}`);
 
-  if (status === "fixed" && !(Array.isArray(finding.evidence) && finding.evidence.length > 0)) return "fixed is closed only by evidence of the fix";
+  if (status === "fixed" && !(Array.isArray(finding.evidence) && finding.evidence.length > 0)) problems.push("fixed is closed only by evidence of the fix");
 
-  if (!RISK.includes(status)) return undefined;
+  if (finding.riskAcceptance !== undefined && !ApprovalLink.safeParse(finding.riskAcceptance).success) {
+    problems.push(`riskAcceptance must link the approval accepting the risk, such as ../approvals.mdcx#approval-risk-1${severe ? "" : ", or be left out"}`);
+  }
+
+  if (!RISK.includes(status)) return problems;
 
   const absent = (["rationale", "owner", "recheck"] as const).filter((key) => typeof finding[key] !== "string" || (finding[key] as string).trim() === "");
 
-  if (absent.length > 0) return `${status} needs a rationale, an owner and a recheck; missing ${absent.join(", ")}`;
+  if (absent.length > 0) problems.push(`${status} needs a rationale, an owner and a recheck; missing ${absent.join(", ")}`);
 
-  return ["P0", "P1"].includes(String(finding.severity)) && finding.riskAcceptance === undefined ? `${status} at ${String(finding.severity)} needs riskAcceptance, the approval accepting the risk` : undefined;
+  if (severe && finding.riskAcceptance === undefined) problems.push(`${status} at ${severity} needs riskAcceptance, a link to the approval accepting the risk, such as ../approvals.mdcx#approval-risk-1`);
+
+  return problems;
 }
 
 /**
