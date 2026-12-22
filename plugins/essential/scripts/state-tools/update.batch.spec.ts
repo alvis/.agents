@@ -7,8 +7,8 @@ import { stateUpdate } from "./update.ts";
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { NodeInput, UpdateDeps, UpdateOp } from "./update.ts";
 
-/** how many times the engine called `patch` since the last reset */
-const patches = vi.hoisted(() => ({ count: 0 }));
+/** how many times the engine called `patch` and `parse` since the last reset */
+const calls = vi.hoisted(() => ({ patches: 0, parses: 0 }));
 
 vi.mock("contextual-markdown@1.1.0", async (original) => {
   const actual = await original<typeof import("contextual-markdown@1.1.0")>();
@@ -16,9 +16,14 @@ vi.mock("contextual-markdown@1.1.0", async (original) => {
   return {
     ...actual,
     patch: (...parameters: Parameters<typeof actual.patch>) => {
-      patches.count += 1;
+      calls.patches += 1;
 
       return actual.patch(...parameters);
+    },
+    parse: (...parameters: Parameters<typeof actual.parse>) => {
+      calls.parses += 1;
+
+      return actual.parse(...parameters);
     },
   };
 });
@@ -47,18 +52,19 @@ function depsFor(tree: StateTree): UpdateDeps {
 }
 
 /**
- * runs one call and counts its patches
+ * runs one call and counts its patches and parses
  * @param tree the state tree
  * @param ops the ops
  * @param dryRun whether to only preview
- * @returns the reply and the patch count
+ * @returns the reply and both counts
  */
-function counted(tree: StateTree, ops: readonly UpdateOp[], dryRun = false): { readonly status: string; readonly text: string; readonly warning?: string; readonly patches: number } {
-  patches.count = 0;
+function counted(tree: StateTree, ops: readonly UpdateOp[], dryRun = false): { readonly status: string; readonly text: string; readonly warning?: string; readonly patches: number; readonly parses: number } {
+  calls.patches = 0;
+  calls.parses = 0;
 
   const result = stateUpdate(tree.root, { stream: WORK, dryRun, ops }, depsFor(tree));
 
-  return { ...result, patches: patches.count };
+  return { ...result, ...calls };
 }
 
 /**
@@ -196,36 +202,20 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("ok");
     });
 
-    it("should cost 40 sets on a large stream little more than one set", () => {
+    it("should patch and parse as often for 40 sets on a document as for one", () => {
       const tree = createStateTree();
-      const filler = Array.from(
-        { length: 150 },
-        (_, index) =>
-          `:: state:note {topic: evidence, at: 2026-12-05T18:00:00Z, by: user} #note-fill-${index + 1}\n  Line one of note ${index + 1}, with *emphasis* and \`code\`.\n  Line two keeps going [with a link](https://example.com/${index}).\n`,
-      ).join("\n");
+      const sets = Array.from({ length: 40 }, (_, index) => ({ set: `note-${index + 1}.topic`, to: "dependency" }));
 
-      tree.write(state, tree.read(state).replace(":: state:submission", `${filler}\n:: state:submission`));
+      counted(tree, [...sets, "warming"].map((_, index) => ({ append: note(`note-${index + 1}`) })));
+      // decoded documents are cached by content, so a set of its own first warms the documents both counted calls share
+      counted(tree, [{ set: "note-41.topic", to: "dependency" }], true);
 
-      const once = (ops: readonly UpdateOp[]): number => {
-        const started = performance.now();
+      const one = counted(tree, sets.slice(0, 1), true);
+      const forty = counted(tree, sets, true);
 
-        expect(counted(tree, ops, true).status).toBe("dry_run");
-
-        return performance.now() - started;
-      };
-      // the fastest of three runs, so a worker paused by the suite's other files times its quietest run rather than its slowest
-      const timed = (ops: readonly UpdateOp[]): number => Math.min(once(ops), once(ops), once(ops));
-      const oneSet = [{ set: "note-fill-1.topic", to: "decision" }] as const;
-
-      // the first call warms the parser and the patcher, which would otherwise be charged to whichever call is timed first
-      once(oneSet);
-
-      const one = timed(oneSet);
-      const forty = timed(Array.from({ length: 40 }, (_, index) => ({ set: `note-fill-${index + 1}.topic`, to: "decision" })));
-
-      // one patch and one decode per document make the call's cost independent of its op count, so twice one set leaves room for planning 40 ops and for timer noise
-      expect(Buffer.byteLength(tree.read(state))).toBeGreaterThan(30_000);
-      expect(forty).toBeLessThan(2 * one);
-    }, 300_000);
+      // patching and parsing whole documents dominate the cost of a call, and their counts do not depend on how busy the machine is
+      expect(one.status).toBe("dry_run");
+      expect(forty).toMatchObject({ status: "dry_run", patches: one.patches, parses: one.parses });
+    });
   });
 });
