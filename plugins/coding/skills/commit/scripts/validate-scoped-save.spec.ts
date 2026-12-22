@@ -12,7 +12,7 @@ import {
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
   Harness,
@@ -27,18 +27,23 @@ import {
 
 import type { Json } from "./scoped-save-harness.ts";
 
-describe("path-scoped lifecycle saving", () => {
-  let h: Harness;
-  beforeEach(() => {
-    h = new Harness();
-  });
-  afterEach(() => h.close());
+/**
+ * creates a repository fixture that is removed when the current test finishes
+ * @returns the harness that drives the fixture
+ */
+function createHarness(): Harness {
+  const harness = new Harness();
+  onTestFinished(() => harness.close());
+  return harness;
+}
 
+describe("path-scoped lifecycle saving", () => {
   // This test alone drives the full build→preflight→save→verify chain of real
   // bun and git subprocesses. It is the one in this file observed exceeding the
   // default budget on hosted macOS, so the raise lives on this test alone and
   // genuine hangs elsewhere still fail fast.
-  it("preserves unrelated index and worktree in a real path-limited save", () => {
+  it("should preserve unrelated index and worktree in a real path-limited save", () => {
+    const h = createHarness();
     const selected = [
       "src.txt",
       "tests.txt",
@@ -96,7 +101,7 @@ describe("path-scoped lifecycle saving", () => {
     );
   }, 30_000);
 
-  it("seals a scope when ~/.agents is a symlink", () => {
+  it("should seal a scope when ~/.agents is a symlink", () => {
     const linked = new Harness("primary", false, true);
     try {
       writeFileSync(join(linked.repo, "src.txt"), "source edit\n");
@@ -107,7 +112,8 @@ describe("path-scoped lifecycle saving", () => {
     }
   });
 
-  it("records and saves both sides of an exact rename", () => {
+  it("should record and save both sides of an exact rename", () => {
+    const h = createHarness();
     h.git("mv", "src.txt", "renamed-src.txt");
     const manifest = h.build(
       h.scope(
@@ -137,7 +143,8 @@ describe("path-scoped lifecycle saving", () => {
     ).toBe(true);
   });
 
-  it("rejects selected bytes changed after sealing", () => {
+  it("should reject selected bytes changed after sealing", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const manifest = h.build(
       h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -170,8 +177,9 @@ describe("path-scoped lifecycle saving", () => {
       "unknown=['unexpected']",
     ],
   ])(
-    "rejects %s even under a matching filename hash",
+    "should reject %s even under a matching filename hash",
     (_name, mutate, error) => {
+      const h = createHarness();
       writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
       const manifest = h.build(
         h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -190,7 +198,8 @@ describe("path-scoped lifecycle saving", () => {
     },
   );
 
-  it("rejects snapshot mutation", () => {
+  it("should reject snapshot mutation", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const manifest = h.build(
       h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -207,7 +216,8 @@ describe("path-scoped lifecycle saving", () => {
     expect(blocked.output.error).toContain("snapshot");
   });
 
-  it("rejects an intervening plain Git commit", () => {
+  it("should reject an intervening plain Git commit", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const manifest = h.build(
       h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -222,7 +232,8 @@ describe("path-scoped lifecycle saving", () => {
     expect(blocked.output.error).toContain("current HEAD no longer equals");
   });
 
-  it("rejects lexical traversal in every CLI artifact path before access", () => {
+  it("should reject lexical traversal in every CLI artifact path before access", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const scope = h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]);
     const escaped = (path: string) =>
@@ -272,7 +283,8 @@ describe("path-scoped lifecycle saving", () => {
     );
   });
 
-  it("rejects traversal in generated artifact pointers", () => {
+  it("should reject traversal in generated artifact pointers", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const scope = h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]);
     const request = JSON.parse(readFileSync(scope, "utf8"));
@@ -297,7 +309,8 @@ describe("path-scoped lifecycle saving", () => {
   it.each([
     ["--assume-unchanged", "--no-assume-unchanged"],
     ["--skip-worktree", "--no-skip-worktree"],
-  ])("rejects ambiguous index flag %s", (flag, clearFlag) => {
+  ])("should reject ambiguous index flag %s", (flag, clearFlag) => {
+    const h = createHarness();
     writeFileSync(
       join(h.repo, "src.txt"),
       `lifecycle edit hidden by ${flag}\n`,
@@ -321,7 +334,8 @@ describe("path-scoped lifecycle saving", () => {
     h.git("update-index", clearFlag, "src.txt");
   });
 
-  it("rejects mode changes hidden by core.filemode=false", () => {
+  it("should reject mode changes hidden by core.filemode=false", () => {
+    const h = createHarness();
     chmodSync(join(h.repo, "src.txt"), 0o755);
     h.git("config", "core.filemode", "false");
     const scope = h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]);
@@ -340,7 +354,8 @@ describe("path-scoped lifecycle saving", () => {
     expect(blocked.output.error).toContain("preservation ambiguous");
   });
 
-  it("rejects history changes after manifest sealing", () => {
+  it("should reject history changes after manifest sealing", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const manifest = h.build(
       h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -355,7 +370,8 @@ describe("path-scoped lifecycle saving", () => {
     );
   });
 
-  it("rejects producer receipt mutation after sealing", () => {
+  it("should reject producer receipt mutation after sealing", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const manifest = h.build(
       h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]),
@@ -369,7 +385,8 @@ describe("path-scoped lifecycle saving", () => {
     expect(blocked.output.error).toContain("bindings changed after sealing");
   });
 
-  it("rejects producer omission from publication scope", () => {
+  it("should reject producer omission from publication scope", () => {
+    const h = createHarness();
     for (const relative of ["src.txt", "tests.txt"])
       writeFileSync(join(h.repo, relative), "lifecycle edit\n");
     const scope = h.scope(
@@ -402,7 +419,8 @@ describe("path-scoped lifecycle saving", () => {
     expect(blocked.output.error).toContain("tests.txt");
   });
 
-  it("recovers the exact preflight head, index, worktree, and status", () => {
+  it("should recover the exact preflight head, index, worktree, and status", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     writeFileSync(join(h.repo, "developer.txt"), "developer staged\n");
     h.git("add", "developer.txt");
@@ -458,7 +476,8 @@ describe("path-scoped lifecycle saving", () => {
     ).toBe(statusBefore);
   });
 
-  it("blocks selected clean filters before history mutation", () => {
+  it("should block selected clean filters before history mutation", () => {
+    const h = createHarness();
     h.git("config", "filter.upper.clean", "tr '[:lower:]' '[:upper:]'");
     h.git("config", "filter.upper.smudge", "cat");
     writeFileSync(join(h.repo, ".gitattributes"), "src.txt filter=upper\n");
@@ -477,7 +496,7 @@ describe("path-scoped lifecycle saving", () => {
   });
 
   it.each(["-١", "-۱۲", "-.٥", "-०.५"])(
-    "accepts Unicode decimal negative value %s before downstream validation",
+    "should accept Unicode decimal negative value %s before downstream validation",
     (value) => {
       const completed = cli([
         "build",
@@ -499,7 +518,7 @@ describe("path-scoped lifecycle saving", () => {
   );
 
   it.each(["-1x", "-1."])(
-    "rejects near-negative value %s as a missing option argument",
+    "should reject near-negative value %s as a missing option argument",
     (value) => {
       const completed = cli(["build", "--repo", value]);
       expect(completed.status).toBe(2);
@@ -510,7 +529,7 @@ describe("path-scoped lifecycle saving", () => {
     },
   );
 
-  it("honors subcommand help before required-option validation", () => {
+  it("should honor subcommand help before required-option validation", () => {
     const completed = cli(["build", "--repo", "/missing", "--help"]);
     expect(completed.status).toBe(0);
     expect(completed.stderr).toBe("");
@@ -518,7 +537,7 @@ describe("path-scoped lifecycle saving", () => {
     expect(completed.stdout).toContain("--scope SCOPE");
   });
 
-  it("treats root -- as ending options before help", () => {
+  it("should treat root -- as ending options before help", () => {
     const completed = cli(["--", "--help"]);
     expect(completed.status).toBe(2);
     expect(completed.stdout).toBe("");
@@ -527,7 +546,7 @@ describe("path-scoped lifecycle saving", () => {
     );
   });
 
-  it("treats subcommand -- and later help as positional unknowns after missing requirements", () => {
+  it("should treat subcommand -- and later help as positional unknowns after missing requirements", () => {
     const completed = cli(["build", "--repo=/missing", "--", "--help"]);
     expect(completed.status).toBe(2);
     expect(completed.stdout).toBe("");
@@ -536,7 +555,8 @@ describe("path-scoped lifecycle saving", () => {
     );
   });
 
-  it("rejects a symlink ancestor without writing through it", () => {
+  it("should reject a symlink ancestor without writing through it", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const scope = h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]);
     const attacker = join(h.root, "attacker");
@@ -564,6 +584,7 @@ describe("path-scoped lifecycle saving", () => {
   });
 
   it("should keep descriptor-relative immutable writes after an ancestor swap", () => {
+    const h = createHarness();
     const trustedAncestor = join(h.root, "trusted-ancestor");
     const movedAncestor = join(h.root, "opened-ancestor");
     const attackerAncestor = join(h.root, "attacker-ancestor");
@@ -634,7 +655,8 @@ process.stdout.write(identities.join("\\n"));
     }
   });
 
-  it("rejects an immutable symlink leaf without writing its target", () => {
+  it("should reject an immutable symlink leaf without writing its target", () => {
+    const h = createHarness();
     writeFileSync(join(h.repo, "src.txt"), "lifecycle edit\n");
     const scope = h.scope([["src.txt", "child-manifest:source"]], ["src.txt"]);
     const manifest = h.build(scope);

@@ -197,7 +197,7 @@ describe("fn:createPullChangesReader", () => {
   });
 });
 
-describe("hook:validate-pr-close", () => {
+describe("native hook registration", () => {
   it.each(harnessCases)("should emit the $harness denial from its native registration", ({ harness, tool, field, roots }) => {
     const result = runNativeHook(JSON.stringify({ tool_name: tool, tool_input: { [field]: "gh pr close 12 --force" } }), roots);
     expect(result.status, result.stderr).toBe(0);

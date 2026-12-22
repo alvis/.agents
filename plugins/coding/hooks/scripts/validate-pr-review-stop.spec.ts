@@ -199,7 +199,7 @@ describe("fn:findUnreviewedCreation", () => {
   });
 });
 
-describe("fn:findUnreviewedCreation for a Codex rollout", () => {
+describe("Codex rollout creations", () => {
   it("should report a creation that no review start follows", async () => {
     await expect(findUnreviewedCreation(transcript([codexCreate, codexCreated]), "codex")).resolves.toEqual(unstarted("call_create"));
   });

@@ -52,13 +52,6 @@ function createRoot(): string {
   return root;
 }
 
-/**
- * writes a JSONL transcript
- * @param records the transcript records, in order
- * @param name file name, relative to the root
- * @param root directory to write under, a fresh one by default
- * @returns the transcript path
- */
 // Grok Build 2.0 records, shaped as its Cursor-style session transcript lines
 const grokUserQuery = { role: "user", message: { content: [{ type: "text", text: "<user_query>\nOpen a pull request.\n</user_query>" }] } };
 const grokRead = (path: string) => ({ role: "assistant", message: { content: [{ type: "tool_use", id: "toolu_g", name: "Read", input: { path } }] } });
@@ -78,6 +71,13 @@ const grokAttached = (path: string) => ({
   message: { content: [{ type: "text", text: `<manually_attached_skills>\nSkill: pr\nPath: ${path}\n</manually_attached_skills>\n<user_query>\nOpen a pull request.\n</user_query>` }] },
 });
 
+/**
+ * writes a JSONL transcript
+ * @param records the transcript records, in order
+ * @param name file name, relative to the root
+ * @param root directory to write under, a fresh one by default
+ * @returns the transcript path
+ */
 function transcript(records: readonly unknown[], name = "main.jsonl", root = createRoot()): string {
   const path = join(root, name);
   mkdirSync(dirname(path), { recursive: true });
@@ -465,7 +465,7 @@ describe("fn:classifyStackMerge", () => {
    * @param failures errors the pull-request or stack read throws instead of answering
    * @returns the lookup and its recorded reads
    */
-  function fakeLookup(failures: { readonly pull?: Error; readonly stacks?: Error } = {}): StackLookup & { readonly reads: unknown[][] } {
+  function createLookup(failures: { readonly pull?: Error; readonly stacks?: Error } = {}): StackLookup & { readonly reads: unknown[][] } {
     const reads: unknown[][] = [];
     return {
       reads,
@@ -495,7 +495,7 @@ describe("fn:classifyStackMerge", () => {
 
   describe.each(forms(539).map(([form, member], index) => [form, member, forms(540)[index]![1]] as const))("%s", (_, overrides, outsider) => {
     it("should refuse a stack member, naming the stack, its lowest open layer, and where to choose the target", () => {
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), fakeLookup());
+      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), createLookup());
 
       expect(decision).toEqual({
         decision: "deny",
@@ -507,7 +507,7 @@ describe("fn:classifyStackMerge", () => {
     });
 
     it("should leave a pull request outside every open stack to the harness", () => {
-      const lookup = fakeLookup();
+      const lookup = createLookup();
 
       const decision = classifyStackMerge(call({ ...outsider, cwd: "/work/app" }), lookup);
 
@@ -520,7 +520,7 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should refuse when the pull request cannot be read", () => {
-    const lookup = fakeLookup({ pull: new Error("HTTP 502") });
+    const lookup = createLookup({ pull: new Error("HTTP 502") });
 
     const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
@@ -529,7 +529,7 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should refuse when the stack inventory fails after the pull request resolves", () => {
-    const lookup = fakeLookup({ stacks: new Error("HTTP 502") });
+    const lookup = createLookup({ stacks: new Error("HTTP 502") });
 
     const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
@@ -541,7 +541,7 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should resolve T3's default target from the current branch's pull request", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { expectedHeadSha: "1".repeat(40) }, cwd: "/work/app" }), lookup);
 
@@ -550,19 +550,19 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should refuse T3's own stack mode for a stack member, since it is not verified to be GitHub's stack merge", () => {
-    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 539, stack: true }, cwd: "/work/app" }), fakeLookup());
+    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 539, stack: true }, cwd: "/work/app" }), createLookup());
 
     expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("T3's `stack` mode counts as a per-PR merge here: it is not verified to run GitHub's atomic stack merge") });
   });
 
   it("should leave T3's stack mode alone for a pull request outside every open stack", () => {
-    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 540, stack: true }, cwd: "/work/app" }), fakeLookup());
+    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 540, stack: true }, cwd: "/work/app" }), createLookup());
 
     expect(decision.decision).toBe("ignore");
   });
 
   it("should check a T3 merge in another environment that names both its pull request and repository", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { environmentId: "env-2", repository: "acme/app", number: 540 }, cwd: "/work/app" }), lookup);
 
@@ -574,7 +574,7 @@ describe("fn:classifyStackMerge", () => {
     ["number", { environmentId: "env-2", repository: "acme/app" }],
     ["repository", { environmentId: "env-2", number: 540 }],
   ])("should refuse a T3 merge in another environment without its %s, without reading GitHub", (_, toolInput) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput, cwd: "/work/app" }), lookup);
 
@@ -588,7 +588,7 @@ describe("fn:classifyStackMerge", () => {
     ["a URL selector", "gh pr merge https://github.com/acme/app/pull/539 --merge", ["pull", "https://github.com/acme/app/pull/539", undefined, "/work"]],
     ["a repository flag before the command group", "gh -R acme/app pr merge 539 --squash", ["pull", "539", "acme/app", "/work"]],
   ])("should refuse a stack member merged through %s", (_, command, read) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ command, cwd: "/work" }), lookup);
 
@@ -597,7 +597,7 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should read one repository's stacks once for every merge a command runs", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ command: "gh pr merge 540 -R acme/app && gh pr merge 541 -R acme/app", cwd: "/work" }), lookup);
 
@@ -619,7 +619,7 @@ describe("fn:classifyStackMerge", () => {
     ["a command the splitter cannot read", { command: "gh pr merge 539 # land it" }, "could not be read"],
     ["a flag gh pr merge does not take", { command: "gh pr merge 539 --stack" }, "arguments could not be read"],
   ])("should refuse %s without reading GitHub", (_, overrides, reason) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
 
@@ -632,14 +632,14 @@ describe("fn:classifyStackMerge", () => {
     ["a help request", "gh pr merge 539 --help"],
     ["turning auto-merge off", "gh pr merge 539 --disable-auto"],
   ])("should leave %s alone without reading GitHub", (_, command) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     expect(classifyStackMerge(call({ command, cwd: "/work/app" }), lookup).decision).toBe("ignore");
     expect(lookup.reads).toEqual([]);
   });
 
   it("should leave a T3 tool that merges nothing alone", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     expect(classifyStackMerge(call({ toolName: "mcp__t3-code__pull_request_read", command: undefined, toolInput: { number: 539 } }), lookup).decision).toBe("ignore");
     expect(lookup.reads).toEqual([]);
@@ -653,7 +653,7 @@ describe("fn:createStackLookup", () => {
    * @param gh the fake `gh api`'s output, and the exit status and standard error it ends with
    * @returns the file each fake appends its arguments to
    */
-  function fakeTools(
+  function installTools(
     bun: { readonly output: string },
     gh: { readonly output: string; readonly status?: number; readonly stderr?: string },
   ): string {
@@ -673,7 +673,7 @@ describe("fn:createStackLookup", () => {
   const soon = (): number => Date.now() + 20_000;
 
   it("should read the pull request through the drop-in and every page of the stacks inventory", () => {
-    const log = fakeTools(
+    const log = installTools(
       { output: pull539 },
       {
         output: JSON.stringify([
@@ -699,19 +699,19 @@ describe("fn:createStackLookup", () => {
   });
 
   it("should read a 404 from a host other than github.com as holding no stacks", () => {
-    fakeTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
+    installTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
 
     expect(createStackLookup("/opt/coding", soon()).listStacks({ host: "ghe.example", repository: "acme/app" })).toEqual([]);
   });
 
   it("should throw on a 404 from github.com, which answers an empty list for a repository without stacks", () => {
-    fakeTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
+    installTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow("HTTP 404");
   });
 
   it("should throw on any other failed stacks read", () => {
-    fakeTools({ output: "{}" }, { output: "", status: 1, stderr: "gh: Bad Gateway (HTTP 502)" });
+    installTools({ output: "{}" }, { output: "", status: 1, stderr: "gh: Bad Gateway (HTTP 502)" });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow("HTTP 502");
   });
@@ -721,19 +721,19 @@ describe("fn:createStackLookup", () => {
     ["a stack without its open flag", JSON.stringify([[{ number: 12, pull_requests: [] }]]), "cannot read"],
     ["a member without its state", JSON.stringify([[{ number: 12, open: true, pull_requests: [{ number: 539 }] }]]), "cannot read"],
   ])("should throw on %s", (_, output, message) => {
-    fakeTools({ output: "{}" }, { output });
+    installTools({ output: "{}" }, { output });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow(message);
   });
 
   it("should throw when the drop-in returns no pull-request identity", () => {
-    fakeTools({ output: JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/540" }) }, { output: "[]" });
+    installTools({ output: JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/540" }) }, { output: "[]" });
 
     expect(() => createStackLookup("/opt/coding", soon()).resolvePull("539", undefined, createRoot())).toThrow("no pull-request identity");
   });
 
   it("should refuse the later of two merges once their reads pass the shared deadline", () => {
-    const log = fakeTools({ output: JSON.stringify({ number: 540, url: "https://github.com/acme/app/pull/540" }) }, { output: "[[]]" });
+    const log = installTools({ output: JSON.stringify({ number: 540, url: "https://github.com/acme/app/pull/540" }) }, { output: "[[]]" });
     // each read sees the clock 30 seconds later, so the first merge's two reads fit a 45-second budget and the second merge's read does not
     let clock = 0;
     const lookup = createStackLookup(pluginRoot, 45_000, () => (clock += 30_000) - 30_000);
@@ -746,21 +746,27 @@ describe("fn:createStackLookup", () => {
 
   it("should end a timed-out read's whole process group, so a stuck child cannot outlive the deadline", async () => {
     const root = createRoot();
-    const pidFile = join(root, "sleeper.pid");
-    writeFileSync(join(root, "bun"), `#!/bin/sh\nsleep 10 &\necho $! >'${pidFile}'\nwait\n`, { mode: 0o755 });
+    const pidFile = join(root, "child.pid");
+    const finished = join(root, "finished");
+    writeFileSync(join(root, "bun"), `#!/bin/sh\n(sleep 60; : >'${finished}') &\necho $! >'${pidFile}'\nwait\n`, { mode: 0o755 });
     vi.stubEnv("PATH", `${root}:${process.env.PATH ?? ""}`);
-    const started = Date.now();
 
-    const decision = classifyStackMerge(call({ command: "gh pr merge 539 -R acme/app", cwd: root }), createStackLookup("/opt/coding", started + 1000));
+    // a busy machine can reach the deadline before the child starts, so the read repeats until one has started
+    const { decision, child } = await vi.waitFor(() => {
+      const decision = classifyStackMerge(call({ command: "gh pr merge 539 -R acme/app", cwd: root }), createStackLookup("/opt/coding", Date.now() + 1000));
+      const child = Number(readFileSync(pidFile, "utf8"));
+      expect(child).toBeGreaterThan(0);
+      return { decision, child };
+    }, { timeout: 30_000 });
 
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("before the stack check's deadline") });
-    const sleeper = Number(readFileSync(pidFile, "utf8"));
-    await expect.poll(() => isRunning(sleeper), { timeout: 1000 }).toBe(false);
-  });
+    // a read that waits for the child, instead of ending it, returns only once the child has finished
+    expect(existsSync(finished)).toBe(false);
+    await expect.poll(() => isRunning(child), { timeout: 10_000 }).toBe(false);
+  }, 60_000);
 
   it("should refuse without running a read once the deadline has passed", () => {
-    const log = fakeTools({ output: pull539 }, { output: "[[]]" });
+    const log = installTools({ output: pull539 }, { output: "[[]]" });
 
     expect(() => createStackLookup("/opt/coding", Date.now() - 1).resolvePull("539", undefined, createRoot())).toThrow("before the stack check's deadline");
     expect(existsSync(log)).toBe(false);
@@ -896,7 +902,7 @@ describe("native hook registration", () => {
    * puts a fake `gh` that answers the pull-request read and the stacks inventory first on PATH
    * @returns the PATH value
    */
-  function fakeStackGh(): string {
+  function installStackGh(): string {
     const bin = createRoot();
     const stacksJson = JSON.stringify([[{ number: 12, open: true, pull_requests: [{ number: 538, state: "open" }, { number: 539, state: "open" }] }]]);
     const pullJson = JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/539" });
@@ -911,7 +917,7 @@ describe("native hook registration", () => {
       transcript_path: transcript([claudeSkillCall]),
     };
 
-    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot, GH_ROUTE: "native", PATH: fakeStackGh() }, "mcp__");
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot, GH_ROUTE: "native", PATH: installStackGh() }, "mcp__");
 
     expect(result.status, result.stderr).toBe(0);
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain(
@@ -920,7 +926,7 @@ describe("native hook registration", () => {
   });
 
   it("should refuse a stack member's merge under Grok's MCP name and wrapped input once a read returns the skill", () => {
-    const grokRoots = { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot(), GH_ROUTE: "native", PATH: fakeStackGh() };
+    const grokRoots = { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot(), GH_ROUTE: "native", PATH: installStackGh() };
     const name = "t3-code__pull_request_merge";
     const input = { session_id: sessionId, tool_name: name, tool_input: { tool_name: name, tool_input: { repository: "acme/app", number: 539, expectedHeadSha: "1".repeat(40) } }, transcriptPath: transcript([grokUserQuery]) };
 

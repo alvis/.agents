@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { acquireLock, Evaluator, GitHubReader, parseTarget } from "./pr-wait.ts";
 
@@ -216,14 +216,9 @@ describe("pr-wait arguments", () => {
 });
 
 describe("pr-wait lock", () => {
-  const roots: string[] = [];
-  afterEach(() => {
-    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  });
-
   it("should refuse a second watcher while the first listens and replace a socket nobody holds", async () => {
     const root = mkdtempSync(join(tmpdir(), "pr-wait-"));
-    roots.push(root);
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const held = join(root, "held.sock");
     const stale = join(root, "stale.sock");
     writeFileSync(stale, "");

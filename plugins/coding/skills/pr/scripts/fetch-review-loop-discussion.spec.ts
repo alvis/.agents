@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const helper = resolve(import.meta.dirname, "fetch-review-loop-discussion.sh");
 const prUrl = "https://github.example.test/octo/repo/pull/42";
@@ -30,7 +30,6 @@ const pages: Record<string, unknown[][]> = {
   [inlineCommentsEndpoint]: [[{ id: 4 }, { id: 5 }]],
 };
 const threads = { threads: [{ id: "T1", comment_ids: [4, 5] }] };
-const roots: string[] = [];
 
 interface Fixture {
   readonly failing?: string;
@@ -39,7 +38,7 @@ interface Fixture {
 /** lays out a fake coding plugin whose gh, resolver and threads helper serve fixed pages */
 function fixture({ failing }: Fixture = {}) {
   const root = mkdtempSync(resolve(tmpdir(), "fetch-discussion-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }));
   const bin = resolve(root, "bin");
   const skill = resolve(root, "plugin/skills/pr");
   mkdirSync(bin);
@@ -98,10 +97,6 @@ function record(kind: string, value: unknown) {
     value,
   };
 }
-
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
-});
 
 describe("pull-request discussion collection", () => {
   it("should read every page of every discussion kind without a write and print tagged records, threads last", () => {

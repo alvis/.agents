@@ -23,11 +23,12 @@ describe("PR stack synchronization regressions", () => {
       const { stdout } = await run(
         "/bin/bash",
         [SCRIPT, group],
-        { encoding: "utf8", timeout: 60_000 },
+        // a hang guard only, wide enough for a busy machine that runs every group at once
+        { encoding: "utf8", timeout: 180_000 },
       );
 
       expect(stdout).toBe(`sync-pr-stack: ${group} passed\n`);
     },
-    70_000,
+    190_000,
   );
 });

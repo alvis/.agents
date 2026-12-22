@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { run } from "./core.ts";
 import { loadRules } from "./loader.ts";
@@ -122,17 +122,12 @@ const fixtureCases = readdirSync(fixtures, { withFileTypes: true })
     return [{ category: entry.name, directory, expectedFinding, inputName }];
   })
   .sort((left, right) => left.category.localeCompare(right.category));
-const roots: string[] = [];
 
 function temporaryRoot(): string {
   const root = mkdtempSync(resolve(tmpdir(), "coding-scanner-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 async function capture(
   argv: readonly string[],
@@ -460,7 +455,7 @@ describe("coding scanner fixture reports", () => {
 });
 
 describe("rule module loading", () => {
-  it("loads unique rules sorted by order then id", async () => {
+  it("should load unique rules sorted by order then id", async () => {
     const rules = await loadRules();
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.map((rule) => [rule.order, rule.id])).toEqual(
@@ -473,7 +468,7 @@ describe("rule module loading", () => {
     );
   });
 
-  it("isolates broken dynamically loaded rule modules", async () => {
+  it("should isolate broken dynamically loaded rule modules", async () => {
     const directory = temporaryRoot();
     writeFileSync(
       resolve(directory, "boom.ts"),
@@ -496,12 +491,12 @@ describe("rule module loading", () => {
 });
 
 describe("scanner command-line handling", () => {
-  it("rejects unknown categories without throwing", async () => {
+  it("should reject unknown categories without throwing", async () => {
     const result = await capture([fixtures, "--category", "not-a-rule"]);
     expect(result.code).toBe(2);
     expect(result.stderr).toContain("invalid category");
   });
-  it("accepts equals-form CLI options", async () => {
+  it("should accept equals-form CLI options", async () => {
     const result = await capture([
       resolve(fixtures, "let"),
       "--category=let",
@@ -511,7 +506,7 @@ describe("scanner command-line handling", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("let: 1 matches in 1 files");
   });
-  it("rejects malformed context widths and unknown options", async () => {
+  it("should reject malformed context widths and unknown options", async () => {
     expect((await capture(["--before=nope"])).code).toBe(2);
     expect((await capture(["--unknown"])).code).toBe(2);
   });
@@ -593,7 +588,7 @@ describe("scanner command-line handling", () => {
     );
     expect(result.stdout).toBe("");
   });
-  it("warns for missing roots and returns a zero-match report", async () => {
+  it("should warn for missing roots and return a zero-match report", async () => {
     const result = await capture([
       resolve(temporaryRoot(), "missing"),
       "--category",
@@ -603,7 +598,7 @@ describe("scanner command-line handling", () => {
     expect(result.stderr).toContain("path not found");
     expect(result.stdout).toContain("let: 0 matches in 0 files");
   });
-  it("honors --no-tests only for opted-in rules", async () => {
+  it("should honor --no-tests only for opted-in rules", async () => {
     const root = temporaryRoot();
     copyFileSync(
       resolve(fixtures, "_corpus/source.ts"),
@@ -625,7 +620,7 @@ describe("scanner command-line handling", () => {
 });
 
 describe("path predicates and rule id prefixes", () => {
-  it("keeps predicate boundaries exact", () => {
+  it("should keep predicate boundaries exact", () => {
     expect(isSpecFile("thing.spec.ts")).toBe(true);
     expect(isSpecFile("thing.spec.py")).toBe(false);
     expect(isTestFile("test_thing.py")).toBe(true);
@@ -685,7 +680,7 @@ describe("path predicates and rule id prefixes", () => {
       expect(isTestFile(path, patterns)).toBe(expected);
     },
   );
-  it("derives a sorted standard-prefix set", () => {
+  it("should derive a sorted standard-prefix set", () => {
     const prefixes = deriveRuleIdPrefixes();
     expect(prefixes.length).toBeGreaterThan(0);
     expect(prefixes).toEqual([...prefixes].sort());
@@ -706,7 +701,7 @@ describe("static file read scoping", () => {
       'message = "Path(\\"fixture.txt\\").read_text()"',
       false,
     ],
-  ])("scopes static reads in %s", async (name, source, found) => {
+  ])("should scope static reads in %s", async (name, source, found) => {
     const root = temporaryRoot();
     writeFileSync(resolve(root, name), source);
     const result = await capture([root, "--category", "test-static-file-read"]);
@@ -753,7 +748,7 @@ describe("static file read scoping", () => {
     },
   );
 
-  it("scans Rust integration tests and cfg(test) items but not runtime code", async () => {
+  it("should scan Rust integration tests and cfg(test) items but not runtime code", async () => {
     const root = temporaryRoot();
     mkdirSync(resolve(root, "tests"));
     writeFileSync(
@@ -799,7 +794,7 @@ describe("static file read scoping", () => {
       ],
       [],
     ],
-  ])("closes %s Rust test items", async (_name, lines, expected) => {
+  ])("should close %s Rust test items", async (_name, lines, expected) => {
     const root = temporaryRoot();
     writeFileSync(resolve(root, "lib.rs"), lines.join("\n"));
     const result = await capture([root, "--category", "test-static-file-read"]);
@@ -810,7 +805,7 @@ describe("static file read scoping", () => {
     ).toEqual(expected);
   });
 
-  it("ignores cfg(not(test)) Rust items", async () => {
+  it("should ignore cfg(not(test)) Rust items", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),
@@ -820,7 +815,7 @@ describe("static file read scoping", () => {
     expect(result.stdout).not.toMatch(/lib\.rs:\d+/);
   });
 
-  it("supports multiline Rust test attributes", async () => {
+  it("should support multiline Rust test attributes", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),
@@ -841,7 +836,7 @@ describe("static file read scoping", () => {
     ).toEqual([5]);
   });
 
-  it("ignores Rust syntax inside comments and literals", async () => {
+  it("should ignore Rust syntax inside comments and literals", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),

@@ -403,7 +403,7 @@ describe("fn:upsertReviewerTaskBlock", () => {
   });
 
   it("should reject a managed block inside a ~~~markdown code fence", () => {
-    const fenced = `${body}\n~~~markdown\n${block}\n${"~~~markdown".slice(0, 3)}\n`;
+    const fenced = `${body}\n~~~markdown\n${block}\n~~~\n`;
 
     expect(() => upsertReviewerTaskBlock(fenced, block)).toThrow("reviewer task markers must be outside fenced code");
   });
@@ -663,7 +663,7 @@ describe("cmd:reviewer-tasks", () => {
   });
 
   it("should reject a draft preflight containing a [x] managed reviewer task", async () => {
-    const block = render().replace("- [ ]", `- [x]`);
+    const block = render().replace("- [ ]", "- [x]");
     const github = createGitHubApi({ pull: pullRequest({ body: `${body}\n${block}\n`, draft: true }) });
 
     await expect(runReviewerTasksCli(dryArgs, github)).rejects.toThrow("draft PR must not contain managed reviewer tasks");

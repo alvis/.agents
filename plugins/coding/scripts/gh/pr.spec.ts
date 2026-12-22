@@ -642,7 +642,7 @@ describe("cmd:gh-pr-<subcommand>", () => {
           { id: "F1", priority: "P1", kind: null, path: null, line: null, side: null, start_line: null, subject: null, title: "Drops the last widget", body: "The slice drops it.", evidence: "src/widgets.ts:4" },
         ],
       },
-    } as never);
+    });
     const result = ready(receipt, { id: 9, user: { login: "publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" }, [], { env: cloud });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("not a passing independent review");
@@ -662,7 +662,7 @@ describe("cmd:gh-pr-<subcommand>", () => {
         ],
         trust_caps: ["spec-unreadable"],
       },
-    } as never);
+    });
     const result = ready(
       receipt,
       { id: 9, user: { login: "publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" },
