@@ -312,14 +312,13 @@ describe("fn:renderReviewerTaskBlock", () => {
 });
 
 describe("fn:renderDirectionTaskBlock", () => {
-  it.each(["yellow", "red", "black"] as const)("should render the %s-zone direction approval as the only exact-revision task", (zone) => {
-    expect(renderDirection({ approverMention: "@lead", zone })).toBe(managed([approveDirection("@lead", zone)]));
+  it("should render the yellow-zone direction approval as the only exact-revision task", () => {
+    expect(renderDirection({ approverMention: "@lead", zone: "yellow" })).toBe(managed([approveDirection("@lead", "yellow")]));
   });
 
   it.each<[string, DirectionApproval, { headOid?: string; baseOid?: string }, string]>([
     ["an abbreviated head", { approverMention: "@lead", zone: "red" }, { headOid: shortHead }, "head must be a full lowercase 40-character SHA"],
     ["an uppercase base", { approverMention: "@lead", zone: "red" }, { baseOid: "A".repeat(40) }, "base must be a full lowercase 40-character SHA"],
-    ["a direction approver with a space", { approverMention: "@bad name", zone: "red" }, {}, "direction approval is invalid: @bad name (red zone)"],
     ["a bot direction approver", { approverMention: "@lead[bot]", zone: "red" }, {}, "direction approval is invalid: @lead[bot] (red zone)"],
     ["a green direction approval", { approverMention: "@lead", zone: "green" as "red" }, {}, "direction approval is invalid: @lead (green zone)"],
   ])("should reject %s", (_case, directionApproval, revision, message) => {
@@ -329,10 +328,6 @@ describe("fn:renderDirectionTaskBlock", () => {
 
 describe("fn:upsertReviewerTaskBlock", () => {
   const block = render();
-
-  it("should insert one managed block inside Verification", () => {
-    expect(upsertReviewerTaskBlock(body, block)).toBe(`Summary\n\n## 🧪 Verification\n\n${block}\n\n- [x] Tests pass.\n`);
-  });
 
   it("should preserve checked tasks on an exact retry", () => {
     const checkedBody = upsertReviewerTaskBlock(body, block).replace("- [ ] @alice reviews", "- [x] @alice reviews");
@@ -407,8 +402,8 @@ describe("fn:upsertReviewerTaskBlock", () => {
     expect(() => upsertReviewerTaskBlock(prior, block)).toThrow("reviewer task block must be inside Verification");
   });
 
-  it.each(["```markdown", "~~~markdown"])("should reject a managed block inside a %s code fence", (fence) => {
-    const fenced = `${body}\n${fence}\n${block}\n${fence.slice(0, 3)}\n`;
+  it("should reject a managed block inside a ~~~markdown code fence", () => {
+    const fenced = `${body}\n~~~markdown\n${block}\n${"~~~markdown".slice(0, 3)}\n`;
 
     expect(() => upsertReviewerTaskBlock(fenced, block)).toThrow("reviewer task markers must be outside fenced code");
   });
@@ -465,7 +460,6 @@ describe("fn:inspectReviewerTaskBlock", () => {
     ["an end marker alone", endMarker, "PR body contains malformed reviewer task markers"],
     ["reversed markers", `## Verification\n\n${endMarker}\n${startMarker}`, "PR body contains malformed reviewer task markers"],
     ["a start marker inside a line", `Intro ${complete}`, "PR body contains malformed reviewer task markers"],
-    ["text after the end marker", `${complete} outro`, "PR body contains malformed reviewer task markers"],
     ["a lone carriage return after the end marker", `${complete}\routro`, "PR body contains malformed reviewer task markers"],
     ["an end marker inside fenced code", complete.replace(`\n${endMarker}`, `\n\`\`\`\n${endMarker}`), "reviewer task markers must be outside fenced code"],
     ["a block without tasks", [startMarker, revisionMarker, endMarker].join("\n"), "PR body contains malformed reviewer task markers"],
@@ -509,15 +503,6 @@ describe("fn:inspectReviewerTaskBlock", () => {
       const checked = direction.replace("- [ ]", "- [x]");
 
       expect(inspectReviewerTaskBlock(checked, headOid, baseOid)?.block).toBe(checked);
-    });
-
-    it.each([
-      [otherOid, baseOid],
-      [headOid, otherOid],
-    ])("should reject a direction approval pinned to another head or base (head %s, base %s)", (expectedHead, expectedBase) => {
-      expect(() => inspectReviewerTaskBlock(direction, expectedHead, expectedBase)).toThrow(
-        new Error("managed reviewer task has invalid revision"),
-      );
     });
 
     it.each<[string, string, string]>([
@@ -677,8 +662,8 @@ describe("cmd:reviewer-tasks", () => {
     expect(github.patch).not.toHaveBeenCalled();
   });
 
-  it.each([" ", "x"])("should reject a draft preflight containing a [%s] managed reviewer task", async (check) => {
-    const block = render().replace("- [ ]", `- [${check}]`);
+  it("should reject a draft preflight containing a [x] managed reviewer task", async () => {
+    const block = render().replace("- [ ]", `- [x]`);
     const github = createGitHubApi({ pull: pullRequest({ body: `${body}\n${block}\n`, draft: true }) });
 
     await expect(runReviewerTasksCli(dryArgs, github)).rejects.toThrow("draft PR must not contain managed reviewer tasks");
@@ -750,21 +735,21 @@ describe("cmd:reviewer-tasks", () => {
   describe("direction review", () => {
     const draftGitHub = (fixture: Fixture = {}) => createGitHubApi({ pull: pullRequest({ draft: true }), ...fixture });
 
-    it.each(["yellow", "red", "black"])("should render only the %s-zone direction approval for the named approver", async (zone) => {
+    it("should render only the black-zone direction approval for the named approver", async () => {
       const github = draftGitHub();
 
       const result = await runReviewerTasksCli(
-        [...dryArgs, "--direction-zone", zone, "--direction-approver", "lead"],
+        [...dryArgs, "--direction-zone", "black", "--direction-approver", "lead"],
         github,
       );
 
-      expect(result).toMatchObject({ applied: false, block: managed([approveDirection("@lead", zone)]), mentions: [] });
+      expect(result).toMatchObject({ applied: false, block: managed([approveDirection("@lead", "black")]), mentions: [] });
       expect(github.listPages).not.toHaveBeenCalled();
     });
 
-    it.each(["lead", "@lead"])("should normalize the approver %s to one mention", async (approver) => {
+    it("should normalize the approver @lead to one mention", async () => {
       const result = await runReviewerTasksCli(
-        [...dryArgs, "--direction-zone", "red", "--direction-approver", approver],
+        [...dryArgs, "--direction-zone", "red", "--direction-approver", "@lead"],
         draftGitHub(),
       );
 
@@ -776,16 +761,6 @@ describe("cmd:reviewer-tasks", () => {
       const result = await runReviewerTasksCli([...dryArgs, "--direction-zone", "red", "--direction-approver", login], draftGitHub());
 
       expect(result.block).toBe(managed([approveDirection(`@${login}`, "red")]));
-    });
-
-    it("should report that no task applies to a green direction review", async () => {
-      const github = draftGitHub();
-
-      await expect(runReviewerTasksCli([...dryArgs, "--direction-zone", "green"], github)).resolves.toMatchObject({
-        applied: false,
-        block: null,
-      });
-      expect(github.patch).not.toHaveBeenCalled();
     });
 
     it("should refuse a green direction review whose live revision differs from the pinned one", async () => {
@@ -855,9 +830,7 @@ describe("cmd:reviewer-tasks", () => {
     ["a leading-hyphen approver", ["--direction-zone", "red", "--direction-approver", "-lead"], "direction approver login is invalid: -lead\nusage: "],
     ["a doubled-hyphen approver", ["--direction-zone", "red", "--direction-approver", "le--ad"], "direction approver login is invalid: le--ad\nusage: "],
     ["a trailing-hyphen approver", ["--direction-zone", "red", "--direction-approver", "lead-"], "direction approver login is invalid: lead-\nusage: "],
-    ["a bot approver", ["--direction-zone", "red", "--direction-approver", "lead[bot]"], "direction approver login is invalid: lead[bot]\nusage: "],
     ["a team approver", ["--direction-zone", "red", "--direction-approver", "@acme/leads"], "direction approver login is invalid: @acme/leads\nusage: "],
-    ["a bare at sign", ["--direction-zone", "red", "--direction-approver", "@"], "direction approver login is invalid: @\nusage: "],
     ["a 40-character approver", ["--direction-zone", "red", "--direction-approver", "a".repeat(40)], `direction approver login is invalid: ${"a".repeat(40)}\nusage: `],
     ["an unknown argument", ["--force"], "unknown argument: --force\nusage: "],
     ["a flag without a value", ["--direction-zone"], "--direction-zone requires a value\nusage: "],

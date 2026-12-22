@@ -104,8 +104,8 @@ afterEach(() => {
 });
 
 describe("pull-request discussion collection", () => {
-  it("should print every page of every discussion kind as tagged records, threads last", () => {
-    const { env } = fixture();
+  it("should read every page of every discussion kind without a write and print tagged records, threads last", () => {
+    const { env, readRequests } = fixture();
 
     const result = spawnSync("/bin/bash", [helper, prUrl], { encoding: "utf8", env });
 
@@ -118,13 +118,6 @@ describe("pull-request discussion collection", () => {
       record("inline_comment", { id: 5 }),
       record("review_threads", threads),
     ]);
-  });
-
-  it("should read each REST connection through every page without a write method or payload", () => {
-    const { env, readRequests } = fixture();
-
-    spawnSync("/bin/bash", [helper, prUrl], { encoding: "utf8", env });
-
     expect(readRequests()).toEqual(
       [issueCommentsEndpoint, reviewsEndpoint, inlineCommentsEndpoint].map(
         (endpoint) => [

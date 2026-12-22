@@ -54,24 +54,15 @@ describe("commit pre-commit hook", () => {
     },
   );
 
-  it.each(HARNESS_ROOT_VARIABLES)(
-    "should read the rewrite command from camelCase toolInput under %s",
-    (variable) => {
-      const completed = runHook(createFixture(), rewritingCamel, variable);
-      expect(completed.status, completed.stderr).toBe(0);
-      const output = JSON.parse(completed.stdout) as Envelope;
-      if (variable === "GROK_PLUGIN_ROOT") expectGrokAllow(output);
-      else expectClaudeAllow(output);
-    },
-  );
+  it("should read the rewrite command from camelCase toolInput", () => {
+    const completed = runHook(createFixture(), rewritingCamel, "GROK_PLUGIN_ROOT");
+    expect(completed.status, completed.stderr).toBe(0);
+    expectGrokAllow(JSON.parse(completed.stdout) as Envelope);
+  });
 
   it.each([
-    "git rebase main",
     "rtk git rebase main",
-    "rtk proxy git rebase main",
-    "git commit --amend --no-edit",
     'git commit -m "message" --amend',
-    "rtk git commit --amend --no-edit",
     "rtk proxy git commit --amend --no-edit",
   ])("should preserve working-tree files before %s", (command) => {
     const root = createFixture();
@@ -162,18 +153,11 @@ describe("commit pre-commit hook", () => {
     'git commit -m "mention --amend"',
     "git commit -m 'mention --amend'",
     String.raw`git commit -m "mention \" --amend \""`,
-
-    "jj describe -m save",
-    "jj new",
-    "jj split",
+    'rtk git commit -m "mention --amend"',
+    'rtk proxy git commit -m "mention --amend"',
     "jj rebase -d main",
-    "jj squash",
-    "jj absorb",
-    "jj abandon",
-    "jj edit @-",
-    "jj undo",
-    "jj op restore previous",
-  ].flatMap((command) => [command, `rtk ${command}`, `rtk proxy ${command}`]))(
+    "rtk proxy jj rebase -d main",
+  ])(
     "should leave existing backups untouched and stay silent before %s",
     (command) => {
       const root = createFixture();

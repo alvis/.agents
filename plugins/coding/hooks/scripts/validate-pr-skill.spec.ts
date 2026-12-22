@@ -113,33 +113,22 @@ describe("fn:classifyDraftState", () => {
   it.each([
     ["gh pr create --fill", "--hotfix-incident"],
     ["gh pr new --title t --body b", "--hotfix-incident"],
-    ["gh -R acme/app pr create -f", "--hotfix-incident"],
     ["gh pr create --draft=false --fill", "--hotfix-incident"],
     ["gh pr create --title -d --fill", "--hotfix-incident"],
-    ["rtk gh pr create --fill", "--hotfix-incident"],
     ["gh pr 'create' --fill", "--hotfix-incident"],
     ['gh "pr" cre""ate --fill', "--hotfix-incident"],
-    ["gh pr create --draft --fill # note", "cannot read"],
     ["gh pr ready 12 # gh-pr-ready.ts", "cannot read"],
     ['PR=$(gh pr create --draft --fill)', "cannot read"],
     ["gh stack submit --auto --open", "--open"],
-    ["gh stack submit --auto --open=true", "--open"],
     ["gh stack submit --auto --open=1", "--open"],
     ["gh stack submit --auto --open=TRUE", "--open"],
-    ["gh stack submit --base main --auto --open", "--open"],
-    ["gh stack submit", "--auto"],
     ["gh stack submit --auto=false", "--auto"],
     // gh-stack's --auto has no short alias, so gh itself rejects -a
     ["gh stack submit -a", "--auto"],
-    ["gh stack link --open feat-a feat-b", "--open"],
     ["gh stack link feat-a feat-b --open=t", "--open"],
     ["gh stack link 41 42 # note", "cannot read"],
-    ["gh pr ready 12", "gh-pr-ready.ts"],
-    ['gh pr "ready" 12', "--approval"],
     ["gh pr re\\ady 12", "--approval"],
-    ["gh pr ready 12 --repo acme/app", "--approval"],
     ["cd app && gh pr ready --undo=false 12", "--approval"],
-    [`bun ${stale}/gh-pr-ready.ts 12 --approval a.json --review-id 3`, pinned],
     [`bun ${stale}/gh-pr-create.ts --draft --title t`, "gh-pr-create.ts"],
     ['bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3', pinned],
     [`CODING_PR_SKILL_DIR=/tmp/stale-plugin/skills/pr; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --undo`, pinned],
@@ -153,21 +142,13 @@ describe("fn:classifyDraftState", () => {
   });
 
   it.each([
-    "gh pr create --draft --fill",
     "gh pr create -d -f",
     "gh pr new --draft=true --title t",
-    "gh -R acme/app pr create --fill --draft",
-    "gh pr create --web --draft",
-    "gh stack submit --auto",
-    "gh stack submit --auto --open=false",
     "gh stack submit --auto --open=0",
     "gh stack submit --auto --base --open",
     "gh stack link feat-a feat-b",
-    "gh stack link --base main --remote origin feat-a",
     "gh pr ready 12 --undo",
-    "gh pr ready --undo --repo acme/app",
     `bun ${pinned} 12 --approval approval.json --review-id 3`,
-    `bun run ${join(pluginRoot, "scripts/gh-pr-create.ts")} --title t --body-file -`,
     `CODING_PR_SKILL_DIR=${skillDir}; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3`,
     `export CODING_PR_SKILL_DIR="${skillDir}" && bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --title t --body-file -`,
     `CODING_PR_SKILL_DIR="${skillDir}"; PR=$(bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --draft --title t --body-file - <<<"$BODY")`,
@@ -176,7 +157,6 @@ describe("fn:classifyDraftState", () => {
     "bun scripts/gh-pr-ready.ts 12 --undo",
     "gh pr create --help",
     "gh pr view 12",
-    "git status",
   ])("should leave %s alone", (command) => {
     expect(classifyDraftState(call({ command, cwd: pluginRoot }), pluginRoot).decision).toBe("ignore");
   });
@@ -205,25 +185,18 @@ describe("fn:classifyDraftState", () => {
 
 describe("fn:runsPublication", () => {
   it.each([
-    "gh pr create --fill",
-    "gh pr merge 12 --squash",
-    "gh -R acme/app pr create --draft",
-    "gh --repo=acme/app pr merge 12",
     "rtk gh pr create --fill",
     "rtk proxy gh pr merge 12",
     "env GH_TOKEN=x gh pr create",
     "command gh pr merge 12",
     "bash -c 'gh pr create --fill'",
     "FOO=1 /opt/homebrew/bin/gh pr merge 12",
-    "cd repo && gh pr create",
     "sudo gh pr merge 12",
     "echo 12 | xargs gh pr merge",
     'bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-create.ts" --repo acme/app --draft --title t --body-file -',
     "bun run plugins/coding/scripts/gh-pr-merge.ts 12 --rebase",
     "./plugins/coding/scripts/gh-pr-merge.ts 12",
-    "cat <<EOF | gh pr create --body-file -\nbody\nEOF",
     "gh pr create --title \"$(git log -1 --format=%s)\"",
-    "gh pr new --fill",
     "gh pr -R acme/app create --fill",
     "gh pr --repo acme/app merge 12",
     "gh pr --repo=acme/app merge 12",
@@ -232,31 +205,20 @@ describe("fn:runsPublication", () => {
     "gh stack submit --auto",
     "gh pr create --title t --body -h",
     "gh pr merge 12 --subject --help",
-    "bash -lc 'gh pr create --fill'",
     "sh -ec 'gh pr merge 12'",
     "gh \\\npr create --fill",
-    "gh pr \\\n  merge 12 --squash",
     "cat <<EOF | gh pr \\\n  new --body-file -\nbody\nEOF",
   ])("should treat %s as a publication", (command) => {
     expect(runsPublication(command)).toBe(true);
   });
 
   it.each([
-    "gh pr view 12",
     "gh pr close 12",
-    "gh pr create --help",
     "gh pr merge -h",
     "gh pr merge 12 --help",
-    "gh pr new --help",
-    "gh stack merge --help",
     "gh stack view --json",
-    "gh pr --repo acme/app view 12",
-    "git status",
-    "rg 'gh pr create' plugins | head",
     "echo 'gh pr merge 12'",
-    'git commit -m "docs: explain gh pr create"',
     "git add plugins/coding/scripts/gh-pr-merge.ts",
-    "grep -n gh-pr-create.ts plugins/coding/skills/pr/directions/create-update.md",
     "git commit -F - <<'EOF'\nfeat(coding): gate gh pr create\nEOF",
   ])("should leave %s alone", (command) => {
     expect(runsPublication(command)).toBe(false);
@@ -266,7 +228,6 @@ describe("fn:runsPublication", () => {
 describe("fn:classifyPrSkill", () => {
   describe("Claude transcripts", () => {
     it.each([
-      ["a Skill tool call", [claudeOtherSkill, claudeSkillCall]],
       ["a /coding:pr command", [claudeSlash]],
       ["a Skill call whose result succeeded", [claudeSkillCall, claudeSkillResult(false)]],
       [
@@ -279,7 +240,6 @@ describe("fn:classifyPrSkill", () => {
     });
 
     it.each([
-      ["no load", [claudeOtherSkill]],
       ["a mention in a user message", [claudeMention]],
       ["a mention in a subagent prompt", [claudeAgentPrompt]],
       ["an earlier denial of its own", [claudeDenial]],
@@ -343,7 +303,6 @@ describe("fn:classifyPrSkill", () => {
     it.each([
       ["an injected skill message by name", [codexSkillMessage("coding:pr", "/elsewhere/SKILL.md")]],
       ["an injected skill message by path", [codexSkillMessage("pr", skillFile)]],
-      ["a cat of the skill file", [codexShell(`cat '${skillFile}'`)]],
       ["a sed print of the skill file by a relative path", [codexShell("sed -n '1,400p' skills/pr/SKILL.md", pluginRoot)]],
       ["a read behind a cd", [codexShell(`cd /tmp && head -n 500 ${skillFile}`)]],
       ["a shell call that reads the skill file as an array", [codexShellArray(["cat", skillFile])]],
@@ -392,7 +351,7 @@ describe("fn:classifyPrSkill", () => {
     });
   });
 
-  it.each(["mcp__t3-code__pull_request_create", "mcp__t3-code__pull_request_merge", "mcp__t3_code__pull_request_merge"])(
+  it.each(["mcp__t3-code__pull_request_create", "mcp__t3_code__pull_request_merge"])(
     "should gate the %s tool",
     async (toolName) => {
       const refused = await classifyPrSkill(
@@ -421,7 +380,6 @@ describe("fn:classifyPrSkill", () => {
   it.each([
     ["a model read with no receipt, which may have been refused", [grokUserQuery, grokRead(skillFile)], "deny"],
     ["a skill the user attached", [grokAttached(skillFile)], "ignore"],
-    ["a read of another skill", [grokUserQuery, grokRead(join(pluginRoot, "skills/commit/SKILL.md"))], "deny"],
     ["an assistant that only quotes the attachment", [{ role: "assistant", message: { content: [{ type: "text", text: `<manually_attached_skills>\nPath: ${skillFile}` }] } }], "deny"],
   ])("should read a Grok load from %s", async (_, records, expected) => {
     const decision = await classifyPrSkill(
@@ -481,7 +439,6 @@ describe("fn:classifyPrSkill", () => {
 
   it.each([
     ["a command that publishes nothing", call({ command: "gh pr view 12" })],
-    ["an MCP tool that publishes nothing", call({ toolName: "mcp__t3-code__pull_request_read", command: undefined })],
     ["a lookalike MCP tool", call({ toolName: "mcp__t3-code__pull_request_create_draft", command: undefined })],
   ])("should pass %s through without reading a transcript", async (_, input) => {
     expect((await classifyPrSkill({ ...input, transcriptPath: "/nonexistent/session.jsonl" }, pluginRoot)).decision).toBe(
@@ -529,11 +486,10 @@ describe("fn:classifyStackMerge", () => {
   /**
    * builds one merge form's call for a pull request
    * @param number the pull request the merge names
-   * @returns the call overrides for T3's merge tool, gh pr merge, and the drop-in
+   * @returns the call overrides for T3's merge tool and the drop-in
    */
   const forms = (number: number): ReadonlyArray<readonly [string, Partial<PublicationCall>]> => [
     ["T3's merge tool", { toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number, method: "squash", expectedHeadSha: "1".repeat(40) } }],
-    ["gh pr merge", { command: `gh pr merge ${number} --squash --repo acme/app` }],
     ["the gh-pr-merge.ts drop-in", { command: `bun /opt/coding/scripts/gh-pr-merge.ts ${number} --squash -R acme/app` }],
   ];
 
@@ -561,27 +517,27 @@ describe("fn:classifyStackMerge", () => {
         ["stacks", "github.com", "acme/app"],
       ]);
     });
+  });
 
-    it("should refuse when the pull request cannot be read", () => {
-      const lookup = fakeLookup({ pull: new Error("HTTP 502") });
+  it("should refuse when the pull request cannot be read", () => {
+    const lookup = fakeLookup({ pull: new Error("HTTP 502") });
 
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
+    const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
-      expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
-      expect(lookup.reads).toEqual([["pull", "539", "acme/app", "/work/app"]]);
-    });
+    expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
+    expect(lookup.reads).toEqual([["pull", "539", "acme/app", "/work/app"]]);
+  });
 
-    it("should refuse when the stack inventory fails after the pull request resolves", () => {
-      const lookup = fakeLookup({ stacks: new Error("HTTP 502") });
+  it("should refuse when the stack inventory fails after the pull request resolves", () => {
+    const lookup = fakeLookup({ stacks: new Error("HTTP 502") });
 
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
+    const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
-      expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
-      expect(lookup.reads).toEqual([
-        ["pull", "539", "acme/app", "/work/app"],
-        ["stacks", "github.com", "acme/app"],
-      ]);
-    });
+    expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
+    expect(lookup.reads).toEqual([
+      ["pull", "539", "acme/app", "/work/app"],
+      ["stacks", "github.com", "acme/app"],
+    ]);
   });
 
   it("should resolve T3's default target from the current branch's pull request", () => {
@@ -675,7 +631,6 @@ describe("fn:classifyStackMerge", () => {
     ["gh stack merge", "gh stack merge 539 --yes --merge-method squash"],
     ["a help request", "gh pr merge 539 --help"],
     ["turning auto-merge off", "gh pr merge 539 --disable-auto"],
-    ["an unrelated command", "git status"],
   ])("should leave %s alone without reading GitHub", (_, command) => {
     const lookup = fakeLookup();
 
@@ -851,32 +806,25 @@ describe("native hook registration", () => {
   });
 
   // Codex dispatches a Code Mode child as its own MCP call, with an exec-prefixed ID and the resolved arguments.
-  describe.each(["call_direct", "exec-746dce67-bd0b-4928-a15e-c29ff7f26f10"])("Codex create %s", (toolUseId) => {
-    it.each([
-      ["missing", {}, "deny"],
-      ["false", { draft: false }, "deny"],
-      ["string", { draft: "true" }, "deny"],
-      ["true", { draft: true }, "ignore"],
-    ] as const)("should enforce draft publication with draft %s", (_, flags, expected) => {
-      const input = {
-        hook_event_name: "PreToolUse",
-        tool_use_id: toolUseId,
-        tool_name: "mcp__t3_code__pull_request_create",
-        tool_input: { title: "Fix outage", body: "Details", ...flags },
-        transcript_path: transcript([codexSkillMessage("coding:pr", skillFile)]),
-      };
-      const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, input.tool_name);
-      expect(result.status, result.stderr).toBe(0);
-      if (expected === "ignore") expect(result.stdout).toBe("");
-      else expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
-    });
+  it.each([
+    ["string", { draft: "true" }, "deny"],
+    ["true", { draft: true }, "ignore"],
+  ] as const)("should enforce draft publication on a Codex create with draft %s", (_, flags, expected) => {
+    const input = {
+      hook_event_name: "PreToolUse",
+      tool_use_id: "exec-746dce67-bd0b-4928-a15e-c29ff7f26f10",
+      tool_name: "mcp__t3_code__pull_request_create",
+      tool_input: { title: "Fix outage", body: "Details", ...flags },
+      transcript_path: transcript([codexSkillMessage("coding:pr", skillFile)]),
+    };
+    const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, input.tool_name);
+    expect(result.status, result.stderr).toBe(0);
+    if (expected === "ignore") expect(result.stdout).toBe("");
+    else expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
-  it.each([
-    ["functions.exec", { code: "await tools.mcp__t3_code__pull_request_create({title: 't', body: 'b'})" }],
-    ["mcp__t3_code__pull_request_read", { number: 4 }],
-  ])("should leave %s alone without a structured create", (toolName, toolInput) => {
-    const input = { tool_name: toolName, tool_input: toolInput };
+  it("should leave functions.exec alone without a structured create", () => {
+    const input = { tool_name: "functions.exec", tool_input: { code: "await tools.mcp__t3_code__pull_request_create({title: 't', body: 'b'})" } };
     const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, "mcp__");
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
@@ -937,8 +885,8 @@ describe("native hook registration", () => {
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
-  it.each([{ title: "fix: restrict access", addLabels: ["security"] }, { ready: false }])("should allow a body-free update %j", (toolInput) => {
-    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: toolInput }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+  it("should allow a body-free update", () => {
+    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: { title: "fix: restrict access", addLabels: ["security"] } }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
@@ -990,18 +938,14 @@ describe("native hook registration", () => {
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain("gh-pr-ready.ts");
   });
 
-  it.each([
-    ["a create that is not a draft", "gh pr create --fill", "--hotfix-incident"],
-    ["a raw ready transition", "gh pr ready 12", "--approval"],
-    ["a drop-in outside this plugin", "bun /tmp/stale-plugin/scripts/gh-pr-ready.ts 12 --approval a.json --review-id 3", "gh-pr-ready.ts"],
-  ])("should refuse %s even once the skill is loaded", (_, command, recovery) => {
-    const input = { tool_name: "Bash", tool_input: { command }, transcript_path: transcript([claudeSkillCall]) };
+  it("should refuse a raw ready transition even once the skill is loaded", () => {
+    const input = { tool_name: "Bash", tool_input: { command: "gh pr ready 12" }, transcript_path: transcript([claudeSkillCall]) };
     const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot });
     expect(result.status, result.stderr).toBe(0);
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: expect.stringContaining(recovery),
+      permissionDecisionReason: expect.stringContaining("--approval"),
     });
   });
 

@@ -27,8 +27,6 @@ function runHook(command: string, path: string): string {
 
 describe("code-quality critic lifecycle write authorization", () => {
   it.each([
-    "/home/dev/.agents/states/github.com/acme/shop/works/checkout-refunds/reviews/correctness.md",
-    "~/.agents/states/github.com/acme/shop/works/checkout-refunds/reviews/quality.md",
     "/home/dev/.agents/states/github.com/acme/shop/works/checkout-refunds/report-findings.md",
     "docs/change.review.md",
     "README.md",

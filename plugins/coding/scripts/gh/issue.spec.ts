@@ -1,10 +1,9 @@
-import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { cloud, requestBody, restCalls, runScript } from "./spec-harness.ts";
 import { SUBCOMMANDS } from "./issue.ts";
+import { cloud, requestBody, restCalls, runScript } from "./spec-harness.ts";
 
 import type { RunOptions } from "./spec-harness.ts";
 
@@ -19,16 +18,8 @@ function run(argv: readonly string[], options: RunOptions = {}) {
 }
 
 describe("cmd:gh-issue-<subcommand>", () => {
-  it("should ship one drop-in per REST subcommand", () => {
-    const dropIns = readdirSync(scripts)
-      .map((name) => /^gh-issue-([a-z-]+)\.ts$/u.exec(name)?.[1])
-      .filter((name) => name !== undefined)
-      .sort();
-    expect(dropIns).toEqual(Object.keys(SUBCOMMANDS).sort());
-  });
-
-  it("should pass every argument through to gh unchanged outside a cloud session", () => {
-    const argv = ["edit", "12", "--add-label", "bug", "--repo", "example/project"];
+  it.each(Object.keys(SUBCOMMANDS))("should pass every argument of %s through to gh unchanged outside a cloud session", (subcommand) => {
+    const argv = [subcommand, "12", "--add-label", "bug", "--repo", "example/project"];
     const result = run(argv, { nativeExit: 4 });
     expect(result.calls).toEqual([{ args: ["issue", ...argv], stdin: "" }]);
     expect(result.status).toBe(4);

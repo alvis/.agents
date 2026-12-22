@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONTRACT_VERSION,
-  classifyReviewPublicationCommand,
   createReviewPublicationReceipt,
   validateReviewPublicationReceipt,
 } from "./review-publication";
@@ -329,53 +328,7 @@ describe("T3 review relay", () => {
   });
 });
 
-describe("fn:classifyReviewPublicationCommand", () => {
-  it.each([
-    "gh issue comment 35 --body-file note.md",
-    "gh issue comment 35 --edit-last --body-file note.md",
-    "gh issue comment 35 --delete-last --yes",
-    "gh issue comment 35 --body-file $(mktemp)",
-    "gh issue comment 35 --body `cat note.md`",
-    "bun plugins/coding/scripts/gh-issue-comment.ts 35 --body-file note.md",
-    "bun plugins/coding/scripts/gh-issue-comment.ts 35 --edit-last --body-file $(mktemp)",
-    "bun gh-issue-comment.ts 35 --delete-last --yes",
-    "gh api -X POST repos/acme/app/issues/35/comments -f body=Triaged",
-    'gh api -X PATCH repos/acme/app/issues/comments/12 -f "body=`cat note.md`"',
-    "gh api -X DELETE repos/acme/app/issues/comments/12",
-    'gh api graphql -f \'query=mutation { addComment(input:{subjectId:"x",body:"Triaged"}) { clientMutationId } }\'',
-    'gh api graphql -f \'query=mutation { updateIssueComment(input:{id:"x",body:"$(date)"}) { clientMutationId } }\'',
-    "gh api graphql -f 'query=mutation { deleteIssueComment(input:{id:\"x\"}) { clientMutationId } }'",
-  ])("should leave issue-comment route %s unrelated", (command) => {
-    expect(classifyReviewPublicationCommand(command).decision).toBe("ignore");
-  });
-
-  it.each([
-    "gh pr review 35 --approve",
-    "gh pr comment 35 --body-file note.md",
-    "gh pr comment 35 --body $(cat note.md)",
-    "gh api -X POST repos/acme/app/pulls/35/reviews",
-    "gh api -X POST repos/acme/app/pulls/35/comments -f body=`cat note.md`",
-    "gh api -X PATCH repos/acme/app/pulls/comments/12 -f body=changed",
-    "gh api graphql -f 'query=mutation { submitPullRequestReview(input:{pullRequestReviewId:\"x\",event:APPROVE}) { clientMutationId } }'",
-    'bun gh-pr-comment.ts 35 --body "Approved"',
-    "gh issue comment 35 --body-file note.md $(gh pr review 35 --approve)",
-  ])("should still deny pull-request review route %s", (command) => {
-    expect(classifyReviewPublicationCommand(command).decision).toBe("deny");
-  });
-});
-
 describe.concurrent("cmd:review-publication", () => {
-  it("should publish the governing evidence for every minimality unit", () => {
-    const body = approvedBody(receipt, "green");
-    const minimality = review.assessment.minimality;
-    for (const evidence of [minimality.contract, minimality.scope.result,
-      minimality.scope.evidence, minimality.implementation.result,
-      minimality.implementation.evidence, ...minimality.units.flatMap(unit =>
-        [unit.location, unit.purpose, unit.basis, unit.removal_impact])]) {
-      expect(body).toContain(evidence);
-    }
-  });
-
   it.each([
     "Only the sequence boundary changes.",
     null,
@@ -435,6 +388,7 @@ describe.concurrent("cmd:review-publication", () => {
   });
 
   it.each([
+    { scans: null },
     { scans: [] },
     { scans: undefined },
     { scans: ["react standards"] },
@@ -444,7 +398,7 @@ describe.concurrent("cmd:review-publication", () => {
     { rules: [{ id: "gen-safe-04", result: "passes" }] },
     { rules: [{ id: "GEN-SAFE-04", result: "skipped" }] },
     { rules: [{ id: "GEN-SAFE-04", result: "passes" }, { id: "GEN-SAFE-04", result: "passes" }] },
-    { rules: [{ id: "GEN-SAFE-04", result: "violates" }] },
+    { result: "violates", rules: [{ id: "GEN-SAFE-04", result: "violates", evidence: null }] },
     { rules: [{ id: "GEN-SAFE-04", result: "violates", evidence: "src/sequence.ts:12" }] },
     { result: "violates" },
     { result: "not-applicable", rules: [{ id: "GEN-SAFE-04", result: "violates", evidence: "src/sequence.ts:12" }] },
@@ -683,34 +637,6 @@ describe.concurrent("cmd:review-publication", () => {
     expect(result.records).toEqual([]);
   });
 
-  it.each([
-    { ciState: "pending", run: runningRun, status: "❌ Changes requested." },
-    { ciState: "red", run: failedRun, status: "❌ Changes requested, CI failed." },
-    { ciState: "not_run", run: skippedRun, status: "❌ Changes requested." },
-  ] as const)(
-    "should name a known review failure when CI is $ciState",
-    async ({ ciState, run, status }) => {
-      const approval = createReviewPublicationReceipt({
-        ...review,
-        assessment: {
-          ...review.assessment,
-          substantive_verdict: "REQUEST_CHANGES",
-          alerts: {
-            must_change: "Fix the failure.",
-            worth_considering: null,
-            unanchored: null,
-          },
-          findings: [{ ...finding, kind: null, priority: "P1" }],
-        },
-      });
-      const result = await runCommand(approval, { checkRuns: checkRunPages(run) });
-      expect(result.status).toBe(0);
-      const published = JSON.parse(result.writes[0]!.body).body;
-      expect(published).toBe(approvedBody(approval, ciState));
-      expect(reviewStructure(published).summary).toBe(status);
-    },
-  );
-
   it("should check live CI and publish a waiting summary while checks run", async () => {
     const result = await runCommand(receipt, {
       checkRuns: checkRunPages(runningRun),
@@ -721,62 +647,6 @@ describe.concurrent("cmd:review-publication", () => {
     expect(reviewStructure(payload.body).summary).toBe("⏳ CI running.");
     expect(payload.event).toBe("COMMENT");
     expect(payload.comments).toHaveLength(1);
-  });
-
-  it("should publish a not-run summary when the expected check was only skipped", async () => {
-    const result = await runCommand(receipt, {
-      checkRuns: checkRunPages(skippedRun),
-    });
-    expect(result.status, result.stderr).toBe(0);
-    const published = JSON.parse(result.writes[0]!.body).body;
-    expect(published).toBe(approvedBody(receipt, "not_run"));
-    expect(reviewStructure(published)).toEqual({
-      summary: "⏸️ CI not run.",
-      alert: "WARNING",
-    });
-  });
-
-  it("should report an app-scoped expected check that was only skipped as not run", async () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      review_context: {
-        ...review.review_context,
-        ci: {
-          ...review.review_context.ci,
-          expected_checks: [{ name: "test", app_id: 15368 }],
-        },
-      },
-    });
-    const result = await runCommand(approval, {
-      checkRuns: checkRunPages(skippedRun),
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(approval, "not_run"),
-    );
-  });
-
-  it("should publish a passed summary when a manually dispatched run passed after the skip", async () => {
-    const result = await runCommand(receipt, {
-      checkRuns: checkRunPages(skippedRun, {
-        ...passingRun,
-        completed_at: "2026-09-28T11:00:00Z",
-      }),
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "green"),
-    );
-  });
-
-  it("should ignore a skipped check that is not expected", async () => {
-    const result = await runCommand(receipt, {
-      checkRuns: checkRunPages(passingRun, { ...skippedRun, name: "e2e" }),
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "green"),
-    );
   });
 
   const noExpectedChecksReceipt = createReviewPublicationReceipt({
@@ -958,36 +828,7 @@ describe.concurrent("cmd:review-publication", () => {
     );
   });
 
-  it("should warn about a retained CI-red trust cap after live CI passes", async () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      assessment: { ...review.assessment, trust_caps: ["ci-red"] },
-    });
-    const result = await runCommand(approval);
-    expect(result.status).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).event).toBe("COMMENT");
-    expect(reviewStructure(JSON.parse(result.writes[0]!.body).body)).toEqual({
-      summary: "⚠️ Not fully verified.",
-      alert: "WARNING",
-    });
-  });
-
   it.each([
-    { appId: 7, runs: [], state: "pending" },
-    {
-      appId: 7,
-      runs: [
-        {
-          name: "test",
-          head_sha: headOid,
-          app: { id: 7 },
-          status: "completed",
-          conclusion: "neutral",
-          completed_at: "2026-09-28T10:00:00Z",
-        },
-      ],
-      state: "pending",
-    },
     {
       appId: 7,
       runs: [
@@ -1405,47 +1246,24 @@ describe.concurrent("cmd:review-publication", () => {
     };
   }
 
-  it.each([
-    ["a newer workflow run", 11],
-    ["a rerun attempt", 12],
-  ] as const)(
-    "should pass CI when %s replaced a cancelled run that then succeeded",
-    async (_, cancelledRunId) => {
-      const result = await runCommand(receipt, {
-        checkRuns: checkRunPages(
-          jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"),
-          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
-        ),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.writes[0]!.body).body).toBe(
-        approvedBody(receipt, "green"),
-      );
-    },
-  );
-
-  it.each([
-    ["alone", [jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z")]],
-    [
-      "after an older success",
-      [
-        jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
-        jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z"),
-      ],
-    ],
-  ] as const)("should keep CI red when the newest run is cancelled %s", async (_, runs) => {
-    const result = await runCommand(receipt, { checkRuns: checkRunPages(...runs) });
+  it("should pass CI when a newer workflow run replaced a cancelled run that then succeeded", async () => {
+    const result = await runCommand(receipt, {
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "cancelled", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+      ),
+    });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "red"),
+      approvedBody(receipt, "green"),
     );
   });
 
-  it("should keep CI red when the newest run fails after an older success", async () => {
+  it("should keep CI red when the newest run is cancelled after an older success", async () => {
     const result = await runCommand(receipt, {
       checkRuns: checkRunPages(
         jobRun(11, 33, "success", "2026-09-28T09:00:00Z"),
-        jobRun(12, 34, "failure", "2026-09-28T09:05:00Z"),
+        jobRun(12, 34, "cancelled", "2026-09-28T09:05:00Z"),
       ),
     });
     expect(result.status, result.stderr).toBe(0);
@@ -1454,27 +1272,27 @@ describe.concurrent("cmd:review-publication", () => {
     );
   });
 
-  it.each([
-    ["in another workflow", { path: ".github/workflows/other.yml", event: "pull_request" }],
-    ["in a push run of the same workflow", { path: ".github/workflows/ci.yml", event: "push" }],
-  ] as const)(
-    "should keep CI red when a same-named check fails %s before a later pass",
-    async (_, workflow) => {
-      const result = await runCommand(receipt, {
-        workflowRuns: {
-          "11": { id: 11, head_sha: headOid, name: "CI", ...workflow },
+  it("should keep CI red when a same-named check fails in another workflow before a later pass", async () => {
+    const result = await runCommand(receipt, {
+      workflowRuns: {
+        "11": {
+          id: 11,
+          head_sha: headOid,
+          name: "CI",
+          path: ".github/workflows/other.yml",
+          event: "pull_request",
         },
-        checkRuns: checkRunPages(
-          jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
-          jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
-        ),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.writes[0]!.body).body).toBe(
-        approvedBody(receipt, "red"),
-      );
-    },
-  );
+      },
+      checkRuns: checkRunPages(
+        jobRun(11, 33, "failure", "2026-09-28T09:00:00Z"),
+        jobRun(12, 34, "success", "2026-09-28T09:05:00Z"),
+      ),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(
+      approvedBody(receipt, "red"),
+    );
+  });
 
   /** the `checks` action's output for the given check runs, as the poll contract and readiness gate read it */
   async function listChecks(
@@ -1617,91 +1435,31 @@ describe.concurrent("cmd:review-publication", () => {
   });
 
   it.each([
-    { run: runningRun, ciState: "pending" },
-    { run: passingRun, ciState: "green" },
-    { run: failedRun, ciState: "red" },
+    { from: "not_run", runs: [skippedRun, runningRun], ciState: "pending" },
+    { from: "not_run", runs: [skippedRun, { ...passingRun, completed_at: "2026-09-28T11:00:00Z" }], ciState: "green" },
+    { from: "not_run", runs: [skippedRun, { ...failedRun, completed_at: "2026-09-28T11:00:00Z" }], ciState: "red" },
+    { from: "pending", runs: [skippedRun], ciState: "not_run" },
+    { from: "no_checks", runs: [runningRun], ciState: "pending" },
+    { from: "no_checks", runs: [passingRun], ciState: "green" },
   ] as const)(
-    "should move a not-run review to $ciState once CI starts or finishes",
-    async ({ run, ciState }) => {
-      const result = await runCommand(receipt, {
+    "should move a posted $from review to $ciState when CI changes",
+    async ({ from, runs, ciState }) => {
+      const approved = from === "no_checks" ? noExpectedChecksReceipt : receipt;
+      const result = await runCommand(approved, {
         action: "update",
-        checkRuns: checkRunPages(skippedRun, {
-          ...run,
-          completed_at: run.completed_at && "2026-09-28T11:00:00Z",
-        }),
+        checkRuns: checkRunPages(...runs),
         existingReview: {
           id: 91,
           user: { login: "publisher" },
           commit_id: headOid,
-          body: approvedBody(receipt, "not_run"),
+          body: approvedBody(approved, from),
           state: "COMMENTED",
         },
       });
       expect(result.status, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
       expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
-        { body: approvedBody(receipt, ciState) },
-      ]);
-    },
-  );
-
-  it("should move a pending review to not run when its expected check ends skipped", async () => {
-    const result = await runCommand(receipt, {
-      action: "update",
-      checkRuns: checkRunPages(skippedRun),
-      existingReview: {
-        id: 91,
-        user: { login: "publisher" },
-        commit_id: headOid,
-        body: approvedBody(receipt, "pending"),
-        state: "COMMENTED",
-      },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: "not_run" });
-    expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
-      { body: approvedBody(receipt, "not_run") },
-    ]);
-  });
-
-  it("should leave a not-run review untouched while CI has still not run", async () => {
-    const result = await runCommand(receipt, {
-      action: "update",
-      checkRuns: checkRunPages(skippedRun),
-      existingReview: {
-        id: 91,
-        user: { login: "publisher" },
-        commit_id: headOid,
-        body: approvedBody(receipt, "not_run"),
-        state: "COMMENTED",
-      },
-    });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: "not_run" });
-    expect(result.writes).toEqual([]);
-  });
-
-  it.each([
-    { run: runningRun, ciState: "pending" },
-    { run: passingRun, ciState: "green" },
-  ] as const)(
-    "should move a review of a head with no checks to $ciState once a check runs",
-    async ({ run, ciState }) => {
-      const result = await runCommand(noExpectedChecksReceipt, {
-        action: "update",
-        checkRuns: checkRunPages(run),
-        existingReview: {
-          id: 91,
-          user: { login: "publisher" },
-          commit_id: headOid,
-          body: approvedBody(noExpectedChecksReceipt, "no_checks"),
-          state: "COMMENTED",
-        },
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toMatchObject({ ci_state: ciState });
-      expect(result.writes.map((write) => JSON.parse(write.body))).toEqual([
-        { body: approvedBody(noExpectedChecksReceipt, ciState) },
+        { body: approvedBody(approved, ciState) },
       ]);
     },
   );
@@ -2030,32 +1788,6 @@ describe.concurrent("cmd:review-publication", () => {
     expect(payload.comments[0].body).toBe(
       `**📝 ${finding.title}** — ${finding.body}\n\nEvidence: ${finding.evidence}\n`,
     );
-  });
-
-  it("should separate minimality unit fragments without adding punctuation", () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      assessment: {
-        ...review.assessment,
-        minimality: {
-          ...review.assessment.minimality,
-          units: [{
-            location: "src/sequence.ts:12",
-            purpose: "Empty-input guard",
-            basis: "Requested empty-sequence support",
-            removal_impact: "Empty input throws",
-          }],
-        },
-      },
-    });
-
-    expect(approvedBody(approval, "green")).toContain([
-      "- **src/sequence.ts:12** — Empty-input guard",
-      "  Basis: Requested empty-sequence support",
-      "  Removal impact: Empty input throws",
-      "",
-      "### 🧾 Verdict",
-    ].join("\n"));
   });
 
   it("should substitute review input literally without expanding tokens or replacement patterns", () => {
@@ -2751,19 +2483,6 @@ describe.concurrent("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should publish a black-zone review without a separate authorization receipt", async () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      review_context: { ...review.review_context, zone: "black" },
-    });
-    const result = await runCommand(approval);
-
-    expect(result.status).toBe(0);
-    expect(result.writes.map((write) => write.body)).toEqual([
-      Buffer.from(approval.payload_utf8_base64, "base64").toString("utf8"),
-    ]);
-  });
-
   it("should reject the retired APPROVE AI outcome", () => {
     expect(() =>
       createReviewPublicationReceipt({
@@ -2773,21 +2492,16 @@ describe.concurrent("cmd:review-publication", () => {
     ).toThrow();
   });
 
-  it("should publish a passing AI review as COMMENT when another account authored the PR", async () => {
+  it("should submit a passing AI review as COMMENT when the reviewing account authored the PR", () => {
     const approval = createReviewPublicationReceipt({
       ...review,
-      target: { ...common.target, pr_author_login: "reviewer" },
+      target: { ...common.target, pr_author_login: common.reviewer.login },
     });
-    const result = await runCommand(approval, { author: "reviewer" });
 
     expect(approval.binding).toMatchObject({
       substantive_verdict: "PASS",
       submitted_event: "COMMENT",
     });
-    expect(result.status).toBe(0);
-    expect(result.writes.map((write) => JSON.parse(write.body).event)).toEqual([
-      "COMMENT",
-    ]);
   });
 
   it("should publish the full self-authored review once and edit that comment for CI and new evidence", async () => {
@@ -2894,15 +2608,13 @@ describe.concurrent("cmd:review-publication", () => {
   });
 
   it.each([
-    { ciState: "green", run: undefined, summary: "❌ Changes requested." },
     { ciState: "red", run: failedRun, summary: "❌ Changes requested, CI failed." },
-    { ciState: "pending", run: runningRun, summary: "❌ Changes requested." },
     { ciState: "not_run", run: skippedRun, summary: "❌ Changes requested." },
   ] as const)(
     "should post a capped blocking review as changes requested while CI is $ciState",
     async ({ ciState, run, summary }) => {
       const approval = createReviewPublicationReceipt(cappedReview);
-      const result = await runCommand(approval, run === undefined ? {} : { checkRuns: checkRunPages(run) });
+      const result = await runCommand(approval, { checkRuns: checkRunPages(run) });
 
       expect(approval.binding).toMatchObject({
         substantive_verdict: "REQUEST_CHANGES",

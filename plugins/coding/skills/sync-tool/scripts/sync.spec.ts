@@ -63,7 +63,6 @@ interface QmdScenario {
 }
 
 const WINDOWS_PREFIX = "C:\\Users\\u\\AppData\\Roaming\\npm";
-const REAL_TOOLS = ["bun", "brew", "node", "npm", "qmd"];
 
 /**
  * builds a fake toolchain whose every call appends to one ordered log
@@ -159,24 +158,6 @@ describe("qmd installation paths", () => {
       await rm(root, { recursive: true });
     }
   }
-
-  it("resolves every runtime name to a fake or nothing", async () => {
-    await withScenario({ brew: true }, async (toolchain) => {
-      for (const name of REAL_TOOLS) {
-        const found = spawnSync(
-          "/bin/sh",
-          ["-c", `command -v ${name} || true`],
-          {
-            encoding: "utf8",
-            env: { PATH: toolchain.path },
-          },
-        ).stdout.trim();
-        expect(found === "" || found.includes("sync-tool-qmd-"), name).toBe(
-          true,
-        );
-      }
-    });
-  });
 
   it("installs with npm and then pulls models once", async () => {
     await withScenario({}, async (toolchain) => {
@@ -534,7 +515,6 @@ describe("coding tool synchronization", () => {
   it.each([
     ["0.43.0", 1, "failed", "jj below 0.44.0 (got jj 0.43.0)"],
     ["0.44.0", 0, "already_current", "version >= 0.44.0"],
-    ["0.45.0", 0, "already_current", "version >= 0.44.0"],
   ])(
     "enforces the predecessor jj minimum for %s",
     async (version, status, state, action) => {

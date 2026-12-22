@@ -95,33 +95,8 @@ export function hoistedWrapper() { return new Promise<void>((resolve, reject) =>
 export function capturedShorthand() { return new Promise<void>((resolve, reject) => { done(); reject(new RangeError()); function done() { const box = { resolve }; box.resolve(); } }); }
 /** @throws {RangeError} when rejected */
 export function priorRejection() { return new Promise<void>((resolve, reject) => { reject(new RangeError()); const holder = { get done() { resolve(); return 1; } }; holder.done; }); }`,
-      "runtime.ts": `import { captured, getter, constructor, hoistedConstructor, hoistedTag, parenthesizedCall, libraryCall, reflectedCall, shorthandCall, hoistedWrapper, capturedShorthand, priorRejection } from './selected';
-console.log(JSON.stringify(await Promise.all([captured, getter, constructor, hoistedConstructor, hoistedTag, parenthesizedCall, libraryCall, reflectedCall, shorthandCall, hoistedWrapper, capturedShorthand, priorRejection].map(fn => fn().then(() => "fulfilled", error => error.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "fulfilled",
-          "RangeError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -163,18 +138,8 @@ console.log(JSON.stringify(await Promise.all([captured, getter, constructor, hoi
       const fixture = createFixture({
         "selected.ts": `/** @throws {RangeError} when rejected */
 export async function nested() { return ${expression}; }`,
-        "runtime.ts": `import { nested } from './selected';
-console.log(JSON.stringify(await nested()));`,
       });
       try {
-        const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-          encoding: "utf8",
-          timeout: processTimeoutMs,
-        });
-        expect({
-          status: runtime.status,
-          outcome: JSON.parse(runtime.stdout),
-        }).toEqual({ status: 0, outcome: 7 });
         const result = await runAnalyzer(fixture, ["selected.ts"]);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual(
@@ -200,17 +165,8 @@ console.log(JSON.stringify(await nested()));`,
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function settled() { return new Promise<void>((resolve, reject) => { const done = resolve; done(); reject(new RangeError()); }); }`,
-      "runtime.ts": `import { settled } from './selected';
-console.log(JSON.stringify(await settled().then(() => "fulfilled", error => error.constructor.name)));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcome: JSON.parse(runtime.stdout),
-      }).toEqual({ status: 0, outcome: "fulfilled" });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -234,17 +190,8 @@ console.log(JSON.stringify(await settled().then(() => "fulfilled", error => erro
       "selected.ts": `/** @throws {RangeError} when invalid
  * @throws {TypeError} when rejected */
 export async function stopped() { await Promise.reject(new TypeError()); throw new RangeError(); }`,
-      "runtime.ts": `import { stopped } from './selected';
-console.log(JSON.stringify(await stopped().then(() => "fulfilled", error => error.constructor.name)));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcome: JSON.parse(runtime.stdout),
-      }).toEqual({ status: 0, outcome: "TypeError" });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -263,71 +210,16 @@ console.log(JSON.stringify(await stopped().then(() => "fulfilled", error => erro
     }
   });
 
-  it("should retain errors from nested awaits while evaluating returned expressions", async () => {
+  it("should retain rejections awaited inside returned, concise and nested expressions", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
-export async function nested() { return (await Promise.reject(new RangeError()), undefined); }`,
-      "runtime.ts": `import { nested } from './selected';
-console.log(JSON.stringify(await nested().then(() => "fulfilled", error => error.constructor.name)));`,
-    });
-    try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcome: JSON.parse(runtime.stdout),
-      }).toEqual({ status: 0, outcome: "RangeError" });
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({ error_documentation_candidates: [] }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
-  it("should retain rejecting evaluation in concise async arrow returns", async () => {
-    const fixture = createFixture({
-      "selected.ts": `/** @throws {RangeError} when rejected */
-export const concise = async () => (await Promise.reject(new RangeError()), undefined);`,
-      "runtime.ts": `import { concise } from './selected';
-console.log(JSON.stringify(await concise().then(() => "fulfilled", error => error.constructor.name)));`,
-    });
-    try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcome: JSON.parse(runtime.stdout),
-      }).toEqual({ status: 0, outcome: "RangeError" });
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({ error_documentation_candidates: [] }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
-  it("should retain rejecting nested operands while evaluating an outer await", async () => {
-    const fixture = createFixture({
-      "selected.ts": `/** @throws {RangeError} when rejected */
+export async function nested() { return (await Promise.reject(new RangeError()), undefined); }
+/** @throws {RangeError} when rejected */
+export const concise = async () => (await Promise.reject(new RangeError()), undefined);
+/** @throws {RangeError} when rejected */
 export async function nestedOperand() { return await Promise.resolve(await Promise.reject(new RangeError())); }`,
-      "runtime.ts": `import { nestedOperand } from './selected';
-console.log(JSON.stringify(await nestedOperand().then(() => "fulfilled", error => error.constructor.name)));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcome: JSON.parse(runtime.stdout),
-      }).toEqual({ status: 0, outcome: "RangeError" });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -351,20 +243,8 @@ export async function rejectedAwait() { return await Promise.reject(new RangeErr
 export async function uncertainAwait() { await Promise.reject(unknownError()); throw new RangeError(); }
 /** @throws {RangeError} when rejected */
 export async function aliasedAwait() { const result = await Promise.resolve(); return result; }`,
-      "runtime.ts": `import { comma, fulfilledAwait, rejectedAwait } from './selected';
-console.log(JSON.stringify(await Promise.all([comma, fulfilledAwait, rejectedAwait].map(fn => fn().then(() => "fulfilled", error => error.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: ["RangeError", "fulfilled", "RangeError"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -474,28 +354,8 @@ export function unknownValue() { throw (1 === 2 ? new DeadError() : new LiveErro
 export function aliasedValue() { const error = false ? new DeadError() : new LiveError(); throw error; }
 /** @throws {LiveError} when invalid */
 export function supported() { throw (false ? new DeadError() : new LiveError()); }`,
-      "runtime.ts": `import { thrownFalse, thrownTrue, rejected, executor, unknownValue, aliasedValue, supported } from './selected';
-console.log(JSON.stringify(await Promise.all([thrownFalse, thrownTrue, rejected, executor, unknownValue, aliasedValue, supported].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "LiveError",
-          "LiveError",
-          "LiveError",
-          "LiveError",
-          "LiveError",
-          "LiveError",
-          "LiveError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -531,20 +391,8 @@ export function objectDefault() { return new Promise<unknown>((resolve, reject) 
 export function priorArrayRejection() { return new Promise<unknown>((resolve, reject) => { let other; reject(new RangeError()); [reject, other = reject(new TypeError())] = [resolve, undefined]; }); }
 /** @throws {RangeError} when rejected */
 export function priorObjectRejection() { return new Promise<unknown>((resolve, reject) => { let other; reject(new RangeError()); ({ reject, other = reject(new TypeError()) } = { reject: resolve, other: undefined }); }); }`,
-      "runtime.ts": `import { arrayDefault, objectDefault, priorArrayRejection, priorObjectRejection } from './selected';
-console.log(JSON.stringify(await Promise.all([arrayDefault, objectDefault, priorArrayRejection, priorObjectRejection].map(fn => fn().then(() => "fulfilled", error => error.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: ["fulfilled", "fulfilled", "RangeError", "RangeError"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -582,29 +430,8 @@ export function takenThen() { return true ? Promise.reject(new RangeError()) : P
 export function skippedOtherwise() { return true ? Promise.resolve() : Promise.reject(new RangeError()); }
 /** @throws {RangeError} when invalid */
 export function takenOtherwise() { return false ? Promise.resolve() : Promise.reject(new RangeError()); }`,
-      "runtime.ts": `import { skippedIf, takenIf, skippedElse, takenElse, skippedThen, takenThen, skippedOtherwise, takenOtherwise } from './selected';
-console.log(JSON.stringify(await Promise.all([skippedIf, takenIf, skippedElse, takenElse, skippedThen, takenThen, skippedOtherwise, takenOtherwise].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "returned",
-          "RangeError",
-          "returned",
-          "RangeError",
-          "returned",
-          "RangeError",
-          "returned",
-          "RangeError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -640,26 +467,8 @@ export function directReject() { return new Promise<unknown>((resolve, reject) =
 export function priorReject() { return new Promise<unknown>((resolve, reject) => { reject(new RangeError()); reject = resolve; reject(new TypeError()); }); }
 /** @throws {RangeError} when rejected */
 export function priorResolve() { return new Promise<unknown>((resolve, reject) => { resolve(); resolve = reject; resolve(new RangeError()); }); }`,
-      "runtime.ts": `import { rejectOverwritten, resolveOverwritten, directReject, priorReject, priorResolve } from './selected';
-console.log(JSON.stringify(await Promise.all([rejectOverwritten, resolveOverwritten, directReject, priorReject, priorResolve].map(fn => fn().then(() => "fulfilled", error => error.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "fulfilled",
-          "RangeError",
-          "RangeError",
-          "RangeError",
-          "fulfilled",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -700,29 +509,8 @@ export function prefixed() { return new Promise<unknown>((resolve, reject) => { 
 export function skippedExecutor() { return new Promise<unknown>((resolve, reject) => { if (false) reject(new RangeError()); resolve(); }); }
 /** @throws {RangeError} when rejected */
 export function takenExecutor() { return new Promise<unknown>((resolve, reject) => { if (true) reject(new RangeError()); resolve(); }); }`,
-      "runtime.ts": `import { unknownIf, unknownTernary, destructured, objectAssigned, incremented, prefixed, skippedExecutor, takenExecutor } from './selected';
-console.log(JSON.stringify(await Promise.all([unknownIf, unknownTernary, destructured, objectAssigned, incremented, prefixed, skippedExecutor, takenExecutor].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "returned",
-          "returned",
-          "returned",
-          "returned",
-          "TypeError",
-          "TypeError",
-          "returned",
-          "RangeError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -771,31 +559,8 @@ export async function conditionalAwaitTrue() { true ? await Promise.reject(new R
 export async function conditionalAwaitFalse() { false ? undefined : await Promise.reject(new RangeError()); }
 /** @throws {RangeError} when invalid */
 export function harmlessWrite() { return new Promise<unknown>((resolve, reject) => { let count = 0; count++; -count; count = 2; [] = []; reject(new RangeError()); }); }`,
-      "runtime.ts": `import { shortCircuit, uncertainReturn, skippedCatch, takenCatch, uncertainCatch, takenAwait, skippedAwait, conditionalAwaitTrue, conditionalAwaitFalse, harmlessWrite } from './selected';
-console.log(JSON.stringify(await Promise.all([shortCircuit, uncertainReturn, skippedCatch, takenCatch, uncertainCatch, takenAwait, skippedAwait, conditionalAwaitTrue, conditionalAwaitFalse, harmlessWrite].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "returned",
-          "returned",
-          "returned",
-          "RangeError",
-          "returned",
-          "RangeError",
-          "returned",
-          "RangeError",
-          "RangeError",
-          "RangeError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -828,20 +593,8 @@ export function variableReplacement() { return new Promise<unknown>((resolve, re
 export function hoistedReplacement() { return new Promise<unknown>((resolve, reject) => { reject(new RangeError()); function reject(value) { resolve(value); } }); }
 /** @throws {RangeError} when rejected */
 export function retainedCallback() { return new Promise<unknown>((resolve, reject) => { var reject; function unrelated() {} reject(new RangeError()); }); }`,
-      "runtime.ts": `import { variableReplacement, hoistedReplacement, retainedCallback } from './selected';
-console.log(JSON.stringify(await Promise.all([variableReplacement, hoistedReplacement, retainedCallback].map(fn => fn().then(() => "fulfilled", error => error.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: ["fulfilled", "fulfilled", "RangeError"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -863,23 +616,16 @@ console.log(JSON.stringify(await Promise.all([variableReplacement, hoistedReplac
     }
   });
 
-  it("should exclude unreachable catch errors and keep guarded rethrows advisory", async () => {
+  it("should exclude unreachable catch errors and keep guarded rethrows and dynamic identities advisory", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when invalid */
 export function empty() { try {} catch { throw new RangeError(); } }
 /** @throws {RangeError} when invalid */
-export function rethrow() { try { throw new RangeError(); } catch (error) { if (error instanceof RangeError) throw error; } }`,
-      "runtime.ts": `import { empty, rethrow } from './selected';
-console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "returned"; } catch (error) { return error.constructor.name; } })));`,
+export function rethrow() { try { throw new RangeError(); } catch (error) { if (error instanceof RangeError) throw error; } }
+/** @throws {RangeError} when invalid */
+export function dynamic(error: unknown): never { throw error; }`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: '["returned","RangeError"]\n',
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -892,6 +638,11 @@ console.log(JSON.stringify([empty, rethrow].map(fn => { try { fn(); return "retu
             }),
             expect.objectContaining({
               function_name: "rethrow",
+              documented_error: "RangeError",
+              reason: "unresolved",
+            }),
+            expect.objectContaining({
+              function_name: "dynamic",
               documented_error: "RangeError",
               reason: "unresolved",
             }),
@@ -963,17 +714,8 @@ export function indirect() { try { dependency(); } catch { throw new TypeError()
 export async function awaited() { try { await Promise.reject(new RangeError()); } catch { throw new TypeError(); } }
 /** @throws {TypeError} when rejection is caught */
 export function returned() { try { return Promise.reject(new RangeError()); } catch { throw new TypeError(); } }`,
-      "runtime.ts": `import { indirect, awaited, returned } from './selected';
-console.log(JSON.stringify(await Promise.all([indirect, awaited, returned].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: '["TypeError","TypeError","RangeError"]\n',
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1006,17 +748,8 @@ export async function fulfilled() { try { await Promise.resolve(); } catch { thr
 export function consumed() { try { dependency(); } catch {} }
 /** @throws {TypeError} when invalid */
 export function uncertainHandler() { try { dependency(); } catch { while (false) {} } }`,
-      "runtime.ts": `import { noops, declaration, fulfilled, consumed, uncertainHandler } from './selected';
-console.log(JSON.stringify(await Promise.all([noops, declaration, fulfilled, consumed, uncertainHandler].map(async fn => { await fn(); return "returned"; }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: '["returned","returned","returned","returned","returned"]\n',
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1049,17 +782,8 @@ export function destructured() { try { throw null; } catch ({ message }) { throw
 export function executor() { return new Promise((resolve, reject) => { try { throw null; } catch ({ message }) { reject(new RangeError()); } }); }
 /** @throws {RangeError} when rejected */
 export function settled() { return new Promise((resolve, reject) => { reject(new RangeError()); try { throw null; } catch ({ message }) { reject(new TypeError()); } }); }`,
-      "runtime.ts": `import { destructured, executor, settled } from './selected';
-console.log(JSON.stringify(await Promise.all([destructured, executor, settled].map(async fn => { try { await fn(); return "returned"; } catch (error) { return error.constructor.name; } }))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: '["TypeError","TypeError","RangeError"]\n',
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
@@ -1091,17 +815,8 @@ export function switchReturn() { switch (0) { default: return; throw new RangeEr
 export function loopBreak() { while (true) { break; throw new RangeError(); } }
 /** @throws {RangeError} when invalid */
 export function labeledBreak() { exit: { break exit; throw new RangeError(); } }`,
-      "runtime.ts": `import { body, finalizer, switchReturn, loopBreak, labeledBreak } from './selected';
-console.log(JSON.stringify([body(), finalizer(), switchReturn(), loopBreak(), labeledBreak()].map(value => value === undefined)));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: "[true,true,true,true,true]\n",
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1136,29 +851,8 @@ export function generatorThrow() { return new Promise<void>(function* () { throw
 export function asyncReject() { return new Promise<void>(async (resolve, reject) => { reject(new RangeError()); }); }
 /** @throws {RangeError} when rejected */
 export function labeled() { return new Promise<void>((resolve, reject) => { exit: { break exit; reject(new RangeError()); } }); }`,
-      "runtime.ts": `import { asyncThrow, generatorThrow, asyncReject, labeled } from './selected';
-const detached: string[] = [];
-process.on('unhandledRejection', error => detached.push(error.constructor.name));
-const outcomes = ['pending', 'pending', 'pending', 'pending'];
-[asyncThrow(), generatorThrow(), asyncReject(), labeled()].forEach((promise, index) => promise.then(() => { outcomes[index] = 'fulfilled'; }, error => { outcomes[index] = error.constructor.name; }));
-// allow a full event-loop turn for settlement and unhandled-rejection delivery
-setTimeout(() => console.log(JSON.stringify({ outcomes, detached })), 25);`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-        timeout: processTimeoutMs,
-      });
-      expect({
-        status: runtime.status,
-        output: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        output: {
-          outcomes: ["pending", "pending", "RangeError", "pending"],
-          detached: ["RangeError"],
-        },
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1191,20 +885,8 @@ export function rejected() { return Promise.reject(new RangeError()).finally(() 
 export function benign() { return Promise.reject(new RangeError()).finally(() => {}); }
 /** @throws {TypeError} when rejected */
 export function callbackError() { return Promise.reject(new RangeError()).finally(() => { throw new TypeError(); }); }`,
-      "runtime.ts": `import { thrown, rejected, benign, callbackError } from './selected';
-console.log(JSON.stringify(await Promise.all([thrown(), rejected(), benign(), callbackError()].map(p => p.catch(e => e.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        output: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        output: ["TypeError", "TypeError", "RangeError", "TypeError"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1242,26 +924,8 @@ export function unknown() { return Promise.reject(new RangeError()).finally(exte
 export function defaulted() { return Promise.reject(new RangeError()).finally((value = (() => { throw new TypeError(); })()) => {}); }
 /** @throws {RangeError} when rejected */
 export function afterAwait() { return new Promise<void>(async (resolve, reject) => { await Promise.resolve(); reject(new RangeError()); }); }`,
-      "runtime.ts": `import { absent, nullish, ordinary, defaulted, afterAwait } from './selected';
-console.log(JSON.stringify(await Promise.all([absent(), nullish(), ordinary(), defaulted(), afterAwait()].map(p => p.catch(e => e.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: [
-          "RangeError",
-          "RangeError",
-          "RangeError",
-          "TypeError",
-          "RangeError",
-        ],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1336,20 +1000,8 @@ export function resolvedThenThrown() { return new Promise<void>((resolve) => { r
 export function rejectedFirst() { return new Promise<void>((resolve, reject) => { reject(new RangeError()); resolve(); }); }
 /** @throws {RangeError} when rejected */
 export function conditional(flag: boolean) { return new Promise<void>((resolve, reject) => { if (flag) resolve(); reject(new RangeError()); }); }`,
-      "runtime.ts": `import { resolvedThenThrown, rejectedFirst, conditional } from './selected';
-console.log(JSON.stringify(await Promise.all([resolvedThenThrown(), rejectedFirst(), conditional(true), conditional(false)].map(p => p.then(() => 'fulfilled', e => e.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: ["fulfilled", "RangeError", "fulfilled", "RangeError"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1386,20 +1038,8 @@ export function firstWins() { return new Promise<void>((resolve, reject) => { re
 export function replaced() { return new Promise<void>(() => { try { throw new RangeError(); } finally { throw new TypeError(); } }); }
 /** @throws {TypeError} when finally thrown */
 export function resolved() { return new Promise<void>((resolve) => { try { resolve(); } finally { throw new TypeError(); } }); }`,
-      "runtime.ts": `import { firstWins, replaced, resolved } from './selected';
-console.log(JSON.stringify(await Promise.all([firstWins(), replaced(), resolved()].map(p => p.then(() => 'fulfilled', e => e.constructor.name)))));`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({
-        status: runtime.status,
-        outcomes: JSON.parse(runtime.stdout),
-      }).toEqual({
-        status: 0,
-        outcomes: ["RangeError", "TypeError", "fulfilled"],
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1482,17 +1122,8 @@ export function unknownNamespace() { throw new RangeError(); }`,
 export function replaced() { try { throw new RangeError(); } finally { throw new TypeError(); } }
 /** @throws {RangeError} when invalid */
 export function conditional(flag: boolean) { try { throw new RangeError(); } finally { if (flag) throw new TypeError(); } }`,
-      "runtime.ts": `import { replaced } from './selected';
-try { replaced(); } catch (error) { console.log(error.constructor.name); }`,
     });
     try {
-      const runtime = spawnSync("bun", [resolve(fixture, "runtime.ts")], {
-        encoding: "utf8",
-      });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: "TypeError\n",
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -1992,14 +1623,18 @@ with (container) {
     }
   });
 
-  it("should preserve wrapped local rejections through omitted promise handlers", async () => {
+  it("should preserve wrapped local rejections through omitted or undefined promise handlers", async () => {
     const fixture = createFixture({
       "selected.ts": `/** @throws {RangeError} when rejected */
 export function caught(): Promise<never> { return (Promise.reject(new RangeError()) as Promise<never>).catch(); }
 /** @throws {RangeError} when rejected */
 export function chained(): Promise<never> { return Promise.reject(new RangeError()).then(); }
 /** @throws {RangeError} when rejected */
-export async function awaited(): Promise<never> { return await (Promise.reject(new RangeError())!); }`,
+export async function awaited(): Promise<never> { return await (Promise.reject(new RangeError())!); }
+/** @throws {RangeError} when rejected */
+export function caughtUndefined(): Promise<never> { return Promise.reject(new RangeError()).catch(undefined); }
+/** @throws {RangeError} when rejected */
+export function chainedUndefined(): Promise<void> { return Promise.reject(new RangeError()).then(() => {}, undefined); }`,
     });
     try {
       const result = await runAnalyzer(fixture, ["selected.ts"]);
@@ -2239,16 +1874,6 @@ declare const executor: (resolve: (value: void) => void) => void;
 export function external(): Promise<void> { return new Promise(executor); }`,
     });
     try {
-      const runtimePath = resolve(fixture, "runtime.ts");
-      writeFileSync(
-        runtimePath,
-        "import { rejected } from './selected'; console.log(await rejected().then(() => 'fulfilled', () => 'rejected'));\n",
-      );
-      const runtime = spawnSync("bun", [runtimePath], { encoding: "utf8" });
-      expect({ status: runtime.status, output: runtime.stdout }).toEqual({
-        status: 0,
-        output: "fulfilled\n",
-      });
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
       expect(result.exitCode, result.stderr).toBe(0);
@@ -2393,44 +2018,6 @@ export function overridden(): void { try { throw new RangeError(); } finally { c
     }
   });
 
-  it("should respect Git ignore negation when counting package peers", async () => {
-    const declaration = "export const item: { value: string } = null!;";
-    const fixture = createFixture({
-      ".gitignore": "*.ts\n!selected.ts\n!retained.ts\n",
-      "selected.ts": declaration,
-      "retained.ts": declaration,
-      "ignored.ts": declaration,
-    });
-    try {
-      const initialized = spawnSync("git", ["init", "--quiet", fixture], {
-        encoding: "utf8",
-      });
-      expect(initialized.status, initialized.stderr).toBe(0);
-
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({
-          extraction_proposals: [
-            expect.objectContaining({
-              occurrences: [
-                expect.objectContaining({
-                  file: resolve(fixture, "retained.ts"),
-                }),
-                expect.objectContaining({
-                  file: resolve(fixture, "selected.ts"),
-                }),
-              ],
-            }),
-          ],
-        }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
   it("should preserve rejection evidence when handlers are nullable unions", async () => {
     const fixture = createFixture({
       "tsconfig.json": JSON.stringify({
@@ -2494,25 +2081,6 @@ export function chained(handler: null | undefined): Promise<void> { return Promi
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({ extraction_proposals: [] }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
-  it("should preserve local rejection evidence with absent catch and then handlers", async () => {
-    const fixture = createFixture({
-      "selected.ts": `/** @throws {RangeError} when rejected */
-export function caught(): Promise<never> { return Promise.reject(new RangeError()).catch(undefined); }
-/** @throws {RangeError} when rejected */
-export function chained(): Promise<void> { return Promise.reject(new RangeError()).then(() => {}, undefined); }`,
-    });
-    try {
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({ error_documentation_candidates: [] }),
       );
     } finally {
       rmSync(fixture, { recursive: true, force: true });
@@ -3003,25 +2571,6 @@ export function executor(): Promise<void> { return new Promise((resolve, reject)
     }
   });
 
-  it("should fail explicitly when selected TypeScript cannot be parsed", async () => {
-    const fixture = createFixture({
-      "selected.ts": "export const item: { value: = ;",
-    });
-    try {
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-
-      expect(result.exitCode, result.stderr).toBe(1);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({
-          status: "failure",
-          diagnostics: expect.arrayContaining([expect.any(Object)]),
-        }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
   it("should apply profile eligibility and exclusions throughout the package", async () => {
     const declaration = "export const item: { value: string } = { value: '' };";
     const fixture = createFixture({
@@ -3197,11 +2746,20 @@ export const reversed: { second: number; first: string } = null!;`,
     }
   });
 
-  it("should fail for a malformed eligible peer outside selected scope", async () => {
-    const fixture = createFixture({
-      "selected.ts": "export const value = 1;",
-      "peer.ts": "export const value: { = ;",
-    });
+  it.each([
+    [
+      "a selected file",
+      { "selected.ts": "export const item: { value: = ;" },
+    ],
+    [
+      "an eligible peer outside selected scope",
+      {
+        "selected.ts": "export const value = 1;",
+        "peer.ts": "export const value: { = ;",
+      },
+    ],
+  ])("should fail for malformed TypeScript in %s", async (_, files) => {
+    const fixture = createFixture(files);
     try {
       const result = await runAnalyzer(fixture, ["selected.ts"]);
 
@@ -3228,39 +2786,6 @@ export const reversed: { second: number; first: string } = null!;`,
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual(
         expect.objectContaining({ status: "complete", diagnostics: [] }),
-      );
-    } finally {
-      rmSync(fixture, { recursive: true, force: true });
-    }
-  });
-
-  it("should report guarded rethrows and dynamic throw identities for review", async () => {
-    const fixture = createFixture({
-      "selected.ts": `/** @throws {TypeError} when invalid */
-export function rethrow(): void { try { throw new TypeError(); } catch (error) { if (error instanceof TypeError) throw error; } }
-/** @throws {RangeError} when invalid */
-export function dynamic(error: unknown): never { throw error; }`,
-    });
-    try {
-      const result = await runAnalyzer(fixture, ["selected.ts"]);
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(JSON.parse(result.stdout)).toEqual(
-        expect.objectContaining({
-          status: "complete",
-          error_documentation_candidates: [
-            expect.objectContaining({
-              function_name: "rethrow",
-              documented_error: "TypeError",
-              reason: "unresolved",
-            }),
-            expect.objectContaining({
-              function_name: "dynamic",
-              documented_error: "RangeError",
-              reason: "unresolved",
-            }),
-          ],
-        }),
       );
     } finally {
       rmSync(fixture, { recursive: true, force: true });

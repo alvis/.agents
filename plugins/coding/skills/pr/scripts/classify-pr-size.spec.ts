@@ -221,6 +221,27 @@ function classify(
   return JSON.parse(completed.stdout) as Classification;
 }
 
+/** classifies one inventory and keeps only the fields its zone is made of */
+function classifyInventory(
+  repo: string,
+  base: string,
+  head: string,
+  units?: number,
+  risk?: RiskClass,
+): Pick<Classification, "line_bump" | "risk_floor" | "tier" | "unit_band" | "zone"> {
+  const inventory =
+    units === undefined || risk === undefined
+      ? []
+      : ["--units", String(units), "--risk", risk];
+  const { line_bump, risk_floor, tier, unit_band, zone } = classify(
+    repo,
+    base,
+    head,
+    inventory,
+  );
+  return { line_bump, risk_floor, tier, unit_band, zone };
+}
+
 function useThresholds(asset: unknown): void {
   vi.mocked(readFileSync).mockImplementation(((path: PathOrFileDescriptor) => {
     if (basename(String(path)) !== thresholdAsset)
@@ -296,51 +317,51 @@ describe("fn:main", () => {
   });
 
   describe("zone arithmetic", () => {
-    it.each([
-      // the risk floor wins over a lower unit band
-      [6, "R3", { unit_band: "green", risk_floor: "red", tier: "red", zone: "red" }],
-      // the unit band wins over a lower floor
-      [31, "R2", { unit_band: "red", risk_floor: "yellow", tier: "red", zone: "red" }],
-      // a band's maximum is inclusive
-      [15, "R0", { unit_band: "green", risk_floor: "green", tier: "green", zone: "green" }],
-      // one unit past a maximum takes the next band
-      [16, "R0", { unit_band: "yellow", risk_floor: "green", tier: "yellow", zone: "yellow" }],
-      // past the last band is black
-      [61, "R0", { unit_band: "black", risk_floor: "green", tier: "black", zone: "black" }],
-    ] as const)(
-      "should classify %i units at %s from the band and floor without a line bump",
-      (units, risk, expected) => {
-        const { repo, base } = repository();
-        write(repo, "src/feature.ts", lines(3));
-        const head = commit(repo, "feature");
+    it("should take the higher of the unit band and the risk floor without a line bump", () => {
+      const { repo, base } = repository();
+      write(repo, "src/feature.ts", lines(3));
+      const head = commit(repo, "feature");
+      const bump = { line_bump: false };
 
-        expect(
-          classify(repo, base, head, ["--units", String(units), "--risk", risk]),
-        ).toMatchObject({ ...expected, units, risk_class: risk, line_bump: false });
-      },
-    );
+      expect([
+        classifyInventory(repo, base, head, 6, "R3"),
+        classifyInventory(repo, base, head, 31, "R2"),
+        classifyInventory(repo, base, head, 15, "R0"),
+        classifyInventory(repo, base, head, 16, "R0"),
+        classifyInventory(repo, base, head, 61, "R0"),
+      ]).toEqual([
+        // the risk floor wins over a lower unit band
+        { ...bump, unit_band: "green", risk_floor: "red", tier: "red", zone: "red" },
+        // the unit band wins over a lower floor
+        { ...bump, unit_band: "red", risk_floor: "yellow", tier: "red", zone: "red" },
+        // a band's maximum is inclusive
+        { ...bump, unit_band: "green", risk_floor: "green", tier: "green", zone: "green" },
+        // one unit past a maximum takes the next band
+        { ...bump, unit_band: "yellow", risk_floor: "green", tier: "yellow", zone: "yellow" },
+        // past the last band is black
+        { ...bump, unit_band: "black", risk_floor: "green", tier: "black", zone: "black" },
+      ]);
+    });
 
-    it.each([
-      // a migration past the line threshold steps up one zone
-      [8, "R3", { tier: "red", zone: "black" }],
-      // black stays black
-      [61, "R0", { tier: "black", zone: "black" }],
-    ] as const)(
-      "should raise %i units at %s by one step past the line threshold",
-      (units, risk, expected) => {
-        const { repo, base } = repository();
-        write(repo, "src/large.ts", lines(BUMPING_LINE_COUNT));
-        const head = commit(repo, "large");
+    it("should raise a known zone by one step, at most to black, past the line threshold", () => {
+      const { repo, base } = repository();
+      write(repo, "src/large.ts", lines(BUMPING_LINE_COUNT));
+      const head = commit(repo, "large");
+      const bump = { line_bump: true };
 
-        expect(
-          classify(repo, base, head, ["--units", String(units), "--risk", risk]),
-        ).toMatchObject({
-          ...expected,
-          authored_lines: BUMPING_LINE_COUNT,
-          line_bump: true,
-        });
-      },
-    );
+      expect([
+        classifyInventory(repo, base, head, 8, "R3"),
+        classifyInventory(repo, base, head, 61, "R0"),
+        classifyInventory(repo, base, head),
+      ]).toEqual([
+        // a migration past the line threshold steps up one zone
+        { ...bump, unit_band: "green", risk_floor: "red", tier: "red", zone: "black" },
+        // black stays black
+        { ...bump, unit_band: "black", risk_floor: "green", tier: "black", zone: "black" },
+        // no inventory leaves nothing to raise
+        { ...bump, unit_band: null, risk_floor: null, tier: null, zone: null },
+      ]);
+    });
 
     it("should not bump a diff of exactly the threshold line count", () => {
       const { repo, base } = repository();
@@ -353,18 +374,6 @@ describe("fn:main", () => {
         authored_lines: BUMPING_LINE_COUNT - 1,
         line_bump: false,
         zone: "green",
-      });
-    });
-
-    it("should report the line bump without a zone when no inventory is given", () => {
-      const { repo, base } = repository();
-      write(repo, "src/large.ts", lines(BUMPING_LINE_COUNT));
-      const head = commit(repo, "large");
-
-      expect(classify(repo, base, head)).toMatchObject({
-        line_bump: true,
-        tier: null,
-        zone: null,
       });
     });
   });

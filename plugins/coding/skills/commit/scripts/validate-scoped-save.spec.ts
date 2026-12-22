@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -559,7 +560,7 @@ describe("path-scoped lifecycle saving", () => {
     expect(readFileSync(scope, "utf8")).toContain(
       "state-scoped-save-request/v1",
     );
-    expect(() => statSync(join(attacker, "redirected.json"))).toThrow();
+    expect(readdirSync(attacker)).toEqual([]);
   });
 
   it("should keep descriptor-relative immutable writes after an ancestor swap", () => {
