@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildParser, runAudit } from "./cli";
 
 describe("audit CLI orchestration", () => {
-  it("parses target, output, crawl, viewport, and dry-run options", () => {
+  it("should parse target, output, crawl, viewport, and dry-run options", () => {
     const args = buildParser().parseArgs([
       "audit",
       "https://example.com/start/",
@@ -39,7 +39,7 @@ describe("audit CLI orchestration", () => {
     });
   });
 
-  it("provides stable parser defaults", () => {
+  it("should provide stable parser defaults", () => {
     const args = buildParser().parseArgs(["audit", "https://example.com"]);
 
     expect(args).toMatchObject({
@@ -55,13 +55,13 @@ describe("audit CLI orchestration", () => {
     });
   });
 
-  it("rejects an invalid target with exit code two", async () => {
+  it("should reject an invalid target with exit code two", async () => {
     const args = buildParser().parseArgs(["audit", "not-a-url", "--dry-run"]);
 
     await expect(runAudit(args)).resolves.toBe(2);
   });
 
-  it("writes a structured dry-run report and returns its output path", async () => {
+  it("should write a structured dry-run report and return its output path", async () => {
     const out = await mkdtemp(join(tmpdir(), "audit-cli-out-"));
     const print = vi.spyOn(console, "log").mockImplementation(() => undefined);
 
@@ -78,26 +78,21 @@ describe("audit CLI orchestration", () => {
       await expect(runAudit(args)).resolves.toBe(0);
 
       const reportPath = join(out, "report.json");
-      const report = JSON.parse(await readFile(reportPath, "utf8")) as {
-        contract_version: string;
-        target: string;
-        pages: Array<{ url: string }>;
-      };
-      expect(report).toMatchObject({
+      expect(JSON.parse(await readFile(reportPath, "utf8"))).toMatchObject({
         contract_version: "3.0",
         target: "http://127.0.0.1:1/start",
+        pages: [
+          { url: "http://127.0.0.1:1/start" },
+          { url: "http://127.0.0.1:1/pricing" },
+        ],
       });
-      expect(report.pages.map((page) => page.url)).toEqual([
-        "http://127.0.0.1:1/start",
-        "http://127.0.0.1:1/pricing",
-      ]);
-      expect(print).toHaveBeenCalledWith(reportPath);
+      expect(print.mock.calls).toEqual([[reportPath]]);
     } finally {
       await rm(out, { force: true, recursive: true });
     }
   });
 
-  it("uses the selected viewport without launching browser work in dry-run mode", async () => {
+  it("should use the selected viewport without launching browser work in dry-run mode", async () => {
     const out = await mkdtemp(join(tmpdir(), "audit-cli-viewport-"));
 
     try {
@@ -112,14 +107,9 @@ describe("audit CLI orchestration", () => {
       ]);
       await expect(runAudit(args)).resolves.toBe(0);
 
-      const report = JSON.parse(
-        await readFile(join(out, "report.json"), "utf8"),
-      ) as {
-        pages: Array<{ viewports: Array<{ label: string }> }>;
-      };
-      expect(report.pages[0]?.viewports).toEqual([
-        expect.objectContaining({ label: "mobile" }),
-      ]);
+      expect(
+        JSON.parse(await readFile(join(out, "report.json"), "utf8")),
+      ).toMatchObject({ pages: [{ viewports: [{ label: "mobile" }] }] });
     } finally {
       await rm(out, { force: true, recursive: true });
     }

@@ -27,7 +27,6 @@ describe("agent usage tallying", () => {
       plugin: "built-in",
       sessionId: "session",
       sourceFile: "session.jsonl",
-      timestamp: undefined,
     };
 
     const stats = tally([invocation], defined, 1);

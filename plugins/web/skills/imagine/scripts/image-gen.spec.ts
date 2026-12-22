@@ -1,51 +1,54 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-const sharpHarness = vi.hoisted(() => {
-  const pipeline = {
-    resize: vi.fn(),
-    flatten: vi.fn(),
-    toFormat: vi.fn(),
-    toBuffer: vi.fn(),
-  };
-  return { entry: vi.fn(), pipeline };
-});
-const recraftHarness = vi.hoisted(() => ({ client: undefined as unknown }));
-
-vi.mock("sharp@0.34", () => ({ default: sharpHarness.entry }), {
-  virtual: true,
-});
-vi.mock("@google/genai@1", () => ({ GoogleGenAI: class {} }), {
-  virtual: true,
-});
-vi.mock(
-  "openai@6",
-  () => ({
-    default: class {
-      constructor() {
-        return recraftHarness.client;
-      }
-    },
-  }),
-  { virtual: true },
-);
-
+import { main, parse_args, _job_image_list } from "./image-gen";
 import {
   ImageProvider,
   PROVIDER_REGISTRY,
   register_provider,
 } from "./providers/base";
+import { createRoot } from "./test-support";
+
+import type { SpawnSyncReturns } from "node:child_process";
 import type { Args, GenerateOptions } from "./providers/base";
-import { main, parse_args, _job_image_list } from "./image-gen";
+
+const { images, pipeline, sharp } = vi.hoisted(() => {
+  function returnPipeline(this: unknown) {
+    return this;
+  }
+  const pipeline = {
+    resize: vi.fn(returnPipeline),
+    flatten: vi.fn(returnPipeline),
+    toFormat: vi.fn(returnPipeline),
+    toBuffer: vi.fn(async () => Uint8Array.from([6, 5, 4])),
+  };
+  return {
+    images: {
+      generate: vi.fn(async () => ({
+        data: [{ b64_json: Buffer.from("<svg/>").toString("base64") }],
+      })),
+    },
+    pipeline,
+    sharp: vi.fn(() => pipeline),
+  };
+});
+
+vi.mock("sharp@0.34", () => ({ default: sharp }));
+
+vi.mock("@google/genai@1", () => ({ GoogleGenAI: class {} }));
+
+vi.mock("openai@6", () => ({
+  default: class {
+    images = images;
+  },
+}));
 
 const cli = join(import.meta.dirname, "image-gen.ts");
 const cliPreload = join(import.meta.dirname, "image-gen-test-support.ts");
-const roots: string[] = [];
 
 class TestProvider extends ImageProvider {
   readonly name = "test-image-gen";
@@ -131,8 +134,13 @@ class TestProvider extends ImageProvider {
   }
 }
 
+/** registers the provider with fresh records and its API key until the test ends */
 function registerTestProvider(): void {
   register_provider(TestProvider);
+  onTestFinished(() => {
+    delete PROVIDER_REGISTRY["test-image-gen"];
+  });
+  vi.stubEnv("TEST_IMAGE_GEN_KEY", "opaque-key");
   TestProvider.calls = [];
   TestProvider.failures = new Map();
   TestProvider.releaseSlow = undefined;
@@ -145,19 +153,12 @@ function registerTestProvider(): void {
   TestProvider.slowStarted = Promise.resolve();
   TestProvider.slowSettled = Promise.resolve();
   TestProvider.failureObserved = Promise.resolve();
-  process.env.TEST_IMAGE_GEN_KEY = "opaque-key";
-}
-
-async function makeRoot(prefix: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), prefix));
-  roots.push(root);
-  return root;
 }
 
 function runCli(
   args: readonly string[],
   cwd: string,
-): ReturnType<typeof spawnSync> {
+): SpawnSyncReturns<string> {
   return spawnSync("bun", ["--preload", cliPreload, cli, ...args], {
     cwd,
     env: { ...process.env, TEST_IMAGE_GEN_KEY: "opaque-key" },
@@ -189,26 +190,8 @@ async function waitFor(
   }
 }
 
-afterEach(async () => {
-  delete PROVIDER_REGISTRY["test-image-gen"];
-  delete process.env.TEST_IMAGE_GEN_KEY;
-  delete process.env.RECRAFT_API_TOKEN;
-  recraftHarness.client = undefined;
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
-});
-
-beforeEach(() => {
-  vi.spyOn(Bun, "sleep").mockResolvedValue(undefined);
-  sharpHarness.pipeline.resize.mockReturnValue(sharpHarness.pipeline);
-  sharpHarness.pipeline.flatten.mockReturnValue(sharpHarness.pipeline);
-  sharpHarness.pipeline.toFormat.mockReturnValue(sharpHarness.pipeline);
-  sharpHarness.pipeline.toBuffer.mockResolvedValue(Uint8Array.from([6, 5, 4]));
-  sharpHarness.entry.mockReturnValue(sharpHarness.pipeline);
-});
-
 describe("imagine CLI validation and dry-run contracts", () => {
-  it("parses provider equals/repeated image flags and batch defaults", () => {
+  it("should parse provider equals/repeated image flags and batch defaults", () => {
     expect(
       parse_args([
         "--provider=test-image-gen",
@@ -238,7 +221,7 @@ describe("imagine CLI validation and dry-run contracts", () => {
     ["fail-fast", ["--fail-fast"]],
   ] as const)("should reject batch-only --%s on generate", async (flag, option) => {
     registerTestProvider();
-    const root = await makeRoot(`image-gen-generate-option-${flag}-`);
+
     await expect(
       main([
         "--provider",
@@ -255,7 +238,8 @@ describe("imagine CLI validation and dry-run contracts", () => {
 
   it("should reject generate-only --image on generate-batch", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-batch-option-image-");
+    const root = await createRoot();
+
     await expect(
       main([
         "--provider",
@@ -278,10 +262,11 @@ describe("imagine CLI validation and dry-run contracts", () => {
     ["concurrency", "1.5", "argument --concurrency: invalid int value: '1.5'"],
     ["max-attempts", "0", "--max-attempts must be between 1 and 10"],
   ] as const)(
-    "rejects invalid %s values before batch execution",
+    "should reject invalid %s values before batch execution",
     async (flag, value, message) => {
       registerTestProvider();
-      const root = await makeRoot(`image-gen-invalid-${flag}-${value}-`);
+      const root = await createRoot();
+
       await expect(
         main([
           "--provider",
@@ -300,14 +285,15 @@ describe("imagine CLI validation and dry-run contracts", () => {
     },
   );
 
-  it("omits downscaled paths for vector SVG batch dry-runs", async () => {
-    const root = await makeRoot("image-gen-vector-dry-run-");
+  it("should omit downscaled paths for vector SVG batch dry-runs", async () => {
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     await writeFile(input, '{"prompt":"opaque vector"}\n');
-    process.env.RECRAFT_API_TOKEN = "opaque-token";
+    vi.stubEnv("RECRAFT_API_TOKEN", "opaque-token");
     const stdout = vi
       .spyOn(process.stdout, "write")
       .mockImplementation(() => true);
+
     await expect(
       main([
         "--provider",
@@ -324,22 +310,25 @@ describe("imagine CLI validation and dry-run contracts", () => {
         "--dry-run",
       ]),
     ).resolves.toBe(0);
-    const payload = JSON.parse(
-      stdout.mock.calls.map(([value]) => String(value)).join(""),
-    ) as Args;
-    expect(payload.outputs).toEqual([expect.stringMatching(/\.svg$/)]);
-    expect(payload.outputs_downscaled).toBeNull();
+    expect(
+      JSON.parse(stdout.mock.calls.map(([value]) => String(value)).join("")),
+    ).toMatchObject({
+      outputs: [expect.stringMatching(/\.svg$/)],
+      outputs_downscaled: null,
+    });
   });
 
   it("should exit by outcome for unknown flags, a missing command, and a selected provider", async () => {
-    const root = await makeRoot("image-gen-cli-");
-    const unknown = runCli(["generate", "--unknown"], root);
-    expect(unknown.status).toBe(2);
-    expect(unknown.stderr).toContain("unrecognized arguments");
+    const root = await createRoot();
 
-    const missing = runCli([], root);
-    expect(missing.status).toBe(2);
-    expect(missing.stderr).toContain("required: command");
+    expect(runCli(["generate", "--unknown"], root)).toMatchObject({
+      status: 2,
+      stderr: expect.stringContaining("unrecognized arguments"),
+    });
+    expect(runCli([], root)).toMatchObject({
+      status: 2,
+      stderr: expect.stringContaining("required: command"),
+    });
 
     const dryRun = runCli(
       ["--provider=recraft", "generate", "--prompt", "opaque", "--dry-run"],
@@ -349,10 +338,9 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(JSON.parse(dryRun.stdout)).toMatchObject({ provider: "recraft" });
   }, 15_000);
 
-  it("prints generic help without preload or optional package resolution", async () => {
-    const root = await makeRoot("image-gen-clean-help-");
-    const emptyCache = await mkdtemp(join(tmpdir(), "image-gen-empty-cache-"));
-    roots.push(emptyCache);
+  it("should print generic help without preload or optional package resolution", async () => {
+    const root = await createRoot();
+    const emptyCache = await createRoot();
     const result = spawnSync("bun", ["--no-install", "run", cli, "--help"], {
       cwd: root,
       env: {
@@ -369,10 +357,9 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(result.stderr).not.toContain("Cannot find package");
   }, 20_000);
 
-  it("reports a controlled diagnostic when a selected provider SDK is missing", async () => {
-    const root = await makeRoot("image-gen-missing-sdk-");
-    const emptyCache = await mkdtemp(join(tmpdir(), "image-gen-empty-cache-"));
-    roots.push(emptyCache);
+  it("should report a controlled diagnostic when a selected provider SDK is missing", async () => {
+    const root = await createRoot();
+    const emptyCache = await createRoot();
     const result = spawnSync(
       "bun",
       [
@@ -404,6 +391,7 @@ describe("imagine CLI validation and dry-run contracts", () => {
 
   it("should reject an explicit value on a boolean flag like Python argparse", async () => {
     registerTestProvider();
+
     await expect(
       main([
         "--provider=test-image-gen",
@@ -422,7 +410,7 @@ describe("imagine CLI validation and dry-run contracts", () => {
 
   it("should reject invalid JSONL job fields before provider generation", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-job-validation-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     await writeFile(input, '{"prompt":"ok","typo":"value"}\n');
 
@@ -443,7 +431,7 @@ describe("imagine CLI validation and dry-run contracts", () => {
   });
 
   it("should reject an inherited provider name as an invalid choice", async () => {
-    const root = await makeRoot("image-gen-provider-inherited-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     await writeFile(input, '{"prompt":"opaque"}\n');
 
@@ -463,13 +451,14 @@ describe("imagine CLI validation and dry-run contracts", () => {
     });
   });
 
-  it("emits structured dry-run output with output paths and no generated files", async () => {
+  it("should emit structured dry-run output with output paths and no generated files", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-dry-run-");
+    const root = await createRoot();
     const out = join(root, "result.png");
-    const write = vi
+    const stdout = vi
       .spyOn(process.stdout, "write")
       .mockImplementation(() => true);
+
     await expect(
       main([
         "--provider",
@@ -482,32 +471,20 @@ describe("imagine CLI validation and dry-run contracts", () => {
         "--dry-run",
       ]),
     ).resolves.toBe(0);
-    const payload = JSON.parse(
-      write.mock.calls.map(([value]) => String(value)).join(""),
-    ) as Args;
-    expect(payload).toMatchObject({ provider: "test-image-gen" });
-    expect(payload.outputs).toEqual([out]);
+    expect(
+      JSON.parse(stdout.mock.calls.map(([value]) => String(value)).join("")),
+    ).toMatchObject({ provider: "test-image-gen", outputs: [out] });
     await expect(stat(out)).rejects.toThrow();
   });
 });
 
 describe("imagine image generation execution", () => {
-  it("writes vector direct output as SVG without raster downscaling", async () => {
-    const root = await makeRoot("image-gen-vector-direct-");
-    const client = {
-      images: {
-        generate: vi.fn().mockResolvedValue({
-          data: [{ b64_json: Buffer.from("<svg/>").toString("base64") }],
-        }),
-      },
-      post: vi.fn(),
-    };
-    recraftHarness.client = client;
-    process.env.RECRAFT_API_TOKEN = "opaque-token";
+  it("should write vector direct output as SVG without raster downscaling", async () => {
+    const root = await createRoot();
+    vi.stubEnv("RECRAFT_API_TOKEN", "opaque-token");
     const output = join(root, "vector");
-    const stdout = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
     await expect(
       main([
         "--provider",
@@ -523,18 +500,18 @@ describe("imagine image generation execution", () => {
         "32",
       ]),
     ).resolves.toBe(0);
-    expect(await stat(`${output}.svg`)).toBeTruthy();
-    expect(client.images.generate).toHaveBeenCalledWith(
+    expect(await readFile(`${output}.svg`, "utf8")).toBe("<svg/>");
+    expect(images.generate).toHaveBeenCalledWith(
       expect.objectContaining({
         model: "recraftv4_vector",
         response_format: "b64_json",
       }),
     );
-    expect(sharpHarness.entry).not.toHaveBeenCalled();
+    expect(sharp).not.toHaveBeenCalled();
   });
 
-  it("uses SVG vector defaults and preserves explicit raster batch output", async () => {
-    const root = await makeRoot("image-gen-vector-batch-");
+  it("should use SVG vector defaults and preserve explicit raster batch output", async () => {
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     const outDir = join(root, "outputs");
     await writeFile(
@@ -548,19 +525,9 @@ describe("imagine image generation execution", () => {
         }),
       ].join("\n"),
     );
-    const client = {
-      images: {
-        generate: vi.fn().mockResolvedValue({
-          data: [{ b64_json: Buffer.from("<svg/>").toString("base64") }],
-        }),
-      },
-      post: vi.fn(),
-    };
-    recraftHarness.client = client;
-    process.env.RECRAFT_API_TOKEN = "opaque-token";
-    const stdout = vi
-      .spyOn(process.stdout, "write")
-      .mockImplementation(() => true);
+    vi.stubEnv("RECRAFT_API_TOKEN", "opaque-token");
+    vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
     await expect(
       main([
         "--provider",
@@ -574,16 +541,20 @@ describe("imagine image generation execution", () => {
         "32",
       ]),
     ).resolves.toBe(0);
-    expect(await stat(join(outDir, "001-vector.svg"))).toBeTruthy();
-    expect(await stat(join(outDir, "002-raster.png"))).toBeTruthy();
-    expect(client.images.generate).toHaveBeenCalledTimes(2);
-    expect(sharpHarness.entry).toHaveBeenCalledTimes(1);
+    expect((await readdir(outDir)).sort()).toEqual([
+      "001-vector.svg",
+      "002-raster-web.png",
+      "002-raster.png",
+    ]);
+    expect(images.generate).toHaveBeenCalledTimes(2);
+    expect(sharp).toHaveBeenCalledTimes(1);
   });
 
-  it("generates opaque output through an injected provider and isolates runs", async () => {
+  it("should generate opaque output through an injected provider and isolate runs", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-generate-");
+    const root = await createRoot();
     const out = join(root, "nested", "result.png");
+
     await expect(
       main([
         "--provider",
@@ -614,9 +585,9 @@ describe("imagine image generation execution", () => {
     expect((await stat(second)).size).toBeGreaterThan(0);
   });
 
-  it("runs JSONL batch jobs with overrides, retries, concurrency, and ordered outputs", async () => {
+  it("should run JSONL batch jobs with overrides, retries, concurrency, and ordered outputs", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-batch-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     const outDir = join(root, "outputs");
     await writeFile(
@@ -655,9 +626,9 @@ describe("imagine image generation execution", () => {
     );
   });
 
-  it("announces each job before its provider call and starts jobs in ascending order", async () => {
+  it("should announce each job before its provider call and start jobs in ascending order", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-start-order-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     const outDir = join(root, "outputs");
     await writeFile(
@@ -691,9 +662,8 @@ describe("imagine image generation execution", () => {
         timeline.some((event) => event.startsWith("[job 3/3] completed in")),
       "job 3 to complete while job 1 is held",
     );
-    const release = TestProvider.holdResolvers.get("Primary request: held");
-    expect(release).toBeDefined();
-    release?.();
+    TestProvider.holdResolvers.get("Primary request: held")?.();
+
     await expect(outcome).resolves.toBe(0);
 
     const stderrText = stderr.text();
@@ -732,25 +702,24 @@ describe("imagine image generation execution", () => {
       expect((await stat(join(outDir, name))).size).toBeGreaterThan(0);
   });
 
-  it("reports seconds covering only the retry-wrapped provider call", async () => {
+  it("should report seconds covering only the retry-wrapped provider call", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-timing-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     const outDir = join(root, "outputs");
     await writeFile(input, '{"prompt":"timed"}\n');
     TestProvider.failures.set("Primary request: timed", 1);
     let clockMs = 5_000;
-    const clock = vi
-      .spyOn(performance, "now")
-      .mockImplementation(() => clockMs);
+    vi.spyOn(performance, "now").mockImplementation(() => clockMs);
     TestProvider.onCall = (prompt) => {
       clockMs += (TestProvider.failures.get(prompt) ?? 0) > 0 ? 200 : 300;
     };
-    sharpHarness.pipeline.toBuffer.mockImplementation(async () => {
+    pipeline.toBuffer.mockImplementation(async () => {
       clockMs += 9_000;
       return Uint8Array.from([6, 5, 4]);
     });
     const stderr = captureStderr();
+
     await expect(
       main([
         "--provider",
@@ -786,11 +755,11 @@ describe("imagine image generation execution", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("waits for started work before cleanup and stops later dispatch on fail-fast", async () => {
+  it("should wait for started work before cleanup and stop later dispatch on fail-fast", async () => {
     registerTestProvider();
     TestProvider.prepareFailFastProbe();
     TestProvider.failures.set("Primary request: fail", 1);
-    const root = await makeRoot("image-gen-fail-fast-in-flight-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     const outDir = join(root, "outputs");
     await writeFile(
@@ -804,11 +773,9 @@ describe("imagine image generation execution", () => {
         JSON.stringify({ prompt: "later" }),
       ].join("\n"),
     );
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(
-        async () => new Response(Uint8Array.from([1, 2, 3]), { status: 200 }),
-      );
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(Uint8Array.from([1, 2, 3]), { status: 200 }),
+    );
     const outcome = main([
       "--provider",
       "test-image-gen",
@@ -850,7 +817,7 @@ describe("imagine image generation execution", () => {
 
   it("should return partial-failure status while finishing the remaining jobs", async () => {
     registerTestProvider();
-    const root = await makeRoot("image-gen-failure-");
+    const root = await createRoot();
     const input = join(root, "jobs.jsonl");
     await writeFile(input, '{"prompt":"bad"}\n{"prompt":"good"}\n');
     TestProvider.failures.set("Primary request: bad", 3);

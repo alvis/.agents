@@ -15,21 +15,23 @@ const fixtures = join(
 );
 
 describe("interaction discovery", () => {
-  it("deduplicates identical buttons", async () => {
+  it("should deduplicate identical buttons", async () => {
     const snapshot = await readJson<Record<string, unknown>>(
       join(fixtures, "ax_snapshot_dup_buttons.json"),
     );
     const plan = discoverInteractions(snapshot);
+
     expect(
       plan.candidates.map((candidate) => [candidate.role, candidate.name]),
     ).toEqual([["button", "Add to cart"]]);
   });
 
-  it("drops social links and retains non-denylisted cross-origin links", async () => {
+  it("should drop social links and retain non-denylisted cross-origin links", async () => {
     const snapshot = await readJson<Record<string, unknown>>(
       join(fixtures, "ax_snapshot_with_social.json"),
     );
     const plan = discoverInteractions(snapshot);
+
     expect(plan.dropped_social).toContain("https://x.com/example");
     expect(plan.candidates.some((candidate) => candidate.role === "link")).toBe(
       false,
@@ -37,7 +39,7 @@ describe("interaction discovery", () => {
     expect(plan.cross_origin_candidates).toContain("https://partner.com/login");
   });
 
-  it("discovers refs-shaped candidates and hover targets", () => {
+  it("should discover refs-shaped candidates and hover targets", () => {
     const snapshot = {
       refs: {
         e17: { name: "Open menu", role: "button" },
@@ -45,6 +47,7 @@ describe("interaction discovery", () => {
       },
       snapshot: '- button "Open menu" [ref=e17]\\n- link "Overview" [ref=e18]',
     };
+
     expect(
       discoverInteractions(snapshot).candidates.map((candidate) => [
         candidate.uid,
@@ -55,7 +58,7 @@ describe("interaction discovery", () => {
     expect(discoverHoverTargets(snapshot)).toEqual([17, 18]);
   });
 
-  it("excludes same-origin links outside all-pages mode", () => {
+  it("should exclude same-origin links outside all-pages mode", () => {
     const snapshot = {
       refs: {
         e4: { name: "Open navigation menu", role: "button" },
@@ -86,13 +89,14 @@ describe("interaction discovery", () => {
     ).toEqual([["button", "Open navigation menu"]]);
   });
 
-  it("ignores Next.js dev tools in discovery and hover targets", () => {
+  it("should ignore Next.js dev tools in discovery and hover targets", () => {
     const snapshot = {
       refs: {
         e4: { name: "Open navigation menu", role: "button" },
         e35: { name: "Open Next.js Dev Tools", role: "button" },
       },
     };
+
     expect(
       discoverInteractions(snapshot).candidates.map((candidate) => [
         candidate.uid,
@@ -102,7 +106,7 @@ describe("interaction discovery", () => {
     expect(discoverHoverTargets(snapshot)).toEqual([4]);
   });
 
-  it("keeps cross-origin candidates only when all-pages mode is enabled", () => {
+  it("should keep cross-origin candidates and drop social links in all-pages mode", () => {
     const snapshot = {
       nodes: [
         {
@@ -132,7 +136,7 @@ describe("interaction discovery", () => {
     expect(plan.candidates.map((candidate) => candidate.uid)).toEqual([1]);
   });
 
-  it("deduplicates by normalized role, name, expansion, and ancestors while preserving order", () => {
+  it("should deduplicate by normalized role, name, expansion, and ancestors while preserving order", () => {
     const snapshot = {
       nodes: [
         {
@@ -156,20 +160,29 @@ describe("interaction discovery", () => {
           expanded: true,
           ancestors: [["toolbar", "Main"]],
         },
+        {
+          uid: 4,
+          role: "button",
+          name: "Save",
+          expanded: false,
+          ancestors: [["dialog", "Settings"]],
+        },
       ],
     };
 
     const plan = discoverInteractions(snapshot);
 
-    expect(plan.candidates.map((candidate) => candidate.uid)).toEqual([1, 3]);
-    expect(plan.candidates[0]?.fingerprint).toEqual(expect.any(String));
-    expect(plan.candidates[1]?.fingerprint).toEqual(expect.any(String));
+    expect(plan.candidates).toEqual([
+      expect.objectContaining({ uid: 1, fingerprint: expect.any(String) }),
+      expect.objectContaining({ uid: 3, fingerprint: expect.any(String) }),
+      expect.objectContaining({ uid: 4, fingerprint: expect.any(String) }),
+    ]);
     expect(plan.candidates[0]?.fingerprint).not.toBe(
       plan.candidates[1]?.fingerprint,
     );
   });
 
-  it("returns empty plans and hover targets for malformed snapshots", () => {
+  it("should return empty plans and hover targets for malformed snapshots", () => {
     for (const snapshot of [
       {},
       { nodes: null, refs: ["not-a-node"] },

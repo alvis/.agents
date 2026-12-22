@@ -8,8 +8,6 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { checkLedger, exitIfCommand, main } from "./claims-check.ts";
 
-import type { Finding } from "./claims-check.ts";
-
 type Fields = Readonly<Record<string, string>>;
 
 const SCRIPT = resolve(import.meta.dirname, "claims-check.ts");
@@ -1001,10 +999,9 @@ claims:
       ["a control without a sha256", { ...PROVED, verification: records({ counterexample_search: EXHAUSTED }), evidence: `[${PROGRAM_ENTRY}, {key: control, path: notes/control.md}, ${ALIGNMENT_ENTRY}]` }],
       ["a search program without a sha256", { ...PROVED, verification: records({ counterexample_search: EXHAUSTED }), evidence: `[{key: program, path: checks/search.py}, ${CONTROL_ENTRY}, ${ALIGNMENT_ENTRY}]` }],
       ["a report in the same file as the proof", { ...PROVED, evidence: `[${PROOF_ENTRY}, ${PROOF_ENTRY.replace("key: proof, path: notes", "key: audit, path: ./notes")}]` }],
-          ])("should reject %s", (_, claim) => {
+    ])("should reject %s", (_, claim) => {
       expect(check(ledger(claim))).toEqual(["C-0003 R18"]);
     });
-
   });
 
   describe("R19 true needs proof-grade evidence", () => {
@@ -1317,11 +1314,12 @@ describe("fn:main", () => {
 
 describe("fn:exitIfCommand", () => {
   it("should exit with the validator's code when run as the command", () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
-
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exited with ${code}`);
+    });
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    exitIfCommand(true, ["--help"]);
 
+    expect(() => exitIfCommand(true, ["--help"])).toThrow("exited with 0");
     expect(exit.mock.calls).toEqual([[0]]);
   });
 });

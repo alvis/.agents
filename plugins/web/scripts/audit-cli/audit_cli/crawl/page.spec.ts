@@ -8,216 +8,201 @@ import {
 } from "./page";
 import { CrawlQueue } from "./queue";
 
+import type { Mock } from "vitest";
+import type { BrowserDriver } from "../drive/browser";
+import type { AuditServer, injectAndRun } from "../drive/inject";
 import type { ViewportSpec } from "./page";
 
+const PAGE_URL = "http://127.0.0.1:3200/";
 const SUCCESS = { stdout: "", stderr: "", exitCode: 0 };
-
-class FakeDriver {
-  calls: unknown[][] = [];
-  fail_wait = false;
-  eval_value = "false";
-  resize(width: number, height: number) {
-    this.calls.push(["resize", width, height]);
-    return SUCCESS;
-  }
-  navigate(url: string) {
-    this.calls.push(["navigate", url]);
-    return SUCCESS;
-  }
-  wait_for_fn(expression: string, options?: { timeout_ms?: number }) {
-    this.calls.push(["wait_for_fn", expression, options?.timeout_ms]);
-    if (this.fail_wait && expression.includes("scrollY"))
-      throw new BrowserDriverError("scroll did not return to top");
-    return SUCCESS;
-  }
-  snapshot() {
-    this.calls.push(["snapshot"]);
-    return { refs: { e4: { name: "Open navigation menu", role: "button" } } };
-  }
-  get_url() {
-    this.calls.push(["get_url"]);
-    return "http://127.0.0.1:3200/";
-  }
-  click(uid: number) {
-    this.calls.push(["click", uid]);
-    return SUCCESS;
-  }
-  hover(target: number | string) {
-    this.calls.push(["hover", target]);
-    return SUCCESS;
-  }
-  evaluate(_expression: string) {
-    this.calls.push(["evaluate", _expression]);
-    return {
-      stdout: `[{"result":{"result":"${this.eval_value}"},"success":true}]`,
-      stderr: "",
-      exitCode: 0,
-    };
-  }
-  press(_key: string) {
-    this.calls.push(["press", _key]);
-    return SUCCESS;
-  }
-  reload() {
-    this.calls.push(["reload"]);
-    return SUCCESS;
-  }
-}
-
-const viewport: ViewportSpec = {
+const REPORT = { categories: { text: { issues: [] } } };
+const VIEWPORT: ViewportSpec = {
   label: "Mobile 390x844",
   kind: "mobile",
   width: 390,
   height: 844,
 };
 
-describe("page audit stateful probes", () => {
-  it("reports missing modal backdrop blur", () => {
-    const driver = new FakeDriver();
-    expect(
-      _probe_modal_backdrop(driver as never, { selector_hint: "modal@e4" }),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ ruleId: "DES-MODA-04" }),
-      ]),
-    );
+const auditServer = {
+  host: "127.0.0.1",
+  port: 0,
+  scripts_dir: "",
+} satisfies Partial<AuditServer> as Partial<AuditServer> as AuditServer;
+
+/** builds a driver and an audit runner that record every action in one ordered list */
+function createSession(
+  options: { evaluated?: string; failScrollWait?: boolean } = {},
+): {
+  audit_runner: Mock<typeof injectAndRun>;
+  calls: unknown[][];
+  driver: BrowserDriver;
+  queue: CrawlQueue;
+} {
+  const { evaluated = "false", failScrollWait = false } = options;
+  const calls: unknown[][] = [];
+  const record = (...call: unknown[]) => {
+    calls.push(call);
+    return SUCCESS;
+  };
+  const driver = {
+    resize: (width, height) => record("resize", width, height),
+    navigate: (url) => record("navigate", url),
+    wait_for_fn: (expression, wait) => {
+      record("wait_for_fn", expression, wait?.timeout_ms);
+      if (failScrollWait && expression.includes("scrollY"))
+        throw new BrowserDriverError("scroll did not return to top");
+      return SUCCESS;
+    },
+    snapshot: () => {
+      record("snapshot");
+      return { refs: { e4: { name: "Open navigation menu", role: "button" } } };
+    },
+    get_url: () => {
+      record("get_url");
+      return PAGE_URL;
+    },
+    click: (uid) => record("click", uid),
+    hover: (target) => record("hover", target),
+    evaluate: (expression) => ({
+      ...record("evaluate", expression),
+      stdout: `[{"result":{"result":"${evaluated}"},"success":true}]`,
+    }),
+    press: (key) => record("press", key),
+    reload: () => record("reload"),
+  } satisfies Partial<BrowserDriver>;
+  const audit_runner = vi.fn<typeof injectAndRun>(async () => {
+    record("audit");
+    return REPORT;
   });
 
-  it("accepts a visible blurred modal backdrop", () => {
-    const driver = new FakeDriver();
-    driver.eval_value = "true";
+  return {
+    audit_runner,
+    calls,
+    driver: driver as Partial<BrowserDriver> as BrowserDriver,
+    queue: new CrawlQueue({ origin: "http://127.0.0.1:3200" }),
+  };
+}
+
+describe("page audit stateful probes", () => {
+  it("should report missing modal backdrop blur", () => {
+    const { driver } = createSession();
+
     expect(
-      _probe_modal_backdrop(driver as never, { selector_hint: "modal@e4" }),
+      _probe_modal_backdrop(driver, { selector_hint: "modal@e4" }),
+    ).toEqual([expect.objectContaining({ ruleId: "DES-MODA-04" })]);
+  });
+
+  it("should accept a visible blurred modal backdrop", () => {
+    const { driver } = createSession({ evaluated: "true" });
+
+    expect(
+      _probe_modal_backdrop(driver, { selector_hint: "modal@e4" }),
     ).toEqual([]);
   });
 
-  it("reports a home logo that fails to return to the top", () => {
-    const driver = new FakeDriver();
-    driver.fail_wait = true;
-    driver.eval_value = "true";
+  it("should report a home logo that fails to return to the top", () => {
+    const { driver } = createSession({
+      evaluated: "true",
+      failScrollWait: true,
+    });
+
     expect(
-      _probe_home_logo_behavior(driver as never, {
-        current_url: "http://127.0.0.1:3200/",
+      _probe_home_logo_behavior(driver, {
+        current_url: PAGE_URL,
         selector_hint: "header-home-link",
       }),
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ ruleId: "DES-NAVI-04" }),
-      ]),
-    );
+    ).toEqual([expect.objectContaining({ ruleId: "DES-NAVI-04" })]);
   });
 
-  it("clears hover before the follow-up audit", async () => {
-    const driver = new FakeDriver();
-    const queue = new CrawlQueue({ origin: "http://127.0.0.1:3200" });
-    const inject = vi
-      .fn()
-      .mockReturnValue({ categories: { text: { issues: [] } } });
-    const result = await auditPage(
-      driver as never,
-      { host: "127.0.0.1", port: 0, scripts_dir: "" } as never,
-      queue,
-      "http://127.0.0.1:3200/",
-      [viewport],
-      {
-        all_pages: false,
-        same_origin_host: "127.0.0.1:3200",
-        audit_runner: inject as never,
-      },
+  it("should clear hover between a click and its follow-up audit", async () => {
+    const { audit_runner, calls, driver, queue } = createSession();
+
+    await auditPage(driver, auditServer, queue, PAGE_URL, [VIEWPORT], {
+      all_pages: false,
+      same_origin_host: "127.0.0.1:3200",
+      audit_runner,
+    });
+
+    const audits = calls.flatMap(([action], at) =>
+      action === "audit" ? [at] : [],
     );
-    expect(result).toBeDefined();
-    expect(inject).toHaveBeenCalledTimes(2);
-    const click = driver.calls.findIndex((call) => call[0] === "click");
-    const hover = driver.calls.findIndex(
-      (call) => call[0] === "hover" && call[1] === "body",
-    );
-    expect(hover).toBeGreaterThan(click);
+
+    expect(audits).toHaveLength(2);
+    expect(
+      calls
+        .slice(...audits)
+        .filter(([action]) => action === "click" || action === "hover"),
+    ).toEqual([
+      ["click", 4],
+      ["hover", "body"],
+    ]);
   });
 
-  it("skips hover and preserves quick-scope structural results", async () => {
-    const driver = new FakeDriver();
-    const queue = new CrawlQueue({ origin: "http://127.0.0.1:3200" });
-    const inject = vi.fn().mockReturnValue({
-      categories: { text: { issues: [] } },
+  it("should skip hover and preserve quick-scope structural results", async () => {
+    const { audit_runner, calls, driver, queue } = createSession({
+      evaluated: String.raw`{\"color\":\"red\"}`,
     });
 
     const result = await auditPage(
-      driver as never,
-      { host: "127.0.0.1", port: 0, scripts_dir: "" } as never,
+      driver,
+      auditServer,
       queue,
-      "http://127.0.0.1:3200/",
-      [viewport],
-      { scope: "quick", audit_runner: inject as never },
+      PAGE_URL,
+      [VIEWPORT],
+      { scope: "quick", audit_runner },
     );
 
     expect(result).toMatchObject({
-      url: "http://127.0.0.1:3200/",
+      url: PAGE_URL,
+      viewport_reports: { "Mobile 390x844": REPORT },
       anchor_urls: [],
       bonus_urls: [],
       hover_findings: [],
       modal_findings: [],
     });
-    expect(result.viewport_reports).toHaveProperty("Mobile 390x844");
-    expect(inject).toHaveBeenCalledTimes(2);
-    expect(
-      driver.calls.some((call) => call[0] === "hover" && call[1] !== "body"),
-    ).toBe(false);
+    expect(audit_runner).toHaveBeenCalledTimes(2);
+    expect(calls.filter(([action]) => action === "hover")).toEqual([
+      ["hover", "body"],
+    ]);
   });
 
-  it("fails immediately when baseline injection is rejected", async () => {
-    const driver = new FakeDriver();
-    const queue = new CrawlQueue({ origin: "http://127.0.0.1:3200" });
-    const injectionFailure = new BrowserDriverError(
-      "baseline injection failed",
+  it("should fail immediately when baseline injection is rejected", async () => {
+    const { audit_runner, calls, driver, queue } = createSession();
+    audit_runner.mockRejectedValue(
+      new BrowserDriverError("baseline injection failed"),
     );
-    const inject = vi.fn().mockRejectedValue(injectionFailure);
 
     await expect(
-      auditPage(
-        driver as never,
-        { host: "127.0.0.1", port: 0, scripts_dir: "" } as never,
-        queue,
-        "http://127.0.0.1:3200/",
-        [viewport],
-        { audit_runner: inject as never },
-      ),
+      auditPage(driver, auditServer, queue, PAGE_URL, [VIEWPORT], {
+        audit_runner,
+      }),
     ).rejects.toThrow("baseline injection failed");
-    expect(inject).toHaveBeenCalledTimes(1);
-    expect(driver.calls).not.toEqual(
-      expect.arrayContaining([
-        expect.arrayContaining(["evaluate"]),
-        expect.arrayContaining(["click"]),
-        expect.arrayContaining(["snapshot"]),
-      ]),
-    );
+
+    expect(audit_runner).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual([
+      ["resize", 390, 844],
+      ["navigate", PAGE_URL],
+      ["wait_for_fn", expect.any(String), expect.any(Number)],
+    ]);
   });
 
-  it("fails immediately when follow-up injection is rejected", async () => {
-    const driver = new FakeDriver();
-    const queue = new CrawlQueue({ origin: "http://127.0.0.1:3200" });
-    const followUpFailure = new BrowserDriverError(
-      "follow-up injection failed",
-    );
-    let rejectedAt = -1;
-    const inject = vi
-      .fn()
-      .mockImplementationOnce(() => SUCCESS as never)
-      .mockImplementationOnce(() => {
-        rejectedAt = driver.calls.length;
-        return Promise.reject(followUpFailure) as never;
-      });
+  it("should fail immediately when follow-up injection is rejected", async () => {
+    const { audit_runner, calls, driver, queue } = createSession();
+    audit_runner.mockResolvedValueOnce(REPORT).mockImplementationOnce(() => {
+      calls.push(["rejected audit"]);
+      return Promise.reject(
+        new BrowserDriverError("follow-up injection failed"),
+      );
+    });
+
     await expect(
-      auditPage(
-        driver as never,
-        { host: "127.0.0.1", port: 0, scripts_dir: "" } as never,
-        queue,
-        "http://127.0.0.1:3200/",
-        [viewport],
-        { scope: "quick", audit_runner: inject as never },
-      ),
+      auditPage(driver, auditServer, queue, PAGE_URL, [VIEWPORT], {
+        scope: "quick",
+        audit_runner,
+      }),
     ).rejects.toThrow("follow-up injection failed");
-    expect(inject).toHaveBeenCalledTimes(2);
-    expect(rejectedAt).toBeGreaterThan(0);
-    expect(driver.calls.slice(rejectedAt)).toEqual([]);
+
+    expect(audit_runner).toHaveBeenCalledTimes(2);
+    expect(calls.at(-1)).toEqual(["rejected audit"]);
   });
 });

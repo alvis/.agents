@@ -1,72 +1,42 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BunFile } from "bun";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-const sharpHarness = vi.hoisted(() => {
-  const pipeline = {
-    flatten: vi.fn(),
-    toFormat: vi.fn(),
-    toBuffer: vi.fn(),
-  };
-  return { entry: vi.fn(), pipeline };
-});
-
-let mockedGoogleClient: unknown;
-let googleConstructorError: unknown;
-vi.mock(
-  "@google/genai@1",
-  () => ({
-    GoogleGenAI: class {
-      constructor() {
-        if (googleConstructorError) throw googleConstructorError;
-        return mockedGoogleClient;
-      }
-    },
-  }),
-  { virtual: true },
-);
-vi.mock("sharp@0.34", () => ({ default: sharpHarness.entry }), {
-  virtual: true,
-});
-
+import { _generate_one_with_retries } from "../../helpers";
+import { captureStderr, createRoot } from "../../test-support";
 import {
   NanoBananaProvider,
   _convert_format,
   _extract_images_from_response,
 } from "./nano-banana";
-import { ImagineError } from "../base";
-import { _generate_one_with_retries } from "../../helpers";
 
-const roots: string[] = [];
+const { construct, generateContent, sharp } = vi.hoisted(() => ({
+  construct: vi.fn(),
+  generateContent: vi.fn(),
+  sharp: vi.fn(),
+}));
 
-/** stands in for `Bun.file`, whose real reader is a Bun runtime handle. */
-function fakeFile(path: string): BunFile {
-  return new Blob([readFileSync(path)], {
-    type: "image/png",
-  }) as Partial<BunFile> as BunFile;
+vi.mock("@google/genai@1", () => ({
+  GoogleGenAI: class {
+    models = { generateContent };
+    constructor() {
+      construct();
+    }
+  },
+}));
+
+vi.mock("sharp@0.34", () => ({ default: sharp }));
+
+/** builds a response carrying one base64 image */
+function createResponse(data: string): object {
+  return { candidates: [{ content: { parts: [{ inlineData: { data } }] } }] };
 }
 
-beforeEach(() => {
-  vi.spyOn(Bun, "file").mockImplementation((path) => fakeFile(String(path)));
-  googleConstructorError = undefined;
-  sharpHarness.pipeline.flatten.mockReturnValue(sharpHarness.pipeline);
-  sharpHarness.pipeline.toFormat.mockReturnValue(sharpHarness.pipeline);
-  sharpHarness.pipeline.toBuffer.mockResolvedValue(Uint8Array.from([6, 5, 4]));
-  sharpHarness.entry.mockReturnValue(sharpHarness.pipeline);
-});
-
-afterEach(async () => {
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
-});
-
 describe("Google image generation", () => {
-  it("exposes model defaults and maps OpenAI sizes into config and dry-run payloads", () => {
+  it("should expose model defaults and map OpenAI sizes into config and dry-run payloads", () => {
     const provider = new NanoBananaProvider();
+
     expect(provider._build_config({ size: "1536x1024" })).toEqual({
       responseModalities: ["IMAGE"],
       imageConfig: { aspectRatio: "3:2", imageSize: "1K" },
@@ -86,9 +56,8 @@ describe("Google image generation", () => {
     });
   });
 
-  it("builds ordered reference, edit, and prompt contents with file parts", async () => {
-    const root = await mkdtemp(join(tmpdir(), "google-provider-"));
-    roots.push(root);
+  it("should build ordered reference, edit, and prompt contents with file parts", async () => {
+    const root = await createRoot();
     const reference = join(root, "reference.bin");
     const image = join(root, "image.bin");
     await writeFile(reference, Uint8Array.from([1, 2]));
@@ -101,39 +70,34 @@ describe("Google image generation", () => {
       mask: join(root, "mask.bin"),
     });
 
-    expect(contents).toHaveLength(3);
-    expect(contents[0]).toMatchObject({
-      inlineData: { data: expect.any(String) },
-    });
-    expect(contents[1]).toMatchObject({
-      inlineData: { data: expect.any(String) },
-    });
-    expect(contents[2]).toEqual({ text: "opaque prompt" });
-    expect(
-      Buffer.from(String(contents[0]?.inlineData?.data), "base64"),
-    ).toHaveLength(2);
-    expect(
-      Buffer.from(String(contents[1]?.inlineData?.data), "base64"),
-    ).toHaveLength(3);
+    expect(contents).toEqual([
+      {
+        inlineData: {
+          data: Buffer.from([1, 2]).toString("base64"),
+          mimeType: expect.any(String),
+        },
+      },
+      {
+        inlineData: {
+          data: Buffer.from([3, 4, 5]).toString("base64"),
+          mimeType: expect.any(String),
+        },
+      },
+      { text: "opaque prompt" },
+    ]);
   });
 
-  it("extracts response images and preserves png base64 while classifying failures", async () => {
+  it("should extract response images and preserve png base64 while classifying failures", async () => {
     const encoded = Buffer.from([9, 8, 7]).toString("base64");
+
     await expect(
-      _extract_images_from_response(
-        {
-          candidates: [
-            { content: { parts: [{ inlineData: { data: encoded } }] } },
-          ],
-        },
-        "png",
-      ),
+      _extract_images_from_response(createResponse(encoded), "png"),
     ).resolves.toEqual([encoded]);
     await expect(_extract_images_from_response({}, "png")).rejects.toThrow(
       "No candidates in Google API response",
     );
     const cause = new Error("sharp conversion failed");
-    sharpHarness.entry.mockImplementationOnce(() => {
+    sharp.mockImplementationOnce(() => {
       throw cause;
     });
     await expect(
@@ -145,68 +109,43 @@ describe("Google image generation", () => {
   });
 
   it("should request the default model once per requested image", async () => {
-    const client = {
-      models: {
-        generateContent: vi.fn().mockResolvedValue({
-          candidates: [
-            {
-              content: {
-                parts: [
-                  { inlineData: { data: Buffer.from([1]).toString("base64") } },
-                ],
-              },
-            },
-          ],
-        }),
-      },
-    };
-    mockedGoogleClient = client;
+    const encoded = Buffer.from([1]).toString("base64");
+    generateContent.mockResolvedValue(createResponse(encoded));
     const provider = new NanoBananaProvider();
 
     await expect(
       provider.generate("opaque prompt", { n: 2 }),
-    ).resolves.toHaveLength(2);
-    expect(client.models.generateContent).toHaveBeenCalledTimes(2);
-    expect(client.models.generateContent).toHaveBeenCalledWith(
-      expect.objectContaining({ model: "gemini-3.1-flash-image-preview" }),
-    );
+    ).resolves.toEqual([encoded, encoded]);
+    const request = expect.objectContaining({
+      model: "gemini-3.1-flash-image-preview",
+    });
+    expect(generateContent.mock.calls).toEqual([[request], [request]]);
   });
 
   it("should warn per failed call when every concurrent call fails", async () => {
-    const client = {
-      models: {
-        generateContent: vi
-          .fn()
-          .mockRejectedValue(new Error("provider unavailable")),
-      },
-    };
-    mockedGoogleClient = client;
-    const stderr = vi
-      .spyOn(process.stderr, "write")
-      .mockImplementation(() => true);
+    generateContent.mockRejectedValue(new Error("provider unavailable"));
+    const readStderr = captureStderr();
     const provider = new NanoBananaProvider();
 
     await expect(provider.generate("opaque prompt", { n: 2 })).rejects.toThrow(
       "All concurrent generation calls failed",
     );
-    expect(stderr).toHaveBeenCalledWith(
-      expect.stringMatching(/1\/2.*provider unavailable/),
+    expect(readStderr()).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/1\/2.*provider unavailable/),
+        expect.stringMatching(/2\/2.*provider unavailable/),
+      ]),
     );
   });
 
-  it("surfaces the provider's own failure on the default n=1 path without wrapping", async () => {
+  it("should surface the provider's own failure on the default n=1 path without wrapping", async () => {
     const failure = new Error("429 RESOURCE_EXHAUSTED: quota exceeded");
-    const client = {
-      models: { generateContent: vi.fn().mockRejectedValue(failure) },
-    };
-    mockedGoogleClient = client;
-    const stderr = vi
-      .spyOn(process.stderr, "write")
-      .mockImplementation(() => true);
+    generateContent.mockRejectedValue(failure);
+    const readStderr = captureStderr();
     const provider = new NanoBananaProvider();
 
     await expect(provider.generate("opaque prompt", {})).rejects.toBe(failure);
-    expect(stderr).not.toHaveBeenCalled();
+    expect(readStderr()).toEqual([]);
   });
 
   it("should engage the shared retry helper on a rate-limited default-n call", async () => {
@@ -214,27 +153,11 @@ describe("Google image generation", () => {
     const failure = Object.assign(new Error("429 Too Many Requests"), {
       retry_after: 0,
     });
-    const client = {
-      models: {
-        generateContent: vi
-          .fn()
-          .mockRejectedValueOnce(failure)
-          .mockResolvedValueOnce({
-            candidates: [
-              { content: { parts: [{ inlineData: { data: encoded } }] } },
-            ],
-          }),
-      },
-    };
-    mockedGoogleClient = client;
-    const stderr = vi
-      .spyOn(process.stderr, "write")
-      .mockImplementation(() => true);
-    const sleeps: number[] = [];
-    vi.spyOn(Bun, "sleep").mockImplementation((ms) => {
-      sleeps.push(ms as number);
-      return Promise.resolve();
-    });
+    generateContent
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce(createResponse(encoded));
+    const readStderr = captureStderr();
+    const sleep = vi.spyOn(Bun, "sleep").mockResolvedValue();
     const provider = new NanoBananaProvider();
 
     await expect(
@@ -248,47 +171,36 @@ describe("Google image generation", () => {
         },
       ),
     ).resolves.toEqual([encoded]);
-    expect(client.models.generateContent).toHaveBeenCalledTimes(2);
-    expect(sleeps).toEqual([0]);
-    expect(stderr).toHaveBeenCalledWith(
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(sleep.mock.calls).toEqual([[0]]);
+    expect(readStderr()).toContainEqual(
       expect.stringContaining("[job 1/1] attempt 1/2 failed"),
     );
   });
 
   it("should keep partial successes across concurrent calls while warning per failure", async () => {
     const encoded = Buffer.from([5]).toString("base64");
-    let calls = 0;
-    const client = {
-      models: {
-        generateContent: vi.fn(() =>
-          ++calls === 1
-            ? Promise.reject(new Error("call one failed"))
-            : Promise.resolve({
-                candidates: [
-                  { content: { parts: [{ inlineData: { data: encoded } }] } },
-                ],
-              }),
-        ),
-      },
-    };
-    mockedGoogleClient = client;
-    const stderr = vi
-      .spyOn(process.stderr, "write")
-      .mockImplementation(() => true);
+    generateContent
+      .mockRejectedValueOnce(new Error("call one failed"))
+      .mockResolvedValueOnce(createResponse(encoded));
+    const readStderr = captureStderr();
     const provider = new NanoBananaProvider();
 
     await expect(provider.generate("opaque prompt", { n: 2 })).resolves.toEqual(
       [encoded],
     );
-    expect(client.models.generateContent).toHaveBeenCalledTimes(2);
-    expect(stderr).toHaveBeenCalledWith(
+    expect(generateContent).toHaveBeenCalledTimes(2);
+    expect(readStderr()).toContainEqual(
       expect.stringMatching(/1\/2.*call one failed/),
     );
   });
 
-  it("propagates raw client-construction failures instead of an install diagnostic", async () => {
+  it("should propagate raw client-construction failures instead of an install diagnostic", async () => {
     const failure = new Error("constructor exploded");
-    googleConstructorError = failure;
+    construct.mockImplementation(() => {
+      throw failure;
+    });
+
     await expect(
       new NanoBananaProvider().generate("opaque prompt", {}),
     ).rejects.toBe(failure);

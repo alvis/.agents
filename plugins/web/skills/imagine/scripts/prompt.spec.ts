@@ -1,8 +1,7 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { ImagineError } from "./providers/base";
 import {
@@ -10,17 +9,11 @@ import {
   _augment_prompt_fields,
   _read_prompt,
 } from "./prompt";
+import { createRoot } from "./test-support";
 
 describe("imagine prompt assembly", () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  });
-
-  it("enforces prompt source exclusivity and trims prompt files", async () => {
-    const root = await mkdtemp(join(tmpdir(), "imagine-prompt-"));
-    roots.push(root);
+  it("should enforce prompt source exclusivity and trim prompt files", async () => {
+    const root = await createRoot();
     const file = join(root, "prompt.txt");
     await writeFile(file, "  opaque prompt source  \n");
 
@@ -33,7 +26,7 @@ describe("imagine prompt assembly", () => {
     expect(() => _read_prompt(null, null)).toThrow("Missing prompt");
   });
 
-  it("extracts every declared prompt field and augments in stable order", () => {
+  it("should augment a prompt with every declared field in a stable order", () => {
     const args = {
       augment: true,
       use_case: "marketing",
@@ -48,6 +41,7 @@ describe("imagine prompt assembly", () => {
       constraints: "clean",
       negative: "noise",
     };
+
     expect(_augment_prompt(args, "opaque request")).toBe(
       [
         "Use case: marketing",
@@ -66,8 +60,9 @@ describe("imagine prompt assembly", () => {
     );
   });
 
-  it("keeps references under no-augment and omits empty fields", () => {
+  it("should keep references under no-augment and omit empty fields", () => {
     const fields = { scene: "", text: "", style: "editorial" };
+
     expect(
       _augment_prompt_fields(false, "opaque request", fields, {
         references: ["opaque-reference.bin"],

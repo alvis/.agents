@@ -1,19 +1,22 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AuditServer, injectAndRun, serveAuditScripts } from "./inject";
+import { injectAndRun, serveAuditScripts } from "./inject";
 
 import type { BrowserDriver } from "./browser";
+import type { AuditServer } from "./inject";
+
+const SUCCESS = { stdout: "", stderr: "", exitCode: 0 };
 
 async function startServer(root: string): Promise<AuditServer> {
   return await serveAuditScripts(root);
 }
 
 describe("audit script server", () => {
-  it("binds an isolated localhost server and serves files by path", async () => {
+  it("should bind an isolated localhost server and serve files by path", async () => {
     const root = await mkdtemp(join(tmpdir(), "audit-inject-"));
     await writeFile(join(root, "probe.js"), "ignored fixture payload");
     const server = await startServer(root);
@@ -36,7 +39,7 @@ describe("audit script server", () => {
     }
   });
 
-  it("stops serving after close and does not share ports between live servers", async () => {
+  it("should stop serving after close and not share ports between live servers", async () => {
     const firstRoot = await mkdtemp(join(tmpdir(), "audit-inject-one-"));
     const secondRoot = await mkdtemp(join(tmpdir(), "audit-inject-two-"));
     const first = await startServer(firstRoot);
@@ -60,17 +63,19 @@ describe("audit script server", () => {
     }
   });
 
-  it("rejects traversal paths and encoded traversal without exposing files", async () => {
+  it("should refuse a path that climbs out of the served folder to a file that exists", async () => {
     const root = await mkdtemp(join(tmpdir(), "audit-inject-traversal-"));
-    const server = await startServer(root);
+    const scripts = join(root, "scripts");
+    await mkdir(scripts);
+    await writeFile(join(root, "outside.txt"), "not for serving");
+    const server = await startServer(scripts);
 
     try {
-      for (const path of ["/../package.json", "/%2e%2e/package.json"]) {
-        const response = await fetch(
-          `http://${server.host}:${server.port}${path}`,
-        );
-        expect(response.status).toBe(404);
-      }
+      // fetch resolves a plain or encoded `..` segment itself, so only an encoded slash carries one to the server
+      const response = await fetch(
+        `http://${server.host}:${server.port}/..%2foutside.txt`,
+      );
+      expect(response.status).toBe(404);
     } finally {
       await server.close();
       await rm(root, { force: true, recursive: true });
@@ -80,23 +85,22 @@ describe("audit script server", () => {
 
 describe("audit script injection", () => {
   it("should wait for each injected script before running the aggregator and return its JSON", async () => {
-    const server = {
-      host: "127.0.0.1",
-      port: 19001,
-      scripts_dir: "/tmp/audit",
-    } as AuditServer;
+    const server = { host: "127.0.0.1", port: 19001 } as const;
     const calls: string[] = [];
     const driver = {
       evaluate(expression: string) {
         calls.push(`evaluate:${expression}`);
         if (expression.includes("runDesignAudit")) {
-          return { stdout: '[{"result":{"result":"{\\"score\\":82}"}}]' };
+          return {
+            ...SUCCESS,
+            stdout: '[{"result":{"result":"{\\"score\\":82}"}}]',
+          };
         }
-        return { stdout: "" };
+        return SUCCESS;
       },
       wait_for_fn(expression: string) {
         calls.push(`wait:${expression}`);
-        return { stdout: "" };
+        return SUCCESS;
       },
     } satisfies Pick<BrowserDriver, "evaluate" | "wait_for_fn">;
 
@@ -120,15 +124,14 @@ describe("audit script injection", () => {
     );
   });
 
-  it("rejects a non-object aggregator result", async () => {
-    const server = {
-      host: "127.0.0.1",
-      port: 19002,
-      scripts_dir: "/tmp/audit",
-    } as AuditServer;
+  it("should reject a non-object aggregator result", async () => {
+    const server = { host: "127.0.0.1", port: 19002 } as const;
     const driver = {
-      evaluate: () => ({ stdout: '[{"result":{"result":"[]"}}]' }),
-      wait_for_fn: () => ({ stdout: "" }),
+      evaluate: () => ({
+        ...SUCCESS,
+        stdout: '[{"result":{"result":"[]"}}]',
+      }),
+      wait_for_fn: () => SUCCESS,
     } satisfies Pick<BrowserDriver, "evaluate" | "wait_for_fn">;
 
     await expect(
@@ -139,7 +142,7 @@ describe("audit script injection", () => {
     ).rejects.toThrow();
   });
 
-  it("stops the sequence when a driver evaluation fails", async () => {
+  it("should stop the sequence when a driver evaluation fails", async () => {
     const calls: string[] = [];
     const driver = {
       evaluate(expression: string) {
@@ -148,7 +151,7 @@ describe("audit script injection", () => {
       },
       wait_for_fn(expression: string) {
         calls.push(`wait:${expression}`);
-        return { stdout: "" };
+        return SUCCESS;
       },
     } satisfies Pick<BrowserDriver, "evaluate" | "wait_for_fn">;
 

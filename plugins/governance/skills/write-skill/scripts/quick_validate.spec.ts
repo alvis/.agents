@@ -1,15 +1,9 @@
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   discoverSkills,
@@ -21,261 +15,11 @@ import {
 import type { MockInstance } from "vitest";
 import type { PolicyIssue } from "./quick_validate.ts";
 
-class TestGlob {
-  public constructor(private readonly pattern: string) {}
-
-  public *scanSync(options: {
-    cwd: string;
-    absolute?: boolean;
-    onlyFiles?: boolean;
-    dot?: boolean;
-  }): Generator<string> {
-    const visit = function* (directory: string): Generator<string> {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        const path = resolve(directory, entry.name);
-        if (entry.isDirectory()) yield* visit(path);
-        else yield path;
-      }
-    };
-    for (const path of visit(options.cwd)) {
-      const relativePath = path.slice(options.cwd.length + 1);
-      if (
-        this.pattern === "*/.claude-plugin/plugin.json" &&
-        !/^[^/]+\/\.claude-plugin\/plugin\.json$/.test(relativePath)
-      )
-        continue;
-      yield options.absolute ? path : relativePath;
-    }
-  }
-}
-
-let spawnSync: MockInstance;
-
-beforeEach(() => {
-  vi.spyOn(Bun, "Glob").mockImplementation(function (pattern: string) {
-    return new TestGlob(pattern);
-  } as Partial<typeof Bun.Glob> as typeof Bun.Glob);
-  spawnSync = vi.spyOn(Bun, "spawnSync").mockImplementation(() => {
-    throw new Error("Bun.spawnSync called with no configured result");
-  });
-});
-
-let roots: string[] = [];
-
-async function temporaryRoot(): Promise<string> {
-  const root = await mkdtemp(resolve(tmpdir(), "quick-validate-"));
-  roots.push(root);
-  return root;
-}
-
-function write(path: string, text = ""): string {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
-  return path;
-}
-
-function skill(
-  root: string,
-  name: string,
-  description: string,
-  body: string,
-  model = "capable",
-  effort = "deliberate",
-): string {
-  return write(
-    resolve(root, "skills", name, "SKILL.md"),
-    `---\nname: ${name}\ndescription: "${description}"\nrequirements:\n  model: ${model}\n  effort: ${effort}\n---\n\n${body}\n`,
-  );
-}
-
-function rawSkill(root: string, frontmatter: string): string {
-  return write(
-    resolve(root, "skills/shared/SKILL.md"),
-    `---\n${frontmatter}\n---\n\n# Shared\n\n## Workflow\n\nDo the work.\n`,
-  );
-}
-
-function errors(path: string, portable = false): PolicyIssue[] {
-  return validatePolicy(path, { portable }).errors;
-}
-
-afterEach(() => {
-  for (const root of roots) rmSync(root, { recursive: true, force: true });
-  roots = [];
-});
-
-describe("skill discovery and basic policy", () => {
-  it("discovers skills from plugins directory", async () => {
-    const root = await temporaryRoot();
-    const first = skill(
-      resolve(root, "plugins/one"),
-      "first",
-      "Use when creating a focused reusable capability for a known workflow.",
-      "# First\n\n## Workflow\n\nDo the work.",
-    );
-    const second = skill(
-      resolve(root, "plugins/two"),
-      "second",
-      "Use when maintaining a focused reusable capability for an existing workflow.",
-      "# Second\n\n## Workflow\n\nDo the work.",
-    );
-    expect(discoverSkills(resolve(root, "plugins"))).toEqual([first, second]);
-  });
-});
-
 const validRequirementForms = [
   "requirements:\n  model: capable\n  effort: deliberate",
   "requirements: {model: capable, effort: deliberate}",
   "requirements:\n  {\n    model: capable,\n    effort: deliberate\n  }",
 ];
-
-function policyMessages(path: string): string[] {
-  return validatePolicy(path).errors.map((issue) => issue.message);
-}
-
-describe("portable skill minimums", () => {
-  it.each(validRequirementForms)(
-    "should accept both minimums in YAML mapping form %#",
-    async (requirements) => {
-      const root = await temporaryRoot();
-      expect(
-        policyMessages(
-          rawSkill(root, 'name: shared\ndescription: "A shared workflow with portable minimums."\n' + requirements),
-        ),
-      ).toEqual([]);
-    },
-  );
-
-  it("should accept whole-document flow frontmatter", async () => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(rawSkill(root, "{name: shared, requirements: {model: capable, effort: deliberate}}")),
-    ).toEqual([]);
-  });
-
-  it.each([
-    ["literal block scalar", "requirements: |\n  model: capable\n  effort: deliberate"],
-    ["plain scalar", "requirements: not-a-mapping\n  model: capable\n  effort: deliberate"],
-  ])("should reject %s requirements parent despite mapping-like content", async (_form, requirements) => {
-    const root = await temporaryRoot();
-    const path = rawSkill(root, "name: shared\n" + requirements);
-    expect(policyMessages(path).join(" ")).toMatch(/requirements/);
-  });
-
-  it("should reject repeated requirements parents that split model and effort", async () => {
-    const root = await temporaryRoot();
-    const path = rawSkill(
-      root,
-      "name: shared\nrequirements:\n  model: capable\nrequirements:\n  effort: deliberate",
-    );
-    expect(policyMessages(path).join(" ")).toMatch(/requirements/);
-  });
-
-  it.each([
-    ["requirements:\n  effort: deliberate", "requirements.model"],
-    ["requirements:\n  model: capable", "requirements.effort"],
-    ["requirements:\n  model: extreme\n  effort: deliberate", "requirements.model"],
-    ["requirements:\n  model: capable\n  effort: automatic", "requirements.effort"],
-    ["requirements:\n  model: [capable]\n  effort: deliberate", "requirements.model"],
-    ["requirements:\n  model: capable\n  effort: {high: true}", "requirements.effort"],
-    ["requirements: {model: capable, model: expert, effort: deliberate}", "requirements.model"],
-    ["requirements: {model: capable, effort: deliberate, effort: exhaustive}", "requirements.effort"],
-    ["requirements: {model: capable, effort: deliberate, intelligence: high}", "intelligence"],
-    ["requirements:\n  intelligence: high", "intelligence"],
-    ["requirements: {model: capable, effort: deliberate}\nmetadata: {intelligenceLevel: high}", "intelligenceLevel"],
-    ["requirements: {model: capable, effort: deliberate}\nintelligence: high", "intelligence"],
-  ])("should reject malformed, missing, duplicated, or obsolete minimum %#", async (frontmatter, field) => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)).join(" "),
-    ).toContain(field);
-  });
-
-  it.each([
-    ["metadata", "{name: shared, requirements: {model: capable, effort: deliberate}, metadata: &legacy {intelligence: high}}"],
-    ["requirements", "{name: shared, requirements: &required {model: capable, effort: deliberate}}"],
-    ["requirements", "{name: shared, requirements: *required}"],
-  ] as const)(
-    "should reject %s node references in whole-document flow frontmatter",
-    async (mapping, frontmatter) => {
-      const root = await temporaryRoot();
-      expect(policyMessages(rawSkill(root, frontmatter))).toEqual([
-        "Shared skill " + mapping + " must not use YAML node properties or aliases; use a plain mapping.",
-      ]);
-    },
-  );
-
-  it.each([
-    "metadata:\n  category: portable",
-    "metadata: {category: portable}",
-    "metadata:\n  {category: portable}",
-  ])("should allow unrelated metadata form %#", async (metadata) => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(
-        rawSkill(root, "name: shared\nrequirements: {model: capable, effort: deliberate}\n" + metadata),
-      ),
-    ).toEqual([]);
-  });
-
-  it.each([
-    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: &legacy {intelligence: high}"],
-    ["requirements", "requirements: *required"],
-  ] as const)("should reject an unsupported %s node reference", async (mapping, frontmatter) => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
-    ).toEqual([
-      "Shared skill " + mapping + " must not use YAML node properties or aliases; use a plain mapping.",
-    ]);
-  });
-});
-
-describe("adversarial YAML minimums", () => {
-  it.each([
-    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: {<<: *legacy}"],
-    ["requirements", "requirements: {model: capable, effort: deliberate, <<: *required}"],
-  ] as const)("should reject YAML merge keys in %s", async (mapping, frontmatter) => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
-    ).toEqual([
-      "Shared skill " + mapping + " must not use YAML merge keys; use a plain mapping.",
-    ]);
-  });
-
-  it.each([
-    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: {key: &legacy intelligence, *legacy: high}"],
-    ["requirements", "requirements: {model: capable, effort: deliberate, key: &legacy model, *legacy: expert}"],
-  ] as const)("should reject non-scalar keys in %s", async (mapping, frontmatter) => {
-    const root = await temporaryRoot();
-    expect(
-      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
-    ).toEqual([
-      "Shared skill " + mapping + " must use direct scalar keys; aliases and complex keys are unsupported.",
-    ]);
-  });
-
-  it.each(["'model'", '"effort"'])(
-    "should accept quoted minimum key %s",
-    async (key) => {
-      const root = await temporaryRoot();
-      const frontmatter = key.includes("model")
-        ? "requirements:\n  " + key + ": capable\n  effort: deliberate"
-        : "requirements:\n  model: capable\n  " + key + ": deliberate";
-      expect(policyMessages(rawSkill(root, "name: shared\n" + frontmatter))).toEqual([]);
-    },
-  );
-
-  it.each(["'intelligence'", '"intelligence"'])(
-    "should reject quoted legacy metadata key %s",
-    async (key) => {
-      const root = await temporaryRoot();
-      const frontmatter = "name: shared\nrequirements: {model: capable, effort: deliberate}\nmetadata:\n  " + key + ": high";
-      expect(policyMessages(rawSkill(root, frontmatter)).join(" ")).toContain("intelligence");
-    },
-  );
-});
 
 const modelKeys = [
   "model",
@@ -287,31 +31,9 @@ const modelKeys = [
   "reasoningLevel",
   "reasoning-effort",
 ];
+
 const allowedToolsMessage =
   "Shared skills must not declare allowed-tools: Codex does not support this field; shared skills inherit runtime capabilities.";
-
-describe("cross-harness root fields", () => {
-  it.each(modelKeys)("should reject native model selection field %s", async (key) => {
-    const root = await temporaryRoot();
-    const frontmatter =
-      "name: shared\n" + key + ": provider-specific\nrequirements: {model: capable, effort: deliberate}";
-    expect(policyMessages(rawSkill(root, frontmatter)).join(" ")).toMatch(/model|effort/);
-  });
-  it.each(["allowed-tools :", "'allowed-tools':", '"allowed-tools":'])(
-    "should reject allowed-tools YAML variant %s",
-    async (key) => {
-      const root = await temporaryRoot();
-      expect(
-        errors(
-          rawSkill(
-            root,
-            'name: shared\ndescription: "Use when validating shared skill metadata across supported runtime harnesses."\n' + key + " Read",
-          ),
-        ),
-      ).toEqual([{ message: allowedToolsMessage, line: 4 }]);
-    },
-  );
-});
 
 const semanticAllowedTools = [
   [
@@ -342,6 +64,7 @@ const semanticAllowedTools = [
     4,
   ],
 ] as const;
+
 const complexRoot = [
   ["name: &forbidden allowed-tools\n? *forbidden\n: Read", 3],
   ["? |-\n  allowed-tools\n: Read", 2],
@@ -349,6 +72,7 @@ const complexRoot = [
   ["{name: &forbidden allowed-tools, ? *forbidden}", 2],
   ['{"allowed-\\\n  tools": Read}', 2],
 ] as const;
+
 const unsupportedRoot = [
   ["!!map {allowed-tools: Read}", 2],
   ["&catalog {allowed-tools: Read}", 2],
@@ -365,20 +89,284 @@ const unsupportedRoot = [
   ["{defaults: &defaults {allowed-tools: Read}, <<: *defaults}", 2],
 ] as const;
 
+const officialValidation = (target: unknown): unknown[] => [
+  ["claude", "plugin", "validate", "--strict", target],
+  { stdout: "pipe", stderr: "pipe", timeout: 30_000 },
+];
+
+/** replaces the subprocess boundary; a call without a configured result fails */
+function createSpawnSync(): MockInstance {
+  return vi.spyOn(Bun, "spawnSync").mockImplementation(() => {
+    throw new Error("Bun.spawnSync called with no configured result");
+  });
+}
+
+async function temporaryRoot(): Promise<string> {
+  const root = await mkdtemp(resolve(tmpdir(), "quick-validate-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function write(path: string, text = ""): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  return path;
+}
+
+function skill(
+  root: string,
+  name: string,
+  description: string,
+  body: string,
+  model = "capable",
+  effort = "deliberate",
+): string {
+  return write(
+    resolve(root, "skills", name, "SKILL.md"),
+    `---\nname: ${name}\ndescription: "${description}"\nrequirements:\n  model: ${model}\n  effort: ${effort}\n---\n\n${body}\n`,
+  );
+}
+
+function rawSkill(root: string, frontmatter: string): string {
+  return write(
+    resolve(root, "skills/shared/SKILL.md"),
+    `---\n${frontmatter}\n---\n\n# Shared\n\n## Workflow\n\nDo the work.\n`,
+  );
+}
+
+function errors(
+  path: string,
+  options?: { portable: boolean },
+): PolicyIssue[] {
+  return validatePolicy(path, options).errors;
+}
+
+function policyMessages(
+  path: string,
+  options?: { portable: boolean },
+): string[] {
+  return errors(path, options).map(({ message }) => message);
+}
+
+describe("skill discovery and basic policy", () => {
+  it("should discover skills from plugins directory", async () => {
+    const root = await temporaryRoot();
+    const first = skill(
+      resolve(root, "plugins/one"),
+      "first",
+      "Use when creating a focused reusable capability for a known workflow.",
+      "# First\n\n## Workflow\n\nDo the work.",
+    );
+    const second = skill(
+      resolve(root, "plugins/two"),
+      "second",
+      "Use when maintaining a focused reusable capability for an existing workflow.",
+      "# Second\n\n## Workflow\n\nDo the work.",
+    );
+
+    expect(discoverSkills(resolve(root, "plugins"))).toEqual([first, second]);
+  });
+});
+
+describe("portable skill minimums", () => {
+  it.each(validRequirementForms)(
+    "should accept both minimums in YAML mapping form %#",
+    async (requirements) => {
+      const root = await temporaryRoot();
+
+      expect(
+        policyMessages(
+          rawSkill(root, 'name: shared\ndescription: "A shared workflow with portable minimums."\n' + requirements),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  it("should accept whole-document flow frontmatter", async () => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(rawSkill(root, "{name: shared, requirements: {model: capable, effort: deliberate}}")),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["literal block scalar", "requirements: |\n  model: capable\n  effort: deliberate"],
+    ["plain scalar", "requirements: not-a-mapping\n  model: capable\n  effort: deliberate"],
+  ])("should reject %s requirements parent despite mapping-like content", async (_form, requirements) => {
+    const root = await temporaryRoot();
+    const path = rawSkill(root, "name: shared\n" + requirements);
+
+    expect(policyMessages(path)).toEqual(["Shared skill requirements must be a mapping."]);
+  });
+
+  it("should reject repeated requirements parents that split model and effort", async () => {
+    const root = await temporaryRoot();
+    const path = rawSkill(
+      root,
+      "name: shared\nrequirements:\n  model: capable\nrequirements:\n  effort: deliberate",
+    );
+
+    expect(policyMessages(path)).toEqual(["Shared skills must declare exactly one requirements mapping."]);
+  });
+
+  it.each([
+    ["requirements:\n  effort: deliberate", "requirements.model"],
+    ["requirements:\n  model: capable", "requirements.effort"],
+    ["requirements:\n  model: extreme\n  effort: deliberate", "requirements.model"],
+    ["requirements:\n  model: capable\n  effort: automatic", "requirements.effort"],
+    ["requirements:\n  model: [capable]\n  effort: deliberate", "requirements.model"],
+    ["requirements:\n  model: capable\n  effort: {high: true}", "requirements.effort"],
+    ["requirements: {model: capable, model: expert, effort: deliberate}", "requirements.model"],
+    ["requirements: {model: capable, effort: deliberate, effort: exhaustive}", "requirements.effort"],
+    ["requirements: {model: capable, effort: deliberate, intelligence: high}", "intelligence"],
+    ["requirements:\n  intelligence: high", "intelligence"],
+    ["requirements: {model: capable, effort: deliberate}\nmetadata: {intelligenceLevel: high}", "intelligenceLevel"],
+    ["requirements: {model: capable, effort: deliberate}\nintelligence: high", "intelligence"],
+  ])("should reject malformed, missing, duplicated, or obsolete minimum %#", async (frontmatter, field) => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)).join(" "),
+    ).toContain(field);
+  });
+
+  it.each([
+    ["metadata", "{name: shared, requirements: {model: capable, effort: deliberate}, metadata: &legacy {intelligence: high}}"],
+    ["requirements", "{name: shared, requirements: &required {model: capable, effort: deliberate}}"],
+    ["requirements", "{name: shared, requirements: *required}"],
+  ] as const)(
+    "should reject %s node references in whole-document flow frontmatter",
+    async (mapping, frontmatter) => {
+      const root = await temporaryRoot();
+
+      expect(policyMessages(rawSkill(root, frontmatter))).toEqual([
+        "Shared skill " + mapping + " must not use YAML node properties or aliases; use a plain mapping.",
+      ]);
+    },
+  );
+
+  it.each([
+    "metadata:\n  category: portable",
+    "metadata: {category: portable}",
+    "metadata:\n  {category: portable}",
+  ])("should allow unrelated metadata form %#", async (metadata) => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(
+        rawSkill(root, "name: shared\nrequirements: {model: capable, effort: deliberate}\n" + metadata),
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: &legacy {intelligence: high}"],
+    ["requirements", "requirements: *required"],
+  ] as const)("should reject an unsupported %s node reference", async (mapping, frontmatter) => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
+    ).toEqual([
+      "Shared skill " + mapping + " must not use YAML node properties or aliases; use a plain mapping.",
+    ]);
+  });
+});
+
+describe("adversarial YAML minimums", () => {
+  it.each([
+    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: {<<: *legacy}"],
+    ["requirements", "requirements: {model: capable, effort: deliberate, <<: *required}"],
+  ] as const)("should reject YAML merge keys in %s", async (mapping, frontmatter) => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
+    ).toEqual([
+      "Shared skill " + mapping + " must not use YAML merge keys; use a plain mapping.",
+    ]);
+  });
+
+  it.each([
+    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: {key: &legacy intelligence, *legacy: high}"],
+    ["requirements", "requirements: {model: capable, effort: deliberate, key: &legacy model, *legacy: expert}"],
+  ] as const)("should reject non-scalar keys in %s", async (mapping, frontmatter) => {
+    const root = await temporaryRoot();
+
+    expect(
+      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
+    ).toEqual([
+      "Shared skill " + mapping + " must use direct scalar keys; aliases and complex keys are unsupported.",
+    ]);
+  });
+
+  it.each(["'model'", '"effort"'])(
+    "should accept quoted minimum key %s",
+    async (key) => {
+      const root = await temporaryRoot();
+      const frontmatter = key.includes("model")
+        ? "requirements:\n  " + key + ": capable\n  effort: deliberate"
+        : "requirements:\n  model: capable\n  " + key + ": deliberate";
+
+      expect(policyMessages(rawSkill(root, "name: shared\n" + frontmatter))).toEqual([]);
+    },
+  );
+
+  it.each(["'intelligence'", '"intelligence"'])(
+    "should reject quoted legacy metadata key %s",
+    async (key) => {
+      const root = await temporaryRoot();
+      const frontmatter = "name: shared\nrequirements: {model: capable, effort: deliberate}\nmetadata:\n  " + key + ": high";
+
+      expect(policyMessages(rawSkill(root, frontmatter)).join(" ")).toContain("intelligence");
+    },
+  );
+});
+
+describe("cross-harness root fields", () => {
+  it.each(modelKeys)("should reject native model selection field %s", async (key) => {
+    const root = await temporaryRoot();
+    const frontmatter =
+      "name: shared\n" + key + ": provider-specific\nrequirements: {model: capable, effort: deliberate}";
+
+    expect(policyMessages(rawSkill(root, frontmatter))).toEqual([
+      `Shared skills must not declare root ${key}; use requirements.model and requirements.effort.`,
+    ]);
+  });
+  it.each(["allowed-tools :", "'allowed-tools':", '"allowed-tools":'])(
+    "should reject allowed-tools YAML variant %s",
+    async (key) => {
+      const root = await temporaryRoot();
+
+      expect(
+        errors(
+          rawSkill(
+            root,
+            'name: shared\ndescription: "Use when validating shared skill metadata across supported runtime harnesses."\n' + key + " Read",
+          ),
+        ),
+      ).toEqual([{ message: allowedToolsMessage, line: 4 }]);
+    },
+  );
+});
+
 describe("semantic and unsupported root mapping syntax", () => {
   it.each(semanticAllowedTools)(
-    "rejects semantic allowed-tools mapping key %#",
+    "should reject semantic allowed-tools mapping key %#",
     async (frontmatter, line) => {
       const root = await temporaryRoot();
+
       expect(errors(rawSkill(root, frontmatter))).toEqual([
         { message: allowedToolsMessage, line },
       ]);
     },
   );
   it.each(complexRoot)(
-    "rejects unsupported complex root mapping key %#",
+    "should reject unsupported complex root mapping key %#",
     async (frontmatter, line) => {
       const root = await temporaryRoot();
+
       expect(errors(rawSkill(root, frontmatter))).toEqual([
         {
           message:
@@ -389,9 +377,10 @@ describe("semantic and unsupported root mapping syntax", () => {
     },
   );
   it.each(unsupportedRoot)(
-    "rejects unsupported root mapping syntax %#",
+    "should reject unsupported root mapping syntax %#",
     async (frontmatter, line) => {
       const root = await temporaryRoot();
+
       expect(errors(rawSkill(root, frontmatter))).toEqual([
         {
           message:
@@ -409,9 +398,10 @@ describe("semantic and unsupported root mapping syntax", () => {
     "allowed-tools:not-a-mapping",
     "{allowed-tools:Read}",
   ])(
-    "ignores allowed-tools outside root mapping keys %#",
+    "should ignore allowed-tools outside root mapping keys %#",
     async (frontmatter) => {
       const root = await temporaryRoot();
+
       expect(errors(rawSkill(root, frontmatter))).toEqual([
         {
           message:
@@ -423,7 +413,7 @@ describe("semantic and unsupported root mapping syntax", () => {
 });
 
 describe("body and Markdown references", () => {
-  it("reports placeholders, long body, and missing local reference", async () => {
+  it("should report placeholders, long body, and missing local reference", async () => {
     const root = await temporaryRoot();
     const path = skill(
       root,
@@ -431,14 +421,14 @@ describe("body and Markdown references", () => {
       "Use when checking a deliberately invalid repository policy fixture.",
       `# Broken\n\nSee [missing](references/missing.md).\n\n[TODO]\n${Array(501).fill("line").join("\n")}`,
     );
-    const messages = errors(path)
-      .map((item) => (item as { message: string }).message)
-      .join("\n");
-    expect(messages).toContain("Unresolved local reference");
-    expect(messages).toContain("Placeholder");
-    expect(messages).toContain("500 lines");
+
+    expect(policyMessages(path)).toEqual([
+      expect.stringContaining("500 lines"),
+      expect.stringContaining("Placeholder"),
+      "Unresolved local reference: references/missing.md",
+    ]);
   });
-  it("skips link examples and checks real files", async () => {
+  it("should skip link examples and check real files", async () => {
     const root = await temporaryRoot();
     write(resolve(root, "skills/links/references/present.md"), "present");
     const path = skill(
@@ -447,11 +437,13 @@ describe("body and Markdown references", () => {
       "Use when validating conservative local Markdown destination handling in skill policy checks.",
       "# Links\n\nExamples: [label](url), [label](…), and [section](#anchor).\n\nRead [present](references/present.md) and [missing](references/missing.md).",
     );
-    expect(
-      errors(path).map((item) => (item as { message: string }).message),
-    ).toEqual(["Unresolved local reference: references/missing.md"]);
+
+    expect(policyMessages(path)).toEqual([
+      "Unresolved local reference: references/missing.md",
+    ]);
   });
-  it("rejects existing reference outside portable skill root", async () => {
+  it("should reject existing reference outside portable skill root", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     write(resolve(root, "skills/shared.md"), "shared");
     const path = skill(
@@ -460,14 +452,16 @@ describe("body and Markdown references", () => {
       "Use when validating that portable skills keep every required reference inside their root.",
       "# Portable\n\nRead [shared](../shared.md).",
     );
-    expect(errors(path)).toEqual([]);
-    expect(
-      errors(path, true).map((x) => (x as { message: string }).message),
-    ).toEqual(["Reference escapes skill root in SKILL.md: ../shared.md"]);
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
+    expect(errors(path)).toEqual([]);
+    expect(policyMessages(path, { portable: true })).toEqual([
+      "Reference escapes skill root in SKILL.md: ../shared.md",
+    ]);
     expect(run(["--policy-only", "--portable", dirname(path)])).toBe(1);
+    expect(spawnSync).not.toHaveBeenCalled();
   });
-  it("rejects angle-wrapped reference outside portable skill root", async () => {
+  it("should reject angle-wrapped reference outside portable skill root", async () => {
     const root = await temporaryRoot();
     write(resolve(root, "skills/shared file.md"), "shared");
     const path = skill(
@@ -476,13 +470,12 @@ describe("body and Markdown references", () => {
       "Use when validating portable skills that use angle-wrapped Markdown destinations containing spaces.",
       "# Portable\n\nRead [shared](<../shared file.md>).",
     );
-    expect(
-      errors(path, true).map((x) => (x as { message: string }).message),
-    ).toEqual([
+
+    expect(policyMessages(path, { portable: true })).toEqual([
       "Reference escapes skill root in SKILL.md: <../shared file.md>",
     ]);
   });
-  it("skips angle-wrapped URLs and placeholder destinations", async () => {
+  it("should skip angle-wrapped URLs and placeholder destinations", async () => {
     const root = await temporaryRoot();
     const path = skill(
       root,
@@ -490,9 +483,10 @@ describe("body and Markdown references", () => {
       "Use when validating external URLs and illustrative destinations in Markdown link examples.",
       "# Examples\n\nBrowse [docs](<https://example.com/skill guide>) and replace [example]([path/to/file.md]).",
     );
-    expect(errors(path, true)).toEqual([]);
+
+    expect(errors(path, { portable: true })).toEqual([]);
   });
-  it("rejects absolute reference without suffix", async () => {
+  it("should reject absolute reference without suffix", async () => {
     const root = await temporaryRoot();
     const shared = write(resolve(root, "shared"), "shared");
     const path = skill(
@@ -501,9 +495,10 @@ describe("body and Markdown references", () => {
       "Use when validating that absolute Markdown destinations cannot escape a portable skill root.",
       `# Portable\n\nRead [shared](${shared}).`,
     );
-    expect(
-      errors(path, true).map((x) => (x as { message: string }).message),
-    ).toEqual([`Reference escapes skill root in SKILL.md: ${shared}`]);
+
+    expect(policyMessages(path, { portable: true })).toEqual([
+      `Reference escapes skill root in SKILL.md: ${shared}`,
+    ]);
   });
   it("should resolve supporting links from their containing Markdown file", async () => {
     const root = await temporaryRoot();
@@ -519,7 +514,7 @@ describe("body and Markdown references", () => {
     );
     write(resolve(dirname(path), "references/guide.md"), "Guide");
 
-    expect(errors(path, true)).toEqual([]);
+    expect(errors(path, { portable: true })).toEqual([]);
   });
   it("should reject supporting links that leave the portable skill root", async () => {
     const root = await temporaryRoot();
@@ -535,14 +530,12 @@ describe("body and Markdown references", () => {
       "Read [shared](../../shared.md).",
     );
 
-    const issues = errors(path, true);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({
-      line: 1,
-      message: expect.stringMatching(/escap|outside/i),
-    });
-    expect(issues[0].message).toContain("references/guide.md");
-    expect(issues[0].message).toContain("../../shared.md");
+    expect(errors(path, { portable: true })).toEqual([
+      {
+        line: 1,
+        message: "Reference escapes skill root in references/guide.md: ../../shared.md",
+      },
+    ]);
   });
   it("should reject missing links in supporting references", async () => {
     const root = await temporaryRoot();
@@ -556,16 +549,15 @@ describe("body and Markdown references", () => {
       resolve(dirname(path), "references/guide.md"),
       "Read [missing](missing.md).",
     );
-    const issues = errors(path, true);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({
-      line: 1,
-      message: expect.stringMatching(/unresolved|missing/i),
-    });
-    expect(issues[0].message).toContain("references/guide.md");
-    expect(issues[0].message).toContain("missing.md");
+
+    expect(errors(path, { portable: true })).toEqual([
+      {
+        line: 1,
+        message: "Unresolved local reference in references/guide.md: missing.md",
+      },
+    ]);
   });
-  it("checks Markdown reference definitions", async () => {
+  it("should check Markdown reference definitions", async () => {
     const root = await temporaryRoot();
     write(resolve(root, "skills/shared.md"), "shared");
     write(resolve(root, "skills/shared file.md"), "shared");
@@ -579,25 +571,24 @@ describe("body and Markdown references", () => {
       resolve(dirname(path), "references/guide.md"),
       "[shared]: <../../shared file.md>\n[external]: https://example.com/shared.md\n[example]: [path/to/file.md]\n",
     );
-    const issues = errors(path, true);
-    expect(issues).toHaveLength(2);
-    expect(issues[0]).toMatchObject({
-      line: 14,
-      message: expect.stringMatching(/escap|outside/i),
-    });
-    expect(issues[0].message).toContain("SKILL.md");
-    expect(issues[0].message).toContain("../shared.md");
-    expect(issues[1]).toMatchObject({
-      line: 1,
-      message: expect.stringMatching(/escap|outside/i),
-    });
-    expect(issues[1].message).toContain("references/guide.md");
-    expect(issues[1].message).toContain("<../../shared file.md>");
+
+    expect(errors(path, { portable: true })).toEqual([
+      {
+        line: 14,
+        message: "Reference escapes skill root in SKILL.md: ../shared.md",
+      },
+      {
+        line: 1,
+        message:
+          "Reference escapes skill root in references/guide.md: <../../shared file.md>",
+      },
+    ]);
   });
 });
 
 describe("Claude targets and subprocess behavior", () => {
-  it("validates stitched agents from a temporary plugin projection", async () => {
+  it("should validate stitched agents from a temporary plugin projection", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     const plugin = resolve(root, "plugin");
     write(resolve(plugin, ".claude-plugin/plugin.json"), "{}");
@@ -631,15 +622,18 @@ describe("Claude targets and subprocess behavior", () => {
           stderr: Buffer.from(""),
         };
       });
-    const [status, results] = runClaudeValidation([plugin]);
-    expect(status).toBe(0);
-    expect(results).toEqual([
-      { path: plugin, status: "pass", output: "strict validation passed" },
+
+    expect(runClaudeValidation([plugin])).toEqual([
+      0,
+      [{ path: plugin, status: "pass", output: "strict validation passed" }],
     ]);
-    expect(spawnSync.mock.calls.at(-1)?.[0]).toContain("--strict");
+    expect(spawnSync).toHaveBeenLastCalledWith(
+      ...officialValidation(expect.any(String)),
+    );
   });
 
-  it("projects marketplace plugins before strict validation", async () => {
+  it("should project marketplace plugins before strict validation", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     const plugin = resolve(root, "plugins/one");
     write(resolve(root, ".claude-plugin/marketplace.json"), "{}");
@@ -667,10 +661,15 @@ describe("Claude targets and subprocess behavior", () => {
           stderr: Buffer.from(""),
         };
       });
-    expect(runClaudeValidation([root])[0]).toBe(0);
+
+    expect(runClaudeValidation([root])).toEqual([
+      0,
+      [{ path: root, status: "pass", output: "ok" }],
+    ]);
   });
 
-  it("fails when an agent cannot be stitched", async () => {
+  it("should fail when an agent cannot be stitched", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     const plugin = resolve(root, "plugin");
     write(resolve(plugin, ".claude-plugin/plugin.json"), "{}");
@@ -686,13 +685,22 @@ describe("Claude targets and subprocess behavior", () => {
         stdout: Buffer.from(""),
         stderr: Buffer.from("bad agent"),
       });
-    const [status, results] = runClaudeValidation([plugin]);
-    expect(status).toBe(1);
-    expect(results[0]?.output).toContain("bad agent");
+
+    expect(runClaudeValidation([plugin])).toEqual([
+      1,
+      [
+        {
+          path: plugin,
+          status: "fail",
+          output: expect.stringContaining("bad agent"),
+        },
+      ],
+    ]);
     expect(spawnSync).toHaveBeenCalledTimes(2);
   });
 
-  it("CLI runs official validator once for marketplace", async () => {
+  it("should run the official validator once for a marketplace", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     write(resolve(root, ".claude-plugin/marketplace.json"), "{}");
     for (const name of ["one", "two"]) {
@@ -710,17 +718,13 @@ describe("Claude targets and subprocess behavior", () => {
       stderr: Buffer.from(""),
     });
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
     expect(run([root])).toBe(0);
-    expect(spawnSync).toHaveBeenCalledTimes(1);
-    expect(spawnSync.mock.calls[0]?.[0]).toEqual([
-      "claude",
-      "plugin",
-      "validate",
-      "--strict",
-      root,
-    ]);
+    expect(spawnSync.mock.calls).toEqual([officialValidation(root)]);
   });
-  it("CLI validates containing plugin for skill directory", async () => {
+
+  it("should validate the containing plugin for a skill directory", async () => {
+    const spawnSync = createSpawnSync();
     const root = await temporaryRoot();
     const plugin = resolve(root, "plugin");
     write(resolve(plugin, ".claude-plugin/plugin.json"), "{}");
@@ -736,16 +740,13 @@ describe("Claude targets and subprocess behavior", () => {
       stderr: Buffer.from(""),
     });
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+
     expect(run([dirname(path)])).toBe(0);
-    expect(spawnSync.mock.calls[0]?.[0]).toEqual([
-      "claude",
-      "plugin",
-      "validate",
-      "--strict",
-      plugin,
-    ]);
+    expect(spawnSync.mock.calls).toEqual([officialValidation(plugin)]);
   });
+
   it("should structure thrown launch errors and continue", () => {
+    const spawnSync = createSpawnSync();
     spawnSync
       .mockImplementationOnce(() => {
         throw new Error("ENOENT: claude not found");
@@ -755,20 +756,23 @@ describe("Claude targets and subprocess behavior", () => {
         stdout: Buffer.from("ok"),
         stderr: Buffer.from(""),
       });
-    const [status, results] = runClaudeValidation([
-      "/plugin/one",
-      "/plugin/two",
+
+    expect(runClaudeValidation(["/plugin/one", "/plugin/two"])).toEqual([
+      1,
+      [
+        {
+          path: "/plugin/one",
+          status: "fail",
+          output: "Unable to launch Claude validator: ENOENT: claude not found",
+        },
+        { path: "/plugin/two", status: "pass", output: "ok" },
+      ],
     ]);
-    expect(status).toBe(1);
     expect(spawnSync).toHaveBeenCalledTimes(2);
-    expect(results[0]).toEqual({
-      path: "/plugin/one",
-      status: "fail",
-      output: "Unable to launch Claude validator: ENOENT: claude not found",
-    });
-    expect(results[1]).toMatchObject({ status: "pass" });
   });
-  it("structures timed-out Claude and continues", () => {
+
+  it("should structure timed-out Claude and continue", () => {
+    const spawnSync = createSpawnSync();
     spawnSync
       .mockReturnValueOnce({
         exitCode: null,
@@ -780,13 +784,18 @@ describe("Claude targets and subprocess behavior", () => {
         stdout: Buffer.from("ok"),
         stderr: Buffer.from(""),
       });
-    const [status, results] = runClaudeValidation([
-      "/plugin/one",
-      "/plugin/two",
+
+    expect(runClaudeValidation(["/plugin/one", "/plugin/two"])).toEqual([
+      1,
+      [
+        {
+          path: "/plugin/one",
+          status: "fail",
+          output: expect.stringContaining("timed out"),
+        },
+        { path: "/plugin/two", status: "pass", output: "ok" },
+      ],
     ]);
-    expect(status).toBe(1);
     expect(spawnSync).toHaveBeenCalledTimes(2);
-    expect(results[0]?.output).toContain("timed out");
-    expect(results[1]).toMatchObject({ status: "pass" });
   });
 });

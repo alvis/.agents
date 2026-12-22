@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { run } from "../../coding/scripts/scanlib/core.ts";
 import { loadRules } from "../../coding/scripts/scanlib/loader.ts";
@@ -36,7 +36,6 @@ interface ReportFinding {
 const here = import.meta.dirname;
 const fixtures = resolve(here, "../tests/fixtures");
 const rulesDirectory = resolve(here, "scanners");
-const roots: string[] = [];
 const EXPECTED_FINDING_BY_FIXTURE: Readonly<Record<string, ReportFinding>> = {
   "barrel-missing-props-reexport": { lineNumber: 1, path: "index.ts" },
   barrel: { lineNumber: 2, path: "index.ts" },
@@ -73,10 +72,13 @@ function runBun(command: readonly string[]): {
     stderr: result.stderr,
   };
 }
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
+
+function createDirectory(prefix: string): string {
+  const directory = mkdtempSync(resolve(tmpdir(), prefix));
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
 async function capture(
   argv: readonly string[],
   directory = rulesDirectory,
@@ -151,12 +153,11 @@ describe("react scanner fixture reports", () => {
 });
 
 describe("react rule loading", () => {
-  it("skips underscore helpers and isolates a broken rule", async () => {
-    const directory = mkdtempSync(resolve(tmpdir(), "react-rules-"));
-    roots.push(directory);
+  it("should skip underscore helpers and isolate a broken rule", async () => {
+    const directory = createDirectory("react-rules-");
     writeFileSync(
       resolve(directory, "_helper.ts"),
-      'throw new Error("must not load");',
+      'export const RULE = { id: "helper", label: "Helper", order: 1, scan: () => undefined };',
     );
     writeFileSync(
       resolve(directory, "broken.ts"),
@@ -169,6 +170,7 @@ describe("react rule loading", () => {
     const write = vi
       .spyOn(process.stderr, "write")
       .mockImplementation(() => true);
+
     expect((await loadRules(directory)).map((rule) => rule.id)).toEqual([
       "good",
     ]);
@@ -177,9 +179,8 @@ describe("react rule loading", () => {
 });
 
 describe("barrel re-export scanning", () => {
-  it("isolates an unreadable barrel sibling and scans later re-exports", () => {
-    const directory = mkdtempSync(resolve(tmpdir(), "react-barrel-"));
-    roots.push(directory);
+  it("should isolate an unreadable barrel sibling and scan later re-exports", () => {
+    const directory = createDirectory("react-barrel-");
     const index = resolve(directory, "index.ts");
     const bad = resolve(directory, "bad.ts");
     const good = resolve(directory, "good.ts");
@@ -196,6 +197,7 @@ describe("barrel re-export scanning", () => {
       if (sibling === bad) throw new Error("EACCES: unreadable sibling");
       return readFileSync(sibling, "utf8");
     });
+
     expect(reads).toEqual([bad, good]);
     expect(matches).toEqual([
       {
@@ -208,16 +210,17 @@ describe("barrel re-export scanning", () => {
 });
 
 describe("scanlib CLI wiring", () => {
-  it("requires the --scanlib CLI option", () => {
+  it("should require the --scanlib CLI option", () => {
     const result = runBun([
       process.execPath,
       "run",
       resolve(here, "scan_potential_violations.ts"),
     ]);
+
     expect(result.exitCode).toBe(2);
     expect(result.stderr.toString()).toContain("--scanlib");
   });
-  it("accepts the supplied Coding scanlib", () => {
+  it("should accept the supplied Coding scanlib", () => {
     const result = runBun([
       process.execPath,
       "run",
@@ -228,10 +231,11 @@ describe("scanlib CLI wiring", () => {
       "--category",
       "props-interface",
     ]);
+
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toContain("props-interface:");
   });
-  it("accepts the equals form of --scanlib", () => {
+  it("should accept the equals form of --scanlib", () => {
     const result = runBun([
       process.execPath,
       "run",
@@ -241,6 +245,7 @@ describe("scanlib CLI wiring", () => {
       "--category",
       "props-interface",
     ]);
+
     expect(result.exitCode).toBe(0);
     expect(result.stdout.toString()).toContain("props-interface:");
   });

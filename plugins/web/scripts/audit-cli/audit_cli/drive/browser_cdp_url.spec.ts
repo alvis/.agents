@@ -4,75 +4,68 @@ import { describe, expect, it, vi } from "vitest";
 
 import { BrowserDriver } from "./browser";
 
-const spawnSyncMock = vi.mocked(spawnSync);
-
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 
+type SpawnResult = ReturnType<typeof spawnSync>;
+
+const spawn = vi.mocked(spawnSync);
+
+/** builds a finished agent-browser process that printed `stdout` */
+function createFinished(stdout: string): SpawnResult {
+  const finished: Partial<SpawnResult> = { status: 0, stdout, stderr: "" };
+  return finished as SpawnResult;
+}
+
+/** describes the one agent-browser batch that runs `commands` */
+function batchOf(commands: string[][]): unknown[] {
+  return [
+    "agent-browser",
+    expect.arrayContaining(["batch"]),
+    expect.objectContaining({ input: JSON.stringify(commands) }),
+  ];
+}
+
 describe("driver-owned versus external CDP sessions", () => {
-  it("opens and closes a driver-owned session", () => {
-    spawnSyncMock.mockReturnValue({
-      status: 0,
-      stdout: "",
-      stderr: "",
-    } as ReturnType<typeof spawnSync>);
+  it("should open a driver-owned session and close it once", () => {
+    spawn.mockReturnValue(createFinished(""));
     const driver = new BrowserDriver();
+
     driver.navigate("https://example.com");
-    expect(driver.created_session).toBe(true);
+    const ownedAfterOpen = driver.created_session;
     driver.close();
-    expect(spawnSyncMock).toHaveBeenCalledTimes(2);
-    expect(spawnSyncMock.mock.calls[0]?.[0]).toBe("agent-browser");
-    expect(spawnSyncMock.mock.calls[0]?.[1]).toContain("batch");
-    expect(spawnSyncMock.mock.calls[0]?.[2]).toMatchObject({
-      input: expect.stringContaining("open"),
-    });
-    expect(spawnSyncMock.mock.calls[0]?.[2]).toMatchObject({
-      input: expect.stringContaining("https://example.com"),
-    });
-    expect(spawnSyncMock.mock.calls[1]?.[2]).toMatchObject({
-      input: expect.stringContaining("close"),
-    });
     driver.close();
-    expect(spawnSyncMock).toHaveBeenCalledTimes(2);
+
+    expect(ownedAfterOpen).toBe(true);
+    expect(spawn.mock.calls).toEqual([
+      batchOf([["open", "https://example.com"]]),
+      batchOf([["close"]]),
+    ]);
   });
 
-  it("parses structured URLs and falls back to raw stdout", () => {
-    spawnSyncMock
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: '[{"result":{"url":"https://example.com/"},"success":true}]',
-        stderr: "",
-      } as ReturnType<typeof spawnSync>)
-      .mockReturnValueOnce({
-        status: 0,
-        stdout: "https://example.com/raw\n",
-        stderr: "",
-      } as ReturnType<typeof spawnSync>);
+  it("should parse structured URLs and fall back to raw stdout", () => {
+    spawn
+      .mockReturnValueOnce(
+        createFinished(
+          '[{"result":{"url":"https://example.com/"},"success":true}]',
+        ),
+      )
+      .mockReturnValueOnce(createFinished("https://example.com/raw\n"));
     const driver = new BrowserDriver();
 
     expect(driver.get_url()).toBe("https://example.com/");
     expect(driver.get_url()).toBe("https://example.com/raw");
   });
 
-  it("connects to an external CDP session without opening or closing it", () => {
-    spawnSyncMock.mockReturnValue({
-      status: 0,
-      stdout: "",
-      stderr: "",
-    } as ReturnType<typeof spawnSync>);
+  it("should connect to an external CDP session without opening or closing it", () => {
+    spawn.mockReturnValue(createFinished(""));
     const driver = new BrowserDriver({ cdp_url: "http://127.0.0.1:9222" });
-    driver.navigate("https://example.com");
-    expect(driver.created_session).toBe(false);
-    driver.close();
-    expect(spawnSyncMock).toHaveBeenCalledTimes(1);
-    const input = spawnSyncMock.mock.calls[0]?.[2];
-    expect(input).toMatchObject({ input: expect.stringContaining("connect") });
-    expect(input).toMatchObject({
-      input: expect.stringContaining("http://127.0.0.1:9222"),
-    });
-    expect(input).not.toMatchObject({ input: expect.stringContaining("open") });
-    expect(input).not.toMatchObject({
-      input: expect.stringContaining("close"),
-    });
-  });
 
+    driver.navigate("https://example.com");
+    driver.close();
+
+    expect(driver.created_session).toBe(false);
+    expect(spawn.mock.calls).toEqual([
+      batchOf([["connect", "http://127.0.0.1:9222"]]),
+    ]);
+  });
 });

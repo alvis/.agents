@@ -1,60 +1,38 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BunFile } from "bun";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-let mockedClient: unknown;
-vi.mock(
-  "openai@6",
-  () => ({
-    default: class {
-      constructor() {
-        return mockedClient;
-      }
-    },
-  }),
-  { virtual: true },
-);
+import { captureStderr, createRoot } from "../../test-support";
+import { RecraftProvider, V3_STYLES, _resolve_size } from "./recraft-v4";
 
-import {
-  RecraftProvider,
-  V3_STYLES,
-  _resolve_size,
-} from "./recraft-v4";
-import { ImagineError } from "../base";
+const client = vi.hoisted(() => ({
+  images: { generate: vi.fn() },
+  post: vi.fn<
+    (path: string, options: { body: FormData }) => Promise<unknown>
+  >(),
+}));
 
-const roots: string[] = [];
+vi.mock("openai@6", () => ({
+  default: class {
+    images = client.images;
+    post = client.post;
+  },
+}));
 
-function capture_stderr() {
-  return vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+/** lists every posted form as its path and fields, with each file as its name */
+function postedForms(): unknown[] {
+  return client.post.mock.calls.map(([path, { body }]) => [
+    path,
+    [...body].map(([field, value]) => [
+      field,
+      value instanceof File ? value.name : value,
+    ]),
+  ]);
 }
-
-function stderr_lines(spy: ReturnType<typeof capture_stderr>): string[] {
-  return spy.mock.calls.map(([chunk]) => String(chunk));
-}
-
-/** stands in for `Bun.file`, whose real reader is a Bun runtime handle. */
-function fakeFile(path: string): BunFile {
-  return new Blob([readFileSync(path)], {
-    type: "image/png",
-  }) as Partial<BunFile> as BunFile;
-}
-
-beforeEach(() => {
-  vi.spyOn(Bun, "file").mockImplementation((path) => fakeFile(String(path)));
-});
-
-afterEach(async () => {
-  mockedClient = undefined;
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
-});
 
 describe("Recraft image generation", () => {
-  it("resolves model-specific sizes and vector output defaults", () => {
+  it("should resolve model-specific sizes and vector output defaults", () => {
     expect(_resolve_size("16:9", "recraftv4")).toBe("1344x768");
     expect(_resolve_size("1:1", "recraftv4_pro")).toBe("2048x2048");
     expect(_resolve_size("1024x1024", "recraftv3")).toBe("1024x1024");
@@ -83,8 +61,9 @@ describe("Recraft image generation", () => {
     expect(provider._get_output_format({ model: "recraftv4" })).toBe("png");
   });
 
-  it("validates style, style-id, negative, model, size, and count constraints", () => {
+  it("should validate style, style-id, negative, model, size, and count constraints", () => {
     const provider = new RecraftProvider();
+
     expect(() =>
       provider.validate({
         model: "recraftv3",
@@ -116,8 +95,9 @@ describe("Recraft image generation", () => {
     );
   });
 
-  it("filters generation payloads and emits edit/inpaint dry-run contracts", () => {
+  it("should filter generation payloads and emit edit/inpaint dry-run contracts", () => {
     const provider = new RecraftProvider();
+
     expect(
       provider._build_payload("opaque prompt", {
         model: "recraftv4",
@@ -165,22 +145,15 @@ describe("Recraft image generation", () => {
     });
   });
 
-  it("calls generation and ordered image-to-image multipart fields with output counts", async () => {
-    const root = await mkdtemp(join(tmpdir(), "recraft-provider-"));
-    roots.push(root);
+  it("should request each generated image and post an inpainting form without strength", async () => {
+    const root = await createRoot();
     const image = join(root, "image.bin");
     const mask = join(root, "mask.bin");
     await writeFile(image, Uint8Array.from([1, 2]));
     await writeFile(mask, Uint8Array.from([3]));
-    const client = {
-      images: {
-        generate: vi.fn().mockResolvedValue({
-          data: [{ b64_json: "generated-1" }, { b64_json: "generated-2" }],
-        }),
-      },
-      post: vi.fn(),
-    };
-    mockedClient = client;
+    client.images.generate.mockResolvedValue({
+      data: [{ b64_json: "generated-1" }, { b64_json: "generated-2" }],
+    });
     const provider = new RecraftProvider();
 
     await expect(
@@ -198,32 +171,32 @@ describe("Recraft image generation", () => {
         { images: [image], mask },
       ),
     ).resolves.toEqual(["edited"]);
-    expect(client.post).toHaveBeenCalledWith(
-      "/images/inpaint",
-      expect.objectContaining({ body: expect.any(FormData) }),
-    );
-    const form = client.post.mock.calls[0]?.[1].body as FormData;
-    expect(form.get("prompt")).toBe("edit");
-    expect(form.get("model")).toBe("recraftv4");
-    expect(form.get("image")).toBeInstanceOf(File);
-    expect(form.get("mask")).toBeInstanceOf(File);
-    expect(form.get("strength")).toBeNull();
+    expect(postedForms()).toEqual([
+      [
+        "/images/inpaint",
+        [
+          ["prompt", "edit"],
+          ["model", "recraftv4"],
+          ["n", "1"],
+          ["response_format", "b64_json"],
+          ["size", "1024x1024"],
+          ["image", "image.bin"],
+          ["mask", "mask.bin"],
+        ],
+      ],
+    ]);
   });
 
-  it("creates a custom style from ordered references and uses the returned style id", async () => {
-    const root = await mkdtemp(join(tmpdir(), "recraft-style-"));
-    roots.push(root);
+  it("should create a custom style from ordered references and use the returned style id", async () => {
+    const root = await createRoot();
     const first = join(root, "first.bin");
     const second = join(root, "second.bin");
     await writeFile(first, Uint8Array.from([1]));
     await writeFile(second, Uint8Array.from([2]));
-    const client = {
-      images: {
-        generate: vi.fn().mockResolvedValue({ data: [{ b64_json: "styled" }] }),
-      },
-      post: vi.fn().mockResolvedValue({ id: "custom-style-id" }),
-    };
-    mockedClient = client;
+    client.images.generate.mockResolvedValue({
+      data: [{ b64_json: "styled" }],
+    });
+    client.post.mockResolvedValue({ id: "custom-style-id" });
     const provider = new RecraftProvider();
 
     await expect(
@@ -235,12 +208,16 @@ describe("Recraft image generation", () => {
         },
       ),
     ).resolves.toEqual(["styled"]);
-    const styleForm = client.post.mock.calls[0]?.[1].body as FormData;
-    expect(client.post.mock.calls[0]?.[0]).toBe("/styles");
-    expect(styleForm.get("style")).toBe("icon");
-    expect(styleForm.getAll("file").map((file) => (file as File).name)).toEqual(
-      ["first.bin", "second.bin"],
-    );
+    expect(postedForms()).toEqual([
+      [
+        "/styles",
+        [
+          ["style", "icon"],
+          ["file", "first.bin"],
+          ["file", "second.bin"],
+        ],
+      ],
+    ]);
     expect(client.images.generate).toHaveBeenCalledWith(
       expect.objectContaining({ extra_body: { style_id: "custom-style-id" } }),
     );
@@ -261,15 +238,10 @@ describe("Recraft image generation", () => {
   ] as const)(
     "should reject a malformed custom-style response (%s) before generation",
     async (_label, styleResponse) => {
-      const root = await mkdtemp(join(tmpdir(), "recraft-style-invalid-"));
-      roots.push(root);
+      const root = await createRoot();
       const reference = join(root, "reference.bin");
       await writeFile(reference, Uint8Array.from([1]));
-      const client = {
-        images: { generate: vi.fn() },
-        post: vi.fn().mockResolvedValue(styleResponse),
-      };
-      mockedClient = client;
+      client.post.mockResolvedValue(styleResponse);
 
       await expect(
         new RecraftProvider().generate(
@@ -292,13 +264,9 @@ describe("Recraft image generation", () => {
     ["blank b64_json", { data: [{ b64_json: "" }] }],
     ["non-string b64_json", { data: [{ b64_json: 7 }] }],
   ] as const)(
-    "rejects malformed generation responses (%s) without follow-up calls",
+    "should reject malformed generation responses (%s) without follow-up calls",
     async (_label, response) => {
-      const client = {
-        images: { generate: vi.fn().mockResolvedValue(response) },
-        post: vi.fn(),
-      };
-      mockedClient = client;
+      client.images.generate.mockResolvedValue(response);
 
       await expect(
         new RecraftProvider().generate("prompt", { model: "recraftv4" }),
@@ -312,15 +280,10 @@ describe("Recraft image generation", () => {
   );
 
   it("should reject an empty edit response without generation calls", async () => {
-    const root = await mkdtemp(join(tmpdir(), "recraft-edit-invalid-"));
-    roots.push(root);
+    const root = await createRoot();
     const image = join(root, "image.bin");
     await writeFile(image, Uint8Array.from([1]));
-    const client = {
-      images: { generate: vi.fn() },
-      post: vi.fn().mockResolvedValue({ data: [] }),
-    };
-    mockedClient = client;
+    client.post.mockResolvedValue({ data: [] });
 
     await expect(
       new RecraftProvider().generate(
@@ -336,32 +299,22 @@ describe("Recraft image generation", () => {
     expect(client.images.generate).not.toHaveBeenCalled();
   });
 
-  it("propagates provider failures without fabricating output", async () => {
-    const client = {
-      images: {
-        generate: vi.fn().mockRejectedValue(new Error("service unavailable")),
-      },
-      post: vi.fn(),
-    };
-    mockedClient = client;
+  it("should propagate provider failures without fabricating output", async () => {
+    client.images.generate.mockRejectedValue(new Error("service unavailable"));
+
     await expect(new RecraftProvider().generate("prompt", {})).rejects.toThrow(
       "service unavailable",
     );
   });
 
   it("should announce inpainting and image-to-image calls on stderr with timed completions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "recraft-progress-"));
-    roots.push(root);
+    const root = await createRoot();
     const image = join(root, "image.bin");
     const mask = join(root, "mask.bin");
     await writeFile(image, Uint8Array.from([1]));
     await writeFile(mask, Uint8Array.from([2]));
-    const client = {
-      images: { generate: vi.fn() },
-      post: vi.fn().mockResolvedValue({ data: [{ b64_json: "edited" }] }),
-    };
-    mockedClient = client;
-    const stderr = capture_stderr();
+    client.post.mockResolvedValue({ data: [{ b64_json: "edited" }] });
+    const readStderr = captureStderr();
     const provider = new RecraftProvider();
 
     await expect(
@@ -371,13 +324,6 @@ describe("Recraft image generation", () => {
         { images: [image], mask },
       ),
     ).resolves.toEqual(["edited"]);
-    expect(client.post.mock.calls[0]?.[0]).toBe("/images/inpaint");
-    const lines = stderr_lines(stderr);
-    expect(lines).toEqual([
-      expect.stringMatching(/inpaint/i),
-      expect.stringMatching(/\d+\.\d+s/),
-    ]);
-
     await expect(
       provider.generate(
         "edit prompt",
@@ -385,29 +331,27 @@ describe("Recraft image generation", () => {
         { images: [image] },
       ),
     ).resolves.toEqual(["edited"]);
-    expect(client.post.mock.calls[1]?.[0]).toBe("/images/imageToImage");
-    const second = stderr_lines(stderr).slice(lines.length);
-    expect(second).toEqual([
+    expect(client.post.mock.calls).toEqual([
+      ["/images/inpaint", expect.anything()],
+      ["/images/imageToImage", expect.anything()],
+    ]);
+    expect(readStderr()).toEqual([
+      expect.stringMatching(/inpaint/i),
+      expect.stringMatching(/\d+\.\d+s/),
       expect.stringMatching(/image-to-image/i),
       expect.stringMatching(/\d+\.\d+s/),
     ]);
   });
 
   it("should report custom-style creation and distinguish styled from plain generation announcements", async () => {
-    const root = await mkdtemp(join(tmpdir(), "recraft-style-progress-"));
-    roots.push(root);
+    const root = await createRoot();
     const reference = join(root, "reference.bin");
     await writeFile(reference, Uint8Array.from([1]));
-    const client = {
-      images: {
-        generate: vi
-          .fn()
-          .mockResolvedValue({ data: [{ b64_json: "generated" }] }),
-      },
-      post: vi.fn().mockResolvedValue({ id: "custom-style-id" }),
-    };
-    mockedClient = client;
-    const stderr = capture_stderr();
+    client.images.generate.mockResolvedValue({
+      data: [{ b64_json: "generated" }],
+    });
+    client.post.mockResolvedValue({ id: "custom-style-id" });
+    const readStderr = captureStderr();
     const provider = new RecraftProvider();
 
     await expect(
@@ -417,22 +361,16 @@ describe("Recraft image generation", () => {
         { references: [reference] },
       ),
     ).resolves.toEqual(["generated"]);
-    const lines = stderr_lines(stderr);
-    expect(lines).toEqual([
+    await expect(
+      provider.generate("plain prompt", { model: "recraftv4" }),
+    ).resolves.toEqual(["generated"]);
+    expect(readStderr()).toEqual([
       expect.stringMatching(/\b1\b/),
       expect.stringContaining("custom-style-id"),
       expect.stringMatching(/custom style/i),
       expect.stringMatching(/\d+\.\d+s/),
-    ]);
-
-    await expect(
-      provider.generate("plain prompt", { model: "recraftv4" }),
-    ).resolves.toEqual(["generated"]);
-    const plain = stderr_lines(stderr).slice(lines.length);
-    expect(plain).toEqual([
-      expect.not.stringMatching(/custom style/i),
+      expect.stringMatching(/^(?!.*custom style).*generation/i),
       expect.stringMatching(/\d+\.\d+s/),
     ]);
-    expect(plain[0]).toMatch(/generation/i);
   });
 });

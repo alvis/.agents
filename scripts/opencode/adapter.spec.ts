@@ -282,6 +282,13 @@ describe("opencode adapter", () => {
       await expect(startAdapter({ repo })).rejects.toThrow(`plugin path escapes plugins ${resource}`);
     });
 
+    it("should refuse setup when hooks.json is not valid JSON", async () => {
+      const repo = createFixtureRepo();
+      writeText(repo, "plugins/essential/hooks/hooks.json", "{");
+
+      await expect(startAdapter({ repo })).rejects.toThrow(`cannot parse hook source ${join(repo, "plugins/essential/hooks/hooks.json")}`);
+    });
+
     it("should refuse setup when a hook registration names a file the plugin does not hold", async () => {
       const repo = createGateRepo();
       rmSync(join(repo, "plugins/essential/hooks/scripts/validate-question"));

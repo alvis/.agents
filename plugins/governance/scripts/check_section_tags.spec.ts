@@ -148,6 +148,7 @@ describe("fn:targetFiles", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
   it("should ignore a directions directory above the scanned root", () => {
     const root = fixtureTree({
       "directions/repo/p/references/table.md": "",

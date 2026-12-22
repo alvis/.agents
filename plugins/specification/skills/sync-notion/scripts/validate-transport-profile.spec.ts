@@ -199,13 +199,14 @@ describe("transport profile validation", () => {
       const result = await run(["bun", validator, profile.path], {
         NOTION_TOKEN: "should-never-appear",
       });
-      const report = JSON.parse(result.stdout) as Record<string, unknown>;
+      const report: unknown = JSON.parse(result.stdout);
+
       expect(result.exitCode).toBe(0);
-      expect(report.status).toBe("profile_structure_verified");
-      expect(report.profile_file).toBe(profile.path);
-      expect(report.profile_file_sha256).toBe(
-        digest(await readFile(profile.path)),
-      );
+      expect(report).toMatchObject({
+        status: "profile_structure_verified",
+        profile_file: profile.path,
+        profile_file_sha256: digest(await readFile(profile.path)),
+      });
       expect(`${result.stdout}${result.stderr}`).not.toContain(
         "should-never-appear",
       );
@@ -216,6 +217,7 @@ describe("transport profile validation", () => {
 
   it("should provide functional help and a secret-free refusing template", async () => {
     const help = await run(["bun", validator, "--help"]);
+
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("<absolute-profile-file>");
     expect(help.stdout).toContain("--print-template");
@@ -261,11 +263,11 @@ describe("transport profile validation", () => {
       const conformance = profile.conformance as Record<string, unknown>;
       conformance.evidence_sha256 = "0".repeat(64);
       await writeFile(path, JSON.stringify(profile));
-      let refusal = await run(["bun", validator, path]);
-      expect(refusal.exitCode).toBe(2);
-      expect((JSON.parse(refusal.stderr) as { error: string }).error).toContain(
-        "conformance evidence SHA-256 mismatch",
-      );
+      const mismatch = await run(["bun", validator, path]);
+      expect(mismatch.exitCode).toBe(2);
+      expect(
+        (JSON.parse(mismatch.stderr) as { error: string }).error,
+      ).toContain("conformance evidence SHA-256 mismatch");
       const rebuilt = await makeProfile(root);
       const capabilities = rebuilt.profile.capabilities as Record<
         string,
@@ -273,7 +275,7 @@ describe("transport profile validation", () => {
       >;
       capabilities.push.flags = ["--json", "--force"];
       await writeFile(rebuilt.path, JSON.stringify(rebuilt.profile));
-      refusal = await run(["bun", validator, rebuilt.path]);
+      const refusal = await run(["bun", validator, rebuilt.path]);
       expect((JSON.parse(refusal.stderr) as { error: string }).error).toContain(
         "conformance push vector does not match capabilities",
       );
@@ -314,14 +316,15 @@ describe("transport profile validation", () => {
       conformance.evidence_sha256 = digest(canonicalJson(conformance.evidence));
       await writeFile(path, JSON.stringify(profile));
       const result = await run(["bun", validator, path]);
-      const report = JSON.parse(result.stdout) as {
-        capabilities: Record<string, { support: string }>;
-      };
+      const report: unknown = JSON.parse(result.stdout);
+
       expect(result.exitCode).toBe(0);
-      expect(report.capabilities.conditional_update?.support).toBe("supported");
-      expect(report.capabilities.conditional_create?.support).toBe(
-        "unavailable",
-      );
+      expect(report).toMatchObject({
+        capabilities: {
+          conditional_create: { support: "unavailable" },
+          conditional_update: { support: "supported" },
+        },
+      });
     } finally {
       await removeTemporaryDirectory(root);
     }
@@ -337,19 +340,21 @@ describe("transport identity metadata checking", () => {
       const present =
         "---\ntitle: Contract\nlast_edited_time: 2026-07-20T10:30:00.000Z\nref: 01234567-89ab-cdef-0123-456789abcdef\n---\n# Contract\n";
       const presentResult = await runMetadata(root, "present.mdc", present);
-      expect(presentResult.exitCode).toBe(0);
-      expect(presentResult.final).toBe(present);
-      expect(presentResult.stdout).toContain(
-        "transport_last_edited_time=2026-07-20T10:30:00.000Z",
-      );
+      expect(presentResult).toMatchObject({
+        exitCode: 0,
+        final: present,
+        stdout: expect.stringContaining(
+          "transport_last_edited_time=2026-07-20T10:30:00.000Z",
+        ),
+      });
       const absent =
         "---\ntitle: New child\nparent: parent-ref\n---\n# New child\n";
       const absentResult = await runMetadata(root, "absent.mdc", absent);
-      expect(absentResult.exitCode).toBe(0);
-      expect(absentResult.final).toBe(absent);
-      expect(absentResult.stdout).toContain(
-        "transport_last_edited_time=<absent>",
-      );
+      expect(absentResult).toMatchObject({
+        exitCode: 0,
+        final: absent,
+        stdout: expect.stringContaining("transport_last_edited_time=<absent>"),
+      });
     } finally {
       await removeTemporaryDirectory(root);
     }
@@ -361,7 +366,7 @@ describe("transport identity metadata checking", () => {
     );
     try {
       const duplicateRevision =
-        "---\nlast_edited_time: first\nlast_edited_time: second\n---\n# Duplicate\n";
+        "---\nref: stable-ref\nlast_edited_time: first\nlast_edited_time: second\n---\n# Duplicate\n";
       const revision = await runMetadata(
         root,
         "revision.mdc",
