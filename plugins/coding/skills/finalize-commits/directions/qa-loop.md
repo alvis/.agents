@@ -7,7 +7,7 @@ Ownership: this reference observes, gates, and **validates** corrections inside 
 
 Every edit must dissolve cleanly: a lint/test fix folds into the commit so it reads as originally authored, and a reworded subject describes the commit's real contents — never narrate the QA pass.
 
-Apply the [documentation-only exemption](../../../directions/validation.md#classify-documentation-only-changes) before entering this replay/QA loop. Documentation-only commits follow the owning skill's inspection route and never reach its mechanical setup.
+Apply the [non-code exemption](../../../directions/validation.md#classify-non-code-changes) before entering this replay/QA loop. Non-code commits follow the owning skill's inspection route and never reach its mechanical setup.
 </purpose>
 
 ## Isolation model
