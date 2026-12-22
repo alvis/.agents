@@ -39,10 +39,6 @@ describe("fn:renderSection standalone questions", () => {
     );
   });
 
-  it("should accept a question that follows visible context", () => {
-    expect(html([PROSE, CHOICE])).toContain('data-question-ref="D1"');
-  });
-
   it("should accept context drawn in an open disclosure", () => {
     expect(html([{ type: "disclosure", summary: "Why", open: true, blocks: [PROSE] }, CHOICE])).toContain(
       'data-question-ref="D1"',

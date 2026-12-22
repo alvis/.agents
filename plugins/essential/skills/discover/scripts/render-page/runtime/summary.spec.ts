@@ -149,23 +149,18 @@ describe("fn:paintSummary", () => {
     expect(list.children).toHaveLength(1);
   });
 
-  it("should stand a dash where a question is unanswered", () => {
+  it("should stand a dash where a question is unanswered, and mark which rows are not", () => {
     // an empty cell reads as a rendering fault rather than as a gap the
     // reader still has to fill
     const { targets, list } = drawer();
 
-    paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
+    paintSummary(targets, [line({ value: "" }), line()], new Set(), ["a", "b"]);
 
     expect(texts(list)).toContain("—");
-    expect(list.children[0]?.dataset.answered).toBe("false");
-  });
-
-  it("should mark a row that carries an answer", () => {
-    const { targets, list } = drawer();
-
-    paintSummary(targets, [line()], new Set(), ["a"]);
-
-    expect(list.children[0]?.dataset.answered).toBe("true");
+    expect(list.children.map((row) => row.dataset.answered)).toStrictEqual([
+      "false",
+      "true",
+    ]);
   });
 
   it("should show an untouched follow-up's default as its answer", () => {
@@ -204,6 +199,7 @@ describe("fn:paintSummary", () => {
     );
 
     expect(count.textContent).toBe("2 unanswered");
+    expect(count.dataset.settled).toBe("false");
   });
 
   it("should not rewrite an unchanged tally", () => {
@@ -217,7 +213,7 @@ describe("fn:paintSummary", () => {
     expect(announced()).toBe(1);
   });
 
-  it("should announce a tally that changed", () => {
+  it("should announce a tally that changed, and that nothing is left", () => {
     const { targets, announced, count } = drawer();
     paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
 
@@ -225,22 +221,7 @@ describe("fn:paintSummary", () => {
 
     expect(announced()).toBe(2);
     expect(count.textContent).toBe("0 unanswered");
-  });
-
-  it("should say when nothing is left unanswered", () => {
-    const { targets, count } = drawer();
-
-    paintSummary(targets, [line()], new Set(), ["a"]);
-
     expect(count.dataset.settled).toBe("true");
-  });
-
-  it("should say when something is still unanswered", () => {
-    const { targets, count } = drawer();
-
-    paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
-
-    expect(count.dataset.settled).toBe("false");
   });
 
   it("should fill the reply from the template the page stored", () => {

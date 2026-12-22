@@ -60,13 +60,8 @@ async function familiesFor(tex: string): Promise<string[]> {
 }
 
 describe("fn:acceptKatexFile", () => {
-  it("should refuse bytes that are not the ones this build pinned", () => {
-    expect(() => acceptKatexFile("katex.min.js")("not the bundle")).toThrow(
-      RenderError,
-    );
-  });
-
   it("should name the digest it got, so the pin can be checked by hand", () => {
+    expect(() => acceptKatexFile("katex.min.css")("x")).toThrow(RenderError);
     expect(() => acceptKatexFile("katex.min.css")("x")).toThrow(
       /hashes to 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, not the pinned 00e0b094/,
     );
@@ -222,7 +217,7 @@ describe("fn:typesetMath", () => {
     expect(await familiesFor("\\mathtt{x}")).toContain("KaTeX_Typewriter");
   });
 
-  it("should carry every face of a kept family, as woff2 data and nothing else", async () => {
+  it("should carry every other rule, and every face of a kept family as woff2 data", async () => {
     const css = await typesetMath(board([{ type: "math", tex: "x" }]), await katex());
     const main = [...css.matchAll(/@font-face\{[^}]*font-family:KaTeX_Main;[^}]*\}/g)].map(
       ([face]) => face,
@@ -232,11 +227,6 @@ describe("fn:typesetMath", () => {
     for (const face of main)
       expect(face).toMatch(/src:url\(data:font\/woff2;base64,[A-Za-z0-9+/=]+\) format\("woff2"\)\}$/);
     expect(css).not.toMatch(/url\(fonts\//);
-  });
-
-  it("should keep every rule that is not a face", async () => {
-    const css = await typesetMath(board([{ type: "math", tex: "x" }]), await katex());
-
     expect(css).toContain(".katex .mathbb");
     expect(css).toContain(".katex-display{display:block");
   });

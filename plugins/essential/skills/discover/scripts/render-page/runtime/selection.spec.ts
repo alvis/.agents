@@ -15,8 +15,6 @@ import type { Picked } from "./selection.ts";
 class StubPill extends StubElement {
   /** the inline style the pill is positioned through */
   readonly style: Record<string, string> = {};
-  /** how wide the pill measures once it is no longer hidden */
-  offsetWidth = 120;
   /** the button type, which the runtime sets so the pill submits nothing */
   type = "";
   /** the class the stylesheet hangs on */
@@ -25,6 +23,11 @@ class StubPill extends StubElement {
   /** builds the pill as `createElement("button")` would. */
   constructor() {
     super("button");
+  }
+
+  /** how wide the pill measures, which is nothing while it is hidden */
+  get offsetWidth(): number {
+    return this.hidden ? 0 : 120;
   }
 }
 
@@ -176,19 +179,19 @@ describe("fn:isInDialog", () => {
 });
 
 describe("fn:readSelection", () => {
-  it("should read the passage and the section it sits in", () => {
+  it("should read the passage, its section and a copy of its range", () => {
+    // the live range follows the selection, so only a copy stays put when the
+    // selection collapses
     select("a quote", passage("risks"));
 
-    expect(readSelection()).toMatchObject({
+    const read = readSelection();
+
+    expect(read).toMatchObject({
       sectionId: "risks",
       quote: "a quote",
+      range: { copied: true },
     });
-  });
-
-  it("should hand back a copy of the range, which stays put when the selection collapses", () => {
-    select("a quote", passage("risks"));
-
-    expect(readSelection()?.range).toMatchObject({ copied: true });
+    expect(read?.card).toBeUndefined();
   });
 
   it("should resolve the section from a text node's parent", () => {
@@ -291,35 +294,17 @@ describe("fn:readSelection", () => {
 
     expect(readSelection()?.card).toStrictEqual({ label: "Retry storm" });
   });
-
-  it("should name no card for a passage in plain prose", () => {
-    select("a quote", passage());
-
-    expect(readSelection()?.card).toBeUndefined();
-  });
 });
 
 describe("fn:placePill", () => {
-  it("should unhide the pill before it is measured", () => {
+  it("should measure the pill unhidden, and hold it clear of the right edge", () => {
     // `offsetWidth` is zero while hidden, so a selection near the right edge
     // would push the pill off-screen and scroll the whole document sideways
     pill.hidden = true;
 
-    placePill(pill as unknown as HTMLElement, { left: 100, bottom: 200 } as DOMRect);
-
-    expect(pill.hidden).toBe(false);
-  });
-
-  it("should sit under the selection", () => {
-    placePill(pill as unknown as HTMLElement, { left: 100, bottom: 200 } as DOMRect);
-
-    expect(pill.style.top).toBe("208px");
-    expect(pill.style.left).toBe("100px");
-  });
-
-  it("should hold the pill clear of the right edge", () => {
     placePill(pill as unknown as HTMLElement, { left: 380, bottom: 200 } as DOMRect);
 
+    expect(pill.hidden).toBe(false);
     expect(pill.style.left).toBe("272px");
   });
 
@@ -365,19 +350,16 @@ describe("fn:installSelection", () => {
     for (const run of deferred.splice(0)) run();
   }
 
-  it("should ship the pill hidden, with nothing selected to note", () => {
-    watch();
-
-    expect(pill.hidden).toBe(true);
-  });
-
-  it("should offer the pill once a passage is selected", () => {
-    watch();
-    select("a quote", passage());
+  it("should offer the pill, and report the passage, once one is selected", () => {
+    // the section controls read the passage, so a press on one notes the
+    // selection rather than the whole section
+    const { pending } = watch();
+    select("a quote", passage("risks"));
 
     settle();
 
     expect(pill.hidden).toBe(false);
+    expect(pending()).toMatchObject({ sectionId: "risks" });
   });
 
   it("should withdraw the offer when the selection goes", () => {
@@ -431,24 +413,15 @@ describe("fn:installSelection", () => {
     expect(noted).toStrictEqual([]);
   });
 
-  it.each(["n", "N"])("should note the passage on %s", (key) => {
+  it.each(["n", "N"])("should note the passage on %s, and take the key back from the browser", (key) => {
     const { noted } = watch();
-    select("a quote", passage());
-    settle();
-
-    press(key);
-
-    expect(noted).toHaveLength(1);
-  });
-
-  it("should take the key back from the browser, so it types nothing", () => {
-    watch();
     select("a quote", passage());
     settle();
     let prevented = false;
 
-    press("n", { preventDefault: () => (prevented = true) });
+    press(key, { preventDefault: () => (prevented = true) });
 
+    expect(noted).toHaveLength(1);
     expect(prevented).toBe(true);
   });
 
@@ -493,15 +466,5 @@ describe("fn:installSelection", () => {
     press("n");
 
     expect(noted).toStrictEqual([]);
-  });
-
-  it("should report the passage currently selected", () => {
-    // the section controls need this, so a press notes the selection rather
-    // than the whole section
-    const { pending } = watch();
-    select("a quote", passage("risks"));
-    settle();
-
-    expect(pending()).toMatchObject({ sectionId: "risks" });
   });
 });

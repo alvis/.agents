@@ -37,16 +37,12 @@ describe("fn:fillTemplate", () => {
     expect(fillTemplate("nothing to fill", { answers: "X" })).toBe("nothing to fill");
   });
 
-  it("should insert an answer containing $& verbatim", () => {
+  it("should insert an answer containing a replacement pattern verbatim", () => {
     // the trap: a string replacement expands $& to the matched text, so a
     // reader who typed it would find "{{answers}}" pasted into their own reply
-    expect(fillTemplate("say: {{answers}}", { answers: "cost $& more" })).toBe(
-      "say: cost $& more",
+    expect(fillTemplate("a{{answers}}b", { answers: "$&|$`|$'|$$" })).toBe(
+      "a$&|$`|$'|$$b",
     );
-  });
-
-  it("should insert an answer containing $` and $' verbatim", () => {
-    expect(fillTemplate("a{{answers}}b", { answers: "$`|$'|$$" })).toBe("a$`|$'|$$b");
   });
 });
 
@@ -102,15 +98,15 @@ describe("fn:decisionAnswer", () => {
 });
 
 describe("fn:countUnanswered", () => {
-  it("should count only the empty answers", () => {
-    expect(countUnanswered([line("a", "x"), line("b", ""), line("c", "")])).toBe(2);
-  });
-
-  it("should not count a question its default already answers", () => {
+  it("should count only the empty answers a default does not already give", () => {
     // an untouched follow-up with a default says what the reader would have
     // pressed; counting it tells a newcomer they have work left that they do not
     expect(
-      countUnanswered([line("a", ""), { ...line("b", ""), defaults: true }]),
+      countUnanswered([
+        line("a", "x"),
+        line("b", ""),
+        { ...line("c", ""), defaults: true },
+      ]),
     ).toBe(1);
   });
 
@@ -120,17 +116,6 @@ describe("fn:countUnanswered", () => {
 });
 
 describe("fn:formatNotes", () => {
-  it("should say plainly that there are no notes rather than printing nothing", () => {
-    // an empty block reads as a rendering fault in a reply someone else acts on
-    expect(formatNotes([])).toBe("(no notes)");
-  });
-
-  it("should carry the passage with the note it is about", () => {
-    expect(
-      formatNotes([{ sectionLabel: "Scope", quote: "the second option", note: "why this?" }]),
-    ).toBe("- Scope: why this?\n  > the second option");
-  });
-
   it("should print a whole-section note without a quote line", () => {
     expect(formatNotes([{ sectionLabel: "Scope", quote: null, note: "unclear" }])).toBe(
       "- Scope: unclear",
@@ -144,12 +129,12 @@ describe("fn:formatNotes", () => {
   });
 
   it("should keep every note rather than collapsing two on one section", () => {
-    const out = formatNotes([
-      { sectionLabel: "Scope", quote: "a", note: "one" },
-      { sectionLabel: "Scope", quote: "b", note: "two" },
-    ]);
-
-    expect(out.split("\n")).toHaveLength(4);
+    expect(
+      formatNotes([
+        { sectionLabel: "Scope", quote: "a", note: "one" },
+        { sectionLabel: "Scope", quote: "b", note: "two" },
+      ]),
+    ).toBe("- Scope: one\n  > a\n- Scope: two\n  > b");
   });
 });
 
@@ -209,7 +194,6 @@ describe("fn:fillReply", () => {
   it("should append nothing when the reader wrote no notes", () => {
     const filled = fillReply("head\n\n{{answers}}", { ...parts, notes: [] });
 
-    expect(filled).not.toContain("## Notes");
     expect(filled).toBe("head\n\n- **A:** yes");
   });
 

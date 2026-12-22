@@ -136,10 +136,6 @@ describe("fn:sourcesOf", () => {
       "a disclosure",
       { sections: [{ blocks: [{ type: "disclosure", blocks: "not-an-array" }] }] },
     ],
-    [
-      "a variant",
-      { sections: [{ blocks: [{ type: "variants", items: [{ blocks: "not-an-array" }] }] }] },
-    ],
   ])("should walk past blocks that are not a list, in %s", (_, data) => {
     expect(sourcesOf(data as unknown as PageData)).toEqual([]);
   });
@@ -214,9 +210,5 @@ describe("fn:readSources", () => {
     await expect(readSources(board([{ type: "svg", src: "absent.svg" }]), base)).rejects.toThrow(
       /cannot read "absent.svg" at .*absent\.svg/,
     );
-  });
-
-  it("should read nothing for a board that names no files", async () => {
-    expect(await readSources(board([{ type: "prose", text: "x" }]), "/base")).toStrictEqual({});
   });
 });

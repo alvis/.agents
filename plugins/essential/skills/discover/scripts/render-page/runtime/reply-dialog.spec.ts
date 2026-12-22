@@ -33,40 +33,26 @@ function parts(): { dialog: StubElement; open: StubElement } {
 }
 
 describe("fn:installReplyDialog", () => {
-  it("should close the panel it was emitted as, so the reply becomes a modal", () => {
-    const { dialog, open } = parts();
-
-    installReplyDialog(dialog as unknown as HTMLDialogElement, open);
-
-    expect(dialog.open).toBe(false);
-  });
-
-  it("should reveal the control that opens it", () => {
+  it("should close the panel it was emitted as, and reveal the control that opens it", () => {
     // the control ships hidden: without a runtime there is no modal to open
     const { dialog, open } = parts();
 
     installReplyDialog(dialog as unknown as HTMLDialogElement, open);
 
+    expect(dialog.open).toBe(false);
     expect(open.hidden).toBe(false);
   });
 
-  it("should open the reply modally, for the platform's own focus trap", () => {
-    const { dialog, open } = parts();
-    installReplyDialog(dialog as unknown as HTMLDialogElement, open);
-
-    open.dispatch("click");
-
-    expect(dialog.open).toBe(true);
-  });
-
-  it("should return focus to wherever the reader opened it from", () => {
+  it("should open the reply, then return focus to wherever the reader opened it from", () => {
     const { dialog, open } = parts();
     installReplyDialog(dialog as unknown as HTMLDialogElement, open);
     active = open;
 
     open.dispatch("click");
+    const opened = dialog.open;
     dialog.close();
 
+    expect(opened).toBe(true);
     expect(open.focused).toBe(true);
   });
 

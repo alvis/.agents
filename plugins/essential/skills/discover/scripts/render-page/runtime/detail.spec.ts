@@ -53,15 +53,6 @@ function figure(): {
 }
 
 describe("fn:installDiagramDetail", () => {
-  it("should show the chosen node's card", () => {
-    const { root, nodes, host } = figure();
-    installDiagramDetail(root as unknown as ParentNode);
-
-    nodes[0]!.dispatch("click");
-
-    expect(host.appended).toEqual([{ from: "merge" }]);
-  });
-
   it("should replace the card rather than stack a second one", () => {
     const { root, nodes, host } = figure();
     installDiagramDetail(root as unknown as ParentNode);
@@ -72,9 +63,10 @@ describe("fn:installDiagramDetail", () => {
     expect(host.appended).toEqual([{ from: "fanout" }]);
   });
 
-  it("should mark which node the card belongs to", () => {
+  it("should mark the chosen node, and leave a box lit by its tie lit", () => {
     const { root, nodes } = figure();
     installDiagramDetail(root as unknown as ParentNode);
+    nodes[0]!.classList.add("is-active");
 
     nodes[1]!.dispatch("click");
 
@@ -82,15 +74,6 @@ describe("fn:installDiagramDetail", () => {
       false,
       true,
     ]);
-  });
-
-  it("should leave a box lit by its tie lit when another is chosen", () => {
-    const { root, nodes } = figure();
-    installDiagramDetail(root as unknown as ParentNode);
-    nodes[0]!.classList.add("is-active");
-
-    nodes[1]!.dispatch("click");
-
     expect(nodes[0]!.classList.contains("is-active")).toBe(true);
     expect(nodes[1]!.classList.contains("is-active")).toBe(false);
   });

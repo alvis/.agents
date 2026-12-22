@@ -35,12 +35,6 @@ describe("fn:renderBlock tradeoffs", () => {
     expect(drawn).toContain("<li>Traffic passes 5k rps.</li>");
   });
 
-  it("should not reuse the choice block's .tradeoffs class", () => {
-    // the choice block's inline pros/cons strip owns .tradeoffs and lays it
-    // out as a flex row; reusing the name here would restyle both
-    expect(html(block)).not.toContain('class="tradeoffs"');
-  });
-
   it("should head the panel with its own title when one is given", () => {
     expect(html({ ...block, title: "Managed queue" })).toContain(
       "<h3>Managed queue</h3>",

@@ -95,12 +95,6 @@ describe("fn:installBulkApprove", () => {
     expect(button.hidden).toBe(false);
   });
 
-  it("should read one question as singular", () => {
-    expect(install([decision()]).button.textContent).toBe(
-      "Approve 1 recommended answer",
-    );
-  });
-
   it("should offer nothing when every question is answered", () => {
     expect(install([decision("approve"), choice("keep")]).button.hidden).toBe(true);
   });

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { StubElement } from "../../dom-support.ts";
+import { DRAWER_CSS } from "../style/drawer.ts";
+import { QUESTION_CSS } from "../style/question.ts";
+import { ruleFor } from "../../test-support.ts";
 import { installChips } from "./chips.ts";
 
 import type { AnswerLine } from "./reply.ts";
@@ -113,6 +116,47 @@ describe("fn:installChips", () => {
     ]);
   });
 
+  it("should draw each standing its own way", () => {
+    const strip = new StubElement("div", { "data-chip-strip": "" });
+    const lines = [
+      line({ value: "yes", recommended: ["yes"], touched: true }),
+      line({ value: "no", recommended: ["yes"], touched: true }),
+      line({ value: "yes", touched: true }),
+      line({ recommended: ["yes"] }),
+      line(),
+    ];
+    const paint = installChips(
+      strip as unknown as HTMLElement,
+      lines.map((_, index) => question(`q${index}`, `D${index}`)) as unknown as HTMLElement[],
+    );
+
+    paint(lines);
+    const rules = strip.children.map((chip) =>
+      ruleFor(DRAWER_CSS, `.q-chip[data-status="${chip.getAttribute("data-status")}"]`),
+    );
+
+    expect(new Set(rules).size).toBe(lines.length);
+  });
+
+  it.each(["approve", "change"])(
+    "should draw a decision answered with %s in the colour of that button",
+    (verdict) => {
+      // the two were once the wrong way round, so an approved decision showed a
+      // green button over a chip in another colour
+      const strip = new StubElement("div", { "data-chip-strip": "" });
+      const paint = installChips(strip as unknown as HTMLElement, [
+        question("a", "D1"),
+      ] as unknown as HTMLElement[]);
+
+      paint([line({ value: verdict, recommended: ["approve"], touched: true })]);
+      const status = strip.children[0].getAttribute("data-status");
+
+      expect(ruleFor(DRAWER_CSS, `.q-chip[data-status="${status}"]`)).toBe(
+        ruleFor(QUESTION_CSS, `.verdict[data-verdict="${verdict}"][aria-pressed="true"]`),
+      );
+    },
+  );
+
   it("should repaint in place rather than rebuilding the strip", () => {
     // the chips are anchors: rebuilding them drops the one under the pointer
     // and loses the keyboard from whichever the reader had reached
@@ -165,28 +209,6 @@ describe("fn:installChips", () => {
     ]);
   });
 
-  it("should scroll the marked chip to the middle of the strip", () => {
-    // the strip is 200 wide and the second chip sits 240 along it, so centring
-    // it means scrolling by 240 - (200 - 40) / 2
-    const strip = new StubElement("div", { "data-chip-strip": "" });
-    strip.box = { ...strip.box, left: 0, width: 200 };
-    const fields = [question("a", "D1", 300), question("b", "D2", 1400)];
-    installChips(
-      strip as unknown as HTMLElement,
-      fields as unknown as HTMLElement[],
-    );
-    // laid out after installation, as the browser does: the pass the install
-    // runs measures a strip the page has not given a width to yet
-    strip.children[1].box = { ...strip.children[1].box, left: 240, width: 40 };
-    strip.scrollLeft = 0;
-
-    fields[0].box = { ...fields[0].box, top: -900 };
-    fields[1].box = { ...fields[1].box, top: 260 };
-    scroll();
-
-    expect(strip.scrollLeft).toBe(160);
-  });
-
   it("should report nothing hidden while every chip fits the bar", () => {
     const strip = new StubElement("div", { "data-chip-strip": "" });
     installChips(strip as unknown as HTMLElement, [
@@ -223,6 +245,32 @@ describe("fn:installChips", () => {
     const atEnd = strip.getAttribute("data-overflow");
 
     expect([atStart, between, atEnd]).toEqual(["end", "both", "start"]);
+  });
+
+  it("should fade the strip at whichever end hides a chip", () => {
+    const strip = new StubElement("div", { "data-chip-strip": "" });
+    installChips(strip as unknown as HTMLElement, [
+      question("a", "D1"),
+    ] as unknown as HTMLElement[]);
+    strip.clientWidth = 200;
+    strip.scrollWidth = 500;
+
+    const faded = [0, 150, 300].map((scrolled) => {
+      strip.scrollLeft = scrolled;
+      strip.dispatch("scroll");
+      const rule = ruleFor(
+        DRAWER_CSS,
+        `.chip-strip[data-overflow="${strip.getAttribute("data-overflow")}"]`,
+      );
+
+      return { left: rule.includes("(90deg,transparent,"), right: rule.includes(",transparent)") };
+    });
+
+    expect(faded).toEqual([
+      { left: false, right: true },
+      { left: true, right: true },
+      { left: true, right: false },
+    ]);
   });
 
   it("should re-read the strip after centring a chip on it", () => {

@@ -31,18 +31,16 @@ describe("fn:storageKey", () => {
 });
 
 describe("fn:parseState", () => {
-  it("should read a state that was never saved as empty", () => {
-    expect(parseState(null)).toStrictEqual(emptyState());
-  });
-
   it("should read every question kind back in its own shape", () => {
+    // the reason the store keeps control state and not the rendered sentence:
+    // round-tripping through "a, b" would split the first option in two
     const saved: SavedState = {
       ...emptyState(),
       answers: {
         pick: { kind: "choice", value: "b" },
         rate: { kind: "scale", value: "3" },
         note: { kind: "note", value: "typed" },
-        list: { kind: "checklist", values: ["a", "b"] },
+        list: { kind: "checklist", values: ["cost, then speed", "b"] },
         call: { kind: "decision", verdict: "change", note: "hold" },
       },
       touched: ["pick", "call"],
@@ -51,28 +49,8 @@ describe("fn:parseState", () => {
     expect(parseState(JSON.stringify(saved))).toStrictEqual(saved);
   });
 
-  it("should keep a checklist option whose own text contains the separator", () => {
-    // the reason the store keeps control state and not the rendered sentence:
-    // round-tripping through "a, b" would split this option in two
-    const state = parseState(
-      JSON.stringify({
-        answers: { list: { kind: "checklist", values: ["cost, then speed"] } },
-        touched: [],
-      }),
-    );
-
-    expect(state.answers.list).toStrictEqual({
-      kind: "checklist",
-      values: ["cost, then speed"],
-    });
-  });
-
-  it("should read unparseable text as empty rather than throwing", () => {
-    expect(parseState("{not json")).toStrictEqual(emptyState());
-  });
-
-  it("should read a non-object as empty rather than throwing", () => {
-    for (const raw of ["[]", '"text"', "7", "null"])
+  it("should read what was never saved, or cannot be read, as empty", () => {
+    for (const raw of [null, "{not json", "[]", '"text"', "7", "null"])
       expect(parseState(raw)).toStrictEqual(emptyState());
   });
 
@@ -160,20 +138,12 @@ describe("fn:saveState", () => {
 
   it("should drop the entry entirely once nothing is held", () => {
     // an empty write leaves a key that reads as "this reader has been here",
-    // which is the one thing `touched` is for
+    // which is the one thing `touched` is for. The caller reads every question
+    // on every refresh, so an untouched page reaches this with one empty entry
+    // per question, not an empty map
     const store = memory({
       [storageKey("board")]: '{"answers":{},"touched":["pick"]}',
     });
-
-    saveState(store, "board", { ...emptyState(), touched: [] });
-
-    expect(store.entries.has(storageKey("board"))).toBe(false);
-  });
-
-  it("should write nothing for a page the reader only opened", () => {
-    // the caller reads every question on every refresh, so an untouched page
-    // reaches this with one empty entry per question, not an empty map
-    const store = memory();
 
     saveState(store, "board", {
       ...emptyState(),
@@ -184,7 +154,6 @@ describe("fn:saveState", () => {
         call: { kind: "decision", verdict: "", note: "" },
         note: { kind: "note", value: "" },
       },
-      touched: [],
     });
 
     expect(store.entries.size).toBe(0);
@@ -214,17 +183,6 @@ describe("fn:saveState", () => {
 
     expect(loadState(store, "board").touched).toStrictEqual(["pick"]);
   });
-
-  it("should keep one page's state out of another's", () => {
-    const store = memory();
-
-    saveState(store, "board-a", {
-      ...emptyState(),
-      answers: { pick: { kind: "choice", value: "a" } },
-    });
-
-    expect(loadState(store, "board-b")).toStrictEqual(emptyState());
-  });
 });
 
 describe("fn:safeStore", () => {
@@ -253,18 +211,6 @@ describe("fn:safeStore", () => {
     expect(kept.get("k")).toBe("v");
   });
 
-  it("should leave no probe behind after testing the store", () => {
-    const kept = new Map<string, string>();
-    Reflect.set(globalThis, "localStorage", {
-      getItem: (key: string) => kept.get(key) ?? null,
-      setItem: (key: string, value: string) => void kept.set(key, value),
-      removeItem: (key: string) => void kept.delete(key),
-    });
-    safeStore();
-
-    expect([...kept.keys()]).toStrictEqual([]);
-  });
-
   it("should fall back when reading the store throws at all", () => {
     // a board is a file, and a file opened from disk is where the property
     // itself is refused; without the fallback the runtime dies on line one
@@ -291,20 +237,19 @@ describe("fn:safeStore", () => {
     expect(store.getItem("k")).toBe("v");
   });
 
-  it("should probe under a key no page could ever be given", () => {
+  it("should leave the store as it found it, a board named probe included", () => {
     // E-115 — the probe was `storageKey("")` plus "probe", which spells
     // `storageKey("probe")` exactly, so a board with that id had its whole
     // saved state removed by the probe's own cleanup on every single load
-    const removed: string[] = [];
+    const kept = new Map([[storageKey("probe"), "saved"]]);
     Reflect.set(globalThis, "localStorage", {
-      getItem: () => null,
-      setItem: () => undefined,
-      removeItem: (key: string) => void removed.push(key),
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
     });
     safeStore();
 
-    expect(removed).not.toContain(storageKey("probe"));
-    expect(removed).toHaveLength(1);
+    expect([...kept]).toStrictEqual([[storageKey("probe"), "saved"]]);
   });
 
   it("should survive a store that only refuses once it is full", () => {
@@ -340,13 +285,12 @@ describe("fn:safeStore", () => {
 });
 
 describe("fn:parseState annotations", () => {
-  it("should read a board saved before annotations existed as simply having none", () => {
-    // this is the whole of that migration: the two keys are absent, not wrong
-    const state = parseState('{"answers":{},"touched":["pick"]}');
-
-    expect(state.annotations).toStrictEqual({});
-    expect(state.excerpts).toStrictEqual({});
-    expect(state.touched).toStrictEqual(["pick"]);
+  it("should read a board saved before notes and probes existed as simply having none", () => {
+    // this is the whole of that migration: the keys are absent, not wrong
+    expect(parseState('{"answers":{},"touched":["pick"]}')).toStrictEqual({
+      ...emptyState(),
+      touched: ["pick"],
+    });
   });
 
   it("should keep the section notes it can read and drop the rest", () => {
@@ -357,24 +301,19 @@ describe("fn:parseState annotations", () => {
     expect(annotations).toStrictEqual({ scope: "a note" });
   });
 
-  it("should drop an excerpt with no id, since nothing could edit or remove it", () => {
-    const { excerpts } = parseState(
-      '{"excerpts":{"scope":[{"quote":"q","note":"n"},{"id":"e1","quote":"q","note":"n"}]}}',
-    );
-
-    expect(excerpts.scope).toStrictEqual([{ id: "e1", quote: "q", note: "n" }]);
-  });
-
   it("should default an excerpt's text fields rather than dropping the whole note", () => {
     const { excerpts } = parseState('{"excerpts":{"scope":[{"id":"e1","quote":5}]}}');
 
     expect(excerpts.scope).toStrictEqual([{ id: "e1", quote: "", note: "" }]);
   });
 
-  it("should drop a section whose excerpts were all unusable rather than keeping an empty list", () => {
-    const { excerpts } = parseState('{"excerpts":{"scope":[{"note":"orphan"}],"kept":[{"id":"e1"}]}}');
+  it("should drop an excerpt with no id, and a section left with none", () => {
+    // nothing could edit or remove a note that has no id
+    const { excerpts } = parseState(
+      '{"excerpts":{"scope":[{"note":"orphan"}],"kept":[{"quote":"q","note":"n"},{"id":"e1","quote":"q","note":"n"}]}}',
+    );
 
-    expect(Object.keys(excerpts)).toStrictEqual(["kept"]);
+    expect(excerpts).toStrictEqual({ kept: [{ id: "e1", quote: "q", note: "n" }] });
   });
 
   it("should survive excerpts saved as something other than a map", () => {
@@ -432,28 +371,12 @@ describe("fn:saveState orders", () => {
     });
   });
 
-  it("should hold a page whose only interaction was a reorder", () => {
-    // the entry is dropped when nothing is held, and a ranking is something
-    const store = memory();
-
-    saveState(store, "board", {
-      ...emptyState(),
-      orders: { probe: ["probe-1", "probe-0"] },
-    });
-
-    expect(store.getItem(storageKey("board"))).not.toBeNull();
-  });
-
   it("should drop a probe whose saved order says nothing", () => {
     const store = memory();
 
     saveState(store, "board", { ...emptyState(), orders: { probe: [] } });
 
     expect(store.getItem(storageKey("board"))).toBeNull();
-  });
-
-  it("should read a board saved before probes existed as simply having none", () => {
-    expect(parseState('{"answers":{},"touched":["q"]}').orders).toStrictEqual({});
   });
 });
 

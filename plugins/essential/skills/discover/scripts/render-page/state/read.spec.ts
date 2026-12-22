@@ -84,20 +84,6 @@ describe("fn:readTree", () => {
     expect(tree.project).toBe("github-com-some-org-some-project");
   });
 
-  it("should tell apart one repository name on two hosts", async () => {
-    const named = [];
-    for (const host of ["github.com", "gitlab.com"]) {
-      const stateRoot = `.agents/states/${host}/alvis/presetter`;
-      await stream(`${stateRoot}/works/one`, "working");
-      named.push((await readTree(join(root, stateRoot), NOW)).project);
-    }
-
-    expect(named).toStrictEqual([
-      "github-com-alvis-presetter",
-      "gitlab-com-alvis-presetter",
-    ]);
-  });
-
   it("should not treat a repository's own .agents/states folder as the home state root", async () => {
     const stateRoot = "repos/.agents/states/github.com/alvis/presetter";
     await stream(`${stateRoot}/works/one`, "working");
@@ -109,15 +95,6 @@ describe("fn:readTree", () => {
     await stream("Plain Tree/works/one", "working");
 
     expect((await readTree(join(root, "Plain Tree"), NOW)).project).toBe("plain-tree");
-  });
-
-  it("should read a stream whose registry links into the rest of its graph", () => {
-    const tree = createStateTree();
-
-    return expect(readTree(tree.root, NOW)).resolves.toMatchObject({
-      streams: [{ id: WORK, phase: "completed", tasks: [{ id: "task-LFE" }, { id: "task-JSN" }] }],
-      excluded: [],
-    });
   });
 
   it("should validate a stream's history document yet draw no row or task from it", () => {

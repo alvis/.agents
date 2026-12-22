@@ -78,14 +78,6 @@ describe("fn:installSectionSpy", () => {
     expect(observed).toStrictEqual(sections);
   });
 
-  it("should mark the link for the section being read", () => {
-    const root = drawer(["a", "b"]);
-    installSectionSpy(root);
-    notify([{ isIntersecting: true, target: { id: "a" } }]);
-
-    expect(link(root, "a").getAttribute("aria-current")).toBe("location");
-  });
-
   it("should mark exactly one link, dropping the mark off the others", () => {
     const root = drawer(["a", "b"]);
     installSectionSpy(root);

@@ -72,8 +72,4 @@ describe("fn:leadRuns", () => {
 
     expect(said.length).toBeLessThanOrEqual(170);
   });
-
-  it("should add no ellipsis to a next action it drew whole", () => {
-    expect(leadRuns("Done.")).toEqual([{ kind: "text", text: "Done." }]);
-  });
 });

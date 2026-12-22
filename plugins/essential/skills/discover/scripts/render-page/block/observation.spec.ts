@@ -54,17 +54,11 @@ describe("fn:renderObservations", () => {
     expect(drawn).toContain("<fieldset class=\"question\" id=\"qs-noticed\"");
     expect(drawn).toContain('data-question-id="noticed"');
     expect(drawn).toContain('data-question-ref="O1"');
+    // the store, the reply and the restore path all branch on the kind; one of
+    // its own would be a fourth copy of the checklist serialisation
+    expect(drawn).toContain('data-question-kind="checklist"');
     expect(drawn).toContain('data-question-label="Which of these land"');
     expect(drawn).toContain('<span class="q-ref">O1</span>Which of these land');
-  });
-
-  it("should save under the checklist contract rather than its own", () => {
-    // the store, the reply and the restore path all branch on this attribute;
-    // a kind of its own would be a fourth copy of the checklist serialisation
-    const drawn = draw();
-
-    expect(drawn).toContain('data-question-kind="checklist"');
-    expect(drawn).not.toContain('data-question-kind="observations"');
   });
 
   it("should draw one card per item, in the order authored", () => {

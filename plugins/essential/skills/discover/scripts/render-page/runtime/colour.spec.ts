@@ -39,26 +39,15 @@ afterEach(() => {
 });
 
 describe("fn:toHex", () => {
-  it("should read the colour back off the pixel, not off the context", () => {
+  it("should read the colour back off a pixel painted opaque first", () => {
     // a context hands back the string it was given, so oklch would survive the
     // round trip unconverted; painting is the only place the browser resolves it
-    pixel = [18, 52, 86, 255];
-
-    expect(toHex("oklch(.5 .1 265)")).toBe("#123456");
-  });
-
-  it("should pad every channel to two digits", () => {
     pixel = [1, 2, 3, 255];
 
-    expect(toHex("#010203")).toBe("#010203");
-  });
-
-  it("should paint the sentinel first, so an unparseable value cannot inherit", () => {
+    expect(toHex("oklch(.5 .1 265)")).toBe("#010203");
     // without the opaque undercoat a token the browser rejects would leave the
     // previous token's colour on the pixel and read back as that instead
-    toHex("not-a-colour");
-
-    expect(fills).toStrictEqual(["#000000", "not-a-colour"]);
+    expect(fills).toStrictEqual(["#000000", "oklch(.5 .1 265)"]);
   });
 
   it("should fall back to black when there is no context to paint on", () => {

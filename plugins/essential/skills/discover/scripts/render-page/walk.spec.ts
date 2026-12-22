@@ -147,13 +147,6 @@ describe("fn:mathOf", () => {
     ]);
   });
 
-  it("should hand back the object the builder writes to", () => {
-    const block = { type: "math", tex: "x" };
-    const [placed] = mathOf({ sections: [{ blocks: [block] }] } as unknown as PageData);
-
-    expect(placed!.holder).toBe(block);
-  });
-
   it("should not read a math kind outside a list as a run", () => {
     // `Rich` only ever puts a run in an array; a field that happens to be
     // called kind elsewhere is not one

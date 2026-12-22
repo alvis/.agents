@@ -41,6 +41,25 @@ export async function fixture(
   await writeFile(path, text, "utf8");
   return path;
 }
+
+/**
+ * reads what one rule of a stylesheet sets.
+ *
+ * a word the page writes and the sheet has no rule for is drawn unstyled, with
+ * nothing else to say so, which is why a missing rule is thrown. A rule starts
+ * its own line, so one inside a media query, under a longer selector or in a
+ * comment does not count.
+ * @param css the stylesheet
+ * @param selector the rule's whole selector
+ * @returns the declarations between the rule's braces
+ */
+export function ruleFor(css: string, selector: string): string {
+  const rule = css.split(`\n${selector}{`)[1];
+  if (rule === undefined) throw new Error(`the stylesheet has no rule for ${selector}`);
+
+  return rule.split("}")[0];
+}
+
 /**
  * runs one TypeScript script in a fresh Bun subprocess.
  * @param script path of the script to execute

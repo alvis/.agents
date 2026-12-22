@@ -20,21 +20,11 @@ function page(template: string, extra: Partial<PageData> = {}): PageData {
 }
 
 describe("fn:replyTemplate", () => {
-  it("should fill provenance and caveats but leave answers for the runtime", () => {
+  it("should fill provenance from sections then sources, and leave answers for the runtime", () => {
     // the runtime refills {{answers}} on every keystroke; leaving the other
     // markers filled here is what keeps it from re-deriving them each time
     const filled = replyTemplate(
       page("{{answers}}\n{{provenance}}", {
-        sources: [{ label: "Load test", level: "measured" }],
-      }),
-    );
-
-    expect(filled).toBe("{{answers}}\n- measured: Load test");
-  });
-
-  it("should sweep sections and sources together, sections first", () => {
-    const filled = replyTemplate(
-      page("{{provenance}}", {
         sections: [
           {
             id: "s",
@@ -51,7 +41,7 @@ describe("fn:replyTemplate", () => {
       }),
     );
 
-    expect(filled).toBe("- assumed: in-section\n- assumed: in-footer");
+    expect(filled).toBe("{{answers}}\n- assumed: in-section\n- assumed: in-footer");
   });
 
   it("should caution when a page rests on an invented figure", () => {
@@ -220,18 +210,6 @@ describe("fn:asksIn", () => {
     expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(
       /^sections\[1\]\.blocks\[1\]\.blocks\[0\]\.response:/,
     );
-  });
-
-  it("should still refuse with a RenderError", () => {
     expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(RenderError);
-  });
-
-  it("should list each question with where it stands, nested ones included", () => {
-    const blocks = [
-      { type: "note", id: "a", ref: "Q1", label: "A", ask: "?" },
-      { type: "disclosure", summary: "More", blocks: [{ type: "note", id: "b", ref: "Q2", label: "B", ask: "?" }] },
-    ] as Block[];
-
-    expect(asksIn(blocks, "blocks").map(({ question }) => question.id)).toEqual(["a", "b"]);
   });
 });

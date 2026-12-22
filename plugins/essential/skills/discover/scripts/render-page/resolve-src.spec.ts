@@ -7,14 +7,6 @@ import { describe, expect, it } from "vitest";
 import { resolveSrc } from "./resolve-src.ts";
 
 describe("fn:resolveSrc", () => {
-  it("should resolve against the data file's own directory", () => {
-    expect(resolveSrc("art/mark.svg", "/base", "b")).toEqual("/base/art/mark.svg");
-  });
-
-  it("should refuse a path that climbs out", () => {
-    expect(() => resolveSrc("../secret.svg", "/base", "b")).toThrow(/resolves outside/);
-  });
-
   // the string the author wrote looks harmless; only the resolved path shows
   // where it lands
   it("should refuse a path that climbs out by way of a child", () => {

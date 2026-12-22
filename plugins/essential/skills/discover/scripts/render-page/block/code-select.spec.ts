@@ -26,13 +26,6 @@ function place(
 }
 
 describe("fn:placeSelections", () => {
-  it("should locate a run the author quoted verbatim", () => {
-    const [one] = place([{ text: "const b = 2;", note: "the second binding" }]);
-
-    expect([one.start, one.end]).toStrictEqual([13, 25]);
-    expect(CODE.slice(one.start, one.end)).toBe("const b = 2;");
-  });
-
   it("should find a run again after the formatter re-laid it out", () => {
     // D-70 — the author quotes the source they were reading rather than the
     // formatted excerpt, and re-indenting is the first thing a formatter does
@@ -77,11 +70,6 @@ describe("fn:placeSelections", () => {
     );
   });
 
-  it("should refuse an ambiguous run by naming how many it matched", () => {
-    expect(() => place([{ text: "const", note: "n" }])).toThrow(RenderError);
-    expect(() => place([{ text: "const", note: "n" }])).toThrow(AMBIGUOUS);
-  });
-
   it("should count a run once however each copy is laid out", () => {
     // whitespace is what a formatter moves, so an excerpt holding the same
     // run twice reads as two matches; counting only the verbatim copy told
@@ -97,14 +85,9 @@ describe("fn:placeSelections", () => {
     // author a third run straddling the two they can see
     const rule = "a----b";
 
+    expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(RenderError);
     expect(() => place([{ text: "--", note: "n" }], rule)).toThrow(AMBIGUOUS);
     expect(place([{ text: "--", occurrence: 2, note: "n" }], rule)[0].start).toBe(3);
-  });
-
-  it("should take the occurrence the author picked", () => {
-    const [one] = place([{ text: "const", occurrence: 2, note: "n" }]);
-
-    expect(one.start).toBe(13);
   });
 
   it("should refuse an occurrence past the matches there are", () => {

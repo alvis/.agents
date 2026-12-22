@@ -61,23 +61,17 @@ beforeEach(() => {
 afterEach(() => void Reflect.set(globalThis, "document", held));
 
 describe("fn:installVerdicts", () => {
-  it("should press the verdict the reader clicked", () => {
-    const field = decision();
-
-    click({ target: field.querySelectorAll("[data-verdict]")[0] });
-
-    expect(pressed(field)).toStrictEqual(["true", "false"]);
-    expect(answered).toStrictEqual([field]);
-  });
-
-  it("should clear the other verdict, because the two are exclusive", () => {
+  it("should press the verdict clicked and clear the other, because the two are exclusive", () => {
     const field = decision();
     const [approve, change] = field.querySelectorAll("[data-verdict]");
 
     click({ target: approve });
+    const first = pressed(field);
     click({ target: change });
 
+    expect(first).toStrictEqual(["true", "false"]);
     expect(pressed(field)).toStrictEqual(["false", "true"]);
+    expect(answered).toStrictEqual([field, field]);
   });
 
   it("should unmark the field when the pressed verdict is clicked again", () => {

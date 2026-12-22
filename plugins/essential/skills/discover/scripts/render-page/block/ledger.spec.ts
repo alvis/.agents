@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { renderLedger } from "./ledger.ts";
 import { RenderError } from "../error.ts";
+import { LEDGER_CSS } from "../style/ledger.ts";
+import { LEDGER_TONES } from "../vocabulary.ts";
+import { ruleFor } from "../../test-support.ts";
 
 import type { Block, LedgerEntry, LedgerGroup } from "../types.ts";
 
@@ -69,6 +72,16 @@ describe("fn:renderLedger", () => {
 
     expect(drawn).toContain('<li class="ledger-entry" data-tone="bad">');
     expect(drawn).toContain('<span class="ledger-status">blocked</span>');
+  });
+
+  // a tone with no rule of its own is a row drawn with its edge, wash and ink
+  // unset, and nothing else on the page would say so
+  it.each(LEDGER_TONES)("should draw a %s row in a tone the sheet paints", (tone) => {
+    const [, drawn] = /data-tone="([a-z]+)"/u.exec(draw([{ entries: [{ ...ENTRY, tone }] }]))!;
+
+    expect(ruleFor(LEDGER_CSS, `.ledger-entry[data-tone="${drawn}"]`)).toMatch(
+      /--row-edge:[^;]+; --row-wash:[^;]+; --row-ink:[^;]+$/u,
+    );
   });
 
   it("should treat a row that claims no tone as making no claim", () => {

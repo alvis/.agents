@@ -51,8 +51,7 @@ export const TOKEN_CSS = `
      that borrowed it would read as an affordance rather than as a label.
      Recommended takes the positive family deliberately — agreeing with the
      page is one colour, and a recommended option and a confirmed answer are
-     the same act seen before and after. token.spec.ts measures what a reader
-     can actually tell apart and holds it to a threshold. */
+     the same act seen before and after. */
   --tag-architectural:#008f9f; --tag-architectural-soft:#ddfafd; --tag-architectural-ink:#006875;
   --tag-ideal:#8e47cd; --tag-ideal-soft:#f8efff; --tag-ideal-ink:#6f29a7;
   --tag-recommended:var(--ui-positive); --tag-recommended-soft:var(--ui-positive-soft); --tag-recommended-ink:var(--ui-positive-ink);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { renderBlock } from "../block.ts";
 import { RenderError } from "../error.ts";
 import { freshIds } from "../id.ts";
+import { VARIANTS_CSS } from "../style/variants.ts";
 
 import type { PageContext } from "../context.ts";
 import type { Block } from "../types.ts";
@@ -46,10 +47,6 @@ describe("fn:renderVariants", () => {
     expect(drawn).toContain("Stay.");
   });
 
-  it("should draw no heading when none was given", () => {
-    expect(html()).not.toContain("variants-title");
-  });
-
   it("should name each panel by its own heading, with an id no other block shares", () => {
     const drawn = html();
     const labelled = [...drawn.matchAll(/aria-labelledby="([^"]+)"><h4 class="variant-label" id="([^"]+)">/g)];
@@ -58,6 +55,8 @@ describe("fn:renderVariants", () => {
     expect(new Set(labelled.map(([, , id]) => id)).size).toBe(2);
     // derived from the block's path, so two blocks cannot claim one id
     expect(labelled[0]?.[2]).toContain("sections-0-blocks-1");
+    // and a block given no title draws no heading of its own
+    expect(drawn).not.toContain("variants-title");
   });
 
   it("should escape a label rather than let it author markup", () => {
@@ -66,23 +65,10 @@ describe("fn:renderVariants", () => {
     expect(drawn).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(drawn).not.toContain("<b>");
   });
-
-  it("should draw every held block where it sits, whole blocks and not only text", () => {
-    const drawn = html({
-      items: [{ label: "A", blocks: [{ type: "code", language: "ts", code: "x" }] }, PLAIN[1]],
-    });
-
-    expect(drawn).toContain('<pre class="code" data-language="ts">');
-  });
 });
 
 describe("fn:renderVariants density", () => {
-  it("should choose the prose track for panels of text", () => {
-    expect(densityOf(PLAIN)).toBe("prose");
-  });
-
   it.each([
-    ["code", { type: "code", language: "ts", code: "x" }],
     ["table", { type: "table", columns: [{ label: "A" }], rows: [[{ text: "b" }]] }],
     ["diagram", { type: "diagram", title: "d", nodes: [{ id: "a", label: "A", layer: 0 }, { id: "b", label: "B", layer: 1 }], edges: [{ from: "a", to: "b" }] }],
     ["svg", { type: "svg", src: "a.svg", alt: "a" }],
@@ -99,6 +85,7 @@ describe("fn:renderVariants density", () => {
     );
 
     expect(drawn).toContain('data-grid-density="wide"');
+    expect(VARIANTS_CSS).toContain('[data-grid-density="wide"]{--track:');
   });
 
   it("should look through containers for what makes a panel wide", () => {

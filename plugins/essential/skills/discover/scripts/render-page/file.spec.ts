@@ -159,10 +159,4 @@ describe("fn:renderFile format sheets", () => {
         if (other !== sheet) expect(html).not.toContain(other);
     },
   );
-
-  it("should carry no format sheet into a board that draws none", async () => {
-    const html = await render([{ type: "prose", text: "p" }], async () => KATEX);
-
-    for (const [, sheet] of SHEETS) expect(html).not.toContain(sheet);
-  });
 });

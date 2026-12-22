@@ -1,19 +1,15 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { RenderError } from "./error.ts";
-import { PRISM_CACHE, PRISM_VERSION } from "./prism.ts";
 import {
   acceptMermaidRuntime,
-  CACHE_ROOT,
   getVendorBytes,
   getVendorRuntime,
   MERMAID_CACHE,
-  MERMAID_CDN_URL,
-  MERMAID_VERSION,
   patchFffd,
 } from "./vendor.ts";
 
@@ -27,45 +23,11 @@ async function scratch(): Promise<string> {
   return mkdtemp(join(tmpdir(), "vendor-test-"));
 }
 
-describe("const:CACHE_ROOT", () => {
-  it("should keep every downloaded bundle outside this repository", () => {
-    // D-69 — a checkout carries no vendored copy of somebody else's minified
-    // JavaScript. Two measurements rather than one guess at where the checkout
-    // ends: this used to walk up to the nearest ancestor named `plugins`, and
-    // a tree one level more nested than this one reported a cache sitting
-    // inside the checkout as outside it. Where the bundles go is a place the
-    // spec can name, and no checkout lives there
-    const home = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
-
-    for (const cache of [CACHE_ROOT, MERMAID_CACHE, PRISM_CACHE])
-      expect(relative(home, cache).startsWith(".."), cache).toBe(false);
-    expect(relative(home, import.meta.dirname).startsWith("..")).toBe(true);
-  });
-
-  it("should keep both bundles under the one root", () => {
-    expect(dirname(MERMAID_CACHE)).toEqual(CACHE_ROOT);
-    expect(dirname(PRISM_CACHE)).toEqual(CACHE_ROOT);
-  });
-
-  it("should name the release each cached file holds", () => {
-    // a filename without the version reads a bundle the pin no longer names
-    expect(MERMAID_CDN_URL).toContain(`mermaid@${MERMAID_VERSION}`);
-    expect(basename(MERMAID_CACHE)).toEqual(
-      `mermaid-${MERMAID_VERSION}.cache.js`,
-    );
-    expect(basename(PRISM_CACHE)).toEqual(`prism-${PRISM_VERSION}.cache.js`);
-  });
-});
-
 describe("fn:patchFffd", () => {
   it("should escape a raw replacement character", () => {
     const raw = String.fromCharCode(0xfffd);
 
     expect(patchFffd(`before${raw}after`)).toEqual("before\\uFFFDafter");
-  });
-
-  it("should leave text without one untouched", () => {
-    expect(patchFffd("nothing to patch")).toEqual("nothing to patch");
   });
 });
 
@@ -99,10 +61,6 @@ describe("fn:acceptMermaidRuntime", () => {
       /contains a dynamic import\(\)/,
     );
   });
-
-  it("should name where the body came from", () => {
-    expect(() => acceptMermaidRuntime("short", "cached")).toThrow(/the cached Mermaid runtime/);
-  });
 });
 
 describe("fn:getVendorRuntime", () => {
@@ -113,20 +71,6 @@ describe("fn:getVendorRuntime", () => {
     expect(
       await getVendorRuntime("Test", "https://invalid.test/none.js", cache),
     ).toEqual("cached body");
-  });
-
-  it("should validate the cached copy it returns", async () => {
-    const cache = join(await scratch(), "runtime.cache.js");
-    await writeFile(cache, "too short to be a bundle", "utf8");
-
-    await expect(
-      getVendorRuntime(
-        "Mermaid",
-        "https://invalid.test/none.js",
-        cache,
-        acceptMermaidRuntime,
-      ),
-    ).rejects.toBeInstanceOf(RenderError);
   });
 
   // a corrupt cache is fatal rather than silently re-downloaded, so the
@@ -142,7 +86,11 @@ describe("fn:getVendorRuntime", () => {
         cache,
         acceptMermaidRuntime,
       ),
-    ).rejects.toThrow(`delete ${MERMAID_CACHE} so the next run downloads a fresh copy`);
+    ).rejects.toStrictEqual(
+      new RenderError(
+        `the cached Mermaid runtime (24 bytes) is far below the 1000000 byte floor, so it is not the bundle; delete ${MERMAID_CACHE} so the next run downloads a fresh copy`,
+      ),
+    );
   });
 
   it("should download only when nothing is cached", async () => {

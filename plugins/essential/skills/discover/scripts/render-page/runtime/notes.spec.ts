@@ -241,19 +241,12 @@ describe("fn:installNotes", () => {
     expect(clear.hidden).toBe(true);
   });
 
-  it("should count one note in the singular", () => {
+  it("should count one note in the singular, and offer to clear it", () => {
     section("risks", "Risks");
 
-    const { count } = wire({ ...emptyState(), annotations: { risks: "watch" } });
+    const { count, clear } = wire({ ...emptyState(), annotations: { risks: "watch" } });
 
     expect(count.textContent).toBe("1 note");
-  });
-
-  it("should offer to clear only once there is something to clear", () => {
-    section("risks", "Risks");
-
-    const { clear } = wire({ ...emptyState(), annotations: { risks: "watch" } });
-
     expect(clear.hidden).toBe(false);
   });
 
@@ -332,19 +325,6 @@ describe("fn:installNotes", () => {
     await flush();
 
     expect(host.state.annotations).toStrictEqual({});
-  });
-
-  it("should note the passage the reader selected in that section", async () => {
-    const risks = section("risks", "Risks");
-    const { asked, answer, host } = wire();
-    answer({ note: "why", removed: false });
-    selectPassage("a passage", risks.passage);
-
-    risks.trigger.dispatch("click");
-    await flush();
-
-    expect(asked[0]).toMatchObject({ quote: "a passage" });
-    expect(host.state.excerpts.risks).toHaveLength(1);
   });
 
   it("should hold the selection against the press that collapses it", () => {

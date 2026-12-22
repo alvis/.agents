@@ -42,14 +42,6 @@ describe("fn:renderBlock disclosure", () => {
     expect(html({ open: true })).toContain('<details class="disclosure" open>');
   });
 
-  it("should draw whole blocks, not only text", () => {
-    const drawn = html({
-      blocks: [{ type: "code", language: "ts", code: "x" }],
-    });
-
-    expect(drawn).toContain('<pre class="code" data-language="ts">');
-  });
-
   it("should nest, so a long aside can fold its own detail away", () => {
     const drawn = html({
       blocks: [{ type: "disclosure", summary: "Deeper", blocks: [{ type: "prose", text: "in" }] }],

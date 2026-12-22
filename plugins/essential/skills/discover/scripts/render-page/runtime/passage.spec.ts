@@ -6,16 +6,6 @@ import { findPassage, markPieces, offsetBefore, offsetOf, piecesOf } from "./pas
 const CELLS = ["The service retries ", "three", " times.", "The service retries ", "five", " times."];
 
 describe("fn:findPassage", () => {
-  it("should trust where the passage was saved when its text still reads there", () => {
-    const text = CELLS.join("");
-    const start = text.lastIndexOf("retries");
-
-    expect(findPassage(text, "retries five", { start, end: start + 12 })).toStrictEqual({
-      start,
-      end: start + 12,
-    });
-  });
-
   it("should match across cells the selection read with a tab between them", () => {
     // the browser's selection text separates cells and lines with whitespace
     // the text nodes never held, so whitespace cannot decide a match

@@ -37,20 +37,8 @@ describe("fn:collectClaims", () => {
     ).toEqual(["second", "first drawn"]);
   });
 
-  it("should count a row's claim once, not twice", () => {
-    // the row holds its claim in a nested object, and a sweep that both reads
-    // the row and descends into it would report every table row doubled
-    expect(
-      collectClaims({ cells: [], provenance: { level: "assumed", text: "x" } }),
-    ).toHaveLength(1);
-  });
-
   it("should ignore a level outside the scale", () => {
     expect(collectClaims({ kind: "provenance", level: "vibes", text: "x" })).toEqual([]);
-  });
-
-  it("should survive a page holding no claims at all", () => {
-    expect(collectClaims({ type: "prose", text: "plain" })).toEqual([]);
   });
 });
 

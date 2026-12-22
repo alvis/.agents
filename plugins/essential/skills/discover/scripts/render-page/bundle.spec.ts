@@ -32,6 +32,23 @@ describe("fn:buildAssets", () => {
     expect(assets.boot).toContain("data-theme");
   });
 
+  it("should declare every custom property its stylesheet reads", async () => {
+    const { css } = await buildAssets();
+    // the dark palettes lie over the base one, so what only they declare is
+    // still missing for a reader in the light
+    const base = css.replaceAll(/:root[:[][^{]*\{[^}]*\}/gu, "");
+    const declared = new Set([...base.matchAll(/(--[\w-]+)\s*:/gu)].map(([, name]) => name));
+    const read = new Set([...css.matchAll(/var\((--[\w-]+)\)/gu)].map(([, name]) => name));
+
+    // a colour read under a name nothing declares is dropped by the browser in
+    // silence. These three are set on the element, by the block that draws it
+    expect([...read].filter((name) => !declared.has(name)).sort()).toStrictEqual([
+      "--fill",
+      "--pin-x",
+      "--pin-y",
+    ]);
+  });
+
   it("should bundle the same bytes every time", async () => {
     const [first, second] = await Promise.all([buildAssets(), buildAssets()]);
 
@@ -45,7 +62,7 @@ describe("fn:buildAssets", () => {
 });
 
 describe("fn:renderPage assets", () => {
-  it("should emit exactly the assets it is given and reach for nothing", () => {
+  it("should emit exactly the assets it is given, the boot script ahead of the body", () => {
     const html = renderPage(page(), {
       css: "CSS_MARKER{}",
       boot: "BOOT_MARKER;",
@@ -59,15 +76,6 @@ describe("fn:renderPage assets", () => {
     expect(html).toContain("<script>\nRUNTIME_MARKER;\n</script>");
     expect(html).not.toContain(":root{");
     expect(html).not.toContain(".drawer-bar{");
-  });
-
-  it("should still place the boot script ahead of the body", () => {
-    const html = renderPage(page(), {
-      css: "",
-      boot: "BOOT_MARKER;",
-      runtime: "RUNTIME_MARKER;",
-    });
-
     // a scheme applied after the body exists is a flash of the wrong palette,
     // which is the one thing the second script cannot fix
     expect(html.indexOf("BOOT_MARKER;")).toBeLessThan(html.indexOf("<body"));

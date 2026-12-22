@@ -65,7 +65,7 @@ describe("fn:installMermaid", () => {
   // Mermaid quotes the offending line of the diagram back in its message, so
   // the message carries whatever the board's author wrote. Writing it as
   // markup would turn a broken diagram into a script the reader never asked for
-  it("should show a failure as text rather than as markup", async () => {
+  it("should show a failure as text rather than as markup, and mark the figure failed", async () => {
     const graph = figure("flowchart TD\n  A --> B");
     page(graph, '<img src=x onerror="alert(1)">');
 
@@ -78,14 +78,6 @@ describe("fn:installMermaid", () => {
     expect(notice!.textContent).toEqual(
       'This diagram could not be drawn: <img src=x onerror="alert(1)">',
     );
-  });
-
-  it("should mark the figure failed and open its source", async () => {
-    const graph = figure("flowchart TD\n  A --> ");
-    page(graph, "Parse error on line 2");
-
-    await installMermaid(graph);
-
     expect(graph.dataset.mermaidState).toEqual("failed");
   });
 });

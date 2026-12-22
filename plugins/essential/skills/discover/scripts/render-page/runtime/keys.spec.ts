@@ -112,6 +112,7 @@ describe("fn:installKeys", () => {
     press("ArrowRight");
 
     expect(fields[0]!.focused).toBe(true);
+    expect(fields[0]!.scrolled).toBe(true);
   });
 
   it("should walk forward one question at a time", () => {
@@ -137,15 +138,6 @@ describe("fn:installKeys", () => {
     expect(fields[0]!.focused).toBe(true);
   });
 
-  it("should bring the question it moved to into view", () => {
-    const fields = [choice("a")];
-    install(fields);
-
-    press("ArrowRight");
-
-    expect(fields[0]!.scrolled).toBe(true);
-  });
-
   it("should choose an option by its letter", () => {
     const fields = [choice("a")];
     install(fields);
@@ -167,20 +159,6 @@ describe("fn:installKeys", () => {
     press("a");
 
     expect(seen).toEqual(["click", "input", "change"]);
-  });
-
-  it("should accept the current decision on A", () => {
-    const fields = [decision("d")];
-    install(fields);
-    let pressed = false;
-    fields[0]!.querySelector('[data-verdict="approve"]')!.addEventListener("click", () => {
-      pressed = true;
-    });
-
-    press("ArrowRight");
-    press("A");
-
-    expect(pressed).toBe(true);
   });
 
   it("should leave an accepted decision accepted on a second A", () => {

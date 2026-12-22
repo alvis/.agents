@@ -123,12 +123,14 @@ describe("fn:installQuiz", () => {
   });
 
   it("should count answers rather than verdicts while the reader is still going", () => {
-    const { gate, progress } = build();
+    const { gate, progress, misses } = build();
     const paint = installQuiz()!;
 
     paint();
     expect(gate.dataset.gateState).toBe("open");
     expect(progress.textContent).toBe("0 of 2 answered so far.");
+    // a question not answered yet is not one the reader got wrong
+    expect(misses.querySelectorAll("a")).toHaveLength(0);
 
     answer(0, true);
     paint();
@@ -179,15 +181,6 @@ describe("fn:installQuiz", () => {
     expect(rows[0]!.textContent).toBe(
       "Q2 · Question Q2 — re-read Before and after",
     );
-  });
-
-  it("should not tell a reader they got wrong a question they have not answered", () => {
-    const { misses, gate } = build();
-    const paint = installQuiz()!;
-
-    paint();
-    expect(misses.querySelectorAll("a")).toHaveLength(0);
-    expect(gate.dataset.gateState).toBe("open");
   });
 
   it("should clear a miss the reader has since corrected", () => {

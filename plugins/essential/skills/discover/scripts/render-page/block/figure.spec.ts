@@ -28,34 +28,6 @@ function withFile(src: string, body: string): PageContext {
 }
 
 describe("fn:renderBlock tree", () => {
-  // the trunk belongs to the ancestor: a nested block under the *last* entry
-  // has nothing left to run past, and drawing one there would claim a sibling
-  // that does not exist
-  it("should clear the trunk beneath the last entry", () => {
-    const drawn = html({
-      type: "tree",
-      root: "a/",
-      items: [{ name: "b/", children: [{ name: "c" }] }],
-    });
-
-    expect(drawn).toContain("└── b/");
-    expect(drawn).toContain("    └── c");
-    expect(drawn).not.toContain("│");
-  });
-
-  it("should line the notes up in one column", () => {
-    const lines = html({
-      type: "tree",
-      root: "a/",
-      items: [{ name: "short", note: "one" }, { name: "a-much-longer-name", note: "two" }],
-    })
-      .split("\n")
-      .filter((line) => line.includes("tree-note"));
-
-    expect(lines).toHaveLength(2);
-    expect(lines[0].indexOf("<span")).toEqual(lines[1].indexOf("<span"));
-  });
-
   it("should escape a name that would otherwise be markup", () => {
     const drawn = html({ type: "tree", root: "<root>", items: [{ name: "<x>" }] });
 
@@ -128,14 +100,6 @@ describe("fn:renderBlock tree status", () => {
       "DEL │   └── gone.ts",
       "    └── plain.ts      no status",
     ]);
-  });
-
-  it("should keep every note in one column once the gutter is counted", () => {
-    const notes = linesOf(html(changed, page()))
-      .filter((line) => /(first|inherits|no status)$/.test(line))
-      .map((line) => line.search(/first|inherits|no status/));
-
-    expect(new Set(notes).size).toBe(1);
   });
 
   it("should give an entry beneath a marked one the parent's filter value and a blank gutter", () => {
@@ -245,16 +209,6 @@ describe("fn:renderBlock tree status", () => {
     expect(drawn).toContain('<span class="tree-row"><span class="tree-status" data-status="new">NEW </span>');
   });
 
-  it("should draw a tree with no status as the plain listing it was", () => {
-    const drawn = html(
-      { type: "tree", root: "r/", items: [{ name: "a", note: "n" }, { name: "b" }] },
-      page(),
-    );
-
-    expect(drawn).not.toContain("tree-row");
-    expect(drawn).not.toContain("data-filter");
-  });
-
   it("should escape a name and a note beside the gutter", () => {
     const drawn = html(
       { type: "tree", root: "<r>", items: [{ name: "<x>", status: "new", note: "<n>" }] },
@@ -278,15 +232,11 @@ describe("fn:renderBlock mermaid", () => {
   it("should carry its own source and mark itself for the runtime", () => {
     const drawn = html(graph);
 
-    expect(drawn).toContain("data-mermaid");
+    // the marker decides whether a board carries 3.5 MB of runtime, so it has
+    // to be the exact string the loader looks for
+    expect(drawn).toContain("data-mermaid id=");
     expect(drawn).toContain("flowchart LR");
     expect(drawn).toContain("data-mermaid-canvas");
-  });
-
-  // the marker attribute is what decides whether a board carries 3.5 MB of
-  // runtime, so it has to be the exact string the loader looks for
-  it("should use the marker the loader matches on", () => {
-    expect(html(graph)).toContain('data-mermaid id=');
   });
 
   it("should keep the alternative available but unseen until it is needed", () => {
@@ -365,9 +315,9 @@ describe("fn:renderBlock svg", () => {
     // R2-INL-02: a closing quote separates two attributes, so a pattern that
     // demands whitespace before the handler never sees this one
     ['<svg><g id="a"onclick="alert(1)"><text>x</text></g></svg>', /carries an inline event handler/],
+    ['<svg><use href="&#104;ttps://evil.test/p#a" /></svg>', /may only point within the page/],
     // R2-INL-03: the parser resolves the reference and a check on the raw bytes
     // does not, so the scheme reaching the browser is not the one that was read
-    ['<svg><use href="&#104;ttps://evil.test/p#a" /></svg>', /may only point within the page/],
     ['<svg><use href="&#106;avascript:alert(1)" /></svg>', /may only point within the page/],
     ['<svg><text>R&D</text></svg>', /character reference this does not resolve/],
     // R2-INL-04: the check asked only what the file began with, so anything

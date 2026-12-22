@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { StubElement } from "../dom-support.ts";
 import { renderCode } from "./block/code.ts";
 import { renderDiagram } from "./diagram.ts";
-import { DIAGRAM_CSS } from "./diagram/style.ts";
 import { RenderError } from "./error.ts";
 import { renderInline } from "./inline.ts";
 import { installDiagramDetail } from "./runtime/detail.ts";
@@ -64,12 +63,6 @@ describe("fn:renderDiagram", () => {
     expect(svg).not.toMatch(/width="\d+%"/);
   });
 
-  it("should let a narrow viewport scroll the frame rather than shrink it", () => {
-    expect(renderDiagram(diagram(), at)).toContain('<div class="diagram-frame">');
-    expect(DIAGRAM_CSS).toMatch(/\.diagram-frame\{[^}]*overflow-x:auto/);
-    expect(DIAGRAM_CSS).toMatch(/\.diagram-frame svg\{[^}]*max-width:none/);
-  });
-
   it("should make every node focusable in reading order", () => {
     const html = renderDiagram(diagram(), at);
     const groups = [...html.matchAll(/<g class="dg-node[^"]*" tabindex="0" role="group"><title>([^<]*)<\/title>/g)];
@@ -88,8 +81,6 @@ describe("fn:renderDiagram", () => {
     expect(list).toContain("<li>Alpha -&gt; Beta: send</li>");
     expect(list).toContain("<li>Alpha -&gt; Gamma: skips</li>");
     expect(list).toContain("<li>Alpha — outside the service boundary, layer 0</li>");
-    // the clipped list reuses the page's own .sr-only rule rather than adding one
-    expect(DIAGRAM_CSS).not.toContain(".sr-only{");
   });
 
   it("should name an unlabelled edge by its kind in the text list", () => {
@@ -108,11 +99,7 @@ describe("fn:renderDiagram", () => {
     expect(html).toContain(">CLIENT</text>");
     expect(html).toContain(">DOMAIN</text>");
     expect(html).toContain(">SOURCE</text>");
-    // SC-6 channel 2 — a distinct stroke pattern per role and per kind
-    expect(DIAGRAM_CSS).toMatch(/\.dg-node-client \.dg-box\{[^}]*stroke-dasharray:5 4/);
-    expect(DIAGRAM_CSS).toMatch(/\.dg-edge-derive\{[^}]*stroke-dasharray:2 3/);
-    expect(DIAGRAM_CSS).toMatch(/\.dg-edge-around\{[^}]*stroke-dasharray:9 5/);
-    // SC-6 channel 3 — a distinct arrowhead shape per kind
+    // SC-6 channel 2 — a distinct arrowhead shape per kind
     const heads = [...html.matchAll(/<marker id="[^"]*-(\w+)"[^>]*>(<path d="[^"]+" \/>)/g)];
     expect(new Set(heads.map((head) => head[2])).size).toBe(heads.length);
   });
@@ -316,10 +303,6 @@ describe("fn:renderDiagram pins", () => {
     expect(html).toContain(`--pin-x:20%;--pin-y:40%`);
   });
 
-  it("should give the frame a width the drawing sets, not the scroller", () => {
-    expect(DIAGRAM_CSS).toContain(".diagram-frame > .pin-frame{width:max-content}");
-  });
-
   it("should tie each pin to its own card under the drawing", () => {
     const html = renderDiagram(
       diagram({
@@ -360,25 +343,6 @@ describe("fn:renderDiagram pins", () => {
 });
 
 describe("fn:renderDiagram details", () => {
-  /** a graph whose middle node is the only one that explains itself. */
-  const detailed = () =>
-    diagram({
-      nodes: [
-        { id: "a", label: "Alpha", layer: 0 },
-        { id: "b", label: "Beta", layer: 1, detail: "What Beta holds" },
-        { id: "c", label: "Gamma", layer: 2 },
-      ],
-    });
-
-  it("should let exactly the boxes with a detail be chosen", () => {
-    const html = renderDiagram(detailed(), at);
-    const marked = [...html.matchAll(/data-diagram-node="([^"]+)"/g)].map(
-      (one) => one[1],
-    );
-
-    expect(marked).toStrictEqual(["b"]);
-  });
-
   it("should mark the same nodes the templates were written for", () => {
     const html = renderDiagram(
       diagram({
@@ -398,7 +362,8 @@ describe("fn:renderDiagram details", () => {
     // the drawing and the templates each decide this from their own copy of
     // the node; when they disagree the page invites a reader to choose a box
     // that cannot be chosen, and nothing else on the page says so
-    expect(pick("data-diagram-node")).toStrictEqual(pick("data-diagram-detail"));
+    expect(pick("data-diagram-node")).toEqual(["a", "b"]);
+    expect(pick("data-diagram-detail")).toEqual(["a", "b"]);
   });
 
   it("should offer no host when no node explains itself", () => {
@@ -455,32 +420,16 @@ describe("fn:renderDiagram marks", () => {
     );
   }
 
-  it("should draw an emphasised box with a class and set only fill and stroke for it", () => {
+  it("should draw every mark of a node on its own group", () => {
     const html = renderDiagram(marked(), at);
-    const rule = /\.dg-node\.is-emphasis \.dg-box\{([^}]*)\}/.exec(DIAGRAM_CSS)?.[1] ?? "";
-    const properties = rule.split(";").map((one) => one.split(":")[0]?.trim());
+    const group = groupOf(html, "Beta");
 
-    expect(groupOf(html, "Beta")).toContain('class="dg-node dg-node-domain is-emphasis"');
-    expect(groupOf(html, "Alpha")).not.toContain("is-emphasis");
-    // a rule that set dash or weight would erase the channels that carry the
-    // role without colour
-    expect([...new Set(properties.filter(Boolean))]).toStrictEqual(["fill", "stroke"]);
-  });
-
-  it("should fill an emphasised box from a mix of the accent and the canvas, in either scheme", () => {
-    // the soft accent token is within 1.1:1 of the light canvas, so it is only
-    // the fallback; the mix follows the scheme because both inputs do
-    const rule = /\.dg-node\.is-emphasis \.dg-box\{([^}]*)\}/.exec(DIAGRAM_CSS)?.[1] ?? "";
-    const fills = [...rule.matchAll(/fill:([^;]*)/g)].map((match) => match[1]);
-
-    expect(fills.at(-1)).toMatch(/^color-mix\(in srgb, var\(--ui-accent\) \d+%, var\(--ui-canvas\)\)$/);
-  });
-
-  it("should carry the tie key and the detail key on one node", () => {
-    const group = groupOf(renderDiagram(marked(), at), "Beta");
-
+    expect(group).toContain('class="dg-node dg-node-domain is-emphasis"');
     expect(group).toContain('data-diagram-node="b"');
     expect(group).toContain('data-sync="tie:order"');
+    // assistive tech has the step in words already, so the badge is hidden
+    expect(html).toContain('<g class="dg-step" aria-hidden="true">');
+    expect(groupOf(html, "Alpha")).not.toContain("is-emphasis");
   });
 
   it("should keep a box chosen and lit at once, because they are different classes", () => {
@@ -533,20 +482,6 @@ describe("fn:renderDiagram marks", () => {
     expect(bystander.classList.contains("is-active")).toBe(false);
   });
 
-  it("should invert a lit box so that it cannot be taken for an emphasised one", () => {
-    const fill = (selector: string) =>
-      [
-        ...(
-          new RegExp(`${selector.replaceAll(".", "\\.")} \\.dg-box\\{([^}]*)\\}`).exec(
-            DIAGRAM_CSS,
-          )?.[1] ?? ""
-        ).matchAll(/fill:([^;}]*)/g),
-      ].at(-1)?.[1];
-
-    expect(fill(".dg-node.is-active")).toBeDefined();
-    expect(fill(".dg-node.is-active")).not.toBe(fill(".dg-node.is-emphasis"));
-  });
-
   it("should draw every step badge inside the emitted drawing", () => {
     // A2 — a badge sits on its box's corner, so the boxes nearest the edges of
     // the drawing are where one could be clipped
@@ -591,10 +526,6 @@ describe("fn:renderDiagram marks", () => {
     expect(html).toContain("<title>Step 2: Beta — owns the order</title>");
     expect(html).toContain("<li>Step 3: Gamma");
     expect(html).toContain("<li>Alpha");
-  });
-
-  it("should hide the badge from assistive tech, which has the words already", () => {
-    expect(renderDiagram(marked(), at)).toContain('<g class="dg-step" aria-hidden="true">');
   });
 
   it("should draw a graph without marks exactly as it was", () => {

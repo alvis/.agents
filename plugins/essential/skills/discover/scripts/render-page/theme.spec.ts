@@ -34,13 +34,10 @@ describe("fn:renderTheme", () => {
     ])
       expect(sheet.match(new RegExp(`${token}:oklch\\([^)]*265\\)`, "g")))
         .toHaveLength(3);
-  });
-
-  it("should keep the built-in lightness and chroma when rotating a hue", () => {
     // the hue moves; the contrast family does not. Reading the default ramp's
-    // own numbers back is what stops a rotation from quietly going pale.
-    expect(css({ accent: 12 })).toContain("--ui-accent:oklch(.672 .131 12)");
-    expect(css({ accent: 12 })).toContain("--ui-accent:oklch(.75 .14 12)");
+    // own numbers back is what stops a rotation from quietly going pale
+    expect(sheet).toContain("--ui-accent:oklch(.672 .131 265)");
+    expect(sheet).toContain("--ui-accent:oklch(.75 .14 265)");
   });
 
   it("should reach the reader who follows the system and the one who chose", () => {
@@ -53,10 +50,7 @@ describe("fn:renderTheme", () => {
     );
     expect(sheet).toContain(':root[data-theme="dark"]{');
     expect(sheet.match(/--ui-canvas:#000;/g)).toHaveLength(2);
-  });
-
-  it("should leave the light scheme untouched when only dark is overridden", () => {
-    expect(css({ dark: { "--ui-canvas": "#000" } })).not.toMatch(/^:root\{/m);
+    expect(sheet).not.toMatch(/^:root\{/m);
   });
 
   it("should let a raw override outrank the ramp for the same token", () => {

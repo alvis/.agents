@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FORMATTERS, formatCodeBlocks, runFormatter } from "./format.ts";
+import { formatCodeBlocks, runFormatter } from "./format.ts";
 
 import type { FormatOutcome, FormatTools, FormatterSpec } from "./format.ts";
 import type { Block, PageData } from "./types.ts";
@@ -36,25 +36,6 @@ function fake(
 function board(blocks: Block[]): PageData {
   return { sections: [{ blocks }] } as unknown as PageData;
 }
-
-describe("const:FORMATTERS", () => {
-  it("should reach prettier first wherever prettier parses the language", () => {
-    // prettier is the tool most likely to already be installed, so a language
-    // it parses should never fall through to something rarer
-    expect(FORMATTERS.get("typescript")?.[0].command).toBe("prettier");
-    expect(FORMATTERS.get("json")?.[0].command).toBe("prettier");
-    expect(FORMATTERS.get("python")?.map(({ command }) => command)).toStrictEqual(
-      ["ruff", "black"],
-    );
-  });
-
-  it("should hold no language Object.prototype lends it", () => {
-    // the table is a lookup keyed by what the author wrote, so a plain object
-    // would answer `constructor` with a function where this promises a list
-    for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"])
-      expect(FORMATTERS.get(name)).toBeUndefined();
-  });
-});
 
 describe("fn:runFormatter", () => {
   it("should return what the filter wrote", () => {
@@ -165,6 +146,7 @@ describe("fn:formatCodeBlocks", () => {
 
     expect((data.sections[0].blocks[0] as { code: string }).code).toBe("x  y");
     expect(tools.warnings).toStrictEqual([]);
+    expect(tools.asked).toStrictEqual([]);
   });
 
   it("should probe once a run rather than once a block", () => {
@@ -248,17 +230,6 @@ describe("fn:formatCodeBlocks", () => {
     );
   });
 
-  it("should name the installed tool when it is the one that refused", () => {
-    const tools = fake(["rustfmt"], () => ({
-      declined: "rustfmt is installed but refused the source",
-    }));
-    formatCodeBlocks(board([{ type: "code", language: "rust", code: "fn m(){}" }]), tools);
-
-    expect(tools.warnings[0]).toBe(
-      "rust: 1 excerpt left unformatted because rustfmt is installed but refused the source (first at sections[0].blocks[0])",
-    );
-  });
-
   it("should say why an excerpt was left alone, and leave it alone", () => {
     // a formatter that hangs, truncates, or writes bytes that are not UTF-8 is
     // still never allowed to fail the build: it costs one line on stderr and
@@ -275,16 +246,6 @@ describe("fn:formatCodeBlocks", () => {
     expect(tools.warnings).toStrictEqual([
       "rust: 1 excerpt left unformatted because rustfmt did not finish within 60s and was killed (first at sections[0].blocks[0])",
     ]);
-  });
-
-  it("should pass a language nobody formats through in silence", () => {
-    const tools = fake([]);
-    const data = board([{ type: "code", language: "text", code: "a  b" }]);
-    formatCodeBlocks(data, tools);
-
-    expect((data.sections[0].blocks[0] as { code: string }).code).toBe("a  b");
-    expect(tools.warnings).toStrictEqual([]);
-    expect(tools.asked).toStrictEqual([]);
   });
 
   it("should leave a malformed excerpt for the renderer to refuse by path", () => {

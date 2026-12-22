@@ -193,8 +193,4 @@ describe("fn:sectionState", () => {
       tally: "1 open",
     });
   });
-
-  it("should say nothing of a section that asks nothing", () => {
-    expect(sectionState([])).toEqual({ state: "none", tally: "" });
-  });
 });

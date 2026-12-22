@@ -55,9 +55,14 @@ function texts(held: StubElement): string[] {
 }
 
 describe("fn:rowsOf", () => {
-  it("should list a section's own note", () => {
+  it("should list a section's own note, then its excerpts", () => {
+    // the section note is about the whole section, so it reads as the heading
+    // the excerpts under it qualify
     const rows = rowsOf(
-      state({ annotations: { risks: "worth watching" } }),
+      state({
+        annotations: { risks: "worth watching" },
+        excerpts: { risks: [{ id: "e1", quote: "a passage", note: "why" }] },
+      }),
       new Map([["risks", "Risks"]]),
     );
 
@@ -69,16 +74,6 @@ describe("fn:rowsOf", () => {
         note: "worth watching",
         excerptId: null,
       },
-    ]);
-  });
-
-  it("should list a section's excerpts", () => {
-    const rows = rowsOf(
-      state({ excerpts: { risks: [{ id: "e1", quote: "a passage", note: "why" }] } }),
-      new Map([["risks", "Risks"]]),
-    );
-
-    expect(rows).toStrictEqual([
       {
         sectionId: "risks",
         sectionLabel: "Risks",
@@ -87,20 +82,6 @@ describe("fn:rowsOf", () => {
         excerptId: "e1",
       },
     ]);
-  });
-
-  it("should put a section's own note before its excerpts", () => {
-    // the section note is about the whole section, so it reads as the heading
-    // the excerpts under it qualify
-    const rows = rowsOf(
-      state({
-        annotations: { risks: "worth watching" },
-        excerpts: { risks: [{ id: "e1", quote: "a passage", note: "why" }] },
-      }),
-      new Map([["risks", "Risks"]]),
-    );
-
-    expect(rows.map(({ excerptId }) => excerptId)).toStrictEqual([null, "e1"]);
   });
 
   it("should follow the order the sections were given in", () => {
@@ -134,18 +115,13 @@ describe("fn:rowsOf", () => {
 });
 
 describe("fn:rowItem", () => {
-  it("should name the section when drawn away from it", () => {
-    const item = rowItem(row(), false);
-
-    expect(texts(item as unknown as StubElement)).toContain("Risks");
-  });
-
-  it("should link back to the section it came from", () => {
+  it("should name the section it came from, and link back to it", () => {
     // the drawer lists notes far from their passages, so the label has to be
     // the way back rather than only a caption
     const item = rowItem(row(), false);
     const where = (item as unknown as StubElement).querySelector("a");
 
+    expect(where?.textContent).toBe("Risks");
     expect((where as unknown as { href: string }).href).toBe("#s-risks");
   });
 
@@ -201,23 +177,15 @@ describe("fn:rowItem", () => {
 });
 
 describe("fn:paintRows", () => {
-  it("should draw one item per note", () => {
-    const list = new StubElement("ul");
-
-    paintRows(list as unknown as HTMLElement, [row(), row({ note: "another" })], true);
-
-    expect(list.children).toHaveLength(2);
-  });
-
-  it("should replace whatever the list already held", () => {
+  it("should replace whatever the list already held with one item per note", () => {
     // the list is repainted on every change, and appending instead would show
     // the reader each note once per edit
     const list = new StubElement("ul", {}, [new StubElement("li")]);
 
-    paintRows(list as unknown as HTMLElement, [row()], true);
+    paintRows(list as unknown as HTMLElement, [row(), row({ note: "another" })], true);
 
-    expect(list.children).toHaveLength(1);
-    expect(texts(list)).toContain("worth watching");
+    expect(list.children).toHaveLength(2);
+    expect(texts(list)).toEqual(expect.arrayContaining(["worth watching", "another"]));
   });
 
   it("should empty the list when the last note goes", () => {

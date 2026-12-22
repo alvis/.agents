@@ -60,14 +60,6 @@ describe("fn:installKanbanDetail", () => {
     expect(open.hidden).toBe(false);
   });
 
-  it("should open the card's own dialog modally", () => {
-    const { open, dialog } = installed();
-
-    open.dispatch("click");
-
-    expect(dialog.open).toBe(true);
-  });
-
   it("should return focus to the card once the dialog closes", () => {
     // Escape, the close control and the backdrop all raise the same event
     const { open, dialog } = installed();

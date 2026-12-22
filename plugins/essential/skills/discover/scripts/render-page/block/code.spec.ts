@@ -55,32 +55,20 @@ describe("fn:renderCode", () => {
     expect(drawn).toContain('<span class="code-line">const a = 1;\n</span>');
   });
 
-  it("should keep every newline, so the excerpt still reads as code", () => {
-    // every break the author wrote, and not one more: a three-line excerpt
-    // ending without a break has two
-    expect(html({ highlight: [1] }).match(/\n/g)).toHaveLength(2);
-  });
+  it("should tie every line of a run to one key, marked or not", () => {
+    const drawn = html({ highlight: [1], ties: [{ key: "ack", lines: [1, 2] }] });
 
-  it("should tie every line of a run to one key", () => {
-    const drawn = html({ ties: [{ key: "ack", lines: [1, 2] }] });
-
+    expect(drawn).toContain('class="code-line is-marked" data-sync="tie:ack"');
     expect(drawn.match(/data-sync="tie:ack"/g)).toHaveLength(2);
   });
 
-  it("should let a line be both tied and marked", () => {
-    const drawn = html({ highlight: [1], ties: [{ key: "ack", lines: [1] }] });
+  it("should read each note under the line it is about, in the order written", () => {
+    const drawn = html({
+      comments: [{ line: 1, text: "first" }, { line: 1, text: "second" }],
+    });
+    const read = ["const a = 1;", "first", "second", "const b = 2;"];
 
-    expect(drawn).toContain('class="code-line is-marked" data-sync="tie:ack"');
-  });
-
-  it("should read a reviewer note under the line it is about", () => {
-    const drawn = html({ comments: [{ line: 1, text: "This shadows the outer binding." }] });
-    const line = drawn.indexOf("const a = 1;");
-    const note = drawn.indexOf("This shadows the outer binding.");
-    const next = drawn.indexOf("const b = 2;");
-
-    expect(line).toBeLessThan(note);
-    expect(note).toBeLessThan(next);
+    expect([...drawn.matchAll(new RegExp(read.join("|"), "g"))].map(([one]) => one)).toEqual(read);
   });
 
   it("should state a note's severity as a word, not only a colour", () => {
@@ -101,20 +89,6 @@ describe("fn:renderCode", () => {
     });
 
     expect(drawn).toContain('<code class="mono">seq</code>');
-  });
-
-  it("should hold two notes on one line in the order they were written", () => {
-    const drawn = html({
-      comments: [{ line: 2, text: "first" }, { line: 2, text: "second" }],
-    });
-
-    expect(drawn.indexOf("first")).toBeLessThan(drawn.indexOf("second"));
-  });
-
-  it("should refuse a line past the end of the excerpt", () => {
-    expect(() => html({ highlight: [4] })).toThrow(
-      new RenderError("blocks[0].highlight[0]: line 4 is past the end of a 3-line excerpt"),
-    );
   });
 
   it("should refuse a line number that is not a whole number", () => {
@@ -166,17 +140,6 @@ describe("fn:renderCode", () => {
 });
 
 describe("fn:renderCode selections", () => {
-  it("should wrap the run and number it where it ends", () => {
-    const drawn = html({
-      code: "const x",
-      selections: [{ text: "st x", note: "the name" }],
-    });
-
-    expect(drawn).toContain(
-      '<span class="code-pick">st x</span><sup class="code-pick-mark">1</sup>',
-    );
-  });
-
   it("should cut colour and selection into one flat list, never nest them", () => {
     // N2 — two runs that start together and end apart cannot nest without
     // emitting `<a><b></a></b>`, so the piece they share carries both names

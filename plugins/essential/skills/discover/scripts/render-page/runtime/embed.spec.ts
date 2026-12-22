@@ -130,9 +130,10 @@ function press(one: StubElement, selector: string): void {
 }
 
 describe("fn:installEmbeds", () => {
-  it("should open on the first viewport the author declared", () => {
+  it("should open on the first viewport the author declared, and say so", () => {
     const one = figure();
     const { stage, frame } = install(one);
+    const [wide, narrow] = one.querySelectorAll("[data-embed-viewport]");
 
     expect(frame.style).toMatchObject({
       width: "1440px",
@@ -141,36 +142,20 @@ describe("fn:installEmbeds", () => {
       transform: "",
     });
     expect(stage.style.height).toBe("900px");
-  });
-
-  it("should say which viewport is showing", () => {
-    const one = figure();
-    install(one);
-    const [wide, narrow] = one.querySelectorAll("[data-embed-viewport]");
-
     expect(wide!.getAttribute("aria-pressed")).toBe("true");
     expect(narrow!.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("should switch to the viewport whose button was pressed", () => {
+  it("should switch to the viewport whose button was pressed, centred in the column", () => {
     const one = figure();
     const { frame } = install(one);
 
     press(one, '[data-embed-viewport="Phone"]');
 
-    expect(frame.style).toMatchObject({ width: "390px", height: "844px" });
+    expect(frame.style).toMatchObject({ width: "390px", height: "844px", left: "525px" });
     expect(
       one.querySelector('[data-embed-viewport="Phone"]')!.getAttribute("aria-pressed"),
     ).toBe("true");
-  });
-
-  it("should centre a frame narrower than the column", () => {
-    const one = figure();
-    const { frame } = install(one);
-
-    press(one, '[data-embed-viewport="Phone"]');
-
-    expect(frame.style.left).toBe("525px");
   });
 
   it("should swap the sides on rotate, and say it is rotated", () => {
@@ -225,7 +210,13 @@ describe("fn:installEmbeds", () => {
   // ordinary shape of an embed the author declared no viewports for
   it.each([
     ["no stage", [new StubElement("button", { "data-embed-viewport": "Desktop" })]],
-    ["no frame", [new StubElement("div", { "data-embed-stage": "" })]],
+    [
+      "no frame",
+      [
+        new StubElement("button", { "data-embed-viewport": "Desktop" }),
+        new StubElement("div", { "data-embed-stage": "" }),
+      ],
+    ],
     [
       "no viewport controls",
       [

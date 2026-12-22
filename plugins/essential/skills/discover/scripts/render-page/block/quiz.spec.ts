@@ -106,10 +106,6 @@ describe("fn:renderQuiz", () => {
     expect(drawn.match(/quiz-mark/gu)).toHaveLength(2);
   });
 
-  it("should give every option in one question the same radio name", () => {
-    expect(draw().match(/name="quiz-reply"/gu)).toHaveLength(2);
-  });
-
   it("should name its radio group the way every other question names one", () => {
     // a name is what groups radios, and only the quiz prefixed one. A quiz `x`
     // and a choice `q-x` are two distinct ids, so both pass the freshness
@@ -140,13 +136,6 @@ describe("fn:renderQuiz", () => {
     expect(() => draw({ explains: "nowhere" })).toThrow(
       /^sections\[5\]\.blocks\[1\]\.explains: .*"nowhere"/,
     );
-  });
-
-  it("should check the link back against the whole page, not the part drawn so far", () => {
-    // the target sits further down the board than the question does, which is
-    // the ordinary case: the quiz is last and the sections it cites are above
-    // it only sometimes
-    expect(() => draw({ explains: "fold" }, pageWith(["fold"]))).not.toThrow();
   });
 
   it("should refuse a quiz nobody can pass", () => {

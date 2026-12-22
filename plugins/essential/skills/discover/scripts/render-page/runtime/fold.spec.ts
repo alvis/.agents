@@ -70,14 +70,6 @@ function click(target: StubElement, modifiers: Record<string, boolean> = {}): vo
 }
 
 describe("fn:isFolded", () => {
-  it("should say a question inside a closed disclosure is folded", () => {
-    expect(isFolded(folded(1).field as unknown as Element)).toBe(true);
-  });
-
-  it("should say a question inside no disclosure is not", () => {
-    expect(isFolded(new StubElement("fieldset") as unknown as Element)).toBe(false);
-  });
-
   it("should say a question is folded while any disclosure around it is closed", () => {
     const { field, folds } = folded(2);
     folds[0]!.open = true;
@@ -102,10 +94,6 @@ describe("fn:reveal", () => {
     expect(folds.map((fold) => fold.open)).toEqual([true, true, true]);
     expect(isFolded(field as unknown as Element)).toBe(false);
   });
-
-  it("should leave an element that is not folded alone", () => {
-    expect(() => reveal(new StubElement("p") as unknown as Element)).not.toThrow();
-  });
 });
 
 describe("fn:installJumps", () => {
@@ -126,19 +114,6 @@ describe("fn:installJumps", () => {
 
     return { field, fold: folds[0]!, seen };
   }
-
-  it.each([
-    ["a drawer row", "summary-jump"],
-    ["a bar chip", "chip"],
-    ["a section heading's chip", "q-chip"],
-  ])("should open the fold when %s is followed", (_, className) => {
-    const { fold } = wired();
-    const link = new StubElement("a", { href: "#qs-q1", class: className });
-
-    click(link);
-
-    expect(fold.open).toBe(true);
-  });
 
   it("should open the fold when the pointer lands on something inside the link", () => {
     const { fold } = wired();
@@ -177,17 +152,11 @@ describe("fn:installJumps", () => {
     const { fold, seen } = wired();
 
     click(new StubElement("a", { href: "#s-intro" }));
+    click(new StubElement("a", { href: "#qs-gone" }));
     click(new StubElement("a", { href: "https://example.test/#qs-q1" }));
     click(new StubElement("button"));
 
     expect(fold.open).toBe(false);
-    expect(seen).toEqual([]);
-  });
-
-  it("should do nothing for a link to a question the page does not hold", () => {
-    const { seen } = wired();
-
-    expect(() => click(new StubElement("a", { href: "#qs-gone" }))).not.toThrow();
     expect(seen).toEqual([]);
   });
 });
@@ -210,43 +179,28 @@ describe("fn:installJumps arriving by fragment", () => {
     return { field, fold: folds[0]!, seen };
   }
 
-  it("should open the fold of the question the page loads at", () => {
+  it("should open the question the page loads at, and tell the caller it came by no link", () => {
     hash = "#qs-q1";
 
-    const { field, fold } = wired();
+    const { field, fold, seen } = wired();
 
     // the browser scrolled to the summary before any script ran, so the card
     // is brought into view again once it is open
     expect(fold.open).toBe(true);
     expect(field.scrolled).toBe(true);
+    // the handler is what puts the keyboard on the card, so a question reached
+    // by address is the one the letter keys act on, as one reached by a link is
+    expect(seen).toEqual([{ target: field, link: null }]);
   });
 
-  it("should open the fold when back or forward lands on a question", () => {
-    const { field, fold } = wired();
+  it("should take the same step when back or forward lands on a question", () => {
+    const { field, fold, seen } = wired();
 
     hash = "#qs-q1";
     for (const arrive of arrivals) arrive();
 
     expect(fold.open).toBe(true);
     expect(field.scrolled).toBe(true);
-  });
-
-  it("should take the same step as a click, with no link, when an address names a question", () => {
-    // the handler is what puts the keyboard on the card, so a question reached
-    // by address is the one the letter keys act on, as one reached by a link is
-    hash = "#qs-q1";
-
-    const { field, seen } = wired();
-
-    expect(seen).toEqual([{ target: field, link: null }]);
-  });
-
-  it("should take that step again when back or forward lands on a question", () => {
-    const { field, seen } = wired();
-
-    hash = "#qs-q1";
-    for (const arrive of arrivals) arrive();
-
     expect(seen).toEqual([{ target: field, link: null }]);
   });
 
@@ -273,12 +227,5 @@ describe("fn:installJumps arriving by fragment", () => {
     expect(fold.open).toBe(false);
     expect(field.scrolled).toBe(false);
     expect(seen).toEqual([]);
-  });
-
-  it("should watch the address bar once, beside the one click handler", () => {
-    wired();
-
-    expect(arrivals).toHaveLength(1);
-    expect(clicks).toHaveLength(1);
   });
 });

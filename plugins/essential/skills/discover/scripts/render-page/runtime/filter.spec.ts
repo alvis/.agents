@@ -37,22 +37,18 @@ function dimmed(items: StubElement[]): boolean[] {
 }
 
 describe("fn:installFilters", () => {
-  it("should dim what a chip does not match", () => {
+  it("should dim what a chip does not match, hide nothing, and mark the chip", () => {
     const { scope, chips, items } = board();
     installFilters(scope as unknown as ParentNode);
 
     chips[1]!.dispatch("click");
 
     expect(dimmed(items)).toEqual([false, false, true]);
-  });
-
-  it("should never hide an item, so the set the reader sees stays whole", () => {
-    const { scope, chips, items } = board();
-    installFilters(scope as unknown as ParentNode);
-
-    chips[1]!.dispatch("click");
-
     expect(items.map((item) => item.hidden)).toEqual([false, false, false]);
+    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]);
   });
 
   it("should undim everything when the reader goes back to all", () => {
@@ -63,18 +59,6 @@ describe("fn:installFilters", () => {
     chips[0]!.dispatch("click");
 
     expect(dimmed(items)).toEqual([false, false, false]);
-  });
-
-  it("should mark which chip is the current selection", () => {
-    const { scope, chips } = board();
-    installFilters(scope as unknown as ParentNode);
-
-    chips[1]!.dispatch("click");
-
-    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
-      "false",
-      "true",
-    ]);
   });
 
   it("should leave the counts on the chips exactly as rendered", () => {

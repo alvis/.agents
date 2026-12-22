@@ -104,8 +104,10 @@ async function pressCopy(button: StubElement): Promise<void> {
 }
 
 describe("fn:installCopy", () => {
-  it("should put the reply on the clipboard", async () => {
-    const { button, reply } = parts();
+  it("should copy the reply and report it without touching the control's own name", async () => {
+    // the control is a glyph, so its accessible name has to keep saying what
+    // pressing it does while the tick says what pressing it did
+    const { button, status, reply } = parts();
     const written: string[] = [];
     clipboard = {
       writeText: (text) => {
@@ -119,16 +121,6 @@ describe("fn:installCopy", () => {
     await pressCopy(button);
 
     expect(written).toStrictEqual(["the reply"]);
-  });
-
-  it("should report the outcome without touching the control's own name", async () => {
-    // the control is a glyph, so its accessible name has to keep saying what
-    // pressing it does while the tick says what pressing it did
-    const { button, status, reply } = parts();
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
-
     expect(status.textContent).toBe("Copied");
     expect(button.dataset.copyState).toBe("copied");
   });
@@ -144,9 +136,11 @@ describe("fn:installCopy", () => {
     expect(button.dataset.copyState).toBeUndefined();
   });
 
-  it("should fall back where the async clipboard is absent entirely", async () => {
+  it("should copy through an off-screen field where the async clipboard is absent entirely", async () => {
     // `file://` has no `navigator.clipboard`, and reading `.writeText` off
-    // undefined throws before any rejection handler could run
+    // undefined throws before any rejection handler could run. The reply itself
+    // may be `display:none` behind the collapsed bar, and a range over a hidden
+    // element selects nothing, which would report a copy that never happened
     const { button, status, reply } = parts();
     clipboard = null;
     installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
@@ -155,6 +149,10 @@ describe("fn:installCopy", () => {
 
     expect(status.textContent).toBe("Copied");
     expect(fields[0]?.value).toBe("the reply");
+    expect(fields[0]?.style.cssText).toContain("position:fixed");
+    expect(fields[0]?.selected).toBe(true);
+    expect(fields[0]?.readOnly).toBe(true);
+    expect(fields[0]?.attached).toBe(false);
   });
 
   it("should fall back where the async clipboard refuses", async () => {
@@ -167,22 +165,7 @@ describe("fn:installCopy", () => {
     expect(status.textContent).toBe("Copied");
   });
 
-  it("should copy through a field placed off-screen rather than the reply itself", async () => {
-    // the control sits in the collapsed bar, so the reply may be
-    // `display:none` — and a range over a hidden element selects nothing,
-    // which would report a copy that never happened
-    const { button, reply } = parts();
-    clipboard = null;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
-
-    expect(fields[0]?.style.cssText).toContain("position:fixed");
-    expect(fields[0]?.selected).toBe(true);
-    expect(fields[0]?.readOnly).toBe(true);
-  });
-
-  it("should name the shortcut when the field copy fails too", async () => {
+  it("should name the shortcut when the field copy fails too, and keep the field while the message shows", async () => {
     const { button, status, reply } = parts();
     clipboard = null;
     command = () => false;
@@ -192,25 +175,8 @@ describe("fn:installCopy", () => {
 
     expect(status.textContent).toBe("Press ⌘C to copy");
     expect(button.dataset.copyState).toBe("manual");
-  });
-
-  it("should leave the failed copy's field selected, so the named keys have something to act on", async () => {
-    const { button, reply } = parts();
-    clipboard = null;
-    command = () => false;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
-
+    // the named keys need a selection to act on
     expect(fields[0]?.attached).toBe(true);
-  });
-
-  it("should take the leftover field away when the message it belongs to goes", async () => {
-    const { button, reply } = parts();
-    clipboard = null;
-    command = () => false;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-    await pressCopy(button);
 
     expire?.();
 
@@ -228,15 +194,5 @@ describe("fn:installCopy", () => {
     await pressCopy(button);
 
     expect(status.textContent).toBe("Press ⌘C to copy");
-  });
-
-  it("should take the field away as soon as the copy succeeds", async () => {
-    const { button, reply } = parts();
-    clipboard = null;
-    installCopy(button as unknown as HTMLElement, reply as unknown as HTMLElement);
-
-    await pressCopy(button);
-
-    expect(fields[0]?.attached).toBe(false);
   });
 });
