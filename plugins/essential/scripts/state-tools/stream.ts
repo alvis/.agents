@@ -31,7 +31,7 @@ import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
 import type { ParkCapabilities, UnparkCapabilities } from "./park.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { Caller, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
+import type { Caller, LeaseAccess, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
 export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "unpark", "check", "archive"] as const;
@@ -171,7 +171,7 @@ export function stateStream(session: StreamSession, input: StreamInput, deps: St
 }
 
 /**
- * dispatches one action
+ * checks who calls and which stream, then dispatches the action
  * @param session the session
  * @param input the action and its arguments
  * @param deps replacements for collaborators
@@ -190,7 +190,24 @@ function run(session: StreamSession, input: StreamInput, deps: StreamDeps): Stre
 
   if (!WORK_ID.test(workId)) return refused(`'${workId}' is not a Work ID: lowercase words joined by single hyphens`);
 
-  const call: Call = { session, input, workId, work: join(session.root, "works", workId), deps };
+  const call: Call = { session, input, workId, work: join(session.root, "works", workId), deps, notes: [], unused: false };
+  const result = dispatch(call);
+
+  // nothing was written under it, so a lease taken only for this call would just keep other sessions out for its whole lifetime
+  if (call.unused && !TAKES_LEASE.has(input.action)) session.leases.release(call.work, workId);
+
+  const [first, ...rest] = result.text.split("\n");
+
+  return { ...result, text: [first, ...call.notes, ...rest].join("\n") };
+}
+
+/**
+ * runs the call's action
+ * @param call the call
+ * @returns the action's reply
+ */
+function dispatch(call: Call): StreamResult {
+  const { input } = call;
 
   try {
     switch (input.action) {
@@ -244,7 +261,17 @@ interface Call {
   /** absolute work directory */
   readonly work: string;
   readonly deps: StreamDeps;
+  /** what the call did beyond its action, such as taking a lease over, which its reply says right after the first line */
+  readonly notes: string[];
+  /** whether the call took the lease and has written nothing under it, so it gives the lease back when it ends */
+  unused: boolean;
 }
+
+/** the actions that take the lease to keep it, whatever else they answer; an unpark takes it once the stream is back in `works/` */
+const TAKES_LEASE: ReadonlySet<StreamAction> = new Set(["open", "resume", "lease", "unpark"]);
+
+/** a lease this session holds */
+type Held = Extract<LeaseOutcome, { status: "held" }>;
 
 /**
  * wraps a refusal
@@ -283,11 +310,10 @@ function open(call: Call): StreamResult {
     writes.push(`works/${workId}/`);
   }
 
-  const taken = acquire(call);
+  const held = acquire(call);
 
-  if ("text" in taken) return taken;
+  if (held.status !== "held") return held;
 
-  const held = taken.held;
   const fresh = !existsSync(join(work, "state.mdcx")) && !existsSync(join(work, "state.md"));
 
   if (fresh) {
@@ -302,7 +328,7 @@ function open(call: Call): StreamResult {
 
   return {
     status: "ok",
-    text: [`ok · ${fresh ? "opened" : "selected"} ${workId} · ${leaseLine(held)}`, ...taken.notes, ...writes.map((path) => `wrote ${path}`)].join("\n"),
+    text: [`ok · ${fresh ? "opened" : "selected"} ${workId} · ${leaseLine(held)}`, ...writes.map((path) => `wrote ${path}`)].join("\n"),
   };
 }
 
@@ -344,15 +370,15 @@ function resume(call: Call): StreamResult {
 
   if (!existsSync(work)) return noStream(call, "; open it first");
 
-  const taken = acquire(call);
+  const held = acquire(call);
 
-  if ("text" in taken) return taken;
+  if (held.status !== "held") return held;
 
   session.open = workId;
 
   const summary = summaryOf(call);
 
-  return { status: summary.status, text: [`resumed ${workId} · ${leaseLine(taken.held)}`, ...taken.notes, summary.text].join("\n") };
+  return { status: summary.status, text: `resumed ${workId} · ${leaseLine(held)}\n${summary.text}` };
 }
 
 /**
@@ -412,9 +438,9 @@ function leaseAction(call: Call): StreamResult {
   if (!existsSync(work)) return noStream(call);
 
   if (op === "ensure") {
-    const taken = acquire(call);
+    const held = acquire(call);
 
-    return "text" in taken ? taken : { status: "ok", text: [`ok · ${leaseLine(taken.held)}`, ...taken.notes].join("\n") };
+    return held.status === "held" ? { status: "ok", text: `ok · ${leaseLine(held)}` } : held;
   }
 
   if (input.takeover === true) return refused(`lease op '${op}' never takes a lease; send op ensure with takeover: true to take an expired one`);
@@ -459,7 +485,7 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
   if (outcome.status === "orphaned" || outcome.status === "expired") {
     const expired = outcome.status === "expired" || outcome.expired;
 
-    return { leaseState: outcome.status, status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "wait for the lease to expire, then resend with takeover: true; if this server restarted, resend with takeover: true once its process is gone and its heartbeat is over a minute old"}` };
+    return { leaseState: outcome.status, status: "lease_lost", text: `lease_lost · ${why}; ${expired ? "resend open, resume, or lease ensure with takeover: true to take it, which journals a lease event" : "if this server restarted, resend the same call: the session gets its lease back once the old process is gone and the heartbeat is over a minute old; if another process of this session still runs, leave the write to it, or wait for the lease to expire and take it with takeover: true"}` };
   }
 
   if (outcome.status === "corrupt") return { leaseState: outcome.status, status: "failed", text: `failed · ${why}; ${outcome.recent === true ? "ask the user, then run essential:doctor with their approval" : "if it has not changed for 30 minutes, resend open, resume, or lease ensure with takeover: true to replace it, which journals a lease event with its hash and size; otherwise ask the user and run essential:doctor with their approval"}` };
@@ -470,40 +496,139 @@ function leaseRefusal(call: Call, outcome: LeaseOutcome): StreamResult {
 }
 
 /**
- * holds the stream's lease: acquires it, renews one this session holds, or, only when asked, takes it over under the rules of `SessionLeases.takeover` and journals the lease event
- * @param call the call
- * @returns the held lease with any notes the reply carries, or the refusal
+ * holds the stream's lease for a call and journals it when it replaced another
+ * @param call the call, whose notes say what was replaced
+ * @returns the held lease, or why the call cannot go on
  */
-function acquire(call: Call): { readonly held: Extract<LeaseOutcome, { status: "held" }>; readonly notes: readonly string[] } | StreamResult {
+function acquire(call: Call): Held | StreamResult {
+  const held = hold(call);
+
+  if (held.status !== "held") return held;
+
+  return recordTaken(call, held) ?? held;
+}
+
+/**
+ * journals a lease that replaced another before the call writes under it, and notes it for the reply
+ * @param call the call
+ * @param held the lease the call holds
+ * @returns undefined once recorded or when nothing was replaced, or the reply of a journal that could not take the event
+ */
+function recordTaken(call: Call, held: Held): StreamResult | undefined {
+  const taken = journalTaken(call, held);
+
+  if (taken === undefined) return undefined;
+
+  call.unused = false;
+
+  if (!taken.journaled) return { status: "partial", text: `partial · ${taken.text}` };
+
+  call.notes.push(taken.text);
+
+  return undefined;
+}
+
+/**
+ * holds the stream's lease: takes a free one, renews this session's, takes this session's own back after a restart, or, only when asked, takes another over under the rules of `SessionLeases.takeover`
+ * @param call the call
+ * @returns the held lease, whose `previous` or `replaced` is still to be journaled, or the refusal
+ */
+function hold(call: Call): Held | StreamResult {
   const { session, workId, work, input } = call;
   let held = session.leases.ensure(work, workId);
 
-  if (held.status !== "held" && input.takeover === true && (held.status === "foreign" || held.status === "orphaned" || held.status === "corrupt")) {
+  if (input.takeover === true && (held.status === "foreign" || held.status === "orphaned" || held.status === "corrupt")) {
     held = session.leases.takeover(work, workId);
 
-    if ((held.status === "foreign" || held.status === "orphaned") && !held.expired) {
-      return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, held)}; takeover is allowed only when the holder's lease has expired${held.status === "orphaned" ? ", or after a restart once its process is gone and its heartbeat is over a minute old" : ""}, and this one is live, so wait or ask the user` };
-    }
+    if (held.status === "foreign" && !held.expired) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, held)}; takeover is allowed only when the holder's lease has expired, and this one is live, so wait or ask the user` };
   }
 
   if (held.status !== "held") return leaseRefusal(call, held);
 
-  if (held.previous === undefined && held.replaced === undefined) return { held, notes: [] };
+  call.unused = held.acquired;
+
+  return held;
+}
+
+/**
+ * journals a lease that replaced another; it writes to the journal and the root, so it runs before a call reads them or after the call has written them
+ * @param call the call
+ * @param held the lease the call holds
+ * @returns what was replaced and whether the journal says so, or undefined when nothing was replaced
+ */
+function journalTaken(call: Call, held: Held): { readonly journaled: boolean; readonly text: string } | undefined {
+  const replaced = replacedLease(call, held);
+
+  if (replaced === undefined) return undefined;
+
+  const { took, event } = replaced;
+
+  try {
+    return { journaled: true, text: `${took}; journal ${appendEvent(call, event)}` };
+  } catch (exception) {
+    return { journaled: false, text: `${took}, and the lease is held, but the journal event failed: ${(exception as Error).message}; append a lease event to state/journal.mdcx` };
+  }
+}
+
+/**
+ * words the lease a held one replaced
+ * @param call the call
+ * @param held the lease the call holds
+ * @returns what was replaced and the event that journals it, or undefined when nothing was replaced
+ */
+function replacedLease(call: Call, held: Held): { readonly took: string; readonly event: StreamEvent } | undefined {
+  if (held.previous === undefined && held.replaced === undefined) return undefined;
 
   const took =
     held.kind === "corrupt"
       ? `replaced an unreadable lease.json (sha256 ${held.replaced?.sha256.slice(0, 12)}, ${held.replaced?.size} bytes)`
       : held.kind === "restart"
-        ? `reclaimed this session's own lease after a server restart (server process ${held.previous?.server_pid} gone, last heartbeat ${held.previous?.heartbeat_at})`
+        ? `took back this session's own lease after a server restart (server process ${held.previous?.server_pid} gone, last heartbeat ${held.previous?.heartbeat_at})`
         : `took over the expired lease of session ${held.previous?.owner_session} (expired ${held.previous?.expires_at})`;
 
-  try {
-    const logged = appendEvent(call, { eventType: "lease", summary: `${took}; ${CAPABILITY} holds ${workId} from ${held.record.acquired_at}` });
+  return { took, event: { eventType: "lease", summary: `${took}; ${CAPABILITY} holds ${call.workId} from ${held.record.acquired_at}` } };
+}
 
-    return { held, notes: [`${took}; journal ${logged}`] };
-  } catch (exception) {
-    return { status: "partial", text: `partial · ${took}, and the lease is held, but the journal event failed: ${(exception as Error).message}; append a lease event to state/journal.mdcx` };
+/**
+ * runs one `state_update` under the session's lease, holding it only once the engine has validated the call and asks for it; a lease that replaced another is journaled after the write, because the engine has read the journal by then
+ * @param session the session
+ * @param write runs the engine under the lease access it is given
+ * @returns the engine's reply, or why the lease could not be held
+ */
+export function updateUnderLease(session: StreamSession, write: (lease: LeaseAccess) => StateUpdateResult): StateUpdateResult | StreamResult {
+  const directory = (workId: string) => join(session.root, "works", workId);
+  const lease = session.leases.access(directory);
+  let refusal: StreamResult | undefined;
+  let taken: { readonly call: Call; readonly held: Held } | undefined;
+  let result: StateUpdateResult;
+  let note: ReturnType<typeof journalTaken>;
+
+  try {
+    result = write({
+      ...lease,
+      status(workId) {
+        if (session.caller.role === "main" && session.leases.tokenFor(workId, directory(workId)) === undefined) {
+          const call: Call = { session, input: { action: "lease" }, workId, work: directory(workId), deps: {}, notes: [], unused: false };
+          const held = hold(call);
+
+          if (held.status !== "held") {
+            refusal = held;
+
+            return { status: "lost", detail: held.text };
+          }
+
+          taken = { call, held };
+        }
+
+        return lease.status(workId);
+      },
+    });
+  } finally {
+    // also after a write that threw: the session keeps the lease, and no later call knows what it replaced
+    note = taken === undefined ? undefined : journalTaken(taken.call, taken.held);
   }
+
+  return refusal ?? (note === undefined ? result : { ...result, text: `${result.text}\n${note.text}` });
 }
 
 /**
@@ -511,7 +636,7 @@ function acquire(call: Call): { readonly held: Extract<LeaseOutcome, { status: "
  * @param held the lease
  * @returns when it expires
  */
-function leaseLine(held: Extract<LeaseOutcome, { status: "held" }>): string {
+function leaseLine(held: Held): string {
   return `lease held until ${held.record.expires_at}`;
 }
 
@@ -533,7 +658,7 @@ function accessOf(call: Call): ReturnType<SessionLeases["access"]> {
  * @returns the engine's reply
  */
 function update(call: Call, ops: readonly UpdateOp[], doc?: string, route: { readonly approval?: true; readonly lifecycle?: true } = {}): StateUpdateResult {
-  return stateUpdate(
+  const reply = stateUpdate(
     call.session.root,
     { stream: call.workId, ...(doc === undefined ? {} : { doc }), ops },
     {
@@ -545,7 +670,14 @@ function update(call: Call, ops: readonly UpdateOp[], doc?: string, route: { rea
       ...route,
     },
   );
+
+  if (REACHED_FILES.has(reply.status) && reply.unchanged !== true) call.unused = false;
+
+  return reply;
 }
+
+/** the engine statuses of a write that reached the files, whole or in part */
+const REACHED_FILES: ReadonlySet<StateUpdateResult["status"]> = new Set(["ok", "unverified", "lease_lost", "write_failed"]);
 
 /**
  * records the approval, then builds the three projections from the approved plan or its format repair, saves them through the approval helper, and only then journals the approval; a projection problem keeps the recorded approval and comes back as findings
@@ -577,9 +709,9 @@ function approvePlan(call: Call): StreamResult {
 
   if (!existsSync(work)) return noStream(call, "; open it first");
 
-  const held = session.leases.ensure(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
 
   const token = session.leases.tokenFor(workId, work);
 
@@ -638,6 +770,8 @@ function approvePlan(call: Call): StreamResult {
           ];
     // the token rides the environment of the one child that needs it, which only this user can read, never the argv every local `ps` shows
     const run = (helperArgs: readonly string[], build: { readonly notes: readonly string[]; readonly findings: readonly string[] }): StreamResult => {
+      call.unused = false;
+
       const completed = spawnSync(resolve(import.meta.dirname, "../save-approved-plan"), ["--work-id", workId, ...helperArgs, "--source", source], {
         encoding: "utf8",
         cwd: deps.helper?.cwd,
@@ -942,15 +1076,22 @@ function checkpoint(call: Call): StreamResult {
 
   if (op === "dirty" && (input.reason === undefined || input.reason === "")) return refused("checkpoint dirty needs reason");
 
-  const held = session.leases.renew(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
 
   const token = session.leases.tokenFor(workId, work);
 
   if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
 
-  const run = deps.checkpoint ?? runOwnerAction;
+  const run: typeof runOwnerAction = (action, params) => {
+    const saved = (deps.checkpoint ?? runOwnerAction)(action, params);
+
+    // one the library refuses has saved nothing
+    call.unused = false;
+
+    return saved;
+  };
   const options = {
     work,
     token,
@@ -990,9 +1131,12 @@ function handover(call: Call): StreamResult {
 
   if (!existsSync(work)) return noStream(call);
 
-  const held = session.leases.renew(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
+
+  // a handover that stops partway keeps the lease for its resend, even when its first step is what failed
+  call.unused = false;
 
   const skipped = new Set(input.skip ?? []);
   let flags: OverviewFlags = {};
@@ -1063,7 +1207,7 @@ function journalStep(call: Call): string {
 }
 
 /** one journal event an action writes */
-interface StreamEvent {
+export interface StreamEvent {
   readonly eventType: "status" | "decision" | "revision" | "sync" | "sweep" | "lease";
   readonly summary: string;
   readonly capability?: string;
@@ -1077,20 +1221,20 @@ interface StreamEvent {
  * @throws when the journal is missing or the engine refuses the append
  */
 function appendEvent(call: Call, event: StreamEvent): string {
-  const op = eventOp(call, event);
-  const reply = update(call, [op], undefined, event.capability === "essential:approve-plan" ? { approval: true } : {});
+  const ops = eventOps(call, [event]);
+  const reply = update(call, ops, undefined, event.capability === "essential:approve-plan" ? { approval: true } : {});
 
-  return expectOk(reply, `appended ${(op as { readonly append: NodeInput }).append.ref} to the journal`);
+  return expectOk(reply, `appended ${(ops[0] as { readonly append: NodeInput }).append.ref} to the journal`);
 }
 
 /**
- * plans one journal event, numbered after the events of the revision the call writing it will carry
+ * plans the journal events of one write, numbered after the events of the revision it will carry
  * @param call the call
- * @param event what happened
- * @returns the append op
+ * @param events what happened, in order
+ * @returns the append ops
  * @throws when the journal is missing
  */
-function eventOp(call: Call, event: StreamEvent): UpdateOp {
+function eventOps(call: Call, events: readonly StreamEvent[]): readonly UpdateOp[] {
   const { session, workId } = call;
   const opened = openSession(session.root);
   const journal = opened.load(`works/${workId}/state/journal.mdcx`);
@@ -1099,21 +1243,21 @@ function eventOp(call: Call, event: StreamEvent): UpdateOp {
 
   // the refs come from the decoded documents, never from counting raw text: the revision the append will carry, then the next ordinal among that revision's events
   const stream = decodeDocument(opened.content(`works/${workId}/state.mdcx`) ?? "", "stream", `works/${workId}/state.mdcx`);
-  const events = decodeDocument(opened.content(`works/${workId}/state/journal.mdcx`) ?? "", "journal", `works/${workId}/state/journal.mdcx`);
+  const held = decodeDocument(opened.content(`works/${workId}/state/journal.mdcx`) ?? "", "journal", `works/${workId}/state/journal.mdcx`);
   const current = stream.status === "decoded" ? Number((stream.document.attributes as { stateRevision?: number }).stateRevision ?? 0) : 0;
   const revision = current + 1;
-  const used = events.status === "decoded" ? events.document.blocks.flatMap((block) => ("ref" in block && typeof block.ref === "string" ? [block.ref] : [])) : [];
+  const used = held.status === "decoded" ? held.document.blocks.flatMap((block) => ("ref" in block && typeof block.ref === "string" ? [block.ref] : [])) : [];
   const ordinals = used.flatMap((ref) => (ref.startsWith(`event-${revision}-`) ? [Number(ref.slice(`event-${revision}-`.length))] : [])).filter(Number.isInteger);
-  const ordinal = Math.max(0, ...ordinals) + 1;
+  const first = Math.max(0, ...ordinals) + 1;
 
-  return {
+  return events.map((event, index) => ({
     doc: "journal",
     append: {
       type: "event",
-      ref: `event-${revision}-${ordinal}`,
+      ref: `event-${revision}-${first + index}`,
       attrs: { at: stampOf(call), actor: "main-agent", capability: event.capability ?? CAPABILITY, eventType: event.eventType, subject: workId, summary: event.summary },
     },
-  };
+  }));
 }
 
 /**
@@ -1474,7 +1618,7 @@ function reopen(call: Call): StreamResult {
  * @returns the reply listing every write, or why nothing was written
  */
 function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResult): StreamResult {
-  const { session, workId, work, input } = call;
+  const { workId, work, input } = call;
 
   if (input.summary === undefined || input.summary.trim() === "") return refused(`${input.action} needs summary: what happened, for the journal event`);
 
@@ -1482,9 +1626,9 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
 
   if (!existsSync(work)) return noStream(call);
 
-  const held = session.leases.renew(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
 
   const stream = streamOf(call);
 
@@ -1502,7 +1646,7 @@ function moveStream(call: Call, gate: (stream: StreamView) => Move | StreamResul
       { doc: "stream", set: "@phase", to: move.phase },
       ...(move.blockedOn === undefined && stream.attributes.blockedOn === undefined ? [] : [{ doc: "stream", set: "@blockedOn", to: move.blockedOn ?? null } as UpdateOp]),
       { doc: "stream", set: "@nextAction", to: next },
-      eventOp(call, { eventType: "status", summary: input.summary.slice(0, 200) }),
+      ...eventOps(call, [{ eventType: "status", summary: input.summary.slice(0, 200) }]),
       ...overviewOps(call, { next, phase: move.phase, ...(move.blockedOn === undefined ? {} : { blockedOn: move.blockedOn }) }).ops,
     ],
     undefined,
@@ -1614,9 +1758,9 @@ function publish(call: Call): StreamResult {
 
   if (typeof retrospective !== "string") return refused(retrospective.refusal);
 
-  const held = session.leases.renew(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
 
   const token = session.leases.tokenFor(workId, work);
 
@@ -1636,7 +1780,11 @@ function publish(call: Call): StreamResult {
  */
 function publicationReply(call: Call, outcome: PublicationOutcome): StreamResult {
   const { workId } = call;
-  const wrote = (paths: readonly string[]): string[] => paths.map((path) => `wrote ${path}`);
+  const wrote = (paths: readonly string[]): string[] => {
+    if (paths.length > 0) call.unused = false;
+
+    return paths.map((path) => `wrote ${path}`);
+  };
 
   if (outcome.status === "legacy_stream") return { status: "legacy_stream", text: `legacy_stream · ${outcome.issues.map(describeIssue).join("; ")}` };
 
@@ -1710,9 +1858,9 @@ function archive(call: Call): StreamResult {
 
   if (unpublished !== undefined) return refused(`retrospective publication: ${unpublished}; publish it with state_stream publish, then archive`);
 
-  const held = session.leases.renew(work, workId);
+  const held = acquire(call);
 
-  if (held.status !== "held") return leaseRefusal(call, held);
+  if (held.status !== "held") return held;
 
   const stopped = retire(call);
 
@@ -1744,6 +1892,9 @@ function retire(call: Call): StreamResult | undefined {
   const occupied = archiveOccupied(call);
 
   if (occupied !== undefined) return occupied;
+
+  // a move that fails keeps the lease for its resend
+  call.unused = false;
 
   // the move happens while the lease is still held, so no other session can acquire it in between and have it archived under them
   try {
@@ -1780,8 +1931,17 @@ function releaseArchived(call: Call): StreamResult | undefined {
 function parkCapabilities(call: Call): ParkCapabilities {
   return {
     text: (value) => inputText(value, "retrospective"),
+    take: () => {
+      const held = hold(call);
+
+      if (held.status !== "held") return held;
+
+      const replaced = replacedLease(call, held);
+
+      return { record: () => recordTaken(call, held), ...(replaced === undefined ? {} : { replaced }) };
+    },
     leaseRefusal: (outcome) => leaseRefusal(call, outcome),
-    journal: (summary, label) => (pendingEvent(call, label) ? undefined : eventOp(call, { eventType: "status", summary })),
+    journal: (summary, label, replaced) => eventOps(call, [...(replaced === undefined ? [] : [replaced]), ...(pendingEvent(call, label) ? [] : [{ eventType: "status", summary } as const])]),
     stamp: () => stampOf(call),
     stage: (ops) => stageStream(call, ops),
     published: () => retrospectiveGap(call.session.root, call.workId, "parked"),
@@ -1801,7 +1961,7 @@ function unparkCapabilities(call: Call): UnparkCapabilities {
 
   return {
     leaseRefusal: (outcome) => leaseRefusal(call, outcome),
-    journal: (summary, label) => (pendingEvent(call, label) ? undefined : eventOp(call, { eventType: "status", summary })),
+    journal: (summary, label) => (pendingEvent(call, label) ? [] : eventOps(call, [{ eventType: "status", summary }])),
     stage: (ops) => stageStream(call, ops),
     occupied: () => (existsSync(work) || isLink(work) ? refused(`works/${workId} already exists`) : undefined),
     row: ({ summary, phase, next, blockedOn }) => {
@@ -1817,13 +1977,13 @@ function unparkCapabilities(call: Call): UnparkCapabilities {
     },
     restore: () => restore(call),
     take: () => {
-      const taken = acquire(call);
+      const held = acquire(call);
 
-      if ("text" in taken) return taken;
+      if (held.status !== "held") return held;
 
       session.open = workId;
 
-      return { lines: [leaseLine(taken.held), ...taken.notes] };
+      return { line: leaseLine(held) };
     },
   };
 }

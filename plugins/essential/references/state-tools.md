@@ -61,7 +61,7 @@ Before a stream write with any intent, `append` or `insert`, name the `stream` a
 
 **No response** — Resend identical arguments with the same key from the same workspace and session, even after a server restart. Changed arguments or scope are refused. A fresh successful write returns `ok`. Both an identical resend and a lookup by replay ID return `already_committed · committed` with `original=` (`ok` or `read_failed`), `replayed` and `historical` for a verified commit, even after later writes. It verifies the original outcome only. Read current state separately.
 
-**Unchanged** — After a blocked lease, wait for release and resend the identical keyed request. The server retries only if the staged inputs still match. Never take over automatically. For other refusals or changed inputs, reconcile the journal and affected files before issuing a corrected write with a fresh key.
+**Unchanged** — After a blocked lease, wait for release and resend the identical keyed request. The server retries only if the staged inputs still match. Never take over another session's lease automatically. For other refusals or changed inputs, reconcile the journal and affected files before issuing a corrected write with a fresh key.
 
 **Retention** — Keep private `~/.agents/state-requests/` receipts indefinitely. They contain hashes, affected paths and outcomes. Age cannot rule out a delayed retry. Stop writers and back up and restore the complete directory together with the matching state, preserving owner-only permissions. Missing or mismatched backups lose duplicate protection. Reconcile outstanding intents against the restored journal and files before any new write. Never delete incomplete receipts or stranded locks to force a retry.
 
@@ -91,7 +91,7 @@ Intents state what happened and leave the derived writes, roll-ups, events, over
 | `{ decide: '<slug>', headline, decision, rationale, provenance, status?, … }` | Writes `decisions/<slug>.mdcx` in the decision template's fields; `accepted` runs the blast-radius sweep of [decisions.md](../directions/decisions.md), and `supersedes` retires the decision it replaces |
 | `{ review: '<area>', findings, round?, reviewer?, tasks? }` | Adds or updates the findings of one review area of [reviews.md](reviews.md); a finding naming a held `ref` updates it, and `reviewer` is required for a new area |
 
-The tool refuses writes to `plan`, `charter`, and `history`, which change only through `essential:plan` and `state_stream`'s `approve-plan`, and an `approved` or `legacy` approval of a plan or charter, whether appended or in the `create` that starts the ledger. `create` also refuses journal and evidence segments, which the tools open, decisions, which `decide` writes, and any file outside the stream's folder. Approvals and actors only grow by appending at the end. The first write to a stream takes its lease; a dry run takes none.
+The tool refuses writes to `plan`, `charter`, and `history`, which change only through `essential:plan` and `state_stream`'s `approve-plan`, and an `approved` or `legacy` approval of a plan or charter, whether appended or in the `create` that starts the ledger. `create` also refuses journal and evidence segments, which the tools open, decisions, which `decide` writes, and any file outside the stream's folder. Approvals and actors only grow by appending at the end. The first write to a stream takes its lease, or takes this session's own back after a server restart; a dry run takes none.
 
 Statuses and what to do:
 
@@ -132,7 +132,7 @@ Runs the lifecycle of a stream; `stream` defaults to the session's open one. The
 
 A stream's `phase`, `submission`, `completion`, and `parking` change only through `submit`, `complete`, `reopen`, `park`, and `unpark`, and the first `start` of a `planned` stream, which moves it to `working`; `state_update` refuses every other op on them (SEC-7). Each holds the lease and writes the stream root, its journal `status` event, and its overview row in one write, all or none; a refusal names the gate, such as a required leaf not done or a pull request not merged, or the schema message.
 
-`takeover: true` takes only an expired lease, and only when the user asked; a live lease held elsewhere is reported, never taken. Statuses: `ok`, `refused`, `not_found`, `lease_lost`, `failed`, `legacy_stream`, `needs_repair`, after which `approve-plan` is resent with `repaired`, and `partial`, after which `handover` is resent with `skip` naming the steps the reply says landed.
+Every action that writes takes a free lease itself, except `lease` with op `renew` or `release`, and gives it back when it ends having written nothing; after a server restart it takes this session's own back as [lease.md](../directions/lease.md) describes. `takeover: true` takes only an expired lease, and only when the user asked; a live lease held elsewhere is reported, never taken. Statuses: `ok`, `refused`, `not_found`, `lease_lost`, `failed`, `legacy_stream`, `needs_repair`, after which `approve-plan` is resent with `repaired`, and `partial`, after which `handover` is resent with `skip` naming the steps the reply says landed.
 
 ## Callers
 

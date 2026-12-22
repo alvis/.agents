@@ -9,7 +9,7 @@ import { listsStream } from "./intents.ts";
 
 import type { ApprovalNode, DecodedDocument } from "../state-codec.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { StreamDeps, StreamInput, StreamResult, StreamSession } from "./stream.ts";
+import type { StreamDeps, StreamEvent, StreamInput, StreamResult, StreamSession } from "./stream.ts";
 import type { StagedUpdate, UpdateOp } from "./update.ts";
 
 /** what a park works on, as `state_stream` dispatches it */
@@ -20,16 +20,28 @@ export interface ParkCall {
   /** absolute work directory */
   readonly work: string;
   readonly deps: StreamDeps;
+  /** whether the call took the lease and has written nothing under it */
+  unused: boolean;
+}
+
+/** the lease a park holds */
+export interface ParkLease {
+  /** the lease it replaced, in words, and the event that journals it; absent when it replaced none */
+  readonly replaced?: { readonly took: string; readonly event: StreamEvent };
+  /** journals the replaced lease in a write of its own, or says why it could not */
+  readonly record: () => StreamResult | undefined;
 }
 
 /** the lifecycle tool's own steps a park runs, so `state_stream` keeps one implementation of each */
 export interface ParkCapabilities {
   /** reads the retrospective input: its text, or the text of the file an absolute path names */
   readonly text: (value: string) => string | { readonly refusal: string };
+  /** holds the lease of `works/<id>/`, or says why it is not held */
+  readonly take: () => ParkLease | StreamResult;
   /** words a lease this session does not hold */
   readonly leaseRefusal: (outcome: LeaseOutcome) => StreamResult;
-  /** plans the stream's journal event for the park, or nothing when an interrupted park already journaled an event whose summary starts with `label` */
-  readonly journal: (summary: string, label: string) => UpdateOp | undefined;
+  /** plans the park's journal events: the lease it replaced, then the park, unless an interrupted park already journaled an event whose summary starts with `label` */
+  readonly journal: (summary: string, label: string, replaced?: StreamEvent) => readonly UpdateOp[];
   /** the call's clock reading, to the second */
   readonly stamp: () => string;
   /** stages ops through the write engine on the lifecycle route, or refuses them */
@@ -46,14 +58,14 @@ export interface ParkCapabilities {
 
 /** the lifecycle tool's own steps an unpark runs, beside those it shares with a park */
 export interface UnparkCapabilities extends Pick<ParkCapabilities, "leaseRefusal" | "journal" | "stage"> {
+  /** holds the lease of `works/<id>/`, giving the line a reply says it with, or says why it is not held */
+  readonly take: () => { readonly line: string } | StreamResult;
   /** refuses a `works/<id>` that is already taken, or passes */
   readonly occupied: () => StreamResult | undefined;
   /** plans the stream's overview row from what the parked root says, or refuses an overview that cannot take it */
   readonly row: (fields: RowPlan) => { readonly ops: readonly UpdateOp[] } | StreamResult;
   /** moves `archive/<id>/` to `works/<id>/`, or says what stopped it */
   readonly restore: () => StreamResult | undefined;
-  /** takes the lease of `works/<id>/` and makes the stream the session's open one, giving the reply's lease lines, or says why it is not held */
-  readonly take: () => { readonly lines: readonly string[] } | StreamResult;
 }
 
 /** what the overview row of an unparked stream is built from */
@@ -92,7 +104,7 @@ const OVERVIEW = "overview.mdcx";
  * @returns the reply listing every write and the move, or why nothing was written or moved
  */
 export function park(call: ParkCall, capabilities: ParkCapabilities): StreamResult {
-  const { session, workId, work, input } = call;
+  const { workId, work, input } = call;
   const reason = input.reason?.trim();
 
   if (reason === undefined || reason === "") return refused("park needs reason: why the stream is set aside");
@@ -105,9 +117,9 @@ export function park(call: ParkCall, capabilities: ParkCapabilities): StreamResu
 
   if (typeof retrospective !== "string") return refused(retrospective.refusal);
 
-  const held = session.leases.renew(work, workId);
+  const held = capabilities.take();
 
-  if (held.status !== "held") return capabilities.leaseRefusal(held);
+  if ("status" in held) return held;
 
   const occupied = capabilities.occupied();
 
@@ -119,7 +131,7 @@ export function park(call: ParkCall, capabilities: ParkCapabilities): StreamResu
 
   const phase = root.attributes.role === "root" ? root.attributes.phase : undefined;
 
-  if (phase === "parked") return finishMove(call, capabilities, root);
+  if (phase === "parked") return finishMove(call, capabilities, root, held);
 
   if (phase === undefined || !PARKABLE.has(phase)) return refused(`${workId} is ${phase ?? "of unknown phase"}; only a planned, working, or reviewing stream parks`);
 
@@ -127,7 +139,7 @@ export function park(call: ParkCall, capabilities: ParkCapabilities): StreamResu
 
   if (typeof approval === "string") return refused(`${approval}; the user must approve parking first: record their approval of works/${workId}/state.mdcx at its current checksum, then resend park`);
 
-  return commitPark(call, capabilities, { reason, retrospective, from: phase, approval });
+  return commitPark(call, capabilities, { reason, retrospective, from: phase, approval, ...(held.replaced === undefined ? {} : { replaced: held.replaced }) });
 }
 
 /**
@@ -135,15 +147,16 @@ export function park(call: ParkCall, capabilities: ParkCapabilities): StreamResu
  * @param call the call
  * @param capabilities the lifecycle tool's steps
  * @param root the stream root, which says `parked`
+ * @param held the lease the park holds
  * @returns the reply, or the refusal of a root whose park did not land whole
  */
-function finishMove(call: ParkCall, capabilities: ParkCapabilities, root: DecodedDocument<"stream">): StreamResult {
+function finishMove(call: ParkCall, capabilities: ParkCapabilities, root: DecodedDocument<"stream">, held: ParkLease): StreamResult {
   const { workId } = call;
   const gap = departureGap(call, capabilities, root, rootPath("works", workId));
 
   if (gap !== undefined) return refused(`${workId} says parked, but ${gap}; nothing moved; run state_stream check or essential:doctor`);
 
-  return capabilities.retire() ?? { status: "ok", text: [`ok · ${workId} was already parked; nothing was rewritten`, ...retiredLines(workId)].join("\n") };
+  return held.record() ?? capabilities.retire() ?? { status: "ok", text: [`ok · ${workId} was already parked; nothing was rewritten`, ...retiredLines(workId)].join("\n") };
 }
 
 /**
@@ -210,6 +223,8 @@ interface Parking {
   readonly from: string;
   /** the approval node that authorizes the park */
   readonly approval: ApprovalNode;
+  /** the lease the park's own replaced; journaled apart it would rewrite the root, whose checksum the approval names, before the park is sure to land */
+  readonly replaced?: ParkLease["replaced"];
 }
 
 /**
@@ -223,13 +238,13 @@ interface Parking {
 function commitPark(call: ParkCall, capabilities: ParkCapabilities, parking: Parking): StreamResult {
   const { session, workId } = call;
   const path = rootPath("works", workId);
-  const journal = capabilities.journal(`${PARK_LABEL} ${parking.reason}`.slice(0, SUMMARY_LIMIT), PARK_LABEL);
+  const journal = capabilities.journal(`${PARK_LABEL} ${parking.reason}`.slice(0, SUMMARY_LIMIT), PARK_LABEL, parking.replaced?.event);
   const listed = listsStream(openSession(session.root).content(OVERVIEW), workId);
   const staged = capabilities.stage([
     { doc: "stream", set: "@phase", to: "parked" },
     // the approval node sits in the stream's approvals.mdcx, beside the root that links it
     { doc: "stream", append: { type: "parking", ref: "parking", attrs: { parkedAt: capabilities.stamp(), reason: parking.reason, from: parking.from, approval: `approvals.mdcx#${parking.approval.ref}` } } },
-    ...(journal === undefined ? [] : [journal]),
+    ...journal,
     // a parked stream is no live work, so the overview stops listing it
     ...(listed ? [{ doc: "overview", remove: `stream-${workId}` } as UpdateOp] : []),
   ]);
@@ -252,7 +267,7 @@ function commitPark(call: ParkCall, capabilities: ParkCapabilities, parking: Par
   if (typeof documents === "string") return { status: "failed", text: `failed · ${documents}; nothing was written` };
 
   return commitStaged(call, capabilities, { staged, documents, stays: "nothing moved" }, (written) => {
-    const header = [`ok · parked ${workId} from ${parking.from}`, ...wrote(written)];
+    const header = [`ok · parked ${workId} from ${parking.from}`, ...(parking.replaced === undefined ? [] : [parking.replaced.took]), ...wrote(written)];
     const stopped = capabilities.retire();
 
     if (stopped !== undefined) return { ...stopped, text: [stopped.text, ...header.slice(1)].join("\n") };
@@ -288,6 +303,10 @@ function commitStaged(call: ParkCall, capabilities: Pick<ParkCapabilities, "leas
 
   const outcome = commitStateTransaction({ workDirectory: work, token, documents, expected: staged.expected, ...(deps.writer === undefined ? {} : { writer: deps.writer(work, token) }) });
   const flags = { ...(staged.stale === undefined ? {} : { stale: staged.stale }), ...(staged.warning === undefined ? {} : { warning: staged.warning }) };
+  const left = outcome.status === "lease_lost" ? outcome.written : outcome.status === "rolled_back" ? outcome.unrestored : [];
+
+  // a transaction that stopped partway keeps the lease for its resend
+  if (left.length > 0) call.unused = false;
 
   switch (outcome.status) {
     case "committed":
@@ -422,7 +441,7 @@ export function unpark(call: ParkCall, capabilities: UnparkCapabilities): Stream
   const staged = capabilities.stage([
     { doc: "stream", set: "@phase", to: from },
     { doc: "stream", remove: "parking" },
-    ...(journal === undefined ? [] : [journal]),
+    ...journal,
     ...row.ops,
   ]);
 
@@ -430,7 +449,7 @@ export function unpark(call: ParkCall, capabilities: UnparkCapabilities): Stream
 
   return commitStaged(call, capabilities, { staged, documents: staged.documents, stays: `the stream stays in works/${workId}/, still parked` }, (written) => ({
     status: "ok",
-    text: [`ok · unparked ${workId} to ${from}`, ...wrote(written), occupied === undefined ? `moved archive/${workId}/ to works/${workId}/` : `works/${workId}/ already held the parked root; nothing moved`, ...leased.lines].join("\n"),
+    text: [`ok · unparked ${workId} to ${from}`, ...wrote(written), occupied === undefined ? `moved archive/${workId}/ to works/${workId}/` : `works/${workId}/ already held the parked root; nothing moved`, leased.line].join("\n"),
   }));
 }
 

@@ -353,6 +353,40 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect(readFileSync(join(work(where), "state/journal.mdcx"), "utf8").split("Lease retry")).toHaveLength(2);
   });
 
+  it("should give a keyed update its session's lease back after a restart, once the old server cannot be writing", async () => {
+    const where = fixture();
+    const lease = join(work(where), "lease.json");
+    const journal = () => readFileSync(join(work(where), "state/journal.mdcx"), "utf8");
+    const left = (heartbeatAge: number) => {
+      const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+
+      writeFileSync(lease, JSON.stringify({ ...JSON.parse(readFileSync(lease, "utf8")), server_pid: dead, heartbeat_epoch: Math.floor(Date.now() / 1000) - heartbeatAge }));
+    };
+
+    await (await inProcess(where)).call({ name: "state_stream", args: { stream: WORK, action: "lease", op: "ensure" }, caller: main });
+    left(5);
+    // the folder the server process stages its transaction in
+    mkdirSync(join(where.home, "server-tmp"));
+
+    const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ record: "sync", subject: "release", summary: "Restart proof" }] };
+    const restarted = await overStdio({ where });
+    const early = await restarted.call({ name: "state_update", args, caller: main });
+
+    expect(status(early)).toMatchObject({ code: "lease_lost", effect: "unchanged", lease: "orphaned" });
+    expect(early.content[0]?.text).toContain("resend the same call");
+    expect(journal()).not.toContain("Restart proof");
+
+    left(120);
+
+    const landed = await restarted.call({ name: "state_update", args, caller: main });
+
+    expect(status(landed), landed.content[0]?.text).toMatchObject({ code: "ok", effect: "committed" });
+    expect(landed.content[0]?.text).toContain("took back this session's own lease after a server restart");
+    expect(journal().split("Restart proof")).toHaveLength(2);
+    expect(journal()).toMatch(/eventType: lease[^\n]*took back this session's own lease/);
+    expect(status(await restarted.call({ name: "state_update", args, caller: main })).code).toBe("already_committed");
+  });
+
   it("should distinguish a missing replay from a durable preflight refusal", async () => {
     const { call } = await inProcess(fixture());
     const replay = crypto.randomUUID();

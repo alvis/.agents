@@ -124,7 +124,7 @@ function receipt(code: string, effect: string, text: string, requestId?: string)
   };
 }
 
-const leaseRecovery = "Wait for release, then resend identical arguments with the same key. Never take over automatically";
+const leaseRecovery = "Wait until the lease is released or this session's again, then resend identical arguments with the same key. Never take over another session's lease automatically";
 const refusalRecovery = "Read current state and journal, then use a fresh key for a corrected or reconsidered write";
 
 /**

@@ -12,7 +12,7 @@ import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
 import { stateWriter } from "../state-transaction.ts";
 import { approvedPlan } from "./plan-projection-test-support.ts";
-import { newStreamSession, PLAN_PREVIEW_HINT, stateStream } from "./stream.ts";
+import { newStreamSession, PLAN_PREVIEW_HINT, stateStream, updateUnderLease } from "./stream.ts";
 
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { StreamDeps, StreamInput, StreamSession } from "./stream.ts";
@@ -71,6 +71,22 @@ function leaseOf(root: string, workId = WORK): Record<string, unknown> | undefin
   const path = join(root, "works", workId, "lease.json");
 
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>) : undefined;
+}
+
+/**
+ * makes a stream's lease one that a server of its session left behind: its process is gone
+ * @param root the state root
+ * @param heartbeatAge how long ago that server last renewed it, in seconds
+ * @returns the lease file as left
+ */
+function orphan(root: string, heartbeatAge: number): string {
+  const path = join(root, "works", WORK, "lease.json");
+  const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  const left = JSON.stringify({ ...leaseOf(root), server_pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - heartbeatAge });
+
+  writeFileSync(path, left);
+
+  return left;
 }
 
 describe("fn:stateStream lease", () => {
@@ -909,10 +925,22 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     expect(existsSync(join(tree.root, "works", WORK, "state/checkpoints"))).toBe(true);
   });
 
-  it("should refuse a checkpoint without the lease", () => {
+  it("should take a free lease for a checkpoint, and refuse one while another session holds it", () => {
     const tree = createStateTree();
 
-    expect(stateStream(sessionOn(tree.root, "session-a"), { action: "checkpoint", stream: WORK, op: "track" }).status).toBe("lease_lost");
+    expect(stateStream(liveOn(tree.root, "session-a"), { action: "checkpoint", stream: WORK, op: "track" }).status).toBe("ok");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
+    expect(stateStream(liveOn(tree.root, "session-b"), { action: "checkpoint", stream: WORK, op: "track" }).status).toBe("lease_lost");
+  });
+
+  it("should give back a lease it took for a checkpoint that saves nothing, and keep one it saved under", () => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+
+    expect(stateStream(session, { action: "checkpoint", stream: WORK, op: "dirty", reason: "changed the plan" }).status).toBe("failed");
+    expect(leaseOf(tree.root)).toBeUndefined();
+    expect(stateStream(session, { action: "checkpoint", stream: WORK, op: "complete" }).status).toBe("ok");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
   });
 
   it("should hand over in one call: journal event, overview row, checkpoint, and the lease released", () => {
@@ -1055,9 +1083,11 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
     expect(leaseOf(tree.root)).toBeUndefined();
   });
 
-  it("should refuse a handover without a summary, a long next action, or the lease", () => {
+  it("should refuse a handover without a summary, with a long next action, or of a stream another session holds", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "session-a");
+
+    stateStream(sessionOn(tree.root, "session-b"), { action: "lease", stream: WORK, op: "ensure" });
 
     expect(stateStream(session, { action: "handover", stream: WORK }).text).toBe("refused · handover needs summary");
     expect(stateStream(session, { action: "handover", stream: WORK, summary: "x", next: "n".repeat(201) }).text).toContain("at most 200");
@@ -1241,7 +1271,56 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
     expect(tree.read(statePath)).toBe(before);
   });
 
-  it("should refuse a move without the lease, and for a stream that does not exist", () => {
+  it("should take a free lease for a move, as an update does", () => {
+    const { tree, session } = at("working");
+
+    stateStream(session, { action: "lease", op: "release" });
+
+    expect(submitted(liveOn(tree.root, "session-b"), { stream: WORK }).status).toBe("ok");
+    expect(stateOf(tree).root.phase).toBe("reviewing");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-b");
+  });
+
+  it("should give back a lease it took for a move that refuses, and keep one the session already held", () => {
+    const { tree, session } = at("working");
+
+    expect(stateStream(session, { action: "reopen", summary: "Back." }).status).toBe("refused");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
+
+    stateStream(session, { action: "lease", op: "release" });
+
+    expect(stateStream(liveOn(tree.root, "session-b"), { action: "reopen", stream: WORK, summary: "Back." }).status).toBe("refused");
+    expect(leaseOf(tree.root)).toBeUndefined();
+  });
+
+  it("should give back a lease it took to publish what is already published", () => {
+    const tree = createStateTree();
+    const publish = (session: string) => stateStream(liveOn(tree.root, session), { action: "publish", stream: WORK, retrospective: example("retrospective").replaceAll("state-lease", WORK) });
+
+    expect(publish("session-a").status).toBe("ok");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
+
+    rmSync(join(tree.root, "works", WORK, "lease.json"));
+
+    expect(publish("session-b")).toMatchObject({ status: "ok", unchanged: true });
+    expect(leaseOf(tree.root)).toBeUndefined();
+  });
+
+  it("should take its own lease back for a move after a restart, journaling it before the move reads the stream", () => {
+    const { tree } = at("working");
+
+    orphan(tree.root, 120);
+
+    const result = submitted(liveOn(tree.root, "session-a"), { stream: WORK });
+
+    expect(result.status, result.text).toBe("ok");
+    expect(result.text.split("\n")[1]).toMatch(/^took back this session's own lease after a server restart .*; journal appended event-\d+-\d+ to the journal/);
+    expect(stateOf(tree).root.phase).toBe("reviewing");
+    expect(tree.read(journalPath)).toMatch(/eventType: lease[^\n]*took back this session's own lease/);
+    expect(tree.read(journalPath)).toContain("Opened #511.");
+  });
+
+  it("should refuse a move while another session holds the lease, and for a stream that does not exist", () => {
     const { tree } = at("working");
     const other = liveOn(tree.root, "session-b");
 
@@ -1841,18 +1920,21 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
     expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain("blocked on 'Legal review'");
   });
 
-  it("should refuse without the lease, over an existing archive, and for an unknown stream", () => {
+  it("should refuse while another session holds the lease, over an existing archive, and for an unknown stream", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "session-a");
+    const other = sessionOn(tree.root, "session-b");
 
     publish(tree);
+    stateStream(other, { action: "lease", stream: WORK, op: "ensure" });
 
     expect(stateStream(session, { action: "archive", stream: WORK }).status).toBe("lease_lost");
 
-    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
+    stateStream(other, { action: "lease", stream: WORK, op: "release" });
     mkdirSync(join(tree.root, "archive", WORK), { recursive: true });
 
     expect(stateStream(session, { action: "archive", stream: WORK }).text).toBe(`refused · archive/${WORK} already exists`);
+    expect(leaseOf(tree.root)).toBeUndefined();
     expect(stateStream(session, { action: "archive", stream: "no-such" }).status).toBe("not_found");
   });
 });
@@ -1984,9 +2066,11 @@ describe("fn:stateStream publish", { timeout: 90_000 }, () => {
     expect(stateStream(session, { action: "publish", stream: WORK, retrospective }).status).toBe("legacy_stream");
   });
 
-  it("should refuse a call without a retrospective or with a line that names no file, and answer for an unknown or unleased stream", () => {
+  it("should refuse a call without a retrospective or with a line that names no file, and answer for an unknown stream or one another session holds", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "session-a");
+
+    stateStream(sessionOn(tree.root, "session-b"), { action: "lease", stream: WORK, op: "ensure" });
 
     expect(stateStream(session, { action: "publish", stream: WORK }).text).toBe("refused · publish needs retrospective: the retrospective's text, or the absolute path of the file holding it");
     expect(stateStream(session, { action: "publish", stream: WORK, retrospective: "just one line" }).text).toContain("retrospective is one line, not a retrospective");
@@ -2070,38 +2154,69 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     expect(stateStream(session, { action: "open", stream: WORK }).text).toContain("takeover: true");
   });
 
-  it("should let a restarted server reclaim its own session's lease once the process is gone and the heartbeat is stale", () => {
+  it("should give a restarted server its own session's lease back once the old process is gone and its heartbeat is stale", () => {
     const tree = createStateTree();
-    const first = liveOn(tree.root, "session-a");
 
-    stateStream(first, { action: "lease", stream: WORK, op: "ensure" });
+    stateStream(liveOn(tree.root, "session-a"), { action: "lease", stream: WORK, op: "ensure" });
+    orphan(tree.root, 120);
 
-    const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
-    const path = join(tree.root, "works", WORK, "lease.json");
+    const opened = stateStream(liveOn(tree.root, "session-a"), { action: "open", stream: WORK });
 
-    writeFileSync(path, JSON.stringify({ ...leaseOf(tree.root), server_pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
+    expect(opened.status).toBe("ok");
+    expect(opened.text).toContain("took back this session's own lease after a server restart");
+    expect(tree.read(`works/${WORK}/state/journal.mdcx`)).toContain("took back this session's own lease");
+  });
 
-    const restarted = liveOn(tree.root, "session-a");
-    const refused = stateStream(restarted, { action: "open", stream: WORK });
+  it.each<StreamInput>([
+    { action: "handover", summary: "Paused." },
+    { action: "publish", retrospective: example("retrospective").replaceAll("state-lease", WORK) },
+  ])("should take a free lease for $action", (input) => {
+    const tree = createStateTree();
 
-    expect(refused.status).toBe("lease_lost");
-    expect(refused.text).toContain("if this server restarted");
+    expect(stateStream(liveOn(tree.root, "session-a"), { ...input, stream: WORK }).status).toBe("ok");
+  });
 
-    const reclaimed = stateStream(restarted, { action: "open", stream: WORK, takeover: true });
+  it("should journal a lease it took back even when the update then throws", () => {
+    const tree = createStateTree();
 
-    expect(reclaimed.status).toBe("ok");
-    expect(reclaimed.text).toContain("reclaimed this session's own lease after a server restart");
-    expect(tree.read(`works/${WORK}/state/journal.mdcx`)).toContain("reclaimed this session's own lease");
+    stateStream(liveOn(tree.root, "session-a"), { action: "lease", stream: WORK, op: "ensure" });
+    orphan(tree.root, 120);
+
+    const update = () =>
+      updateUnderLease(liveOn(tree.root, "session-a"), (lease) => {
+        lease.status(WORK);
+
+        throw new Error("the disk is gone");
+      });
+
+    expect(update).toThrow("the disk is gone");
+    expect(tree.read(`works/${WORK}/state/journal.mdcx`)).toContain("took back this session's own lease");
+  });
+
+  it("should leave the lease to the old server, asked to take it over or not, while that server may still be writing", () => {
+    const tree = createStateTree();
+
+    stateStream(liveOn(tree.root, "session-a"), { action: "lease", stream: WORK, op: "ensure" });
+
+    const left = orphan(tree.root, 5);
+
+    for (const takeover of [undefined, true]) {
+      const refused = stateStream(liveOn(tree.root, "session-a"), { action: "open", stream: WORK, takeover });
+
+      expect(refused.status).toBe("lease_lost");
+      expect(refused.text).toContain("if this server restarted, resend the same call");
+    }
+
+    expect(readFileSync(join(tree.root, "works", WORK, "lease.json"), "utf8")).toBe(left);
   });
 
   it("should not reclaim a live lease of another session even when its process is gone", () => {
     const tree = createStateTree();
 
     stateStream(liveOn(tree.root, "session-a"), { action: "lease", stream: WORK, op: "ensure" });
+    orphan(tree.root, 120);
 
-    const dead = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
-
-    writeFileSync(join(tree.root, "works", WORK, "lease.json"), JSON.stringify({ ...leaseOf(tree.root), server_pid: dead, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 }));
+    expect(stateStream(liveOn(tree.root, "session-b"), { action: "open", stream: WORK }).status).toBe("lease_lost");
 
     const result = stateStream(liveOn(tree.root, "session-b"), { action: "open", stream: WORK, takeover: true });
 

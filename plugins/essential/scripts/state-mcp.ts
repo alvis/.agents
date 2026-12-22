@@ -19,7 +19,7 @@ import { isIntent } from "./state-tools/intents.ts";
 import { Requests } from "./state-tools/requests.ts";
 import { stateRead } from "./state-tools/read.ts";
 import { serializeReply } from "./state-tools/status-line.ts";
-import { newStreamSession, READ_ONLY, stateStream } from "./state-tools/stream.ts";
+import { newStreamSession, READ_ONLY, stateStream, updateUnderLease } from "./state-tools/stream.ts";
 import { stateUpdate } from "./state-tools/update.ts";
 
 import type { CallerRecord } from "./state-tools/caller-record.ts";
@@ -153,28 +153,9 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
       const session = sessionFor(located.root, record);
       const input = withOpenStream(args as unknown as StateUpdateInput, session);
       const execute = (payload: StateUpdateInput, staged?: (documents: ReadonlyMap<string, string>) => void): Reply => {
-        const directory = (id: string) => join(located.root, "works", id);
-        const lease = session.leases.access(directory);
-        let blocked: StreamResult | undefined;
-        const result = stateUpdate(located.root, payload, {
-          caller: session.caller, staged,
-          lease: {
-            ...lease,
-            status(workId) {
-              // The engine asks only after validation, immediately before the transaction.
-              if (session.caller.role === "main" && !session.leases.tokenFor(workId, directory(workId))) {
-                const ensured = stateStream(session, { action: "lease", op: "ensure", stream: workId });
-                if (ensured.status !== "ok") {
-                  blocked = ensured;
-                  return { status: "lost", detail: ensured.text };
-                }
-              }
-              return lease.status(workId);
-            },
-          },
-          citing: (opened, refs, depth) => citingNodes(opened, refs, depth),
-        });
-        return reply(blocked ?? { ...result, text: session.leases.scrub(result.text) }, true);
+        const result = updateUnderLease(session, (lease) =>
+          stateUpdate(located.root, payload, { caller: session.caller, staged, lease, citing: (opened, refs, depth) => citingNodes(opened, refs, depth) }));
+        return reply({ ...result, text: session.leases.scrub(result.text) }, true);
       };
       if (args.idempotencyKey && !args.stream) return serializeReply(refused("Name the stream explicitly so the request survives a restart"));
       if (!input.dryRun && input.stream && input.ops?.some(op => isIntent(op) || "append" in op || "insert" in op) && !args.idempotencyKey)
