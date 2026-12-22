@@ -125,16 +125,6 @@ describe("fn:installAgents for opencode", () => {
     expect(all).toContain(`keep it in place and not in a folder a harness manages: ${root}`);
   });
 
-  it("should install only the selected plugins and their dependencies", () => {
-    isolatedConfig();
-    const root = marketplace();
-    const destination = join(temporaryDirectory(), "agents");
-
-    install(root, destination, { plugins: ["coding"] });
-
-    expect(listing(destination)).toEqual([".essential/installation.json", "first-agent.md", "second-agent.md"]);
-  });
-
   it("should refuse an unknown plugin before writing anything", () => {
     isolatedConfig();
     const destination = join(temporaryDirectory(), "agents");
@@ -164,23 +154,6 @@ describe("fn:installAgents for opencode", () => {
 
     expect(() => installAgents(cache, destination, { harness: "opencode" })).toThrow(MarketplaceRepoNotFoundError);
     expect(existsSync(destination)).toBe(false);
-  });
-
-  it("should keep writing the support copies for a harness that reads them", () => {
-    isolatedConfig();
-    const root = marketplace();
-    const destination = join(temporaryDirectory(), "agents");
-
-    installAgents(join(root, "plugins/essential"), destination, { harness: "claude", stdout: () => {} });
-
-    expect(listing(destination)).toEqual([
-      ".essential/directions/lead.md",
-      ".essential/installation.json",
-      ".essential/references/state-systems.md",
-      "first-agent.md",
-      "second-agent.md",
-      "third-agent.md",
-    ]);
   });
 
   it("should remove the support copies an earlier install recorded", () => {
@@ -279,7 +252,11 @@ describe("fn:installAgents refusing an earlier copy-based installation", () => {
     const root = marketplace();
     const result = callMain(["--harness", "opencode", "--plugin-root", join(root, "plugins/essential")]);
 
-    expect([result.code, existsSync(join(config, "agents"))]).toEqual([2, false]);
+    expect([result.code, result.stderr, existsSync(join(config, "agents"))]).toEqual([
+      2,
+      expect.stringContaining("an earlier copy-based OpenCode installation blocks the repo-loaded plugin"),
+      false,
+    ]);
   });
 
   it("should not refuse other harnesses because of a copy-based OpenCode installation", () => {
@@ -311,7 +288,7 @@ describe("fn:main for opencode", () => {
     isolatedConfig();
     const root = marketplace();
     const destination = join(temporaryDirectory(), "agents");
-    const result = callMain([`--plugin-root=${join(root, "plugins/essential")}`, "--harness=opencode", `--destination=${destination}`, `--repo=${root}`, "--plugin=coding"]);
+    const result = callMain([`--plugin-root=${temporaryDirectory()}`, "--harness=opencode", `--destination=${destination}`, `--repo=${root}`, "--plugin=coding"]);
 
     expect([result.code, result.stderr, listing(destination)]).toEqual([0, "", [".essential/installation.json", "first-agent.md", "second-agent.md"]]);
   });
@@ -331,19 +308,23 @@ describe("fn:main for opencode", () => {
     isolatedConfig();
     const root = marketplace();
     const destination = join(temporaryDirectory(), "agents");
-    const result = callMain(["--plugin-root", join(root, "plugins/essential"), "--harness", "opencode", "--destination", destination, "--repo", root, "--plugin", "coding"]);
+    const result = callMain(["--plugin-root", temporaryDirectory(), "--harness", "opencode", "--destination", destination, "--repo", root, "--plugin", "coding", "--plugin=web"]);
 
-    expect([result.code, listing(destination).length]).toEqual([0, 3]);
+    expect([result.code, listing(destination)]).toEqual([0, [".essential/installation.json", "first-agent.md", "second-agent.md", "third-agent.md"]]);
+    expect(result.stdout).toContain(JSON.stringify({ package: `${root}/scripts/opencode`, options: { plugins: ["coding", "web"] } }));
   });
 
   it.each([
     { case: "a --plugin-root with no value", argv: ["--plugin-root"], message: "argument --plugin-root: expected one argument" },
     { case: "a --harness with no value", argv: ["--harness"], message: "argument --harness: expected one argument" },
     { case: "an --include-marketplace with no value", argv: ["--include-marketplace"], message: "argument --include-marketplace: expected one argument" },
-    { case: "an unknown harness", argv: ["--harness", "other"], message: "invalid choice: 'other'" },
+    { case: "an unknown harness", argv: ["--harness", "other"], message: "invalid choice: 'other' (choose from 'claude', 'codex', 'grok', 'opencode')" },
+    { case: "a --destination with no value", argv: ["--destination"], message: "argument --destination: expected one argument" },
+    { case: "a --repo with no value", argv: ["--repo"], message: "argument --repo: expected one argument" },
     { case: "an unknown argument", argv: ["--bogus"], message: "unrecognized arguments: --bogus" },
     { case: "an empty --repo=", argv: ["--repo="], message: "argument --repo: expected one argument" },
     { case: "an empty --plugin=", argv: ["--plugin="], message: "argument --plugin: expected one argument" },
+    { case: "an OpenCode checkout for another harness", argv: ["--harness", "codex", "--repo", "x"], message: "arguments --repo and --plugin require --harness opencode" },
     { case: "an OpenCode option for another harness", argv: ["--harness", "claude", "--plugin", "web"], message: "arguments --repo and --plugin require --harness opencode" },
     { case: "--include-marketplace for OpenCode, in either form", argv: ["--harness", "opencode", "--include-marketplace", "one", "--include-marketplace=two"], message: "argument --include-marketplace does not apply to --harness opencode" },
   ])("should exit 2 with the usage for $case", ({ argv, message }) => {
@@ -359,16 +340,9 @@ describe("fn:main for opencode", () => {
     const result = callMain(["--harness", "opencode", "--plugin-root", cache]);
 
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain(`--plugin-root '${cache.replaceAll("'", "'\\''")}' --repo '<marketplace-checkout>'`);
-  });
-
-  it("should exit 2 with the refusal when an earlier copy-based installation remains", () => {
-    const { config } = isolatedConfig();
-    write(config, "plugins/alvis-marketplace.js", "");
-    const root = marketplace();
-    const result = callMain(["--harness", "opencode", "--plugin-root", join(root, "plugins/essential"), "--destination", join(temporaryDirectory(), "agents")]);
-
-    expect([result.code, result.stderr]).toEqual([2, expect.stringContaining("an earlier copy-based OpenCode installation blocks the repo-loaded plugin")]);
+    expect(result.stderr).toContain(
+      `rerun with the marketplace checkout: bash ${resolve(import.meta.dirname, "install.sh")} --harness opencode --plugin-root '${cache.replaceAll("'", "'\\''")}' --repo '<marketplace-checkout>'`,
+    );
   });
 
   it("should exit 2 when the named checkout breaks a marketplace rule", () => {
@@ -427,57 +401,5 @@ describe("installer command line for opencode", () => {
     expect([result.exitCode, result.stderr]).toEqual([0, ""]);
     expect(listing(join(home, "xdg/opencode/agents"))).toEqual([".essential/installation.json", "first-agent.md", "second-agent.md", "third-agent.md"]);
     expect(result.stdout).toContain(JSON.stringify({ package: `${root}/scripts/opencode` }));
-  });
-
-  it("should take --repo, --plugin and their equals forms together", () => {
-    const root = marketplace();
-    const destination = join(temporaryDirectory(), "agents");
-    const cache = join(temporaryDirectory(), "cache");
-    mkdirSync(cache);
-    const result = run(["--harness=opencode", "--plugin-root", cache, `--repo=${root}`, "--plugin", "coding", "--plugin=web", "--destination", destination]);
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout).toContain(JSON.stringify({ package: `${root}/scripts/opencode`, options: { plugins: ["coding", "web"] } }));
-    expect(listing(destination)).toEqual([".essential/installation.json", "first-agent.md", "second-agent.md", "third-agent.md"]);
-  });
-
-  it.each([
-    { case: "an empty --repo=", args: ["--repo="], message: "argument --repo: expected one argument" },
-    { case: "an empty --plugin=", args: ["--plugin="], message: "argument --plugin: expected one argument" },
-    { case: "a --repo with no value", args: ["--repo"], message: "argument --repo: expected one argument" },
-    { case: "an unknown plugin name", args: ["--plugin", "nope"], message: 'plugin "nope" is not in marketplace fixture' },
-    { case: "--include-marketplace", args: ["--include-marketplace", "other"], message: "argument --include-marketplace does not apply to --harness opencode" },
-  ])("should exit 2 for $case", ({ args, message }) => {
-    const root = marketplace();
-    const result = run(["--harness", "opencode", "--plugin-root", join(root, "plugins/essential"), ...args]);
-
-    expect([result.exitCode, result.stdout, result.stderr]).toEqual([2, "", expect.stringContaining(message)]);
-  });
-
-  it.each([
-    { harness: "claude", args: ["--repo", "x"] },
-    { harness: "codex", args: ["--plugin", "web"] },
-    { harness: "grok", args: ["--repo=x", "--plugin=web"] },
-  ])("should refuse --repo and --plugin for the $harness harness", ({ harness, args }) => {
-    const result = run(["--harness", harness, ...args]);
-
-    expect([result.exitCode, result.stderr]).toEqual([2, expect.stringContaining("arguments --repo and --plugin require --harness opencode")]);
-  });
-
-  it("should ask for a checkout with the exact rerun command when essential runs from a cache", () => {
-    const cache = join(temporaryDirectory(), "cache/essential");
-    mkdirSync(cache, { recursive: true });
-    const result = run(["--harness", "opencode", "--plugin-root", cache]);
-
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr).toContain(`rerun with the marketplace checkout: bash ${resolve(import.meta.dirname, "install.sh")} --harness opencode --plugin-root ${cache} --repo '<marketplace-checkout>'`);
-  });
-
-  it("should exit 2 and name the broken rule when the named checkout breaks one", () => {
-    const root = marketplace();
-    write(root, ".claude-plugin/marketplace.json", "{ not json");
-    const result = run(["--harness", "opencode", "--repo", root]);
-
-    expect([result.exitCode, result.stderr]).toEqual([2, expect.stringContaining("cannot parse marketplace manifest")]);
   });
 });

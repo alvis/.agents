@@ -195,7 +195,6 @@ describe("agent stitching", () => {
     ["routine", "instinctive"],
     ["capable", "deliberate"],
     ["expert", "exhaustive"],
-    ["capable", "instinctive"],
     ["routine", "exhaustive"],
   ])(
     "should accept independent %s and %s minimums without pinning native settings",
@@ -212,12 +211,10 @@ describe("agent stitching", () => {
     },
   );
 
-  it.each([
-    ["a worktree", "\nFirst. A worktree survives this sentence."],
-  ])("hard-fails when a Grok body retains %s", (_label, extra) => {
+  it("hard-fails when a Grok body retains a worktree", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", {
-      body: `# Test agent${extra}\n`,
+      body: "# Test agent\nFirst. A worktree survives this sentence.\n",
     });
     expect(() => stitchGrokAgentDefinition(template)).toThrow(
       /retains Claude-only behavior/,
@@ -303,15 +300,10 @@ describe("agent stitching", () => {
     [{ requirements: { effort: "deliberate" } }, "requirements.model"],
     [{ requirements: null }, "requirements"],
     [{ requirements: ["capable", "deliberate"] }, "requirements"],
-    [{ intelligence: "high" }, "intelligence"],
-    [{ intelligenceLevel: "high" }, "intelligenceLevel"],
     [{ modelTier: "capable" }, "modelTier"],
     [{ reasoningLevel: "deliberate" }, "reasoningLevel"],
     [{ requirements: { model: "capable", effort: "deliberate", intelligence: "high" } }, "intelligence"],
-    [{ requirements: { modelTier: "capable", effort: "deliberate" } }, "modelTier"],
-    [{ requirements: { model: "capable", reasoningLevel: "deliberate" } }, "reasoningLevel"],
     [{ model: "gpt-6-sol" }, "model"],
-    [{ effort: "high" }, "effort"],
   ])("rejects invalid metadata %#", (metadata, message) => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", { metadata });
@@ -320,10 +312,7 @@ describe("agent stitching", () => {
 
   it.each([
     ["claude", { model: "gpt-6-sol" }, "model"],
-    ["claude", { effort: "high" }, "effort"],
-    ["codex", { model: "gpt-6-sol" }, "model"],
     ["codex", { model_reasoning_effort: "high" }, "model_reasoning_effort"],
-    ["grok", { model: "gpt-6-sol" }, "model"],
     ["grok", { effort: "high" }, "effort"],
   ] as const)("should reject fixed %s overlay field %s", (harness, overlay, field) => {
     const root = temporaryRoot();

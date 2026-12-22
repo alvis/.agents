@@ -43,10 +43,9 @@ function decide(rules: readonly PermissionRule[], action: string, resource: stri
 }
 
 describe.each(fencedAgents)("fn:openCodeAgentPermissions for $name", ({ name, plugin }) => {
-  const rules = openCodeAgentPermissions(name, hooksOf(plugin, name), checkout)!;
-  const memory = `~/.agents/states/project/memories/${name}`;
-
   it("should open with the deny-all base and allow external_directory only on the checkout's plugins and the agent's memory", () => {
+    const rules = openCodeAgentPermissions(name, hooksOf(plugin, name), checkout)!;
+
     expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" });
     expect(rules.filter((rule) => rule.action === "external_directory" && rule.effect === "allow").map((rule) => rule.resource).sort()).toEqual([
       `${checkout}/plugins/*`,
@@ -54,6 +53,19 @@ describe.each(fencedAgents)("fn:openCodeAgentPermissions for $name", ({ name, pl
     ].sort());
     expect(rules.filter((rule) => rule.resource === `${checkout}/plugins/*`)).toEqual([{ action: "external_directory", resource: `${checkout}/plugins/*`, effect: "allow" }]);
   });
+
+  it("should write the stitched agent with that one plugins allow, in an ASCII-only file", () => {
+    const file = stitchOpenCodeAgentDefinition(templateDirectory(plugin, name), { marketplaceRoot: repositoryRoot });
+
+    expect(file.match(new RegExp(`resource: "${repositoryRoot}/plugins/\\*"`, "g"))).toHaveLength(1);
+    expect(file.split("\n---\n")[0]).toMatch(/^[\x20-\x7e\n]*$/);
+  });
+});
+
+describe("fn:openCodeAgentPermissions", () => {
+  const { name, plugin } = fencedAgents[0];
+  const rules = openCodeAgentPermissions(name, hooksOf(plugin, name), checkout)!;
+  const memory = `~/.agents/states/project/memories/${name}`;
 
   it.each([
     { action: "read", resource: "/project/src/a.ts", effect: "allow" },
@@ -131,15 +143,6 @@ describe.each(fencedAgents)("fn:openCodeAgentPermissions for $name", ({ name, pl
     expect(rule?.resource).toBe("/work/my market é/plugins/*");
   });
 
-  it("should write the stitched agent with that one plugins allow, in an ASCII-only file", () => {
-    const file = stitchOpenCodeAgentDefinition(templateDirectory(plugin, name), { marketplaceRoot: repositoryRoot });
-
-    expect(file.match(new RegExp(`resource: "${repositoryRoot}/plugins/\\*"`, "g"))).toHaveLength(1);
-    expect(file.split("\n---\n")[0]).toMatch(/^[\x20-\x7e\n]*$/);
-  });
-});
-
-describe("fn:openCodeAgentPermissions", () => {
   it.each([undefined, null])("should project no fence for an agent whose hooks are %s", (hooks) => {
     expect(openCodeAgentPermissions("test-runner", hooks, checkout)).toBeUndefined();
   });
@@ -148,8 +151,8 @@ describe("fn:openCodeAgentPermissions", () => {
     { case: "an agent with no reviewed fence", name: "test-runner", hooks: { PreToolUse: [] } },
     { case: "hooks that are a list", name: "code-quality-critic", hooks: [] },
     { case: "hooks that are text", name: "code-quality-critic", hooks: "deny" },
-  ])("should refuse $case", ({ name, hooks }) => {
-    expect(() => openCodeAgentPermissions(name, hooks, checkout)).toThrow(new OpenCodePolicyError(`unsupported security-sensitive hooks for agent ${name}`));
+  ])("should refuse $case", ({ name: agent, hooks }) => {
+    expect(() => openCodeAgentPermissions(agent, hooks, checkout)).toThrow(new OpenCodePolicyError(`unsupported security-sensitive hooks for agent ${agent}`));
   });
 });
 

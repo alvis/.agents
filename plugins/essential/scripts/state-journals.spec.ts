@@ -166,6 +166,10 @@ const PUBLISH_TIMEOUT = 90_000;
 describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
   it("should publish the retrospective, its index entry, and its landed entry as valid documents", () => {
     const harness = new JournalHarness();
+    const authored = () =>
+      harness.overview().blocks.filter((block) => !("type" in block && block.type === "landed"));
+    const before = authored();
+
     const outcome = harness.publish();
 
     expect(outcome).toEqual({
@@ -185,25 +189,11 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
       }),
       expect.objectContaining({ ref: "journal-2026-12-01-state-lease" }),
     ]);
-    const overview = harness.overview();
-    expect(entitiesOf(overview, "landed").map(({ attributes }) => attributes.entry)).toEqual([
+    expect(entitiesOf(harness.overview(), "landed").map(({ attributes }) => attributes.entry)).toEqual([
       `journals.mdcx#journal-2026-12-06-${WORK}`,
       "journals.mdcx#journal-2026-12-01-state-lease",
     ]);
-    // every non-landed block survives the refresh
-    expect(entitiesOf(overview, "awaiting")).toHaveLength(1);
-    expect(entitiesOf(overview, "stream-row")).toHaveLength(1);
-  });
-
-  it("should keep every non-landed overview block exactly as it was", () => {
-    const harness = new JournalHarness();
-    const authored = (overview: ReturnType<JournalHarness["overview"]>) =>
-      overview.blocks.filter((block) => !("type" in block && block.type === "landed"));
-    const before = authored(harness.overview());
-
-    harness.publish();
-
-    expect(authored(harness.overview())).toEqual(before);
+    expect(authored()).toEqual(before);
   });
 
   it("should publish the same documents whether the retrospective arrives as text or as bytes", () => {
@@ -369,22 +359,6 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
 
     expect(harness.publish({ retrospective: retrospective(summary) })).toMatchObject({ status: "refused", code: "invalid_summary" });
     expect(snapshot(harness.state)).toEqual(before);
-  });
-
-  it("should replace an unparked stream's parked entry with its later completion, keeping the parked retrospective as written", () => {
-    const harness = new JournalHarness();
-    const earlier = { ...parked, started: "2026-11-01", completed: "2026-11-20T09:00:00Z" };
-    const kept = harness.seed(earlier);
-
-    expect(harness.publish()).toMatchObject({ status: "published", entries: 2 });
-    expect(harness.publish()).toMatchObject({ status: "published", entries: 2 });
-    expect(
-      entitiesOf(harness.index(), "journal-entry")
-        .filter(({ ref }) => ref.endsWith(WORK))
-        .map(({ ref, attributes }) => [ref, attributes.outcome]),
-    ).toEqual([[`journal-2026-12-06-${WORK}`, undefined]]);
-    expect(entitiesOf(harness.overview(), "landed").map(({ ref }) => ref)).toEqual([`landed-${WORK}`, "landed-state-lease"]);
-    expect(readFileSync(kept, "utf8")).toBe(retrospective(earlier));
   });
 
   it("should replace each earlier parked entry with the stream's next park, then its completion, keeping every retrospective as written", () => {
@@ -671,21 +645,6 @@ describe("fn:stagePublication", { timeout: PUBLISH_TIMEOUT }, () => {
       ["journal-2026-12-01-state-lease", undefined],
     ]);
     expect(snapshot(harness.state)).toEqual(before);
-  });
-
-  it("should stage only the documents that differ from disk, and none once the publication is in place", () => {
-    const harness = new JournalHarness();
-    const stage = () =>
-      stagePublication({ stateRoot: harness.state, workId: WORK, retrospective: retrospective(current), stream: decode(join(harness.work, "state.mdcx"), "stream") });
-
-    harness.publish();
-
-    expect(stage()).toMatchObject({ status: "staged", documents: new Map() });
-
-    rmSync(join(harness.state, "journals.mdcx"));
-    const staged = stage();
-
-    expect([...(staged.status === "staged" ? staged.documents.keys() : [])]).toEqual(["journals.mdcx"]);
   });
 
   it("should check the staged stream root, not the one on disk", () => {

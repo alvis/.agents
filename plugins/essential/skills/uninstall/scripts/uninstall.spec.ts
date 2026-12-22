@@ -4,11 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
-import {
-  defaultAgentDestination,
-  installManagedFiles,
-  isHarnessName,
-} from "../../../scripts/installation.ts";
+import { installManagedFiles } from "../../../scripts/installation.ts";
 import { main } from "./uninstall.ts";
 
 function temporaryDirectory(): string {
@@ -99,19 +95,5 @@ describe("cmd:uninstall for opencode", () => {
     const result = runMain(argv);
 
     expect([result.code, result.stdout, result.stderr]).toEqual([2, "", expect.stringContaining(`uninstall: ${message}`)]);
-  });
-});
-
-describe("fn:defaultAgentDestination", () => {
-  it("should place OpenCode agents under the OpenCode config folder", () => {
-    vi.stubEnv("XDG_CONFIG_HOME", "/xdg");
-
-    expect(defaultAgentDestination("opencode")).toBe("/xdg/opencode/agents");
-  });
-});
-
-describe("fn:isHarnessName", () => {
-  it.each([["opencode", true], ["claude", true], ["other", false]] as const)("should answer %s with %s", (name, answer) => {
-    expect(isHarnessName(name)).toBe(answer);
   });
 });

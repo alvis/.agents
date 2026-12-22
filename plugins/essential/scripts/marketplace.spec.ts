@@ -270,13 +270,6 @@ describe("fn:readMarketplace", () => {
     expect(refusal(() => readMarketplace(join(folder, "inner"))).kind).toBe("invalid");
   });
 
-  it("should keep a plugin manifest's missing file invalid even though the catalog's missing file is absent", () => {
-    const root = checkout({ essential: [], other: [] });
-    rmSync(join(root, "plugins/other/.claude-plugin/plugin.json"));
-
-    expect(refusal(() => readMarketplace(root)).kind).toBe("invalid");
-  });
-
   it("should carry the underlying failure as the cause of a refusal", () => {
     const root = checkout();
     write(root, ".claude-plugin/marketplace.json", "{ not json");

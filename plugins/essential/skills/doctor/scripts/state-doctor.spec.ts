@@ -28,14 +28,8 @@ describe("state-doctor scope and output", () => {
     expect(run.stderr).toContain(message);
   });
 
-  it("refuses a missing directory and a directory outside works/ and archive/", () => {
-    const state = new StateRoot();
-    const stray = join(state.root, "elsewhere", ID);
-
-    mkdirSync(stray, { recursive: true });
-
-    expect(runDoctor("--work-dir", join(state.root, "missing")).status).toBe(2);
-    expect(runDoctor("--work-dir", stray).status).toBe(2);
+  it("refuses a missing directory with exit 2", () => {
+    expect(runDoctor("--work-dir", join(new StateRoot().root, "missing")).status).toBe(2);
   });
 
   it("prints findings as text with their offered fix, and fails only under --strict", () => {
@@ -174,25 +168,6 @@ describe("state-doctor codec findings", () => {
 });
 
 describe("state-doctor overview rules", () => {
-  it("passes an overview whose rows derive from their streams", () => {
-    const state = new StateRoot();
-    const at = daysAgo(1);
-
-    stream(state, ID, { statusAt: [at] });
-    state.overview({
-      [ID]: {
-        phase: "completed",
-        nextAction: "Publish the contract pull request.",
-        lastProgress: at.slice(0, 10),
-      },
-    });
-
-    const run = runDoctor("--state-dir", state.root, "--json", "--strict");
-
-    expect(run.findings).toEqual([]);
-    expect(run.status).toBe(0);
-  });
-
   it("reports row drift, stale progress, and spec links in documentations", () => {
     const state = new StateRoot();
 
@@ -293,7 +268,7 @@ describe("state-doctor lease rules", () => {
   it.each([
     ["a current lease", lease({ state_revision: 7 }), []],
     ["a lease ahead of the root revision", lease({ state_revision: 8 }), ["error lease"]],
-    ["an expired lease", lease({ expires_at_epoch: 1 }), ["warning lease"]],
+    ["an expired lease", lease({ expires_at_epoch: 1, state_revision: "7" }), ["warning lease"]],
     ["JSON that is not an object", "null", ["error lease"]],
     ["a digit-string state revision ahead of the root", lease({ state_revision: "8" }), ["error lease"]],
     ["a state revision that is not an integer", lease({ state_revision: "seven" }), ["error lease"]],

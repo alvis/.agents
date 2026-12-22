@@ -137,6 +137,10 @@ describe("Essential context discovery", () => {
     const root = fixture();
     const output = repoContext(root, "eng-42");
     expect(output).not.toContain("\\n");
+    expect(output).toMatch(
+      /^- Work stream `eng-42`: read it with `state_read` \(`stream: "eng-42"`\) per \/.+\/references\/state-tools\.md$/m,
+    );
+    expect(output).not.toContain(".mdcx");
     assertOrdered(output, [
       "README.md",
       "- Work stream `eng-42`: read it with `state_read`",
@@ -163,15 +167,6 @@ describe("Essential context discovery", () => {
     ])
       expect(output, absent).not.toContain(absent);
     expect(output.match(/^- readme\.md$/gim)).toHaveLength(1);
-  });
-
-  it("names the active stream for the state tools instead of its guarded paths", () => {
-    const root = fixture();
-    const output = repoContext(root, "eng-42");
-    expect(output).toMatch(
-      /^- Work stream `eng-42`: read it with `state_read` \(`stream: "eng-42"`\) per \/.+\/references\/state-tools\.md$/m,
-    );
-    expect(output).not.toContain(".mdcx");
   });
 
   it("says state is unresolved when the repository has no network remote", () => {

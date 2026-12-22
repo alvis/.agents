@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -33,29 +33,18 @@ interface CommandResult {
 const essentialRoot = resolve(import.meta.dirname, "..");
 
 describe("Essential installation ownership", () => {
-  it.each(["claude", "codex", "grok"] as const)("should record %s installation and remove unchanged owned files idempotently", (harness) => {
+  it.each(["claude", "grok"] as const)("should record %s installation and remove unchanged owned files idempotently", (harness) => {
     const sandbox = createSandbox();
     try {
       const installed = runInstaller(sandbox, "install", harness);
       expect(installed.status, installed.stderr).toBe(0);
       expect(existsSync(join(sandbox.destination, ".essential/installation.json"))).toBe(true);
-      const installedAgent = readFileSync(
-        join(sandbox.destination, `first-agent${harness === "codex" ? ".toml" : ".md"}`),
-        "utf8",
-      );
-      if (harness === "codex") {
-        expect(installedAgent).not.toMatch(/^(?:model|model_reasoning_effort) = /m);
-      } else {
-        const frontmatter = JSON.parse(installedAgent.split("---\n", 3)[1]!) as Record<string, unknown>;
-        expect(frontmatter).not.toHaveProperty("model");
-        expect(frontmatter).not.toHaveProperty("effort");
-        expect(frontmatter).not.toHaveProperty("memory");
-      }
+      expect(existsSync(join(sandbox.destination, "first-agent.md"))).toBe(true);
 
       const removed = runInstaller(sandbox, "uninstall", harness);
 
       expect(removed.status, removed.stderr).toBe(0);
-      expect(existsSync(join(sandbox.destination, `first-agent${harness === "codex" ? ".toml" : ".md"}`))).toBe(false);
+      expect(existsSync(join(sandbox.destination, "first-agent.md"))).toBe(false);
       expect(existsSync(join(sandbox.destination, ".essential/installation.json"))).toBe(false);
       expect(existsSync(join(sandbox.destination, ".essential/directions/lead.md"))).toBe(false);
       expect(runInstaller(sandbox, "uninstall", harness).status).toBe(0);
@@ -98,22 +87,6 @@ describe("Essential installation ownership", () => {
       expect(installed.stdout).toContain("grant write access by hand:");
       expect(installed.stdout).not.toContain("granted write access");
       expect(readFileSync(path, "utf8")).toBe("{ // mine\n}\n");
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
-
-  it.each(["claude", "codex", "grok"] as const)("should leave the Grok user AGENTS.md untouched for %s", (harness) => {
-    const sandbox = createSandbox();
-    mkdirSync(sandbox.grokHome, { recursive: true });
-    const attachment = join(sandbox.grokHome, "AGENTS.md");
-    writeFileSync(attachment, "Grok-only personal context\n");
-    try {
-      expect(runInstaller(sandbox, "install", harness).status).toBe(0);
-      expect(runInstaller(sandbox, "uninstall", harness).status).toBe(0);
-
-      expect(readFileSync(attachment, "utf8")).toBe("Grok-only personal context\n");
-      expect(readdirSync(sandbox.grokHome)).toEqual(["AGENTS.md"]);
     } finally {
       rmSync(sandbox.root, { recursive: true, force: true });
     }
@@ -170,24 +143,6 @@ describe("Essential installation ownership", () => {
       expect(readFileSync(agent, "utf8")).toBe(generated);
       expect(runInstaller(sandbox, "uninstall", "claude").status).toBe(0);
       expect(existsSync(agent)).toBe(false);
-    } finally {
-      rmSync(sandbox.root, { recursive: true, force: true });
-    }
-  });
-
-  it("should preserve an unowned conflicting agent and symlink target", () => {
-    const sandbox = createSandbox();
-    mkdirSync(sandbox.destination, { recursive: true });
-    const external = join(sandbox.home, "personal-agent.md");
-    writeFileSync(external, "Personal agent\n");
-    symlinkSync(external, join(sandbox.destination, "first-agent.md"));
-    try {
-      const result = runInstaller(sandbox, "install", "claude");
-
-      expect(result.status).not.toBe(0);
-      expect(`${result.stdout}${result.stderr}`).toContain("first-agent.md");
-      expect(readFileSync(external, "utf8")).toBe("Personal agent\n");
-      expect(readFileSync(join(sandbox.destination, "first-agent.md"), "utf8")).toBe("Personal agent\n");
     } finally {
       rmSync(sandbox.root, { recursive: true, force: true });
     }

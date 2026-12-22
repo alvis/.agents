@@ -158,7 +158,7 @@ if (["collection", "__sync"].includes(a) && (a !== "collection" || ["add", "remo
 // the fake SDK: it records the store options and the scoped update, then asks the fake qmd to refresh its index
 const FAKE_SDK = `
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -171,11 +171,6 @@ export async function createStore(options) {
       log({ args: ["update"], sdk: { options, update } });
       if (env.FAKE_QMD_FAIL === "update") throw new Error("boom");
       log({ args: ["update-start"] });
-      if (env.FAKE_STEAL_LOCK) {
-        rmSync(env.FAKE_STEAL_LOCK, { recursive: true, force: true });
-        mkdirSync(env.FAKE_STEAL_LOCK);
-        writeFileSync(join(env.FAKE_STEAL_LOCK, "pid"), "1");
-      }
       if (env.FAKE_UPDATE_HOLD) await new Promise((done) => setTimeout(done, Number(env.FAKE_UPDATE_HOLD)));
       spawnSync(join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "qmd"), ["--index", "index", "__sync"], { env });
       log({ args: ["update-end"] });

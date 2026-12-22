@@ -74,12 +74,12 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(later.sort()).toEqual([...rooted].sort());
     });
 
-    it("should report no collections and start nothing on embed before any ensure", () => {
+    it.each(["embed", "status"] as const)("should report no collections and start nothing on %s before any ensure", (action) => {
       const sandbox = fresh();
 
-      const { out } = sandbox.run("embed");
+      const { out } = sandbox.run(action);
 
-      expect(out).toEqual({ status: "unavailable", mode: null, reason: expect.stringContaining(PREFIX), prefix: PREFIX });
+      expect(out).toEqual({ status: "unavailable", mode: null, reason: expect.stringContaining(`${PREFIX}; run qmd-index ensure`), prefix: PREFIX });
       expect(existsSync(join(sandbox.trees, `${PREFIX}.embed.pid`))).toBe(false);
     });
 
@@ -114,10 +114,6 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
   describe("status", () => {
     it("should report the same shape as ensure and change nothing", async () => {
       const sandbox = fresh();
-      const before = sandbox.run("status");
-      expect(before.out.status).toBe("unavailable");
-      expect(before.out.reason).toMatch(/run qmd-index ensure/);
-
       const ensuredRun = sandbox.run("ensure");
       await sandbox.waitFor(() => sandbox.embedsDone().length === OWN.length);
       const mark = sandbox.calls().length;

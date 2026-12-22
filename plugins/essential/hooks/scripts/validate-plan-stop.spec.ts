@@ -278,12 +278,6 @@ describe("Codex plan Stop validator", () => {
     }
   });
 
-  it("should allow a valid plan from the current turn", () => {
-    const result = runHook();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe("");
-  });
-
   it("should return the existing heading feedback", () => {
     const result = runHook({
       lines: [

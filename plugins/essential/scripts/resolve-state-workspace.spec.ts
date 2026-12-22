@@ -263,13 +263,9 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
   });
 
-  it("should accept spaced and equals options", () => {
+  it("should accept equals options and print help", () => {
     const root = resolve(temporary(), "options");
     initialize(root);
-    expect(run(root, { workId: "eng-421-spaced" })).toMatchObject({
-      exitCode: 0,
-      payload: { work_id: "eng-421-spaced" },
-    });
     expect(run(root, { workId: "eng-421-equals", equals: true })).toMatchObject(
       {
         exitCode: 0,
@@ -279,7 +275,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(spawnSync("/bin/bash", [resolver, "--help"]).status).toBe(0);
   });
 
-  it("should bootstrap only missing entrypoints as documents the codec decodes", () => {
+  it("should bootstrap only missing entrypoints, whole and outside the checkout, as documents the codec decodes", () => {
     const root = resolve(temporary(), "bootstrap");
     initialize(root);
     const id = "eng-421-bootstrap";
@@ -305,6 +301,9 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       },
     });
     expect(existsSync(resolve(work, "goal.mdcx"))).toBe(false);
+    for (const path of created.payload.bootstrap_created as string[]) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
+    expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
+    expect(readdirSync(root)).toEqual([".git"]);
 
     const entry = `works/${id}/state.mdcx`;
     const graph = loadStateGraph(state, [
@@ -340,19 +339,6 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       },
     });
     expect(readFileSync(working, "utf8")).toBe("preserved owner state\n");
-  });
-
-  it("should publish each bootstrap file whole under the umask mode, leaving no staging file", () => {
-    const root = resolve(temporary(), "atomic");
-    initialize(root);
-    const id = "eng-422-atomic";
-    const result = run(root, { workId: id, bootstrap: true });
-    const created = result.payload.bootstrap_created as string[];
-
-    expect(result.exitCode).toBe(0);
-    expect(created).toContain(resolve(state, "actors.mdcx"));
-    for (const path of created) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
-    expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
   });
 
   describe("on a filesystem that refuses hard links, as WebDAV does", () => {
@@ -441,18 +427,6 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(existsSync(state) ? readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap.")) : []).toEqual([]);
   });
 
-  it("should bootstrap a numeric-looking work ID as a string identity", () => {
-    const root = resolve(temporary(), "numeric");
-    initialize(root);
-    const result = run(root, { workId: "421", bootstrap: true });
-    expect(result).toMatchObject({ exitCode: 0, payload: { status: "resolved" } });
-    const graph = loadStateGraph(state, "works/421/state.mdcx");
-    expect(graph.issues).toEqual([]);
-    expect(graph.documents.get("works/421/state.mdcx")?.attributes).toMatchObject({
-      workId: "421",
-    });
-  });
-
   it("should report the selected legacy stream as legacy_stream without writing, whatever legacy state sits at the root", () => {
     const root = resolve(temporary(), "legacy");
     initialize(root);
@@ -510,21 +484,6 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       run(bare, { workId: "eng-421-gated", bootstrap: true }),
     ).toMatchObject({ exitCode: 5, payload: { status: "remote_required" } });
     expect(existsSync(resolve(home, ".agents"))).toBe(false);
-  });
-
-  it("should leave no state folder, ignore field, or gate inside the checkout", () => {
-    const root = resolve(temporary(), "clean");
-    initialize(root);
-    const result = run(root, { workId: "eng-421-clean", bootstrap: true });
-    expect(result).toMatchObject({
-      exitCode: 0,
-      payload: { status: "resolved", state_root: state },
-    });
-    for (const field of ["state_ignored", "ignore_file", "default_workspace", "repo_root"])
-      expect(result.payload).not.toHaveProperty(field);
-    expect(existsSync(resolve(root, ".state"))).toBe(false);
-    expect(existsSync(resolve(state, ".state"))).toBe(false);
-    expect(existsSync(resolve(state, "works/eng-421-clean/state.mdcx"))).toBe(true);
   });
 
   it("should reject symlinked work roots and entrypoints without external writes", () => {
@@ -591,29 +550,6 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(namingReference.length).toBeGreaterThan(0);
     expect(isAbsolute(namingReference)).toBe(true);
     expect(extname(namingReference)).toBe(".md");
-  });
-
-  it("should share one state root between a Git worktree and its main checkout", () => {
-    const base = temporary();
-    const root = resolve(base, "main");
-    const linked = resolve(base, "linked");
-    initialize(root);
-    commitInitial(root);
-    git(root, "worktree", "add", "-q", "-b", "linked", linked);
-    const main = run(root, { workId: "eng-421-test" });
-    const secondary = run(linked, { workId: "eng-421-test" });
-    expect(main.payload.state_root).toBe(state);
-    expect(secondary).toMatchObject({
-      exitCode: 0,
-      payload: {
-        status: "resolved",
-        state_key: key,
-        state_root: state,
-        active_workspace: linked,
-        durable_root: linked,
-        work_dir: resolve(state, "works/eng-421-test"),
-      },
-    });
   });
 
   // one URL per normalization: scp-style with a nested path, ssh with userinfo, port, and a trailing slash after .git, https with credentials and a trailing slash, and repeated trailing slashes

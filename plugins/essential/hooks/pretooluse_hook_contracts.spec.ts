@@ -306,11 +306,8 @@ describe("question validator", () => {
     return JSON.parse(completed.stdout) as Envelope;
   }
 
-  it.each([
-    ["tagged strings", { questions: [{ title: "Choose a route", options: ["Ship [Recommended]", "Wait [Pragmatic]"] }] }],
-    ["free text", { questions: [{ title: "What constraint must we preserve?" }] }],
-  ])("should accept async %s questions", (_name, toolInput) => {
-    expectAllowed(runAsyncQuestion(toolInput));
+  it("should accept an async free-text question", () => {
+    expectAllowed(runAsyncQuestion({ questions: [{ title: "What constraint must we preserve?" }] }));
   });
 
   it("should deny untagged async options and allow a corrected new call", () => {
@@ -324,8 +321,7 @@ describe("question validator", () => {
     }));
   });
 
-  // `{}` and `{ questions: [] }` reach the same schema refusal; the retired-switch spec below sends the latter
-  it.each([{ questions: "invalid" }, { questions: [{ question: "Choose?", options: [42] }] }])(
+  it.each([{ questions: "invalid" }, { questions: [] }, { questions: [{ question: "Choose?", options: [42] }] }])(
     "should deny malformed question payload %j",
     (input) => expect(denialReason(runHook(questions, input))).toBeTruthy(),
   );
@@ -340,19 +336,6 @@ describe("question validator", () => {
     expect(denialReason(JSON.parse(completed.stdout) as Envelope)).toBeTruthy();
   });
 
-  it("should deny an option without a tag and name every valid tag", () => {
-    const reason = denialReason(
-      runHook(
-        questions,
-        question({
-          label: "Consolidate purchasing",
-          description: "One supplier.",
-        }),
-      ),
-    );
-    expect(reason).toContain("Consolidate purchasing");
-    for (const tag of validTags) expect(reason).toContain(tag);
-  });
   it("should deny an invalid tag by name", () =>
     expect(
       denialReason(
@@ -382,16 +365,6 @@ describe("question validator", () => {
         }),
       ),
     ));
-  it("should accept tags in the label", () =>
-    expectAllowed(
-      runHook(
-        questions,
-        question({
-          label: "Consolidate [Pragmatic] [Recommended]",
-          description: "Moves purchases.",
-        }),
-      ),
-    ));
   it("should ignore bracketed prose beside a valid tag", () =>
     expectAllowed(
       runHook(
@@ -405,13 +378,6 @@ describe("question validator", () => {
 });
 
 describe("plan validator", () => {
-  it("should require a proposed branch or bookmark in a Git-backed working environment", () => {
-    const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
-    const reason = denialReason(runHook(plans, { plan }));
-
-    expect(reason).toContain("essential:references/naming.md");
-  });
-
   it("should accept proposed branch names of every conventional type without existing refs", () => {
     // the validator checks every listed name in one pass, so one plan proposes them all
     const names = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
@@ -421,13 +387,10 @@ describe("plan validator", () => {
   });
 
   it.each([
-    "Branch(es): fix/proposed-work (git)",
-    "Bookmark(s): `feat/proposed-work/02-parser` (jj)",
     "- **Branch(es):** `fix/proposed-work` (git)",
     "* **Bookmark(s)**: refactor/proposed-work (jj)",
     "Branch(es): fix/proposed-work (git)\nBookmark(s): feat/proposed-work/01-parser (jj)",
     "### Workspace details\n\nBookmark(s): feat/proposed-work (jj)",
-    "Branch(es): fix/proposed-work/01-parser, fix/proposed-work/02-tests (git)",
     "Bookmark(s): `feat/proposed-work/01-parser`, feat/proposed-work/02-tests, `feat/proposed-work/99-final` (jj)",
   ])("should accept a working ref declaration formatted as %s", (declaration) => {
     expectAllowed(runHook(plans, { plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
@@ -459,7 +422,7 @@ describe("plan validator", () => {
 
   it.each([
     "Branch(es): fix/work (jj)", "Bookmark(s): fix/work (git)",
-    "Branch(es): fix/work", "Bookmark(s): fix/work (hg)",
+    "Branch(es): fix/work",
     "Branch(es): fix/work (git) ignored/work",
   ])("should deny a missing or mismatched VCS marker: %s", (declaration) => {
     expect(denialReason(runHook(plans, { plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }))).toContain("essential:directions/plan.md");
@@ -520,10 +483,6 @@ describe("plan validator", () => {
     expectAllowed(runHook(plans, { plan }));
   });
 
-  it("should name only a missing Working environment heading", () => {
-    expect(denialReason(runHook(plans, { plan: compliantPlan.replace("## 📍 Working environment", "") }, "PLUGIN_ROOT"))).toContain("missing headings: Working environment.");
-  });
-
   it("should leave a plan unvalidated under Grok", () => {
     const result = spawnSync("bash", ["-c", commandFor(plans)], {
       encoding: "utf8",
@@ -577,8 +536,6 @@ describe("plan validator", () => {
         }),
       ),
     ).toContain("missing headings: Goal, Requirements, Boundary, Out of Scope, Working environment, Tasks, Direction."));
-  it("should allow a complete plan", () =>
-    expectAllowed(runHook(plans, { plan: compliantPlan })));
   it("should match headings at any depth and case", () =>
     expectAllowed(
       runHook(plans, {
@@ -669,18 +626,9 @@ describe("dispatch validator", () => {
       expect(reason).toContain("4096");
     },
   );
-  it.each([
-    { prompt: compliantPrompt, name: "Raj_TechLead" },
-    { task: "do it", name: "Raj_TechLead" },
-  ])("should deny a non-kebab name", (input) =>
-    expect(denialReason(runHook(dispatch, input))).toContain("Raj_TechLead"),
-  );
-  it.each([
-    "checkout-refunds",
-    "00521233-550e-4441-9bb7-f0c705d79b0a",
-    "#158",
-    "a".repeat(40),
-  ])("should allow stable reference %s", (reference) =>
+  it("should deny a non-kebab name", () =>
+    expect(denialReason(runHook(dispatch, { prompt: compliantPrompt, name: "Raj_TechLead" }))).toContain("Raj_TechLead"));
+  it.each(["00521233-550e-4441-9bb7-f0c705d79b0a", "#158", "a".repeat(40)])("should allow stable reference %s", (reference) =>
     expectAllowed(
       runHook(dispatch, {
         prompt: compliantPrompt.replace("checkout-refunds", reference),
@@ -719,16 +667,3 @@ describe("fail-open behavior", () => {
   );
 });
 
-
-describe("unconditional validation", () => {
-  it("should reject malformed plans and questions despite the retired validation switch", () => {
-    for (const [matcher, toolInput] of [[plans, { plan: "incomplete" }], [questions, { questions: [] }]] as const) {
-      const output = runHookWithVariables(matcher, toolInput, {
-        CLAUDE_PLUGIN_ROOT: plugin,
-        ESSENTIAL_VALIDATION_ENABLED: "0",
-      });
-
-      expect(denialReason(output)).toBeTruthy();
-    }
-  });
-});

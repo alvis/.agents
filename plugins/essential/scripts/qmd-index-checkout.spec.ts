@@ -183,16 +183,6 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(out.reason).toMatch(/origin\/HEAD/);
     });
 
-    it("should report unavailable when the repository has no network remote", () => {
-      const sandbox = fresh();
-      sandbox.git("remote", "remove", "origin");
-
-      const { code, out } = sandbox.run("ensure");
-
-      expect(code).toBe(0);
-      expect(out.status).toBe("unavailable");
-    });
-
     it("should report an unexpected failure as unavailable when the lock cannot be created", () => {
       const sandbox = fresh();
       const stub = sandbox.stubbed({

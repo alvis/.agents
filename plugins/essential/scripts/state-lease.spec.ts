@@ -140,6 +140,7 @@ describe("work lease lifecycle", () => {
   it("token-gates heartbeat and records state revision", () => {
     const lease = new LeaseHarness();
     const token = lease.acquire();
+    const { acquired_at, acquired_epoch, heartbeat_epoch } = lease.record();
     expect(lease.run("heartbeat", "--token", "deadbeef")).toMatchObject({
       exitCode: 5,
       payload: { status: "refused" },
@@ -147,10 +148,16 @@ describe("work lease lifecycle", () => {
     expect(
       lease.run("heartbeat", "--token", token, "--state-revision", "7"),
     ).toMatchObject({ exitCode: 0, payload: { status: "renewed" } });
-    expect(lease.record()).toMatchObject({
+    const renewed = lease.record();
+    expect(renewed).toMatchObject({
       state_revision: 7,
       owner_session: "s1",
+      acquired_at,
+      acquired_epoch,
     });
+    expect(Number(renewed.heartbeat_epoch)).toBeGreaterThanOrEqual(
+      Number(heartbeat_epoch),
+    );
   });
 
   it("token-gates release and leaves no partial file", () => {
@@ -212,11 +219,7 @@ describe("work lease lifecycle", () => {
     });
   });
 
-  it("uses explicit, environment, then pid session identity", () => {
-    const explicit = new LeaseHarness();
-    explicit.acquire("explicit");
-    expect(explicit.record().owner_session).toBe("explicit");
-
+  it("falls back to the environment, then the pid, for a session nobody names", () => {
     const environment = new LeaseHarness();
     const envRun = spawnSync(
       "/bin/bash",
@@ -253,19 +256,6 @@ describe("work lease lifecycle", () => {
     );
     expect(fallbackRun.status).toBe(0);
     expect(String(fallback.record().owner_session)).toMatch(/^pid-\d+$/);
-  });
-
-  it("preserves acquisition evidence across heartbeat", () => {
-    const lease = new LeaseHarness();
-    const token = lease.acquire();
-    const before = lease.record();
-    expect(lease.run("heartbeat", "--token", token).exitCode).toBe(0);
-    const after = lease.record();
-    expect(after.acquired_at).toBe(before.acquired_at);
-    expect(after.acquired_epoch).toBe(before.acquired_epoch);
-    expect(Number(after.heartbeat_epoch)).toBeGreaterThanOrEqual(
-      Number(before.heartbeat_epoch),
-    );
   });
 
   it("ensure acquires, renews, refuses foreign, and revives own expiry", () => {

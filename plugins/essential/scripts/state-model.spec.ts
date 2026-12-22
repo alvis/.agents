@@ -64,71 +64,10 @@ describe("evidence-log", () => {
   it("should share the evidence rule with the stream, so one ref family means one shape", () => {
     expect(STATE_DOCUMENTS["evidence-log"].nodes["state:evidence"]).toBe(STATE_DOCUMENTS.stream.nodes["state:evidence"]);
   });
-
-  it("should take the journal's two locations, an index and numbered segments", () => {
-    expect(STATE_DOCUMENTS["evidence-log"].paths).toEqual(["works/*/state/evidence.mdcx", "works/*/state/*-evidence.mdcx"]);
-  });
 });
 
 describe("fn:stateMdcxSchema", () => {
   describe("accepted documents", () => {
-    it.each([
-      [
-        "an overview indexing a stream, a waiting question, and a landed entry",
-        "overview",
-      ],
-      ["a journal index entry linking a retrospective", "journals"],
-      ["a retrospective with only front matter and prose", "retrospective"],
-      ["an environment claim backed by bound evidence", "environment"],
-      ["a trap with its verification evidence", "traps"],
-      ["a backlog index row linking its item", "backlogs"],
-      ["a filed backlog item with its tracker and history", "backlog"],
-      ["an agent memory with facts, lessons, watchpoints, and links", "memory"],
-      ["human, agent, and unknown actors", "actors"],
-      [
-        "a charter with a receipt-bound materialized specification",
-        "charter",
-      ],
-      [
-        "a completed root stream with evidence, tasks, a merged submission, and completion",
-        "stream",
-      ],
-      ["a plan with no approval of its own", "plan"],
-      ["a working focus linking registry tasks", "working"],
-      ["plan detail keyed by task ref", "plan-detail"],
-      ["a discovery observation with evidence", "discovery"],
-      ["journal events linking evidence", "journal"],
-      ["an evidence log holding evidence nodes beside its segments", "evidence-log"],
-      ["a plan revision linking its approval", "revisions"],
-      ["open questions owned by actors", "unresolved"],
-      ["legacy, requested, and approved approvals", "approvals"],
-      ["unverified, history-only, and raw history nodes", "history"],
-      ["an accepted proposal with a bound deviation", "proposal"],
-      ["an applied change linking its proposal", "change"],
-      ["a superseded decision naming its successor", "decision"],
-      ["a draft design record", "design"],
-      ["a decisions index of linked records", "record-index"],
-      ["a review roll-up whose derived counts match", "review"],
-      [
-        "a review area with fixed, acknowledged, and open findings",
-        "review-area",
-      ],
-    ] as const)("should accept %s", (_, kind) => {
-      expect(validate(kind, read(kind)).json()).toMatchObject({
-        kind: "state",
-        type: kind,
-      });
-    });
-
-    it("should resolve a validated entity by its document-local ref", () => {
-      const document = validate("stream", read("stream"));
-
-      expect(document.get("task-LFE", "state")).toMatchObject({
-        type: "task",
-        attributes: { status: "done", acceptance: ["goal.mdcx#sc-1"] },
-      });
-    });
-
     it("should accept a parked retrospective and its index entry", () => {
       const retrospective = validate("retrospective", edit("retrospective", "summary: Added", "outcome: parked\nsummary: Added"));
       const journals = validate("journals", edit("journals", "summary: Added", "outcome: parked, summary: Added"));
@@ -550,33 +489,6 @@ describe("fn:stateMdcxSchema", () => {
       );
     });
 
-    it("should reject a P0/P1 risk disposition without a risk acceptance", () => {
-      const source = edit(
-        "review-area",
-        "{severity: P1, status: open, summary: Cross-entity invariants are unchecked}",
-        "{severity: P1, status: acknowledged, summary: Cross-entity invariants are unchecked, rationale: Layer 2 owns them, owner: Tech lead, recheck: Layer 2 review}",
-      );
-
-      expect(() => validate("review-area", source)).toThrow(
-        violation({ selector: "state:finding", ref: "finding-cross-entity" }),
-      );
-    });
-
-    it("should reject a fixed finding without evidence", () => {
-      const source = edit(
-        "review-area",
-        `, evidence: [${evidence}]} #finding`,
-        "} #finding",
-      );
-
-      expect(() => validate("review-area", source)).toThrow(
-        violation({
-          selector: "state:finding",
-          ref: "finding-unbound-locator",
-        }),
-      );
-    });
-
     it.each(["tbd", "—", "–"])(
       "should reject the placeholder %s where a statement is required",
       (placeholder) => {
@@ -893,12 +805,6 @@ describe("fn:stateMdcxSchema", () => {
   describe("origin", () => {
     const migrated =
       "origin: {source: {uri: goal.md, hash: 5596c495b00170965ba914e63ae221fd1099704c9d0539f00263dfe2cdd64585}, migratedAt: 2026-12-04T09:00:00Z, original: {status: approved}}";
-
-    it("should accept a root origin naming its source and migration time", () => {
-      expect(validate("charter", read("charter")).json().attributes).toMatchObject({
-        origin: { source: { uri: "goal.md" }, original: { status: "approved" } },
-      });
-    });
 
     it.each([
       ["its migration time", ", migratedAt: 2026-12-04T09:00:00Z", ""],

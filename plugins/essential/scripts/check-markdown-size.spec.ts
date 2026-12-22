@@ -79,7 +79,7 @@ describe("work markdown size budgeting", () => {
       "state/journals/essential/2026-09-30-demo.mdcx",
       16_385,
     );
-    const local = harness.bytes("state/works/demo/artifacts/journals.md", 16_385);
+    const local = harness.bytes("state/works/demo/dir with spaces/journals.md", 20_000);
     const backlogIndex = harness.bytes("state/backlogs.mdcx", 16_385);
     const backlogItem = harness.bytes(
       "state/backlogs/backlog-1-demo.mdcx",
@@ -102,11 +102,12 @@ describe("work markdown size budgeting", () => {
         excluded: [index, backlogIndex],
         oversized: [
           { path: summary, bytes: 16_385 },
-          { path: local, bytes: 16_385 },
+          { path: local, bytes: 20_000 },
           { path: backlogItem, bytes: 16_385 },
         ],
       },
     });
+    expect(harness.calls()).toBe(1);
   });
 
   it("should skip a stream's task registry, live or archived, while the overview still warns", () => {
@@ -145,27 +146,6 @@ describe("work markdown size budgeting", () => {
       exitCode: 0,
       payload: { status: "pass", checked: 2, oversized: [] },
     });
-    expect(harness.calls()).toBe(1);
-  });
-
-  it("returns every oversized file after one measurement", () => {
-    const harness = new Harness();
-    const first = harness.bytes("state/works/eng-421/one.md", 16_385);
-    const second = harness.bytes(
-      "state/works/eng-421/dir with spaces/two.md",
-      20_000,
-    );
-    const result = harness.run(
-      first,
-      second,
-      harness.bytes("state/works/eng-421/valid.md", 12_289),
-    );
-    expect(result.exitCode).toBe(0);
-    expect(result.payload.status).toBe("warn");
-    expect(result.payload.oversized).toEqual([
-      { path: first, bytes: 16_385 },
-      { path: second, bytes: 20_000 },
-    ]);
     expect(harness.calls()).toBe(1);
   });
 

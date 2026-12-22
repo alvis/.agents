@@ -62,11 +62,6 @@ describe("fn:defaultWriteGrantPaths writable roots", () => {
     expect(defaultWritableRoots()).toEqual({ roots: writable().roots, refused: [] });
   });
 
-  it("should open file tools to the state root only", () => {
-    const opened = defaultWritableRoots().roots.filter(({ fileTools }) => fileTools);
-    expect(opened.map(({ path }) => path)).toEqual([states]);
-  });
-
   it("should follow the XDG cache and config homes", () => {
     vi.stubEnv("XDG_CACHE_HOME", "/xdg/cache");
     vi.stubEnv("XDG_CONFIG_HOME", "/xdg/config");

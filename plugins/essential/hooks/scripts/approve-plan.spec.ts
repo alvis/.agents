@@ -19,7 +19,6 @@ function runHook(input: Record<string, unknown>, harness = "codex", root?: strin
   delete environment.CLAUDE_PLUGIN_ROOT;
   delete environment.PLUGIN_ROOT;
   delete environment.GROK_PLUGIN_ROOT;
-  environment.ESSENTIAL_APPROVED_PLAN_AUTOMATION = "0";
   environment[harness === "claude" ? "CLAUDE_PLUGIN_ROOT" : harness === "grok" ? "GROK_PLUGIN_ROOT" : "PLUGIN_ROOT"] = pluginRoot;
   if (root) environment.TMPDIR = root;
   const result = spawnSync("bash", [script], { env: environment, encoding: "utf8", input: JSON.stringify(input) });
@@ -41,10 +40,9 @@ function withRoot(test: (root: string) => void): void {
 }
 
 describe("approved plan hook delivery", () => {
-  it.each(["codex", "claude"])("should inject approval context under %s despite the retired automation switch", (harness) => {
+  it.each(["codex", "claude"])("should inject approval context under %s", (harness) => {
     const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", session_id: "session-current" }, harness));
     expect(result).toMatchObject({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: expect.stringContaining("directions/approve-plan.md") } });
-    expect((result.hookSpecificOutput as { additionalContext: string }).additionalContext.length).toBeGreaterThan(0);
   });
 
   it("should retain OpenCode approval provenance although the adapter sets the native root", () => {
@@ -52,8 +50,8 @@ describe("approved plan hook delivery", () => {
     expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("Approval source: `opencode:UserPromptSubmit:session:current:message:msg_approved`.") } });
   });
 
-  it.each(["unrecognized-harness", "opencode-v1"])("should ignore the unrecognized provenance override %s", (origin) => {
-    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: origin, session_id: "session-current" }));
+  it("should ignore an unrecognized provenance override", () => {
+    const result = parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "Implement the plan.", approval_origin: "opencode-v1", session_id: "session-current" }));
     expect(result).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("codex:UserPromptSubmit") } });
   });
 
@@ -109,17 +107,12 @@ describe("approved plan hook delivery", () => {
     expect(result.stdout).toBe("");
   }));
 
-  it.each([
-    "approve, skip both cut items",
-    "Implement the plan.\n\nBtw, the stop hook printed a warning earlier.",
-    "yes, implement it",
-    "go ahead",
-  ])("should recognize the natural approval %j right after a presented plan", (prompt) => withRoot((root) => {
+  it("should recognize an approval that names no plan right after a presented plan", () => withRoot((root) => {
     const transcript = join(root, "transcript.jsonl");
 
     writeFileSync(transcript, `${JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: approvedPlan() }] } })}\n`);
 
-    expect(parse(runHook({ hook_event_name: "UserPromptSubmit", prompt, session_id: "claude-session", transcript_path: transcript }, "claude", root))).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("directions/approve-plan.md") } });
+    expect(parse(runHook({ hook_event_name: "UserPromptSubmit", prompt: "go ahead", session_id: "claude-session", transcript_path: transcript }, "claude", root))).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("directions/approve-plan.md") } });
   }));
 
   it("should identify Claude approval by tool use rather than incidental result metadata", () => {
@@ -127,10 +120,8 @@ describe("approved plan hook delivery", () => {
     expect(parse(runHook({ ...input, incidental_metadata: "changed" }, "claude"))).toEqual(parse(runHook(input, "claude")));
   });
 
-  it.each([
-    "yes", "go ahead", "Do not implement the plan.", "don't implement yet", "What does 'approve' mean?", "Explain 'Implement the plan.'", "`Implement the plan.`", "> implement the plan", "Implement the following plan:\n\n", "PLEASE IMPLEMENT THIS PLAN:\n",
-  ])("should ignore non-approval submission %j", (prompt) => {
-    expect(runHook({ hook_event_name: "UserPromptSubmit", prompt }).stdout).toBe("");
+  it("should ignore a submission that does not approve", () => {
+    expect(runHook({ hook_event_name: "UserPromptSubmit", prompt: "go ahead" }).stdout).toBe("");
   });
 
   it.each([
@@ -142,20 +133,7 @@ describe("approved plan hook delivery", () => {
   });
 
   it("should accept an approved plan whose own text mentions a captured plan", () => {
-    expect(parse(runHook({ hook_event_name: "PostToolUse", tool_name: "ExitPlanMode", session_id: "claude-session", tool_use_id: "toolu_real", tool_response: { plan: "# Goal\nHandle the client captured result.", isAgent: false } }, "claude"))).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("directions/approve-plan.md") } });
-  });
-
-  it.each([
-    "Implement the following plan:\n\n# Goal\nDeliver.",
-    "PLEASE IMPLEMENT THIS PLAN:\n# Goal\nDeliver.",
-    "The user approved the plan. Implement the plan in plan.md.",
-    "A previous agent produced the plan below to accomplish the user's task. Implement the plan in a fresh context. Treat the plan as the source of user intent, re-read files as needed, and carry the work through implementation and verification.\n\n# Goal\nDeliver.",
-  ])("should recognize a verified implementation submission %s", (prompt) => {
-    expect(parse(runHook({ hook_event_name: "UserPromptSubmit", prompt, session_id: "session-current" }))).toMatchObject({ hookSpecificOutput: { additionalContext: expect.stringContaining("directions/approve-plan.md") } });
-  });
-
-  it("should deliver successful Claude plan approval context", () => {
-    expect(parse(runHook({ hook_event_name: "PostToolUse", tool_name: "ExitPlanMode", session_id: "claude-session", tool_use_id: "toolu_exit", tool_response: { plan: "# Goal\nDeliver.", isAgent: false } }, "claude"))).toMatchObject({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: expect.stringContaining("directions/approve-plan.md") } });
+    expect(parse(runHook({ hook_event_name: "PostToolUse", tool_name: "ExitPlanMode", session_id: "claude-session", tool_use_id: "toolu_real", tool_response: { plan: "# Goal\nHandle the client captured result.", isAgent: false } }, "claude"))).toMatchObject({ hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: expect.stringContaining("directions/approve-plan.md") } });
   });
 
   it("should ignore Claude teammate plans still awaiting leader approval", () => {

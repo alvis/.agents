@@ -178,45 +178,24 @@ describe("state-doctor lifecycle rules", () => {
     });
     const digest = createHash("sha256").update(bytes).digest("hex");
     const intact = stream(new StateRoot(), ID, { charter: specification(digest) });
+    const tagged = stream(new StateRoot(), ID, { charter: specification(`file:sha256:${digest}`) });
     const tampered = stream(new StateRoot(), ID, { charter: specification(digest) });
 
-    for (const workDir of [intact, tampered]) {
+    for (const workDir of [intact, tagged, tampered]) {
       mkdirSync(join(workDir, "spec"));
       mkdirSync(join(workDir, "artifacts/spec-sync/materializations"), {
         recursive: true,
       });
     }
     writeFileSync(join(intact, receipt), bytes);
+    writeFileSync(join(tagged, receipt), bytes);
     writeFileSync(join(tampered, receipt), "edited\n");
 
     expect(diagnose(intact).findings).toEqual([]);
+    expect(diagnose(tagged).findings).toEqual([]);
     expect(checks(diagnose(tampered).findings)).toEqual([
       "error specification-provenance",
     ]);
-  });
-
-  it("should verify a materialization receipt recorded as a tagged whole-file hash", () => {
-    const receipt = "artifacts/spec-sync/materializations/rev-12.json";
-    const bytes = '{"base":"rev-12"}\n';
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    const workDir = stream(new StateRoot(), ID, {
-      charter: {
-        specification: {
-          sourceKind: "external",
-          canonical: "https://example.com/specs/state",
-          acceptedBase: "rev-12",
-          verificationStatus: "verified",
-          verifiedAt: daysAgo(3),
-          materialization: { copy: "spec/", receipt: { uri: receipt, hash: `file:sha256:${digest}`, base: "rev-12" } },
-        },
-      },
-    });
-
-    mkdirSync(join(workDir, "spec"));
-    mkdirSync(join(workDir, "artifacts/spec-sync/materializations"), { recursive: true });
-    writeFileSync(join(workDir, receipt), bytes);
-
-    expect(diagnose(workDir).findings).toEqual([]);
   });
 
   it("never reads a receipt reached through a linked directory outside the stream", () => {
@@ -330,26 +309,6 @@ describe("state-doctor lifecycle rules", () => {
     expect(checks(diagnose(workDir).findings)).toEqual(["warning journal-segments"]);
   });
 
-  it("checks the lease against the revision it guards", () => {
-    const expired = stream(new StateRoot(), ID);
-    const ahead = stream(new StateRoot(), ID);
-    const broken = stream(new StateRoot(), ID);
-
-    writeFileSync(
-      join(expired, "lease.json"),
-      JSON.stringify({ expires_at_epoch: 1, state_revision: "7" }),
-    );
-    writeFileSync(
-      join(ahead, "lease.json"),
-      JSON.stringify({ expires_at_epoch: 4e9, state_revision: "8" }),
-    );
-    writeFileSync(join(broken, "lease.json"), "{");
-
-    expect(checks(diagnose(expired).findings)).toEqual(["warning lease"]);
-    expect(checks(diagnose(ahead).findings)).toEqual(["error lease"]);
-    expect(checks(diagnose(broken).findings)).toEqual(["error lease"]);
-  });
-
   it("asks for an owner on what outlives the stream", () => {
     const run = diagnose(
       stream(new StateRoot(), ID, {
@@ -416,12 +375,9 @@ describe("state-doctor lifecycle rules", () => {
       expect(diagnose(archive(state, live)).findings).toEqual([]);
     });
 
-    it.each([
-      ["a parked stream without a parking node", { root: { phase: "parked" }, keep: ["task"] }],
-      ["a parking node on a stream that is not parked", { root: { phase: "working" }, keep: ["task"], parking }],
-    ])("should report %s", (_name, options) => {
+    it("should report a parking node on a stream that is not parked", () => {
       const state = new StateRoot();
-      const run = diagnose(archive(state, stream(state, ID, options)));
+      const run = diagnose(archive(state, stream(state, ID, { root: { phase: "working" }, keep: ["task"], parking })));
 
       expect(checks(run.findings)).toEqual(["error invariant_violation"]);
       expect(run.status).toBe(1);

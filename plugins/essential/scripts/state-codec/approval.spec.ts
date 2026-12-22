@@ -234,24 +234,12 @@ describe("fn:approvalOf", () => {
     });
   });
 
-  it("should approve a migrated file through the legacy node naming its origin source, whatever its checksum", () => {
-    const tree = createStateTree();
-    tree.write(charter, migratedCharter());
-    writeLedger(tree, sha256(example("plan")));
-
-    expect(statusOf(tree, charter)).toMatchObject({
-      approved: true,
-      lapsed: false,
-      decision: { ref: "approval-charter-1" },
-    });
-  });
-
   it("should match a migrated source by the path it resolves to, not the uri as written", () => {
     const tree = createStateTree();
     tree.write(charter, migratedCharter(`../${WORK}/goal.md`));
     writeLedger(tree, sha256(example("plan")));
 
-    expect(statusOf(tree, charter)).toMatchObject({ approved: true, decision: { ref: "approval-charter-1" } });
+    expect(statusOf(tree, charter)).toMatchObject({ approved: true, lapsed: false, decision: { ref: "approval-charter-1" } });
   });
 
   it("should not match a migrated source that resolves to another file", () => {

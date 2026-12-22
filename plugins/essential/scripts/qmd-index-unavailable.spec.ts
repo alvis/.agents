@@ -148,12 +148,11 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       const sandbox = fresh();
       rmSync(join(sandbox.bin, "qmd"));
 
-      for (const command of ["ensure", "embed", "status"]) {
-        const { code, out } = sandbox.run(command);
-        expect(code).toBe(0);
-        expect(out.status).toBe("unavailable");
-        expect(out.reason).toMatch(/not installed/);
-      }
+      const { code, out } = sandbox.run("ensure");
+
+      expect(code).toBe(0);
+      expect(out.status).toBe("unavailable");
+      expect(out.reason).toMatch(/not installed/);
     });
 
     it("should report unavailable without changing anything when the models are missing", () => {

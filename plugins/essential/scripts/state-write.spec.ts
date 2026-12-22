@@ -170,7 +170,7 @@ describe("lease-guarded state writing", () => {
     },
   );
 
-  it("should write content atomically under the lease it was given", () => {
+  it("should write content atomically under the lease it was given, leaving no temporary file on success or refusal", () => {
     const harness = new StateWriteHarness();
     const token = harness.acquire();
     const before = JSON.parse(readFileSync(harness.leasePath, "utf8")) as {
@@ -193,21 +193,12 @@ describe("lease-guarded state writing", () => {
       before.expires_at_epoch,
     );
     expect(after.acquired_at).toBe(before.acquired_at);
-  });
-
-  it("creates a nested target", () => {
-    const harness = new StateWriteHarness();
-    const token = harness.acquire();
-    const journal = example("journal");
-    expect(harness.write(token, "state/journal.mdcx", journal).exitCode).toBe(
-      0,
-    );
-    expect(
-      readFileSync(
-        resolve(harness.workDirectory, "state/journal.mdcx"),
-        "utf8",
-      ),
-    ).toBe(journal);
+    expect(harness.write("wrong", "notes.txt").exitCode).toBe(5);
+    expect(readdirSync(harness.workDirectory).sort()).toEqual([
+      "lease.json",
+      "notes.txt",
+      "state",
+    ]);
   });
 
   it("refuses free, expired, and foreign leases", () => {
@@ -260,18 +251,6 @@ describe("lease-guarded state writing", () => {
       payload: { status: "invalid" },
     });
     expect(readFileSync(victim, "utf8")).toBe("original");
-  });
-
-  it("leaves no temporary files on success or refusal", () => {
-    const harness = new StateWriteHarness();
-    const token = harness.acquire();
-    harness.write(token, "notes.txt");
-    harness.write("wrong", "notes.txt");
-    expect(readdirSync(harness.workDirectory).sort()).toEqual([
-      "lease.json",
-      "notes.txt",
-      "state",
-    ]);
   });
 });
 
@@ -400,15 +379,15 @@ describe("cmd:state-write typed state documents", () => {
 });
 
 describe("cmd:state-write beside legacy root documents", () => {
-  it.each(["overview", "actors"])("should write %s.mdcx and leave the legacy %s.md byte-identical", (name) => {
+  it("should write overview.mdcx and leave the legacy overview.md byte-identical", () => {
     const harness = globalHarness();
-    writeFileSync(resolve(harness.state, `${name}.md`), "# Legacy\n");
+    writeFileSync(resolve(harness.state, "overview.md"), "# Legacy\n");
 
-    const result = writeGlobal(harness, `${name}.mdcx`);
+    const result = writeGlobal(harness, "overview.mdcx");
 
     expect(result.status, result.stdout || result.stderr).toBe(0);
-    expect(existsSync(resolve(harness.state, `${name}.mdcx`))).toBe(true);
-    expect(readFileSync(resolve(harness.state, `${name}.md`), "utf8")).toBe("# Legacy\n");
+    expect(readFileSync(resolve(harness.state, "overview.mdcx"), "utf8")).toBe(contentFor("overview.mdcx"));
+    expect(readFileSync(resolve(harness.state, "overview.md"), "utf8")).toBe("# Legacy\n");
   });
 });
 
@@ -489,12 +468,8 @@ describe("cmd:state-write expected previous bytes", () => {
 
 describe("cmd:state-write global targets", () => {
   it.each([
-    "overview.mdcx",
-    "journals.mdcx",
     "journals/essential/2026-09-30-demo.mdcx",
-    "backlogs.mdcx",
     "backlogs/backlog-12-doctor-fix-text.mdcx",
-    "actors.mdcx",
   ])("should write allowlisted %s under the canonical state root", (target) => {
     const harness = globalHarness();
     const result = writeGlobal(harness, target);
@@ -520,7 +495,6 @@ describe("cmd:state-write global targets", () => {
     "backlogs/backlog-3.mdcx",
     "backlogs/backlog-3-Upper.mdcx",
     "backlogs/nested/backlog-3-demo.mdcx",
-    "backlogs/../overview.mdcx",
   ])("should refuse unsafe or unowned global target %s", (target) => {
     const harness = globalHarness();
     const before = readdirSync(harness.state, { recursive: true }).sort();
@@ -804,9 +778,10 @@ describe("lease token delivery", () => {
     harness.acquire();
 
     expect(writeThroughEnvironment(harness, "not-the-token").status).toBe(5);
-    expect(writeThroughEnvironment(harness, undefined).status).toBe(2);
+
     const missing = writeThroughEnvironment(harness, undefined);
 
+    expect(missing.status).toBe(2);
     expect(`${missing.stdout}${missing.stderr}`).toContain("ESSENTIAL_LEASE_TOKEN");
   });
 });

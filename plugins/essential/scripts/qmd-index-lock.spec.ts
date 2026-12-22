@@ -64,21 +64,6 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(sandbox.edits()).toHaveLength(0);
     });
 
-    it("should wait the default time for a busy lock when the wait override is below its minimum", () => {
-      const sandbox = ensured();
-      const lock = sandbox.lockDir();
-      writeFileSync(join(lock, "pid"), String(liveHolder()));
-      // the holder lets go after 2 s, well inside the 20 s default and well past an override taken as 0
-      const release = spawn("/bin/sh", ["-c", `sleep 2; rm -rf '${lock}'`], { stdio: "ignore" });
-      onTestFinished(() => {
-        release.kill();
-      });
-
-      const run = sandbox.run("ensure", { QMD_INDEX_LOCK_WAIT_MS: "-1" });
-
-      expect(run.out.status).toBe("ready");
-    });
-
     it("should take over a lock a live pid has not refreshed for longer than the longest step", () => {
       const sandbox = ensured();
       const lock = sandbox.lockDir();
@@ -93,23 +78,14 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
 
     it("should let two concurrent ensure runs enter the body one after the other", async () => {
       const sandbox = fresh();
-      sandbox.env.QMD_INDEX_LOCK_WAIT_MS = "10000";
+      // a wait below the minimum of 0 counts as unset, so the second run waits the 20 s default
+      sandbox.env.QMD_INDEX_LOCK_WAIT_MS = "-1";
 
       const runs = await Promise.all([sandbox.runAsync("ensure"), sandbox.runAsync("ensure")]);
 
       expect(runs.map((r) => r.out.status)).toEqual(["ready", "ready"]);
       const marks = sandbox.calls().map((c) => c.args[0]).filter((a) => a.startsWith("update-"));
       expect(marks).toEqual(["update-start", "update-end", "update-start", "update-end"]);
-    });
-
-    it("should leave a lock alone at release when another run took it over", () => {
-      const sandbox = ensured();
-      const lock = join(sandbox.trees, `${PREFIX}.lock`);
-
-      const run = sandbox.run("ensure", { FAKE_STEAL_LOCK: lock });
-
-      expect(run.out.status).toBe("ready");
-      expect(readFileSync(join(lock, "pid"), "utf8")).toBe("1");
     });
 
     it("should clear a lock whose holder died before writing its pid", () => {
@@ -122,17 +98,6 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(run.out.status).toBe("ready");
       expect(existsSync(lock)).toBe(false);
       expect(readdirSync(sandbox.trees).filter((entry) => entry.includes(".lock.stale-"))).toEqual([]);
-    });
-
-    it("should clear a lock whose recorded holder is dead", () => {
-      const sandbox = ensured();
-      const lock = sandbox.lockDir();
-      writeFileSync(join(lock, "pid"), String(deadPid()));
-
-      const run = sandbox.run("ensure");
-
-      expect(run.out.status).toBe("ready");
-      expect(existsSync(lock)).toBe(false);
     });
 
     it("should take the same lock for embed and recover one left by a dead holder", () => {

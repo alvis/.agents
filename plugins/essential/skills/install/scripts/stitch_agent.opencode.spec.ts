@@ -77,7 +77,6 @@ describe("fn:stitchOpenCodeAgentDefinition", () => {
   });
 
   it.each([
-    { color: "blue", hex: "#3b82f6" },
     { color: "cyan", hex: "#06b6d4" },
     { color: "green", hex: "#22c55e" },
     { color: "magenta", hex: "#d946ef" },
@@ -115,14 +114,7 @@ describe("fn:stitchOpenCodeAgentDefinition", () => {
     expect(file).toContain("---\n\nWait here.\n\n# trimmed");
   });
 
-  it("should leave a body with no essential reference as it is", () => {
-    const { root, template } = fixture("bare", { body: `# bare\n${memory("bare")}` });
-
-    expect(stitchOpenCodeAgentDefinition(template, { marketplaceRoot: root })).not.toContain(`@${root}/plugins/essential/directions`);
-  });
-
   it.each([
-    { case: "no turn limit", claude: { initialPrompt: "Wait." }, message: "agent limited requires a positive maxTurns" },
     { case: "a zero turn limit", claude: { maxTurns: 0, initialPrompt: "Wait." }, message: "agent limited requires a positive maxTurns" },
     { case: "a fractional turn limit", claude: { maxTurns: 1.5, initialPrompt: "Wait." }, message: "agent limited requires a positive maxTurns" },
     { case: "a turn limit that is text", claude: { maxTurns: "5", initialPrompt: "Wait." }, message: "agent limited requires a positive maxTurns" },

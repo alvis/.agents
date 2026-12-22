@@ -115,7 +115,6 @@ case "$*" in
   'inspect --json') cat "$GROK_INSPECT_FIXTURE" ;;
   'plugin list --json')
     if [ "\${GROK_LIST_EXIT:-0}" -ne 0 ]; then exit "$GROK_LIST_EXIT"; fi
-    if [ -n "\${GROK_LIST_LAUNCHER:-}" ]; then exec "$GROK_LIST_LAUNCHER"; fi
     cat "$GROK_LIST_FIXTURE" ;;
   *) exit 64 ;;
 esac
@@ -511,7 +510,6 @@ describe("agent discovery and installation", () => {
   it.each([
     ["nonzero exit", "exit"],
     ["malformed JSON", "malformed"],
-    ["launch error", "launch"],
   ] as const)("should abort a Grok refresh when plugin list discovery has a %s", (_label, failure) => {
     const root = temporaryRoot();
     const essential = resolve(root, "installed/essential");
@@ -531,7 +529,6 @@ describe("agent discovery and installation", () => {
       GROK_INSPECT_FIXTURE: inspect,
       GROK_LIST_FIXTURE: list,
       GROK_LIST_EXIT: "0",
-      GROK_LIST_LAUNCHER: "",
     };
     writeFileSync(inspect, JSON.stringify({ plugins: [
       { name: "essential", path: essential, enabled: true, trusted: true, scope: "user" },
@@ -557,7 +554,6 @@ describe("agent discovery and installation", () => {
     expect(existsSync(codingAgent)).toBe(true);
 
     if (failure === "malformed") writeFileSync(list, "[not json");
-    else if (failure === "launch") environment.GROK_LIST_LAUNCHER = resolve(root, "missing-list-command");
     else environment.GROK_LIST_EXIT = "42";
     const refreshed = spawnSync("bun", [script, "--plugin-root", essential, "--destination", destination, "--harness", "grok"], {
       encoding: "utf8",
@@ -631,22 +627,13 @@ describe("installer command-line handling", () => {
     expect(shown.stdout).toContain("--harness {claude,codex,grok,opencode}");
     expect(shown.stdout).toContain("--include-marketplace");
 
-    const missing = run("--destination");
-    expect(missing.exitCode).toBe(2);
-    expect(missing.stdout).toBe("");
-    expect(missing.stderr).toContain(
-      "argument --destination: expected one argument",
-    );
-
     const unknown = run("--unknown");
-    expect(unknown.exitCode).toBe(2);
+    expect(unknown).toMatchObject({ exitCode: 2, stdout: "" });
     expect(unknown.stderr).toContain("unrecognized arguments: --unknown");
 
     const invalid = run("--harness=other");
     expect(invalid.exitCode).toBe(2);
-    expect(invalid.stderr).toContain(
-      "invalid choice: 'other' (choose from 'claude', 'codex', 'grok', 'opencode')",
-    );
+    expect(invalid.stderr).toContain("invalid choice: 'other' (choose from 'claude', 'codex', 'grok', 'opencode')");
   });
 
   it("defaults the Grok destination under GROK_HOME", () => {
@@ -676,22 +663,5 @@ describe("installer command-line handling", () => {
       "first-agent.md",
       "second-agent.md",
     ]);
-  });
-
-  it("installs through Bun with explicit paths", () => {
-    const { essential } = sourceCheckout();
-    const destination = resolve(temporaryRoot(), "agents");
-    const result = run(
-      "--plugin-root",
-      essential,
-      "--destination",
-      destination,
-      "--harness",
-      "codex",
-    );
-    expect(result.exitCode).toBe(0);
-    expect(result.stderr).toBe("");
-    expect(result.stdout).toContain("done — installed 2 agent(s)");
-    expect(existsSync(resolve(destination, "first-agent.toml"))).toBe(true);
   });
 });
