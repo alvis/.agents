@@ -51,7 +51,7 @@ function retrospective(summary: Summary): string {
       summary: summary.summary,
     },
     blocks: [{ prose: `# ${summary.id}` }],
-  } as never);
+  });
 }
 
 function target(summary: Summary): string {
@@ -282,6 +282,7 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
     harness.publish();
 
     const entries = entitiesOf(harness.index(), "journal-entry");
+
     expect(entries.map(({ attributes }) => attributes.domain)).toEqual([
       "coding", "coding", "coding", "essential", "essential", "web", "web", "web",
     ]);

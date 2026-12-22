@@ -13,6 +13,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const harness = await createHarness(context);
     harness.track();
     const generation = harness.dirty();
+
     expect(
       harness.checkpoint("complete", "--generation", String(generation)).status,
     ).not.toBe(0);
@@ -65,6 +66,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
         harness.checkpoint("complete", "--generation", generation).status,
       ).not.toBe(0);
     }
+
     expect(harness.readReceipt()).toMatchObject({
       generation: 2,
       checkpoint: { generation: 0 },
@@ -117,6 +119,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     harness.dirty();
     harness.write("state/journal.mdcx", journal("Verified"));
     const first = harness.checkpoint("complete", "--generation", "2");
+
     expect(first.status, first.stderr).toBe(0);
     const owned = harness.readReceipt().checkpoint.overview_row_sha256;
 
@@ -185,6 +188,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       expect(result.stderr, name).toContain(reason);
       expect(harness.readReceipt().checkpoint.generation, name).toBe(0);
     }
+
     expect(harness.checkpoint("complete", "--generation", "2")).toMatchObject({ status: 0 });
   });
 
@@ -222,6 +226,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const harness = await createHarness(context);
     harness.track();
     harness.write("state/journal.mdcx", journal("Verified"));
+
     expect(harness.checkpoint("complete", "--generation", "1")).toMatchObject({
       status: 0,
     });
@@ -240,7 +245,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
   it("should preserve a state-write caller's custom TTL across nested checkpoint writes", async (context) => {
     const harness = await createHarness(context);
     harness.track();
-    // A minute differs from the default half hour; bound expiry by the actual call.
+    // a minute differs from the default half hour; bound expiry by the actual call
     const ttl = 60;
     const before = Math.floor(Date.now() / 1000);
 
@@ -250,6 +255,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const lease = JSON.parse(
       readFileSync(join(harness.work, "lease.json"), "utf8"),
     ) as { expires_at_epoch: number };
+
     expect(lease.expires_at_epoch).toBeGreaterThanOrEqual(before + ttl);
     expect(lease.expires_at_epoch).toBeLessThanOrEqual(after + ttl);
     expect(harness.readReceipt().generation).toBe(1);

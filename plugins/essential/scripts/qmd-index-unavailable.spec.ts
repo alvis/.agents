@@ -130,6 +130,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
         expect(code).toBe(0);
         expect(out).toEqual({ status: "unavailable", mode: null, reason: expect.stringMatching(/^qmd --help failed: timed out/) });
       }
+
       expect(sandbox.commands("collection")).toHaveLength(0);
     });
 

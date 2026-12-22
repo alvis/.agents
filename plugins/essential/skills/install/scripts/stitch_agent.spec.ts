@@ -11,7 +11,7 @@ import {
 import { basename, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
   AgentTemplateError,
@@ -26,16 +26,10 @@ import {
 const here = import.meta.dirname;
 const repositoryRoot = resolve(here, "../../../../..");
 const script = resolve(here, "stitch_agent.ts");
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 function temporaryRoot(): string {
   const root = mkdtempSync(resolve(tmpdir(), "stitch-agent-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
 
@@ -140,7 +134,7 @@ function run(...args: readonly string[]) {
 }
 
 describe("agent stitching", () => {
-  it("projects one split template deterministically for every harness", () => {
+  it("should project one split template deterministically for every harness", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", {
       metadata: { requirements: { model: "expert", effort: "instinctive" } },
@@ -155,6 +149,7 @@ describe("agent stitching", () => {
       string,
       unknown
     >;
+
     expect(projected).toMatchObject({
       name: "test-agent",
       color: "blue",
@@ -211,23 +206,25 @@ describe("agent stitching", () => {
     },
   );
 
-  it("hard-fails when a Grok body retains a worktree", () => {
+  it("should hard-fail when a Grok body retains a worktree", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", {
       body: "# Test agent\nFirst. A worktree survives this sentence.\n",
     });
+
     expect(() => stitchGrokAgentDefinition(template)).toThrow(
       /retains Claude-only behavior/,
     );
   });
 
-  it("preserves plugin namespaces while removing Claude-only delegation", () => {
+  it("should preserve plugin namespaces while removing Claude-only delegation", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", {
       body: `# Test agent\n\nUse \`coding:write-code\`.\n\n## Delegation Modes\n\n- **Direct persistent delegation** — keep this.\n- **Dynamic Workflow delegation** — remove this.\n${memory("test-agent")}\n## End\n\nDone.\n`,
     });
 
     const codex = stitchCodexAgentDefinition(template);
+
     expect(codex).toContain("coding:write-code");
     expect(codex).toContain("Direct persistent delegation");
     expect(codex).not.toContain("Dynamic Workflow");
@@ -249,12 +246,13 @@ describe("agent stitching", () => {
     const template = writeTemplate(root, "test-agent", {
       claude: { memory: "project" },
     });
+
     expect(() => stitchAgentDefinition(template)).toThrow(
       "remove the native memory key",
     );
   });
 
-  it("requires three distinct preferred names", () => {
+  it("should require three distinct preferred names", () => {
     expect(
       preferredNameCandidates(
         "Role. Preferably named Ava, Kit, or June when the main agent spawns this role.",
@@ -284,10 +282,11 @@ describe("agent stitching", () => {
       `# Test agent\n\nUse the current \`Agent\` roster.\n${memory("test-agent")}`,
       "shared delegation policy",
     ],
-  ])("rejects %s contract violations", (_label, body, message) => {
+  ])("should reject %s contract violations", (_label, body, message) => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", { body });
     const sources = loadAgentSources(template);
+
     expect(() => validateAgentContract(sources, body)).toThrow(message);
   });
 
@@ -304,9 +303,10 @@ describe("agent stitching", () => {
     [{ reasoningLevel: "deliberate" }, "reasoningLevel"],
     [{ requirements: { model: "capable", effort: "deliberate", intelligence: "high" } }, "intelligence"],
     [{ model: "gpt-6-sol" }, "model"],
-  ])("rejects invalid metadata %#", (metadata, message) => {
+  ])("should reject metadata %j", (metadata, message) => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", { metadata });
+
     expect(() => stitchAgentDefinition(template)).toThrow(message);
   });
 
@@ -317,6 +317,7 @@ describe("agent stitching", () => {
   ] as const)("should reject fixed %s overlay field %s", (harness, overlay, field) => {
     const root = temporaryRoot();
     const template = writeTemplate(root, "test-agent", { [harness]: overlay });
+
     expect(() => loadAgentSources(template)).toThrow(`derived field '${field}'`);
   });
 
@@ -325,20 +326,22 @@ describe("agent stitching", () => {
     const codex = writeTemplate(root, "codex-agent", {
       codex: { nested: { forged: true } },
     });
+
     expect(() => loadAgentSources(codex)).toThrow("TOML scalar fields");
   });
 
-  it("rejects split-source symlinks that escape the template", () => {
+  it("should reject split-source symlinks that escape the template", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root);
     const external = resolve(root, "external.json");
     writeFileSync(external, "{}");
     rmSync(resolve(template, "frontmatter/codex.json"));
     symlinkSync(external, resolve(template, "frontmatter/codex.json"));
+
     expect(() => loadAgentSources(template)).toThrow("escapes agent directory");
   });
 
-  it("resolves Essential aliases against an explicit durable reference root", () => {
+  it("should resolve Essential aliases against an explicit durable reference root", () => {
     const root = temporaryRoot();
     const essential = resolve(root, "plugins/essential");
     const direction = resolve(essential, "directions/lead.md");
@@ -353,6 +356,7 @@ describe("agent stitching", () => {
       body: `# Lead\n\nApply @essential:directions/lead.md.\n${memory("lead")}`,
     });
     const reference = resolve(root, "installed/.essential");
+
     expect(
       stitchAgentDefinition(template, {
         essentialRoot: essential,
@@ -363,7 +367,7 @@ describe("agent stitching", () => {
     );
   });
 
-  it("stitches every distributed template for every harness", () => {
+  it("should stitch every distributed template for every harness", () => {
     for (const plugin of readdirSync(resolve(repositoryRoot, "plugins"))) {
       const agents = resolve(repositoryRoot, "plugins", plugin, "agents");
       try {
@@ -385,8 +389,9 @@ describe("agent stitching", () => {
 });
 
 describe("stitcher command-line handling", () => {
-  it("preserves help, required-argument, and invalid-choice behavior", () => {
+  it("should preserve help, required-argument, and invalid-choice behavior", () => {
     const shown = run("--help");
+
     expect(shown).toMatchObject({ exitCode: 0, stderr: "" });
     expect(shown.stdout).toContain("usage: stitch_agent.ts");
     expect(shown.stdout).toContain("--harness {claude,codex,grok}");
@@ -405,11 +410,12 @@ describe("stitcher command-line handling", () => {
     );
   });
 
-  it("writes output only when validation succeeds", () => {
+  it("should write output only when validation succeeds", () => {
     const root = temporaryRoot();
     const template = writeTemplate(root);
     const output = resolve(root, "agent.md");
     const result = run(template, "--output", output);
+
     expect(result).toEqual({ exitCode: 0, stdout: "", stderr: "" });
     expect(readFileSync(output, "utf8")).toContain('"name": "test-agent"');
   });

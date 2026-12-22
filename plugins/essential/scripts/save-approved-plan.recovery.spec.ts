@@ -17,6 +17,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(sandbox.input, "# Newer plan\n");
 
       expectRefused(save(sandbox, { source: "event-newer" }), /pending approval publication/);
+
       expect(readFileSync(resolve(sandbox.work, "plan.mdcx"), "utf8")).toBe(projectedRemainder);
 
       writeFileSync(sandbox.input, originalPlan);
@@ -103,6 +104,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(sandbox.input, "# Plan after missing event\n");
 
       expectRefused(save(sandbox, { source: "event-after-gap" }), /revision history.*incomplete/);
+
       expect(readFileSync(resolve(sandbox.work, "plan.mdcx"), "utf8")).toBe(projectedRemainder);
     });
 
@@ -113,6 +115,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const before = canonicalBytes(sandbox);
 
       expectRefused(save(sandbox), /publication receipt/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
     });
 
@@ -122,6 +125,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const before = canonicalBytes(sandbox);
 
       expectRefused(save(sandbox), /receipt has no event/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
     });
 
@@ -131,6 +135,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const before = canonicalBytes(sandbox);
 
       expectRefused(save(sandbox), /snapshot.*conflict|evidence.*conflict/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
     });
   });

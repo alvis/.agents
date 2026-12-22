@@ -100,6 +100,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       rmSync(resolve(sandbox.work, "../../actors.mdcx"));
 
       expectRefused(save(sandbox), /actors\.mdcx/);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
       expect(existsSync(resolve(sandbox.work, "artifacts"))).toBe(false);
     });
@@ -108,11 +109,13 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { token: "foreign" }), /lease/i);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
     it("should require a network remote to locate the state root", () => {
       const sandbox = pristineSandbox();
+
       expect(spawnSync("git", ["-C", sandbox.root, "remote", "remove", "origin"]).status).toBe(0);
 
       expectRefused(save(sandbox), /workspace resolution refused.*remote_required/s);
@@ -123,6 +126,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { source: "" }), /source/i);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
@@ -130,6 +134,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { source: "fingerprint:codex:UserPromptSubmit:content-hash" }), /fingerprint|event identity/);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
@@ -141,6 +146,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(snapshot, "conflicting bytes");
 
       expectRefused(save(sandbox), /snapshot.*conflicts/i);
+
       expect(readFileSync(snapshot, "utf8")).toBe("conflicting bytes");
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
@@ -157,6 +163,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(sandbox[input], bytes);
 
       expectRefused(save(sandbox), /nonempty UTF-8/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });
@@ -182,6 +189,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       symlinkSync(external, resolve(sandbox.work, "plan.mdcx"));
 
       expectRefused(save(sandbox), /symlink/);
+
       expect(readFileSync(external, "utf8")).toBe("Unrelated content.\n");
     });
   });
@@ -270,6 +278,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(repair, "# Approved plan\n\nDeliver a different hook.\n");
 
       expectRefused(save(sandbox, { repair }), /repair/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });

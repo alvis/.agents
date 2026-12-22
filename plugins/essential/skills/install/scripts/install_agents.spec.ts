@@ -14,7 +14,7 @@ import {
 import { delimiter, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import {
   codexCachePluginRoot,
@@ -28,16 +28,10 @@ import type { SpawnSyncReturns } from "node:child_process";
 
 const here = import.meta.dirname;
 const script = resolve(here, "install_agents.ts");
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 function temporaryRoot(): string {
   const root = mkdtempSync(resolve(tmpdir(), "install-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
 
@@ -153,8 +147,9 @@ function installFromGrokInventory(root: string, essential: string, ...extra: rea
 }
 
 describe("agent discovery and installation", () => {
-  it("discovers all source-checkout siblings in stable order", () => {
+  it("should discover all source-checkout siblings in stable order", () => {
     const { essential } = sourceCheckout();
+
     expect(
       discoverAgentTemplates(essential).map(({ owner, name }) => [owner, name]),
     ).toEqual([
@@ -167,10 +162,11 @@ describe("agent discovery and installation", () => {
     ["claude", ".md"],
     ["codex", ".toml"],
     ["grok", ".md"],
-  ] as const)("installs source templates for %s", (harness, suffix) => {
+  ] as const)("should install source templates for %s", (harness, suffix) => {
     const { essential } = sourceCheckout();
     const destination = resolve(temporaryRoot(), "agents");
     const output: string[] = [];
+
     expect(
       installAgents(essential, destination, {
         harness,
@@ -218,17 +214,18 @@ describe("agent discovery and installation", () => {
     expect(output.at(-1)).toContain("done — installed 2 agent(s)");
   });
 
-  it("fails duplicate names before writing the destination", () => {
+  it("should fail duplicate names before writing the destination", () => {
     const { root, essential } = sourceCheckout();
     writeTemplate(resolve(root, "plugins/react"), "first-agent");
     const destination = resolve(temporaryRoot(), "agents");
+
     expect(() => installAgents(essential, destination)).toThrow(
       "duplicate agent name 'first-agent'",
     );
     expect(existsSync(destination)).toBe(false);
   });
 
-  it("rejects an escaping symlink before installing valid templates", () => {
+  it("should reject an escaping symlink before installing valid templates", () => {
     const { essential } = sourceCheckout();
     const external = writeTemplate(temporaryRoot(), "external-agent");
     symlinkSync(external, resolve(essential, "agents/linked-agent"), "dir");
@@ -257,7 +254,7 @@ describe("agent discovery and installation", () => {
     ).toBe("do not overwrite\n");
   });
 
-  it("keeps only enabled latest records from trusted marketplaces", () => {
+  it("should keep only enabled latest records from trusted marketplaces", () => {
     const root = temporaryRoot();
     const essential = resolve(root, "installed/essential");
     const codingOld = resolve(root, "installed/coding-old");
@@ -301,6 +298,7 @@ describe("agent discovery and installation", () => {
       "claude",
       ["trusted"],
     );
+
     expect(roots).toEqual([
       ["coding", codingNew],
       ["essential", essential],
@@ -308,7 +306,7 @@ describe("agent discovery and installation", () => {
     ]);
   });
 
-  it("rejects untrusted marketplace names and ambiguous Essential identity", () => {
+  it("should reject untrusted marketplace names and ambiguous Essential identity", () => {
     const root = temporaryRoot();
     const essential = resolve(root, "essential");
     mkdirSync(essential);
@@ -317,6 +315,7 @@ describe("agent discovery and installation", () => {
       enabled: true,
       installPath: essential,
     };
+
     expect(() =>
       installedPluginRoots(essential, [record], "claude", ["../escape"]),
     ).toThrow("invalid included marketplace name");
@@ -325,7 +324,7 @@ describe("agent discovery and installation", () => {
     ).toThrow("multiple essential plugin records");
   });
 
-  it("resolves versioned Codex cache coordinates", () => {
+  it("should resolve versioned Codex cache coordinates", () => {
     const cache = resolve(temporaryRoot(), "cache");
     const essential = resolve(cache, "main/essential/1.0.0");
     const coding = resolve(cache, "main/coding/2.0.0+build");
@@ -339,6 +338,7 @@ describe("agent discovery and installation", () => {
       },
       { id: "coding@main", enabled: true, version: "2.0.0+build" },
     ];
+
     expect(codexCachePluginRoot(essential, records[1]!)).toBe(coding);
     expect(installedPluginRoots(essential, records, "codex")).toEqual([
       ["coding", coding],
@@ -346,10 +346,11 @@ describe("agent discovery and installation", () => {
     ]);
   });
 
-  it("rejects Codex cache traversal and missing roots", () => {
+  it("should reject Codex cache traversal and missing roots", () => {
     const cache = resolve(temporaryRoot(), "cache");
     const essential = resolve(cache, "main/essential/1.0.0");
     mkdirSync(essential, { recursive: true });
+
     expect(() =>
       codexCachePluginRoot(essential, {
         id: "coding@../escape",
@@ -547,6 +548,7 @@ describe("agent discovery and installation", () => {
       encoding: "utf8",
       env: environment,
     });
+
     expect(first.status, first.stderr).toBe(0);
     const receiptPath = resolve(destination, ".essential/installation.json");
     const receiptBefore = readFileSync(receiptPath, "utf8");
@@ -620,8 +622,9 @@ describe("installer command-line handling", () => {
     expect([result.status, result.stderr, readdirSync(destination).filter((name) => name.endsWith("-agent.md")).sort()]).toEqual([0, "", ["first-agent.md", "second-agent.md"]]);
   });
 
-  it("preserves help and parser errors", () => {
+  it("should preserve help and parser errors", () => {
     const shown = run("--help");
+
     expect(shown).toMatchObject({ exitCode: 0, stderr: "" });
     expect(shown.stdout).toContain("usage: install_agents.ts");
     expect(shown.stdout).toContain("--harness {claude,codex,grok,opencode}");
@@ -636,7 +639,7 @@ describe("installer command-line handling", () => {
     expect(invalid.stderr).toContain("invalid choice: 'other' (choose from 'claude', 'codex', 'grok', 'opencode')");
   });
 
-  it("defaults the Grok destination under GROK_HOME", () => {
+  it("should default the Grok destination under GROK_HOME", () => {
     const { essential } = sourceCheckout();
     const home = temporaryRoot();
     const bin = grokDiscoveryStub(home);
@@ -657,6 +660,7 @@ describe("installer command-line handling", () => {
         GROK_LIST_FIXTURE: resolve(home, "list.json"),
       } },
     );
+
     expect(result.status, result.stderr).toBe(0);
     expect(readdirSync(resolve(home, "agents")).sort()).toEqual([
       ".essential",

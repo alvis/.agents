@@ -92,6 +92,31 @@ function install(root: string, destination: string, options: { plugins?: readonl
   return { count, output: lines.join("") };
 }
 
+class Exit extends Error {
+  constructor(readonly code: number | undefined) {
+    super(`exit ${code}`);
+  }
+}
+
+/** runs the command in this process with its output captured; a call to process.exit ends it with that code */
+function callMain(argv: readonly string[]): { readonly code: number | undefined; readonly stderr: string; readonly stdout: string } {
+  const out: string[] = [];
+  const err: string[] = [];
+  vi.spyOn(process.stdout, "write").mockImplementation((text) => out.push(String(text)) > 0);
+  vi.spyOn(process.stderr, "write").mockImplementation((text) => err.push(String(text)) > 0);
+  vi.spyOn(process, "exit").mockImplementation((code) => {
+    throw new Exit(code as number | undefined);
+  });
+  let code: number | undefined;
+  try {
+    code = main([...argv]);
+  } catch (error) {
+    if (!(error instanceof Exit)) throw error;
+    code = error.code;
+  }
+  return { code, stderr: err.join(""), stdout: out.join("") };
+}
+
 describe("fn:installAgents for opencode", () => {
   it("should refuse a marketplace that ships no agent templates and write nothing", () => {
     isolatedConfig();
@@ -184,25 +209,6 @@ describe("fn:installAgents for opencode", () => {
   });
 });
 
-/** runs the command in this process with its output captured; a call to process.exit ends it with that code */
-function callMain(argv: readonly string[]): { readonly code: number | undefined; readonly stderr: string; readonly stdout: string } {
-  const out: string[] = [];
-  const err: string[] = [];
-  vi.spyOn(process.stdout, "write").mockImplementation((text) => out.push(String(text)) > 0);
-  vi.spyOn(process.stderr, "write").mockImplementation((text) => err.push(String(text)) > 0);
-  vi.spyOn(process, "exit").mockImplementation((code) => {
-    throw new Exit(code as number | undefined);
-  });
-  let code: number | undefined;
-  try {
-    code = main([...argv]);
-  } catch (error) {
-    if (!(error instanceof Exit)) throw error;
-    code = error.code;
-  }
-  return { code, stderr: err.join(""), stdout: out.join("") };
-}
-
 describe("fn:installAgents refusing an earlier copy-based installation", () => {
   const hash = (path: string): string => createHash("sha256").update(path, "utf8").digest("hex");
 
@@ -233,16 +239,10 @@ describe("fn:installAgents refusing an earlier copy-based installation", () => {
     const named = build(config, stateHome);
     const root = marketplace();
     const destination = join(temporaryDirectory(), "agents");
-    const error = (() => {
-      try {
-        install(root, destination);
-      } catch (caught) {
-        return caught as Error;
-      }
-      throw new Error("expected a refusal");
-    })();
 
-    expect([error instanceof InstallationError, named.every((path) => error.message.includes(path))]).toEqual([true, true]);
+    expect(() => install(root, destination)).toThrow(
+      expect.toSatisfy((error) => error instanceof InstallationError && named.every((path) => error.message.includes(path))),
+    );
     expect(existsSync(destination)).toBe(false);
   });
 
@@ -268,12 +268,6 @@ describe("fn:installAgents refusing an earlier copy-based installation", () => {
     expect(installAgents(join(root, "plugins/essential"), destination, { harness: "codex", stdout: () => {} })).toBe(3);
   });
 });
-
-class Exit extends Error {
-  constructor(readonly code: number | undefined) {
-    super(`exit ${code}`);
-  }
-}
 
 describe("fn:main for opencode", () => {
   it.each(["--help", "-h"])("should show the help, with the OpenCode options, for %s", (flag) => {

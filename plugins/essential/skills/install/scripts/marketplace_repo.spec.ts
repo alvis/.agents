@@ -39,15 +39,6 @@ function checkout(): string {
   return root;
 }
 
-function caught(action: () => unknown): unknown {
-  try {
-    action();
-  } catch (error) {
-    return error;
-  }
-  throw new Error("expected a refusal");
-}
-
 describe("fn:resolveMarketplaceRepo", () => {
   it("should validate and return an explicit checkout whatever the essential plugin's own location", () => {
     const root = checkout();
@@ -73,41 +64,42 @@ describe("fn:resolveMarketplaceRepo", () => {
   it("should let an explicit checkout's own broken rule surface as a marketplace refusal, not a rerun hint", () => {
     const root = checkout();
     write(root, ".claude-plugin/marketplace.json", "{ not json");
-    const error = caught(() => resolveMarketplaceRepo(join(root, "plugins/essential"), root));
 
-    expect([error instanceof MarketplaceError, error instanceof MarketplaceRepoNotFoundError]).toEqual([true, false]);
+    expect(() => resolveMarketplaceRepo(join(root, "plugins/essential"), root)).toThrow(expect.objectContaining({ name: "MarketplaceError" }));
   });
 
   it("should refuse a plugin cache with a message that asks for an explicit checkout", () => {
     const cache = join(temporaryDirectory(), "cache/marketplace/essential/1.0.0");
     mkdirSync(cache, { recursive: true });
-    const error = caught(() => resolveMarketplaceRepo(cache));
 
-    expect(error).toEqual(new MarketplaceRepoNotFoundError(`${cache} is not a source checkout: its parent folder is not plugins`));
-    expect([(error as MarketplaceError).kind, (error as Error).name]).toEqual(["absent", "MarketplaceRepoNotFoundError"]);
+    expect(() => resolveMarketplaceRepo(cache)).toThrow(expect.objectContaining({
+      name: "MarketplaceRepoNotFoundError",
+      kind: "absent",
+      message: `${cache} is not a source checkout: its parent folder is not plugins`,
+    }));
   });
 
   it("should call a plugins folder with no catalog above it not a source checkout and keep the cause", () => {
     const root = temporaryDirectory();
     mkdirSync(join(root, "plugins/essential"), { recursive: true });
-    const error = caught(() => resolveMarketplaceRepo(join(root, "plugins/essential")));
 
-    expect(error).toBeInstanceOf(MarketplaceRepoNotFoundError);
-    expect([(error as Error).message, (error as Error).cause]).toEqual([expect.stringContaining("is not a source checkout: cannot read marketplace manifest"), expect.any(MarketplaceError)]);
+    expect(() => resolveMarketplaceRepo(join(root, "plugins/essential"))).toThrow(expect.objectContaining({
+      name: "MarketplaceRepoNotFoundError",
+      message: expect.stringContaining("is not a source checkout: cannot read marketplace manifest"),
+      cause: expect.any(MarketplaceError),
+    }));
   });
 
   it("should leave a catalog that breaks a rule to the user, never as a rerun hint", () => {
     const root = checkout();
     write(root, ".claude-plugin/marketplace.json", "{ not json");
-    const error = caught(() => resolveMarketplaceRepo(join(root, "plugins/essential")));
 
-    expect([error instanceof MarketplaceError, error instanceof MarketplaceRepoNotFoundError, (error as MarketplaceError).kind]).toEqual([true, false, "invalid"]);
+    expect(() => resolveMarketplaceRepo(join(root, "plugins/essential"))).toThrow(expect.objectContaining({ name: "MarketplaceError", kind: "invalid" }));
   });
 
   it("should refuse a plugin folder that is not the marketplace's essential plugin", () => {
     const root = checkout();
-    const error = caught(() => resolveMarketplaceRepo(join(root, "plugins/web")));
 
-    expect(error).toEqual(new MarketplaceRepoNotFoundError(`${join(root, "plugins/web")} is not the essential plugin of marketplace ${root}`));
+    expect(() => resolveMarketplaceRepo(join(root, "plugins/web"))).toThrow(new MarketplaceRepoNotFoundError(`${join(root, "plugins/web")} is not the essential plugin of marketplace ${root}`));
   });
 });

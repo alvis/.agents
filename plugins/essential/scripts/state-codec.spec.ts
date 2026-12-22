@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { z } from "zod@4.6.7";
 
 import {
   checkDocument,
@@ -25,11 +26,9 @@ import {
   parkedStream,
   WORK,
 } from "./state-codec/test-support.ts";
-
 import { decodeAnyDocument } from "./state-codec/document.ts";
 import { linksOf } from "./state-codec/links.ts";
 import { ApprovalLink, DocumentLink, TaskLink } from "./state-model/scalars.ts";
-import { z } from "zod@4.6.7";
 
 import type { DocumentKind } from "./state-model.ts";
 import type { StateIssue } from "./state-codec.ts";

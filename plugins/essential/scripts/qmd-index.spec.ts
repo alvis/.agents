@@ -81,6 +81,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(sandbox.names(run)).not.toContain(`${PREFIX}-types-docs`);
       expect(sandbox.names(run)).not.toContain("other-repo-docs");
     }
+
     expect(Object.keys(sandbox.qmdState_().collections)).toContain(`${PREFIX}-types-docs`);
     const touched = sandbox
       .edits()
@@ -103,6 +104,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     sandbox.run("ensure");
 
     const state = sandbox.qmdState_();
+
     expect(state.collections[`${PREFIX}-code`].pattern).toBe(CODE_PATTERN);
     expect(state.collections[`${PREFIX}-docs`].include).toBe(true);
     expect(state.contexts[`${PREFIX}-code`]).toBeTruthy();
@@ -149,6 +151,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     sandbox.run("ensure");
 
     const added = sandbox.calls().slice(mark).filter((c) => c.args[0] === "context" && c.args[1] === "add");
+
     expect(added.map((c) => c.args[2])).toEqual(OWN.map((name) => `qmd://${name}/`));
   });
 

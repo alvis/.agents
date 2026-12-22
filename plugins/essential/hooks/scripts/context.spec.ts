@@ -10,32 +10,31 @@ import {
 import { dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const here = import.meta.dirname;
 const contextScript = resolve(here, "context.sh");
 const sessionStart = resolve(here, "session-start");
 const subagentStart = resolve(here, "subagent-start");
-const roots: string[] = [];
-// Work state lives under HOME, outside the repository, so every run gets its own.
-let home = "";
-let state = "";
-beforeEach(() => {
-  home = temporary();
-  state = resolve(home, ".agents/states/github.com/test/repo");
-});
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
+
+/** a repository and the home folder its state lives under */
+interface Fixture {
+  readonly root: string;
+  readonly home: string;
+  readonly state: string;
+}
 
 function temporary(): string {
   const root = mkdtempSync(resolve(tmpdir(), "context-hook-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
-function fixture(): string {
+
+function fixture(): Fixture {
   const root = temporary();
+  // work state lives under HOME, outside the repository, so every run gets its own
+  const home = temporary();
+  const state = resolve(home, ".agents/states/github.com/test/repo");
   const init = spawnSync("git", ["init", "-q", root], { encoding: "utf8" });
   expect(init.status, init.stderr).toBe(0);
   const branch = spawnSync(
@@ -85,9 +84,10 @@ function fixture(): string {
   } catch {
     /* case-insensitive filesystem */
   }
-  return root;
+  return { root, home, state };
 }
-function hook(root: string, executable: string, input = ""): string {
+
+function hook({ root, home }: Fixture, executable: string, input = ""): string {
   const environment = { ...process.env, HOME: home };
   delete environment.STATE_WORK_ID;
   const result = spawnSync(executable, [], {
@@ -102,7 +102,8 @@ function hook(root: string, executable: string, input = ""): string {
   };
   return payload.hookSpecificOutput.additionalContext;
 }
-function repoContext(root: string, workId?: string): string {
+
+function repoContext({ root, home }: Fixture, workId?: string): string {
   const environment = { ...process.env, HOME: home };
   if (workId === undefined) delete environment.STATE_WORK_ID;
   else environment.STATE_WORK_ID = workId;
@@ -124,6 +125,7 @@ function repoContext(root: string, workId?: string): string {
   expect(result.status, result.stderr).toBe(0);
   return result.stdout;
 }
+
 function assertOrdered(context: string, paths: readonly string[]): void {
   for (const path of paths) expect(context).toContain(path);
   for (let index = 1; index < paths.length; index += 1)
@@ -133,9 +135,11 @@ function assertOrdered(context: string, paths: readonly string[]): void {
 }
 
 describe("Essential context discovery", () => {
-  it("selects only canonical root documents and active work entrypoints", () => {
-    const root = fixture();
-    const output = repoContext(root, "eng-42");
+  it("should select only canonical root documents and active work entrypoints", () => {
+    const place = fixture();
+    const { state } = place;
+    const output = repoContext(place, "eng-42");
+
     expect(output).not.toContain("\\n");
     expect(output).toMatch(
       /^- Work stream `eng-42`: read it with `state_read` \(`stream: "eng-42"`\) per \/.+\/references\/state-tools\.md$/m,
@@ -169,26 +173,30 @@ describe("Essential context discovery", () => {
     expect(output.match(/^- readme\.md$/gim)).toHaveLength(1);
   });
 
-  it("says state is unresolved when the repository has no network remote", () => {
-    const root = fixture();
-    spawnSync("git", ["-C", root, "remote", "remove", "origin"]);
-    const output = repoContext(root, "eng-42");
+  it("should say state is unresolved when the repository has no network remote", () => {
+    const place = fixture();
+    spawnSync("git", ["-C", place.root, "remote", "remove", "origin"]);
+    const output = repoContext(place, "eng-42");
+
     expect(output).toContain("State location is unresolved");
     expect(output).not.toContain("/works/eng-42");
   });
 
-  it("lists a legacy stream as handled by hand instead of pointing at it", () => {
-    const root = fixture();
+  it("should list a legacy stream as handled by hand instead of pointing at it", () => {
+    const place = fixture();
+    const { state } = place;
     rmSync(resolve(state, "works/eng-42/state.mdcx"));
     writeFileSync(resolve(state, "works/eng-42/state.md"), "");
-    const output = repoContext(root, "eng-42");
+    const output = repoContext(place, "eng-42");
+
     expect(output).toContain("handled by hand under the state-write lease");
     expect(output).toContain(`  - ${state}/works/eng-42/state.md\n`);
     expect(output).not.toMatch(/^- .*\/works\/eng-42\//m);
   });
 
-  it("omits every work detail when active selection is ambiguous", () => {
+  it("should omit every work detail when active selection is ambiguous", () => {
     const output = repoContext(fixture());
+
     expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/state/);
     expect(output).not.toMatch(/\/works\/(?:eng-42|eng-99)\/goal\.mdcx/);
     expect(output).not.toContain("Work stream");
@@ -200,10 +208,11 @@ describe("Essential context discovery", () => {
     ]);
   });
 
-  it("session start injects ordered state entrypoints while subagent start omits catalogs", () => {
-    const root = fixture();
-    rmSync(resolve(state, "works/eng-99"), { recursive: true });
-    const session = hook(root, sessionStart, '{"source":"startup"}\n');
+  it("should inject ordered state entrypoints at session start and omit catalogs at subagent start", () => {
+    const place = fixture();
+    rmSync(resolve(place.state, "works/eng-99"), { recursive: true });
+    const session = hook(place, sessionStart, '{"source":"startup"}\n');
+
     expect(session).not.toContain("\\n");
     expect(session).not.toContain("CONTEXT.md");
     assertOrdered(session, [
@@ -212,7 +221,7 @@ describe("Essential context discovery", () => {
       "docs/architecture/README.md",
       "docs/design/README.md",
     ]);
-    const subagent = hook(root, subagentStart);
+    const subagent = hook(place, subagentStart);
     expect(subagent).toContain("**Working directory**");
     expect(subagent).toContain("Standards:");
     expect(subagent).not.toContain("## Target Repo Documents");
@@ -224,7 +233,7 @@ describe("Essential context discovery", () => {
       expect(subagent).not.toContain(path);
   });
 
-  it("discovers a pure jj root from a nested directory", () => {
+  it("should discover a pure jj root from a nested directory", () => {
     const base = temporary();
     const root = resolve(base, "pure jj");
     const nested = resolve(root, "nested/project");
@@ -251,6 +260,7 @@ describe("Essential context discovery", () => {
         },
       },
     );
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout.trim()).toBe(root);
   });

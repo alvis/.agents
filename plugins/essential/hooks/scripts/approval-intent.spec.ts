@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { approvedPlan } from "../../scripts/state-tools/plan-projection-test-support.ts";
 import { approvalWording, decideSubmission, lastAssistantTurn, presentsPlan, readTranscriptTail, TRANSCRIPT_TAIL_BYTES } from "./approval-intent.ts";
@@ -208,17 +208,13 @@ describe("fn:decideSubmission", () => {
 describe("fn:readTranscriptTail", () => {
   it("should read only the transcript's tail", () => {
     const directory = mkdtempSync(join(tmpdir(), "approval-transcript-"));
+    const path = join(directory, "transcript.jsonl");
 
-    try {
-      const path = join(directory, "transcript.jsonl");
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    writeFileSync(path, `${"x".repeat(TRANSCRIPT_TAIL_BYTES)}${PRESENTED}`);
 
-      writeFileSync(path, `${"x".repeat(TRANSCRIPT_TAIL_BYTES)}${PRESENTED}`);
-
-      expect(Buffer.byteLength(readTranscriptTail(path) ?? "")).toBe(TRANSCRIPT_TAIL_BYTES);
-      expect(readTranscriptTail(path)?.endsWith(PRESENTED)).toBe(true);
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    expect(Buffer.byteLength(readTranscriptTail(path) ?? "")).toBe(TRANSCRIPT_TAIL_BYTES);
+    expect(readTranscriptTail(path)?.endsWith(PRESENTED)).toBe(true);
   });
 
   it.each([["a missing file", "/nonexistent/transcript.jsonl"], ["a non-string", 42]])("should yield nothing for %s", (_, path) => {

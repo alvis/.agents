@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { decodeDocument, encodeDocument, kindForPath } from "./state-codec.ts";
 import { example, edit } from "./state-codec/test-support.ts";
@@ -32,14 +32,8 @@ interface GlobalWriteHarness {
 const here = import.meta.dirname;
 const leaseScript = resolve(here, "state-lease");
 const stateWrite = resolve(here, "state-write");
-const roots: string[] = [];
 /** the state-root lock every stream's actors check-and-replace holds */
 const ACTORS_LOCK = ".actors.mdcx.lock";
-
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 class StateWriteHarness {
   readonly root: string;
@@ -47,7 +41,7 @@ class StateWriteHarness {
   readonly leasePath: string;
   constructor() {
     this.root = mkdtempSync(resolve(tmpdir(), "state-write-"));
-    roots.push(this.root);
+    onTestFinished(() => rmSync(this.root, { recursive: true, force: true }));
     this.workDirectory = resolve(this.root, "works/demo");
     this.leasePath = resolve(this.workDirectory, "lease.json");
     mkdirSync(resolve(this.workDirectory, "state"), { recursive: true });
@@ -178,6 +172,7 @@ describe("lease-guarded state writing", () => {
       expires_at_epoch: number;
     };
     const result = harness.write(token, "notes.txt", "fresh state\n");
+
     expect(result).toMatchObject({
       exitCode: 0,
       payload: { status: "written" },
@@ -201,8 +196,9 @@ describe("lease-guarded state writing", () => {
     ]);
   });
 
-  it("refuses free, expired, and foreign leases", () => {
+  it("should refuse free, expired, and foreign leases", () => {
     const free = new StateWriteHarness();
+
     expect(free.write("anything", "notes.txt")).toMatchObject({
       exitCode: 4,
       payload: { status: "lease_free" },
@@ -229,7 +225,7 @@ describe("lease-guarded state writing", () => {
 
   // one target per refusal arm: traversal and absolute path
   it.each(["../escape.md", "/etc/escape.md"])(
-    "refuses unsafe target %s",
+    "should refuse unsafe target %s",
     (target) => {
       const harness = new StateWriteHarness();
       const token = harness.acquire();
@@ -240,12 +236,13 @@ describe("lease-guarded state writing", () => {
     },
   );
 
-  it("refuses a symlink target without touching its referent", () => {
+  it("should refuse a symlink target without touching its referent", () => {
     const harness = new StateWriteHarness();
     const token = harness.acquire();
     const victim = resolve(harness.root, "victim.md");
     writeFileSync(victim, "original");
     symlinkSync(victim, resolve(harness.workDirectory, "notes.txt"));
+
     expect(harness.write(token, "notes.txt")).toMatchObject({
       exitCode: 2,
       payload: { status: "invalid" },
@@ -398,6 +395,7 @@ describe("cmd:state-write expected previous bytes", () => {
   it("should write a global target that still holds the bytes the writer read", () => {
     const harness = globalHarness();
     const path = resolve(harness.state, "journals.mdcx");
+
     expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
     writeFileSync(path, "stale\n");
 
@@ -410,6 +408,7 @@ describe("cmd:state-write expected previous bytes", () => {
   it("should refuse a global target whose bytes changed since the writer read them, writing nothing", () => {
     const harness = globalHarness();
     const path = resolve(harness.state, "journals.mdcx");
+
     expect(writeGlobal(harness, "journals.mdcx").status).toBe(0);
     const read = sha256(path);
     writeFileSync(path, "another stream's write\n");
@@ -423,6 +422,7 @@ describe("cmd:state-write expected previous bytes", () => {
 
   it("should refuse creating a target the writer read as absent once it exists", () => {
     const harness = globalHarness();
+
     expect(writeGlobal(harness, "backlogs.mdcx").status).toBe(0);
 
     const result = writeGlobal(harness, "backlogs.mdcx", "--expect-sha256", "none");
@@ -473,6 +473,7 @@ describe("cmd:state-write global targets", () => {
   ])("should write allowlisted %s under the canonical state root", (target) => {
     const harness = globalHarness();
     const result = writeGlobal(harness, target);
+
     expect(result.status, result.stdout || result.stderr).toBe(0);
     expect(readFileSync(resolve(harness.state, target), "utf8")).toBe(
       contentFor(target),
@@ -498,6 +499,7 @@ describe("cmd:state-write global targets", () => {
   ])("should refuse unsafe or unowned global target %s", (target) => {
     const harness = globalHarness();
     const before = readdirSync(harness.state, { recursive: true }).sort();
+
     expect(writeGlobal(harness, target).status).not.toBe(0);
     expect(readdirSync(harness.state, { recursive: true }).sort()).toEqual(
       before,
@@ -506,6 +508,7 @@ describe("cmd:state-write global targets", () => {
 
   it("should refuse removing actors.mdcx, which approvals link", () => {
     const harness = globalHarness();
+
     expect(writeGlobal(harness, "actors.mdcx").status).toBe(0);
 
     expect(writeGlobal(harness, "actors.mdcx", "--remove").status).not.toBe(0);
@@ -514,6 +517,7 @@ describe("cmd:state-write global targets", () => {
 
   it("should refuse an actors document that drops an actor approvals may link", () => {
     const harness = globalHarness();
+
     expect(writeGlobal(harness, "actors.mdcx").status).toBe(0);
 
     const result = writeActors(harness, ({ attributes, blocks }) => ({
@@ -560,6 +564,7 @@ describe("cmd:state-write global targets", () => {
 
   it("should let an actors write change an actor and add another", () => {
     const harness = globalHarness();
+
     expect(writeGlobal(harness, "actors.mdcx").status).toBe(0);
 
     const result = writeActors(harness, ({ attributes, blocks }) => ({
@@ -579,6 +584,7 @@ describe("cmd:state-write global targets", () => {
 
   it("should refuse a backlog number already held by another item", () => {
     const harness = globalHarness();
+
     expect(writeGlobal(harness, "backlogs/backlog-4-first.mdcx").status).toBe(
       0,
     );
@@ -598,6 +604,7 @@ describe("cmd:state-write global targets", () => {
 
   it("should refuse simultaneous work and state target arguments", () => {
     const harness = globalHarness();
+
     expect(
       writeGlobal(harness, "overview.mdcx", "--target", "state.mdcx").status,
     ).not.toBe(0);
@@ -654,6 +661,7 @@ describe("cmd:state-write global targets", () => {
       ],
       { encoding: "utf8" },
     );
+
     expect(acquired.status, acquired.stderr).toBe(0);
     const result = spawnSync(
       "/bin/bash",

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { cpSync, lstatSync, readdirSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { HARNESS_ROOT_VARIABLES } from "../../../scripts/harness_contract.ts";
 import { createTemporaryDirectory, removeTemporaryDirectory } from "../../../scripts/test-support.ts";
@@ -10,6 +10,21 @@ import { APPLE_DOUBLE, example } from "./state-codec/test-support.ts";
 import { createHarness, journal, plugin, stream } from "./state-checkpoint/test-support.ts";
 
 import type { SpawnSyncReturns } from "node:child_process";
+
+function snapshotHelpDirectory(root: string): unknown[] {
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .sort()
+    .map((name) => {
+      const path = join(root, name);
+      const stat = lstatSync(path);
+      return [
+        name,
+        stat.mode,
+        stat.mtimeMs,
+        stat.isFile() ? readFileSync(path) : null,
+      ];
+    });
+}
 
 // each case runs up to ~20 hook subprocesses; single cases exceeded 5s on macOS CI
 // (18 cases took 33-36s), so 30s allows over 5x headroom per case
@@ -24,6 +39,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       "--state-target",
       "journals.mdcx",
     ];
+
     expect(
       harness.run(join(plugin, "scripts/state-write"), args, example("journals"))
         .status,
@@ -65,46 +81,44 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
   });
 
   // -h without an action and --help after one cover both operands of the help check
-  for (const [flag, action] of [["-h", ""], ["--help", "stop"]] as const) {
-      it(`should handle ${flag} after '${action}' without stdin or state changes`, async (context) => {
-        const root = realpathSync(
-          await createTemporaryDirectory("checkpoint-help-"),
-        );
-        context.onTestFinished(() => removeTemporaryDirectory(root));
-        const work = join(root, "state/works/demo");
-        mkdirSync(work, { recursive: true });
-        writeFileSync(join(work, "lease.json"), "{}");
-        writeFileSync(join(work, "state.mdcx"), "original state\n");
-        const before = snapshotHelpDirectory(root);
-        const child = spawn(
-          join(plugin, "scripts/state-checkpoint.ts"),
-          [...(action ? [action] : []), flag, "--work-dir", work],
-          {
-            cwd: root,
-            env: { ...process.env, TMPDIR: root },
-            stdio: "pipe",
-            timeout: 2000,
-            killSignal: "SIGKILL",
-          },
-        );
-        const stdout: Buffer[] = [];
-        const stderr: Buffer[] = [];
-        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-        child.once("exit", () => child.stdin.destroy());
-        const result = await new Promise((resolveResult, reject) => {
-          child.once("error", reject);
-          child.once("close", (status, signal) => {
-            resolveResult({ status, signal });
-          });
-        });
-
-        expect(result).toEqual({ status: 0, signal: null });
-        expect(Buffer.concat(stdout).length).toBe(0);
-        expect(Buffer.concat(stderr).length).toBeGreaterThan(0);
-        expect(snapshotHelpDirectory(root)).toEqual(before);
+  it.each([["-h", ""], ["--help", "stop"]])("should handle %s after '%s' without stdin or state changes", async (flag, action) => {
+    const root = realpathSync(
+      await createTemporaryDirectory("checkpoint-help-"),
+    );
+    onTestFinished(() => removeTemporaryDirectory(root));
+    const work = join(root, "state/works/demo");
+    mkdirSync(work, { recursive: true });
+    writeFileSync(join(work, "lease.json"), "{}");
+    writeFileSync(join(work, "state.mdcx"), "original state\n");
+    const before = snapshotHelpDirectory(root);
+    const child = spawn(
+      join(plugin, "scripts/state-checkpoint.ts"),
+      [...(action ? [action] : []), flag, "--work-dir", work],
+      {
+        cwd: root,
+        env: { ...process.env, TMPDIR: root },
+        stdio: "pipe",
+        timeout: 2000,
+        killSignal: "SIGKILL",
+      },
+    );
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.once("exit", () => child.stdin.destroy());
+    const result = await new Promise((resolveResult, reject) => {
+      child.once("error", reject);
+      child.once("close", (status, signal) => {
+        resolveResult({ status, signal });
       });
-  }
+    });
+
+    expect(result).toEqual({ status: 0, signal: null });
+    expect(Buffer.concat(stdout).length).toBe(0);
+    expect(Buffer.concat(stderr).length).toBeGreaterThan(0);
+    expect(snapshotHelpDirectory(root)).toEqual(before);
+  });
 
   it("should request one repair per turn under each isolated plugin root variable containing spaces", async (context) => {
     const temporary = await createTemporaryDirectory("installed plugin-");
@@ -121,6 +135,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
       return harness.hook("Stop", fields);
     };
     harness.track();
+
     expect(stop("PLUGIN_ROOT", {})).toMatchObject({ status: 0, stdout: "" });
     harness.dirty();
 
@@ -175,6 +190,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     const harness = await createHarness(context);
     harness.track();
     harness.dirty();
+
     expect(harness.hook("UserPromptSubmit")).toMatchObject({ status: 0 });
 
     expect(JSON.parse(harness.hook("Stop").stdout)).toMatchObject({
@@ -214,6 +230,7 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
   it("should ignore unregistered, unchanged, artifact, and failed writes while recording actual canonical changes", async (context) => {
     const harness = await createHarness(context);
     harness.write("state.mdcx", stream("Unregistered state"));
+
     expect(harness.hook("Stop")).toMatchObject({ status: 0, stdout: "" });
     harness.track();
     harness.write("state.mdcx", stream("Unregistered state"));
@@ -242,18 +259,3 @@ describe("cmd:state-checkpoint", { timeout: 30_000 }, () => {
     });
   });
 });
-
-function snapshotHelpDirectory(root: string): unknown[] {
-  return readdirSync(root, { recursive: true, encoding: "utf8" })
-    .sort()
-    .map((name) => {
-      const path = join(root, name);
-      const stat = lstatSync(path);
-      return [
-        name,
-        stat.mode,
-        stat.mtimeMs,
-        stat.isFile() ? readFileSync(path) : null,
-      ];
-    });
-}

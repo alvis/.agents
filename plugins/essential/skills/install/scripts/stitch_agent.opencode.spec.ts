@@ -107,7 +107,7 @@ describe("fn:stitchOpenCodeAgentDefinition", () => {
     expect(line).toBe('description: "Says \\"hi\\" \\\\ and\\nleaves \\u00e9 \\u2713 \\ud83d\\ude00. Preferably named Ava, Kit, or June when the main agent spawns this role."');
   });
 
-  it("should trim the initial prompt and the end of the body", () => {
+  it("should trim the initial prompt", () => {
     const { root, template } = fixture("trimmed", { claude: { ...defaultClaude, initialPrompt: "\n  Wait here.  \n" } });
     const file = stitchOpenCodeAgentDefinition(template, { marketplaceRoot: root });
 
@@ -128,16 +128,10 @@ describe("fn:stitchOpenCodeAgentDefinition", () => {
 
   it("should refuse hooks it holds no reviewed fence for, as a template error that keeps the policy error", () => {
     const { root, template } = fixture("unreviewed", { claude: { ...defaultClaude, hooks: { PreToolUse: [] } } });
-    const error = (() => {
-      try {
-        stitchOpenCodeAgentDefinition(template, { marketplaceRoot: root });
-      } catch (caught) {
-        return caught as AgentTemplateError;
-      }
-      throw new Error("expected a refusal");
-    })();
 
-    expect([error, (error.cause as Error).name]).toEqual([new AgentTemplateError("unsupported security-sensitive hooks for agent unreviewed"), "Error"]);
+    expect(() => stitchOpenCodeAgentDefinition(template, { marketplaceRoot: root })).toThrow(
+      new AgentTemplateError("unsupported security-sensitive hooks for agent unreviewed", { cause: expect.objectContaining({ name: "Error" }) }),
+    );
   });
 
   it("should refuse an essential reference the checkout's essential plugin cannot resolve", () => {

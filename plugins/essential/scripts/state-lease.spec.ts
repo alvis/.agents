@@ -12,16 +12,10 @@ import {
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const here = import.meta.dirname;
 const leaseScript = resolve(here, "state-lease");
-const roots: string[] = [];
-
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 interface LeaseResult {
   readonly exitCode: number;
@@ -35,7 +29,7 @@ class LeaseHarness {
   readonly leasePath: string;
   constructor() {
     this.root = mkdtempSync(resolve(tmpdir(), "state-lease-"));
-    roots.push(this.root);
+    onTestFinished(() => rmSync(this.root, { recursive: true, force: true }));
     this.workDirectory = resolve(this.root, "works/demo");
     this.leasePath = resolve(this.workDirectory, "lease.json");
     mkdirSync(this.workDirectory, { recursive: true });
@@ -79,7 +73,7 @@ class LeaseHarness {
 }
 
 describe("work lease lifecycle", () => {
-  it("acquires a well-formed digest-only lease", () => {
+  it("should acquire a well-formed digest-only lease", () => {
     const lease = new LeaseHarness();
     const token = lease.acquire();
     const record = lease.record();
@@ -98,6 +92,7 @@ describe("work lease lifecycle", () => {
       "ttl_seconds",
     ])
       expect(record).toHaveProperty(key);
+
     expect(record).toMatchObject({
       work_id: "demo",
       owner_session: "s1",
@@ -109,7 +104,7 @@ describe("work lease lifecycle", () => {
     );
   });
 
-  it("reports contention without changing the owner", () => {
+  it("should report contention without changing the owner", () => {
     const lease = new LeaseHarness();
     lease.acquire();
     const result = lease.run(
@@ -119,6 +114,7 @@ describe("work lease lifecycle", () => {
       "--session",
       "s2",
     );
+
     expect(result).toMatchObject({
       exitCode: 3,
       payload: { status: "contended" },
@@ -126,8 +122,9 @@ describe("work lease lifecycle", () => {
     expect(lease.record().owner_session).toBe("s1");
   });
 
-  it("distinguishes free, held, and foreign status", () => {
+  it("should distinguish free, held, and foreign status", () => {
     const lease = new LeaseHarness();
+
     expect(lease.run("status").payload.status).toBe("free");
     const token = lease.acquire();
     expect(lease.run("status", "--token", token).payload.status).toBe("held");
@@ -137,10 +134,11 @@ describe("work lease lifecycle", () => {
     expect(lease.run("status").payload.status).toBe("foreign");
   });
 
-  it("token-gates heartbeat and records state revision", () => {
+  it("should token-gate heartbeat and record state revision", () => {
     const lease = new LeaseHarness();
     const token = lease.acquire();
     const { acquired_at, acquired_epoch, heartbeat_epoch } = lease.record();
+
     expect(lease.run("heartbeat", "--token", "deadbeef")).toMatchObject({
       exitCode: 5,
       payload: { status: "refused" },
@@ -160,9 +158,10 @@ describe("work lease lifecycle", () => {
     );
   });
 
-  it("token-gates release and leaves no partial file", () => {
+  it("should token-gate release and leave no partial file", () => {
     const lease = new LeaseHarness();
     const token = lease.acquire();
+
     expect(lease.run("release", "--token", "deadbeef")).toMatchObject({
       exitCode: 5,
       payload: { status: "refused" },
@@ -174,9 +173,10 @@ describe("work lease lifecycle", () => {
     expect(readdirSync(lease.workDirectory)).toEqual([]);
   });
 
-  it("requires explicit takeover and preserves previous lease evidence", () => {
+  it("should require explicit takeover and preserve previous lease evidence", () => {
     const lease = new LeaseHarness();
     lease.acquire("s1");
+
     expect(
       lease.run("takeover", "--capability", "pm", "--session", "s2"),
     ).toMatchObject({ exitCode: 5, payload: { status: "refused" } });
@@ -208,18 +208,19 @@ describe("work lease lifecycle", () => {
     });
   });
 
-  it("refuses a symlinked lease path", () => {
+  it("should refuse a symlinked lease path", () => {
     const lease = new LeaseHarness();
     const victim = resolve(lease.root, "victim.json");
     writeFileSync(victim, "{}");
     symlinkSync(victim, lease.leasePath);
+
     expect(lease.run("status")).toMatchObject({
       exitCode: 2,
       payload: { status: "invalid" },
     });
   });
 
-  it("falls back to the environment, then the pid, for a session nobody names", () => {
+  it("should fall back to the environment, then the pid, for a session nobody names", () => {
     const environment = new LeaseHarness();
     const envRun = spawnSync(
       "/bin/bash",
@@ -236,6 +237,7 @@ describe("work lease lifecycle", () => {
         env: { ...process.env, CLAUDE_SESSION_ID: "env-session" },
       },
     );
+
     expect(envRun.status).toBe(0);
     expect(environment.record().owner_session).toBe("env-session");
 
@@ -258,7 +260,7 @@ describe("work lease lifecycle", () => {
     expect(String(fallback.record().owner_session)).toMatch(/^pid-\d+$/);
   });
 
-  it("ensure acquires, renews, refuses foreign, and revives own expiry", () => {
+  it("should acquire, renew, refuse foreign, and revive own expiry on ensure", () => {
     const lease = new LeaseHarness();
     const acquired = lease.run(
       "ensure",
@@ -267,6 +269,7 @@ describe("work lease lifecycle", () => {
       "--session",
       "s1",
     );
+
     expect(acquired).toMatchObject({
       exitCode: 0,
       payload: { status: "acquired" },

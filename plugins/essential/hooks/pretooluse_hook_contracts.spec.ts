@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { HARNESS_ROOT_VARIABLES } from "../../../scripts/harness_contract.ts";
 
@@ -251,6 +251,19 @@ function question(
   };
 }
 
+/**
+ * makes a folder removed when the calling test finishes
+ * @param name starts the folder's name
+ * @returns its path
+ */
+function temporaryDirectory(name: string): string {
+  const path = mkdtempSync(resolve(tmpdir(), name));
+
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+
+  return path;
+}
+
 describe("PreToolUse hook wiring", () => {
   // Grok Build is the harness that sends camelCase toolInput; each matcher's validator reads it
   it.each(matchers.filter((matcher) => matcher !== plans))(
@@ -314,6 +327,7 @@ describe("question validator", () => {
     const reason = denialReason(runAsyncQuestion({
       questions: [{ title: "Choose a route", options: ["Ship now", "Wait [Pragmatic]"] }],
     }));
+
     expect(reason).toContain("Ship now");
     for (const tag of validTags) expect(reason).toContain(tag);
     expectAllowed(runAsyncQuestion({
@@ -332,6 +346,7 @@ describe("question validator", () => {
       env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
       input: JSON.stringify({ tool_name: "request_user_input" }),
     });
+
     expect(completed.status, completed.stderr).toBe(0);
     expect(denialReason(JSON.parse(completed.stdout) as Envelope)).toBeTruthy();
   });
@@ -437,16 +452,13 @@ describe("plan validator", () => {
   );
 
   it("should prefer the event repository over a non-Git process directory", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-event-git-"));
-    try {
-      expect(denialReason(runPlanInWorkspace({
-        cwd: root,
-        eventCwd: process.cwd(),
-        plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
-      }))).toContain("essential:references/naming.md");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("plan-event-git-");
+
+    expect(denialReason(runPlanInWorkspace({
+      cwd: root,
+      eventCwd: process.cwd(),
+      plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
+    }))).toContain("essential:references/naming.md");
   });
 
   it("should fall back to the Git process directory for an empty event directory", () => {
@@ -454,28 +466,21 @@ describe("plan validator", () => {
   });
 
   it("should exempt a non-Git event directory even when the process is in Git", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-event-non-git-"));
-    try {
-      for (const declaration of ["", "Branch(es): invalid/work (git)"]) {
-        expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
-      }
-      expectAllowed(runPlanInWorkspace({ cwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "") }));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    const root = temporaryDirectory("plan-event-non-git-");
+    for (const declaration of ["", "Branch(es): invalid/work (git)"]) {
+      expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
     }
+    expectAllowed(runPlanInWorkspace({ cwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "") }));
   });
 
   it("should require bookmarks in non-colocated Git-backed jj workspaces", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-jj-git-"));
-    try {
-      const initialized = spawnSync("jj", ["git", "init", "--no-colocate", root], { encoding: "utf8" });
-      expect(initialized.status, initialized.stderr).toBe(0);
-      const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
-      expect(denialReason(runPlanInWorkspace({ eventCwd: root, plan }))).toContain("essential:references/naming.md");
-      expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es):", "Bookmark(s):").replace("(git)", "(jj)") }));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("plan-jj-git-");
+    const initialized = spawnSync("jj", ["git", "init", "--no-colocate", root], { encoding: "utf8" });
+
+    expect(initialized.status, initialized.stderr).toBe(0);
+    const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
+    expect(denialReason(runPlanInWorkspace({ eventCwd: root, plan }))).toContain("essential:references/naming.md");
+    expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es):", "Bookmark(s):").replace("(git)", "(jj)") }));
   });
 
   it("should allow a plan whose body exceeds pipe buffering after its first heading", () => {
@@ -494,28 +499,25 @@ describe("plan validator", () => {
   });
 
   it("should validate Claude's explicit disk plan before exit", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "claude-plan-"));
-    try {
-      const planFilePath = resolve(root, "approved plan.md");
-      writeFileSync(planFilePath, compliantPlan.replace("## 📍 Working environment", ""));
-      const result = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
-        input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(denialReason(JSON.parse(result.stdout))).toContain("missing headings: Working environment.");
-      writeFileSync(planFilePath, compliantPlan + "Detailed rationale.\n".repeat(2_000));
-      const corrected = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
-        input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
-      });
-      expect(corrected.status, corrected.stderr).toBe(0);
-      expectAllowed(JSON.parse(corrected.stdout));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("claude-plan-");
+    const planFilePath = resolve(root, "approved plan.md");
+    writeFileSync(planFilePath, compliantPlan.replace("## 📍 Working environment", ""));
+    const result = spawnSync("bash", ["-c", commandFor(plans)], {
+      encoding: "utf8",
+      env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
+      input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(denialReason(JSON.parse(result.stdout))).toContain("missing headings: Working environment.");
+    writeFileSync(planFilePath, compliantPlan + "Detailed rationale.\n".repeat(2_000));
+    const corrected = spawnSync("bash", ["-c", commandFor(plans)], {
+      encoding: "utf8",
+      env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
+      input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
+    });
+    expect(corrected.status, corrected.stderr).toBe(0);
+    expectAllowed(JSON.parse(corrected.stdout));
   });
 
   it("should deny Claude plan exit without inline or disk content", () => {
@@ -524,6 +526,7 @@ describe("plan validator", () => {
       env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
       input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: {} }),
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(denialReason(JSON.parse(result.stdout))).toMatch(/plan/i);
   });
@@ -579,6 +582,7 @@ describe("dispatch validator", () => {
         name: teammate,
       }),
     );
+
     expect(reason).toContain("<boundary>");
     expect(reason).not.toContain("<goal>");
   });

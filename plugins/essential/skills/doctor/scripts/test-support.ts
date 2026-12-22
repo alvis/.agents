@@ -41,6 +41,15 @@ export interface DoctorRun {
 
 type Attributes = Record<string, unknown>;
 type Block = AnyDecodedDocument["blocks"][number];
+/** a root child as a test writes it, before the codec validates it */
+type BlockInput =
+  | Block
+  | {
+      readonly type: string;
+      readonly ref: string;
+      readonly attributes: Attributes;
+      readonly body?: string;
+    };
 
 const doctor = resolve(import.meta.dirname, "state-doctor");
 const examples = resolve(import.meta.dirname, "../../../examples/state");
@@ -107,7 +116,7 @@ export class StateRoot {
     path: string,
     kind: DocumentKind,
     attributes: Attributes,
-    blocks: readonly Block[],
+    blocks: readonly BlockInput[],
   ): void {
     this.file(
       path,

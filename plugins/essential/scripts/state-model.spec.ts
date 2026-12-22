@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { parse } from "contextual-markdown@1.1.0";
 import { describe, expect, it } from "vitest";
 
 import { PARKING, parkedStream } from "./state-codec/test-support.ts";
 import { STATE_DOCUMENTS, stateMdcxSchema } from "./state-model.ts";
-import { parse } from "contextual-markdown@1.1.0";
 
 import type { DocumentKind } from "./state-model.ts";
 
@@ -58,7 +58,7 @@ describe("evidence-log", () => {
   it("should hold evidence nodes only", () => {
     const task = ":: state:task {status: planned, summary: Nope, targets: [], dependsOn: [], required: true, acceptance: [], owner: {role: Engineer}} #task-NOPE\n";
 
-    expect(() => validate("evidence-log", `${read("evidence-log")}\n${task}`)).toThrow();
+    expect(() => validate("evidence-log", `${read("evidence-log")}\n${task}`)).toThrow(violation({ selector: "state:task" }));
   });
 
   it("should share the evidence rule with the stream, so one ref family means one shape", () => {
@@ -196,17 +196,17 @@ describe("fn:stateMdcxSchema", () => {
         "{capability: \"coding:document\", pendingPublication: true}",
         "{path: docs/state.md, pendingPublication: true}",
       );
-      const failure = (() => {
-        try {
-          validate("overview", source);
-        } catch (error) {
-          return error as { readonly issues: readonly { readonly ref?: string; readonly message: string }[] };
-        }
-      })();
-      const message = failure?.issues.find((issue) => issue.ref === "stream-atlas-billing")?.message;
 
-      expect(message).toContain("title");
-      expect(message).toContain("capability");
+      expect(() => validate("overview", source)).toThrow(
+        expect.objectContaining({
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              ref: "stream-atlas-billing",
+              message: expect.stringMatching(/^(?=.*title)(?=.*capability)/s),
+            }),
+          ]),
+        }),
+      );
     });
 
     it("should reject an entity type the kind does not declare", () => {

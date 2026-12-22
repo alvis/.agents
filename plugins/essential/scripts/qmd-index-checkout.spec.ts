@@ -1,5 +1,4 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -12,10 +11,8 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
   it("should give the same collections from a second checkout of the repository", () => {
     const sandbox = ensured();
     const other = join(sandbox.root, "second");
-    expect(spawnSync("git", ["clone", "-q", sandbox.repo, other]).status).toBe(0);
-    spawnSync("git", ["-C", other, "remote", "set-url", "origin", "https://github.com/alvis/.agents.git"]);
-    spawnSync("git", ["-C", other, "update-ref", "refs/remotes/origin/main", sandbox.git("rev-parse", "HEAD")]);
-    spawnSync("git", ["-C", other, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    // a copied repository is a checkout of its own with the same origin and origin/HEAD
+    cpSync(sandbox.repo, other, { recursive: true });
     const mark = sandbox.calls().length;
 
     const second = sandbox.run("ensure", {}, other);
@@ -122,28 +119,27 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
   });
 
   it("should export again only when the default branch moves", () => {
-    const sandbox = fresh();
+    const sandbox = ensured();
     const tree = join(sandbox.trees, PREFIX);
-    const first = sandbox.run("ensure");
+    const exported = sandbox.git("rev-parse", "HEAD");
     writeFileSync(join(tree, "marker"), "kept while the export stands");
-
-    const unchanged = sandbox.run("ensure");
-    expect(unchanged.out.sha).toBe(first.out.sha);
-    expect(existsSync(join(tree, "marker"))).toBe(true);
-
     // a local commit that origin/HEAD has not reached is not exported
     sandbox.commitFile("docs/local.md", "# Local\n");
-    sandbox.run("ensure");
+
+    const unchanged = sandbox.run("ensure");
+
+    expect(unchanged.out.sha).toBe(exported);
     expect(existsSync(join(tree, "docs/local.md"))).toBe(false);
     expect(existsSync(join(tree, "marker"))).toBe(true);
 
     const moved = sandbox.publishHead();
     const after = sandbox.run("ensure");
     expect(after.out.sha).toBe(moved);
-    expect(moved).not.toBe(first.out.sha);
+    expect(moved).not.toBe(exported);
     expect(existsSync(join(tree, "docs/local.md"))).toBe(true);
     expect(existsSync(join(tree, "marker"))).toBe(false);
-    expect(sandbox.commands("update")).toHaveLength(4);
+    // the ensure that built the fixture and the two above: a skipped export never skips the update
+    expect(sandbox.commands("update")).toHaveLength(3);
   });
 
   it("should remove leftover staging directories while holding the lock", () => {

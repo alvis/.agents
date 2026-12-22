@@ -77,14 +77,17 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     });
 
     it("should let two concurrent ensure runs enter the body one after the other", async () => {
-      const sandbox = fresh();
+      const sandbox = ensured();
+      // without its recorded commit the first run exports again, so its body holds every step
+      rmSync(join(sandbox.trees, `${PREFIX}.sha`));
+      const mark = sandbox.calls().length;
       // a wait below the minimum of 0 counts as unset, so the second run waits the 20 s default
       sandbox.env.QMD_INDEX_LOCK_WAIT_MS = "-1";
 
       const runs = await Promise.all([sandbox.runAsync("ensure"), sandbox.runAsync("ensure")]);
 
       expect(runs.map((r) => r.out.status)).toEqual(["ready", "ready"]);
-      const marks = sandbox.calls().map((c) => c.args[0]).filter((a) => a.startsWith("update-"));
+      const marks = sandbox.calls().slice(mark).map((c) => c.args[0]).filter((a) => a.startsWith("update-"));
       expect(marks).toEqual(["update-start", "update-end", "update-start", "update-end"]);
     });
 
@@ -235,8 +238,8 @@ describe("qmd-index in process", () => {
     it("should record the job's pid and survive a launch error reported after the start", () => {
       const cache = trees();
       vi.stubEnv("XDG_CACHE_HOME", cache);
-      const child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() });
-      vi.mocked(spawn).mockReturnValueOnce(child as unknown as ChildProcess);
+      const child = Object.assign(new EventEmitter(), { pid: 4242, unref: vi.fn() }) satisfies Partial<ChildProcess>;
+      vi.mocked(spawn).mockReturnValueOnce(child as Partial<ChildProcess> as ChildProcess);
 
       startEmbed(PREFIX, [`${PREFIX}-docs`]);
 
