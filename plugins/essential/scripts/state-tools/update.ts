@@ -260,7 +260,7 @@ const EDITED_JOURNAL_ADVICE = "shorten what the call writes to its events";
 const CHILD_ADVICE = "move content to a child document under state/";
 
 /** the most ops one call carries: a real handover writes a few dozen, so a hundred never binds a legitimate call */
-const OP_LIMIT = 100;
+export const OP_LIMIT = 100;
 
 /** the most bytes of ops one call carries: the largest real stream's whole `state.mdcx` is ~73 KB, so a legitimate call never nears it */
 const INPUT_LIMIT = 262_144;

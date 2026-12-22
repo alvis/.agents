@@ -6,6 +6,8 @@ Files in the state root that are not MDCX, `artifacts/`, `spec/`, `lease.json`, 
 
 ## Common inputs and replies
 
+The tool definitions an agent loads are rendered from the Zod contracts in [`scripts/state-tools/contracts.ts`](../scripts/state-tools/contracts.ts), which validate every call in full. A definition shows what a field nests as it is typed: `?` marks an optional field, a bare name takes any text, a quoted value is an example, `|` separates the choices, inside the quotes or outside, and a capital letter stands for the shape defined after it.
+
 Discover only the tool needed for the next operation. On resume, use the returned context first. For missing context, batch independent reads in one `state_read`, for example `{"items":[{"view":"brief"},{"view":"runnable","fields":["summary"]}]}`. Narrow further by ref and fields or include a `find` item. Reuse current receipts unless their inputs changed.
 
 - **`stream`**: the Work ID. A stream call that names none uses the stream the session opened, unless it names `agent`.
@@ -166,7 +168,7 @@ Submit a finished coding stream, then complete it once the pull request merges:
 
 ```json
 { "tool": "state_stream", "action": "submit", "stream": "mdcx-tools", "submission": { "delivery": "coding", "pullRequests": [{ "number": 511, "url": "https://github.com/alvis/.agents/pull/511", "repository": "alvis/.agents", "head": "feat/mdcx-tools", "status": "open" }] }, "blockedOn": "the user's review and merge of #511", "summary": "Opened #511." }
-{ "tool": "state_stream", "action": "complete", "stream": "mdcx-tools", "pullRequests": [{ "number": 511, "url": "https://github.com/alvis/.agents/pull/511", "repository": "alvis/.agents", "head": "feat/mdcx-tools", "status": "merged", "mergedRevision": "5393cf87" }], "landing": ["#ev-merge"], "promotion": { "mode": "not-required", "evidence": "#ev-merge" }, "summary": "Merged #511." }
+{ "tool": "state_stream", "action": "complete", "stream": "mdcx-tools", "pullRequests": [{ "number": 511, "url": "https://github.com/alvis/.agents/pull/511", "repository": "alvis/.agents", "head": "feat/mdcx-tools", "status": "merged", "mergedRevision": "5393cf87" }], "landing": ["state/001-evidence.mdcx#ev-merge"], "promotion": { "mode": "not-required", "evidence": "state/001-evidence.mdcx#ev-merge" }, "summary": "Merged #511." }
 ```
 
 Check what cites a node before changing it, then change it only if it still holds what was read:
