@@ -1801,8 +1801,9 @@ describe("fn:renderPage new blocks", () => {
 
     expect(html).toContain('data-question-kind="checklist"');
     expect(html).toContain('data-question-id="controls"');
-    // checkboxes, not radios: more than one may be recorded at once
-    expect(html.match(/type="checkbox" name="controls"/g)).toHaveLength(3);
+    // checkboxes, not radios: more than one may be recorded at once, and None is
+    // offered after the board's own three
+    expect(html.match(/type="checkbox" name="controls"/g)).toHaveLength(4);
     expect(html).not.toContain('type="radio" name="controls"');
     expect(html).toContain("<small>Reject stale evidence.</small>");
   });

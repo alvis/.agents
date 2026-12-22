@@ -399,7 +399,7 @@ The `recommendation` is drawn above the options as the board's answer, while the
 
 #### `checklist`
 
-A multi-select question; its answer is a set, joined by `", "`. Takes `options` of `{ value, summary? }`.
+A multi-select question; its answer is a set, joined by `", "`. Takes `options` of `{ value, summary? }`. The renderer adds a **None** option last, so a reader who wants none of them answers `None` rather than leaving the question unanswered; ticking it clears the others and ticking another clears it. A `follow-up` whose whole answer is None, whatever its type, files under _Not requested_. Author one yourself (`None`, `None of these`, `None of them` or `None of the above`) only to give it a `summary`; it then replaces the added one.
 
 #### `scale`
 

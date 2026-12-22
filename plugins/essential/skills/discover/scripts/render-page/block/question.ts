@@ -4,7 +4,7 @@ import { renderTradeoff } from "./tradeoff.ts";
 import { escapeHtml } from "../escape.ts";
 import { requireFreshId, requireFreshRef } from "../id.ts";
 import { defaultsOf, labelsOf, responseAttribute } from "../question.ts";
-import { VERDICT_WORDS } from "../runtime/reply.ts";
+import { NONE, VERDICT_WORDS } from "../runtime/reply.ts";
 import {
   optionalString,
   requireFilledArray,
@@ -202,15 +202,29 @@ export function renderQuestion(
     case "checklist": {
       const { id, head } = openQuestion(block, path, ids, "fieldset");
 
-      return `${head}<div class="choices">${requireFilledArray<Option>(block.options, `${path}.options`)
-        .map((option, index) => {
-          const at = `${path}.options[${index}]`;
-          requireObject<Option>(option, at);
-          const value = requireString(option.value, `${at}.value`);
-          const summary = optionalString(option.summary, `${at}.summary`);
+      const authored: Option[] = requireFilledArray<Option>(
+        block.options,
+        `${path}.options`,
+      ).map((option, index) => {
+        const at = `${path}.options[${index}]`;
+        requireObject<Option>(option, at);
 
-          return `<label class="choice"><input type="checkbox" name="${escapeHtml(id)}" value="${escapeHtml(value)}" /><span><strong>${escapeHtml(value)}</strong>${summary ? `<small>${escapeHtml(summary)}</small>` : ""}</span></label>`;
-        })
+        return {
+          value: requireString(option.value, `${at}.value`),
+          summary: optionalString(option.summary, `${at}.summary`),
+        };
+      });
+      // boxes left empty read as a question nobody answered, so wanting none of
+      // them needs a box of its own
+      const options = authored.some(({ value }) => NONE.test(value))
+        ? authored
+        : [...authored, { value: "None" }];
+
+      return `${head}<div class="choices">${options
+        .map(
+          ({ value, summary }) =>
+            `<label class="choice"><input type="checkbox" name="${escapeHtml(id)}" value="${escapeHtml(value)}" /><span><strong>${escapeHtml(value)}</strong>${summary ? `<small>${escapeHtml(summary)}</small>` : ""}</span></label>`,
+        )
         .join("")}</div></fieldset>`;
     }
     case "scale": {

@@ -22,6 +22,8 @@ Put the solution—the action or outcome—in plain language in each choice titl
 
 For a material decision, identify the recommendation and explain why. Use the tool’s native schema: object options carry tags in their label or first description line; asynchronous string options carry tags in the string itself. When the asynchronous tool permits free text, omit options for an open question. If validation rejects a question, read the direction path in its feedback and correct the payload before presenting it.
 
+End every multi-select question with a `None` option, tagged like the others, so that wanting none of them is an answer and not an unanswered question. When the question is split, every part ends with its own.
+
 | Tag | Use when |
 | --- | --- |
 | `Architectural` | This is the long-term north star, aligned with the system architecture and expected to remain correct as the codebase evolves. |
