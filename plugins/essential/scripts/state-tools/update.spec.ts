@@ -1100,7 +1100,7 @@ describe("fn:stateUpdate", () => {
     const subagent = { role: "subagent", agent: "tech-lead" } as const;
 
     /**
-     * the dependencies of a memory call, whose lease and state-write must never be asked
+     * the dependencies of a memory call, whose lease and writer must never be asked
      * @param tree the state tree
      * @param overrides replaced collaborators
      * @returns the dependencies
@@ -1854,7 +1854,7 @@ describe("fn:stateUpdate", () => {
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
 
-      expect(result.text).toBe("write failed: EIO; not restored: state/journal.mdcx");
+      expect(result.text).toBe(`write failed: EIO; restoring ${journal}: EIO; not restored: state/journal.mdcx`);
     });
 
     it("should label reads after a rollback that left a file written as partly written state", () => {
@@ -2019,7 +2019,7 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toContain("journals.mdcx changed since this call read it");
     });
 
-    describe("through state-write", () => {
+    describe("through the lease-verified writer", () => {
       const acquire = (tree: StateTree): string => {
         const completed = spawnSync(
           "/bin/bash",
@@ -2034,7 +2034,7 @@ describe("fn:stateUpdate", () => {
       const edited = { stream: WORK, doc: "journals.mdcx", ops: [{ replace: "journal-2026-12-01-state-lease", old: "One writer", new: "A single writer" }] };
 
       /**
-       * the real state-write writer, with a hook run before each write
+       * the real writer, with a hook run before each write
        * @param tree the state root
        * @param before runs ahead of each write
        * @returns the dependencies
@@ -2058,7 +2058,7 @@ describe("fn:stateUpdate", () => {
         };
       };
 
-      it("should append an actor and an approval through state-write", () => {
+      it("should append an actor and an approval under the lease", () => {
         const tree = createStateTree();
         const reviewer: NodeInput = { type: "actor", ref: "reviewer", attrs: { party: "agent", capability: "coding:code-quality-critic", role: "Reviewer" } };
         const request: NodeInput = {
@@ -2133,13 +2133,13 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toBe("lease_lost · nothing written: expired. Run state_stream lease ensure, then resend");
     });
 
-    it("should default to the state-write writer for the held token", () => {
+    it("should default to the lease-verified writer for the held token", () => {
       const tree = createStateTree();
       const { writer: _writer, now: _now, ...deps } = depsFor(tree);
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps);
 
-      // no lease file exists in the fixture, so state-write refuses the token before writing
+      // no lease file exists in the fixture, so the writer refuses the token before writing
       expect(result).toEqual({ status: "lease_lost", text: expect.stringMatching(/^lease_lost · nothing written: /) });
     });
   });
@@ -3137,7 +3137,7 @@ describe("fn:stateUpdate", () => {
       expect(lines.slice(verified + 1)).toEqual([]);
     });
 
-    it("should say the checkpoint is marked when state-write reports marking it", () => {
+    it("should say the checkpoint is marked when the writer reports marking it", () => {
       const tree = createStateTree();
       const deps = depsFor(tree);
 

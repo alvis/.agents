@@ -34,17 +34,18 @@ import {
   legacyStreamIssue,
   resolveLink,
 } from "./state-codec.ts";
+import { LeaseWriter } from "./state-tools/lease-write.ts";
 
 import type { DecodedDocument, DecodeResult, StateIssue } from "./state-codec.ts";
 import type { DocumentKind } from "./state-model.ts";
+import type { LeaseTarget } from "./state-tools/lease-write.ts";
+import type { LeaseRecord } from "./state-tools/stream-lease.ts";
 
 /** the checkpoint actions */
 export type Action =
   | "track"
   | "dirty"
   | "complete"
-  | "record-write"
-  | "record-global-write"
   | "turn"
   | "stop";
 interface Checkpoint {
@@ -72,7 +73,7 @@ interface Lease {
 }
 /** what an owner action reads: the work directory, the lease token, and the action's own arguments */
 export interface CheckpointParams {
-  ttlSeconds?: string;
+  ttlSeconds?: number;
   files: string[];
   prompt: string;
   work?: string;
@@ -81,9 +82,17 @@ export interface CheckpointParams {
   reason?: string;
   eventId?: string;
   generation?: number;
-  target?: string;
-  previousHash?: string;
 }
+
+/** a file a write set changes */
+export interface WrittenTarget {
+  readonly target: LeaseTarget;
+  /** the bytes it held before the set, undefined when there was none */
+  readonly previous: string | Uint8Array | undefined;
+}
+
+/** what a write set did to its stream's checkpoint: `untracked` when no registered session owns the lease, `not_material` when it changed no state */
+export type WriteRecord = "pending" | "untracked" | "not_material";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SCHEMA = "state-checkpoint/v1";
@@ -122,8 +131,6 @@ function main(): void {
       "event-id": { type: "string" },
       generation: { type: "string" },
       file: { type: "string", multiple: true },
-      target: { type: "string" },
-      "previous-hash": { type: "string" },
       prompt: { type: "string" },
     },
   });
@@ -137,18 +144,19 @@ function main(): void {
   ) {
     throw new Error("generation must be a nonnegative integer");
   }
+  if (values.ttl !== undefined && !/^[1-9][0-9]*$/.test(values.ttl)) {
+    throw new Error("--ttl must be a positive integer");
+  }
   const options: CheckpointParams = {
     work: values["work-dir"],
     token: values.token ?? process.env.ESSENTIAL_LEASE_TOKEN,
-    ttlSeconds: values.ttl,
+    ttlSeconds: values.ttl === undefined ? undefined : Number(values.ttl),
     session: values.session,
     reason: values.reason,
     eventId: values["event-id"],
     generation:
       values.generation === undefined ? undefined : Number(values.generation),
     files: values.file ?? [],
-    target: values.target,
-    previousHash: values["previous-hash"],
     prompt: values.prompt ?? join(ROOT, "hooks", "STOP.md"),
   };
   if (action === "stop" || action === "turn") runHookAction(action, options);
@@ -161,15 +169,15 @@ function usage(): string {
 owner actions:
   track | dirty | complete
 
-internal actions:
-  record-write | record-global-write | turn | stop
+hook actions:
+  turn | stop
 
 See directions/checkpoint.md for action-specific arguments.`;
 }
 
 /**
  * runs one owner action of the checkpoint protocol
- * @param action `track`, `dirty`, `complete`, or an internal write record
+ * @param action `track`, `dirty`, or `complete`
  * @param options the work directory, lease token, session, and the action's arguments
  * @returns the record's status and generation
  */
@@ -179,42 +187,7 @@ export function runOwnerAction(action: Action, options: CheckpointParams): objec
   const work = realpathSync(suppliedWork);
   const token = requireString(options.token, "--token");
   const lease = readHeldLease(work, token);
-  let session = options.session;
-  if (action === "record-write" || action === "record-global-write") {
-    const target = requireString(options.target, "--target");
-    if (
-      action === "record-write" &&
-      (target.startsWith("artifacts/") ||
-        target.startsWith("state/checkpoints/") ||
-        target === "lease.json")
-    ) {
-      return { status: "not_material" };
-    }
-    const folder = join(work, "state", "checkpoints");
-    rejectSymlinks(folder);
-    const records = existsSync(folder)
-      ? readdirSync(folder)
-          .filter((p) => /^[0-9a-f]{64}\.json$/.test(p))
-          .map((p) =>
-            loadRecord(
-              work,
-              readStringField(readObject(join(folder, p)), "session_id"),
-            ),
-          )
-          .filter(
-            (record): record is WorkRecord =>
-              record !== undefined &&
-              record.owner_session === lease.ownerSession &&
-              record.lease_token_sha256 === lease.tokenHash,
-          )
-      : [];
-    const [owner, ...others] = records;
-    if (!owner) return { status: "untracked" };
-    if (others.length)
-      throw new Error("one runtime session must own this lease's checkpoint");
-    session = owner.session_id;
-  }
-  const runtimeSession = requireString(session, "--session");
+  const runtimeSession = requireString(options.session, "--session");
   let record = loadRecord(work, runtimeSession);
   if (action === "track") {
     // reacquisition preserves pending work and monotonically increasing generations.
@@ -234,35 +207,11 @@ export function runOwnerAction(action: Action, options: CheckpointParams): objec
     throw new Error(
       "register this runtime session with track before recording work",
     );
-  } else if (
-    action === "dirty" ||
-    action === "record-write" ||
-    action === "record-global-write"
-  ) {
-    if (action === "dirty")
-      record = markDirty(work, record, {
-        reason: requireString(options.reason, "--reason"),
-        eventId: options.eventId,
-      });
-    else if (action === "record-global-write") {
-      record = markDirty(work, record, {
-        reason: `global state changed: ${requireString(options.target, "--target")}`,
-      });
-    } else {
-      const target = requireString(options.target, "--target");
-      resolveWorkPath(work, target);
-      record = markDirty(work, record, {
-        reason: `canonical state changed: ${target}`,
-        target,
-      });
-      // a journal write may itself be the first material action in an idle turn.
-      if (
-        target === relative(work, resolveJournalPath(work)) &&
-        record.generation === record.checkpoint.generation + 1
-      ) {
-        record.journal_before = options.previousHash || undefined;
-      }
-    }
+  } else if (action === "dirty") {
+    record = markDirty(work, record, {
+      reason: requireString(options.reason, "--reason"),
+      eventId: options.eventId,
+    });
   } else if (action === "complete") {
     if (record.generation !== options.generation) {
       throw new Error(
@@ -277,7 +226,8 @@ export function runOwnerAction(action: Action, options: CheckpointParams): objec
         "state/journal.mdcx",
         journal,
         "state.mdcx",
-        ...record.targets,
+        // a document a rolled-back write set created is gone, so nothing of it is left to acknowledge
+        ...record.targets.filter((target) => existsSync(join(work, target))),
         ...options.files,
       ]),
     ].sort();
@@ -301,7 +251,7 @@ export function runOwnerAction(action: Action, options: CheckpointParams): objec
       overview_row_sha256: hashBytes(JSON.stringify(rows[0])),
     };
   }
-  saveRecord(work, token, record, options.ttlSeconds);
+  saveRecord(new LeaseWriter({ workDirectory: work, token, ttl: options.ttlSeconds }), record);
   return {
     status:
       record.generation === record.checkpoint.generation
@@ -310,6 +260,72 @@ export function runOwnerAction(action: Action, options: CheckpointParams): objec
     generation: record.generation,
     work_id: record.work_id,
   };
+}
+
+/**
+ * marks the checkpoint of the registered session that holds the lease: one generation for the whole set, naming every state document it changes
+ * @param writer the lease writer the set goes through
+ * @param lease the lease the set is written under
+ * @param changes the files the set changes, whether or not each is on disk yet
+ * @returns what the set did to the checkpoint
+ * @throws {Error} when the record is invalid or cannot be saved, or two sessions claim the lease
+ */
+export function recordWrites(
+  writer: LeaseWriter,
+  lease: LeaseRecord,
+  changes: readonly WrittenTarget[],
+): WriteRecord {
+  const { work } = writer;
+  const material = changes.filter(
+    ({ target: { scope, path } }) =>
+      scope === "state" ||
+      !(
+        path.startsWith("artifacts/") ||
+        path.startsWith("state/checkpoints/") ||
+        path === "lease.json"
+      ),
+  );
+  if (!material.length) return "not_material";
+  const folder = join(work, "state", "checkpoints");
+  rejectSymlinks(folder);
+  const [owner, ...others] = (existsSync(folder) ? readdirSync(folder) : [])
+    .filter((name) => /^[0-9a-f]{64}\.json$/.test(name))
+    .map((name) =>
+      loadRecord(
+        work,
+        readStringField(readObject(join(folder, name)), "session_id"),
+      ),
+    )
+    .filter(
+      (record): record is WorkRecord =>
+        record !== undefined &&
+        record.owner_session === lease.owner_session &&
+        record.lease_token_sha256 === lease.token_sha256,
+    );
+  if (!owner) return "untracked";
+  if (others.length)
+    throw new Error("one runtime session must own this lease's checkpoint");
+  // a project-relative path is not a checkpoint file, so a global write only advances the generation
+  const targets = material.flatMap(({ target: { scope, path } }) =>
+    scope === "work" ? [path] : [],
+  );
+  for (const target of targets) resolveWorkPath(work, target);
+  const record = markDirty(work, owner, {
+    reason: `state changed: ${material.map(({ target }) => target.path).join(", ")}`,
+    targets,
+  });
+  const journal = relative(work, resolveJournalPath(work));
+  const appended = material.find(
+    ({ target }) => target.scope === "work" && target.path === journal,
+  );
+  // a journal write may itself be the first material action in an idle turn
+  if (appended && record.generation === record.checkpoint.generation + 1)
+    record.journal_before =
+      appended.previous === undefined
+        ? undefined
+        : hashBytes(Buffer.from(appended.previous));
+  saveRecord(writer, record);
+  return "pending";
 }
 
 function runHookAction(
@@ -403,7 +419,7 @@ function runHookAction(
 function markDirty(
   work: string,
   record: WorkRecord,
-  change: { reason: string; eventId?: string; target?: string },
+  change: { reason: string; eventId?: string; targets?: readonly string[] },
 ): WorkRecord {
   if (change.eventId && record.last_event === change.eventId) return record;
   const isCurrent = record.generation === record.checkpoint.generation;
@@ -415,10 +431,7 @@ function markDirty(
     journal_before: isCurrent
       ? readFileHash(resolveJournalPath(work))
       : record.journal_before,
-    targets:
-      change.target && !targets.includes(change.target)
-        ? [...targets, change.target]
-        : targets,
+    targets: [...new Set([...targets, ...(change.targets ?? [])])],
     reason: change.reason,
     last_event: change.eventId,
   };
@@ -492,32 +505,19 @@ function loadRecord(work: string, session: string): WorkRecord | undefined {
   };
 }
 
-function saveRecord(
-  work: string,
-  token: string,
-  record: WorkRecord,
-  ttlSeconds?: string,
-): void {
-  const result = spawnSync(
-    join(ROOT, "scripts", "state-write"),
-    [
-      "--work-dir",
-      work,
-      "--target",
-      relative(work, resolveRecordPath(work, record.session_id)),
-      ...(ttlSeconds === undefined ? [] : ["--ttl", ttlSeconds]),
-    ],
+function saveRecord(writer: LeaseWriter, record: WorkRecord): void {
+  const result = writer.write(
     {
-      input: `${JSON.stringify(record)}\n`,
-      encoding: "utf8",
-      // the token rides the environment, which only this user can read, never the command line every local `ps` shows
-      env: { ...process.env, ESSENTIAL_LEASE_TOKEN: token },
+      scope: "work",
+      path: relative(
+        writer.work,
+        resolveRecordPath(writer.work, record.session_id),
+      ),
     },
+    `${JSON.stringify(record)}\n`,
   );
-  if (result.status !== 0)
-    throw new Error(
-      `checkpoint write failed: ${result.stderr || result.stdout}`,
-    );
+  if (result.status !== "written")
+    throw new Error(`checkpoint write failed: ${JSON.stringify(result)}`);
 }
 
 function resolveJournalPath(work: string): string {
@@ -673,8 +673,6 @@ function isAction(value: string | undefined): value is Action {
     value === "track" ||
     value === "dirty" ||
     value === "complete" ||
-    value === "record-write" ||
-    value === "record-global-write" ||
     value === "turn" ||
     value === "stop"
   );

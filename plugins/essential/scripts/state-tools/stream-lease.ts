@@ -21,6 +21,9 @@ export const GUARD_SECONDS = 60;
 /** the lifetime of a lease in seconds: long enough to span a working turn, short enough that a crashed session frees the stream */
 export const TTL_SECONDS = 1800;
 
+/** the age in seconds at which a write renews the heartbeat: half of `GUARD_SECONDS`, so a holder that keeps writing never looks stale to a restart check, while one call's many files renew the lease once */
+export const HEARTBEAT_SECONDS = GUARD_SECONDS / 2;
+
 /** how long a renewal waits for a busy guard, in milliseconds: the guard is held for a few file operations, so a second spans many holders */
 const GUARD_WAIT_MS = 1000;
 
@@ -197,6 +200,20 @@ export class SessionLeases {
   }
 
   /**
+   * keeps a held lease from lapsing under a run of writes: renews it once its heartbeat has aged {@link HEARTBEAT_SECONDS}, or half of a shorter lifetime, or when it grants another lifetime than this holder's; a fresher one is left as it is
+   * @param work absolute work directory
+   * @param workId the stream
+   * @param record the lease on file, already judged held and unexpired
+   * @returns how it ended
+   */
+  keep(work: string, workId: string, record: LeaseRecord): LeaseOutcome {
+    const age = this.#epoch() - record.heartbeat_epoch;
+    const fresh = age >= 0 && age < Math.min(HEARTBEAT_SECONDS, this.#ttl / 2) && record.expires_at_epoch === record.heartbeat_epoch + this.#ttl;
+
+    return fresh ? { status: "held", record, acquired: false } : this.renew(work, workId);
+  }
+
+  /**
    * replaces a lease another session left: an expired one, an unreadable one older than a lease lifetime, or, for a restarted stream tool, its own session's lease once the server process it recorded is gone and the heartbeat is stale; never a live lease of anyone else, and never a restart reclaim from the command line. The caller journals the returned `previous` or `replaced`.
    * @param work absolute work directory
    * @param workId the stream
@@ -301,7 +318,7 @@ export class SessionLeases {
   }
 
   /**
-   * hands the token to a writer inside this process; the one place a token leaves the holder, and only toward `state-write`
+   * hands the token to a writer inside this process; the one place a token leaves the holder, and only toward the lease-verified writer
    * @param workId the stream
    * @param work absolute work directory
    * @returns the token while the file still names this session as holder, else undefined

@@ -276,7 +276,7 @@ const EXIT_CODES = {
 } as const satisfies Record<CheckVerdict["status"], number>;
 
 const USAGE =
-  "usage: state-codec.ts check <state-relative path> --state-root <dir> [--registry-file <root state.mdcx source>] < content\nexit 0 valid, 1 invalid, 2 usage, 6 legacy_stream\n";
+  "usage: state-codec.ts check <state-relative path> --state-root <dir> < content\nexit 0 valid, 1 invalid, 2 usage, 6 legacy_stream\n";
 
 if (import.meta.main) {
   const parsed = (() => {
@@ -285,7 +285,6 @@ if (import.meta.main) {
         allowPositionals: true,
         options: {
           "state-root": { type: "string" },
-          "registry-file": { type: "string" },
         },
       });
     } catch {
@@ -294,17 +293,13 @@ if (import.meta.main) {
   })();
   const [command, path, ...rest] = parsed?.positionals ?? [];
   const stateRoot = parsed?.values["state-root"];
-  const registryFile = parsed?.values["registry-file"];
 
   if (command !== "check" || !path || rest.length || !stateRoot) {
     process.stderr.write(USAGE);
     process.exit(2);
   }
 
-  const verdict = checkDocument(path, readFileSync(0, "utf8"), {
-    stateRoot,
-    ...(registryFile && { registry: readFileSync(registryFile, "utf8") }),
-  });
+  const verdict = checkDocument(path, readFileSync(0, "utf8"), { stateRoot });
 
   process.stdout.write(`${JSON.stringify(verdict)}\n`);
   process.exit(EXIT_CODES[verdict.status]);

@@ -6,7 +6,9 @@ import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { claimGuard, GUARD_SECONDS, SessionLeases, TTL_SECONDS } from "./stream-lease.ts";
+import { claimGuard, GUARD_SECONDS, HEARTBEAT_SECONDS, SessionLeases, TTL_SECONDS } from "./stream-lease.ts";
+
+import type { LeaseRecord } from "./stream-lease.ts";
 
 const roots: string[] = [];
 const script = resolve(import.meta.dirname, "..", "state-lease");
@@ -108,6 +110,29 @@ describe("class:SessionLeases one implementation", () => {
     expect(cli(other, "status", "--token", token).reply.status).toBe("held");
     expect(cli(other, "release", "--token", token).reply.status).toBe("released");
     expect(readdirSync(other)).toEqual([]);
+  });
+
+  it.each([
+    ["leaves a fresh heartbeat alone", TTL_SECONDS, TTL_SECONDS, HEARTBEAT_SECONDS - 1, false],
+    ["renews one that has aged", TTL_SECONDS, TTL_SECONDS, HEARTBEAT_SECONDS, true],
+    ["renews a short lease at half its lifetime", 20, 20, 10, true],
+    ["renews one granting another lifetime than the writer's", TTL_SECONDS, 60, 1, true],
+    ["renews one a clock set back left in the future", TTL_SECONDS, TTL_SECONDS, -5, true],
+  ])("should keep a held lease so that it %s", (_, granted, ttl, age, renews) => {
+    const work = workDirectory();
+    const owner = new SessionLeases("s1", "main", () => NOW, granted);
+
+    owner.ensure(work, "demo");
+
+    const at = EPOCH + age;
+    const writer = new SessionLeases("", "", () => new Date(at * 1000), ttl);
+
+    writer.adopt("demo", owner.reveal("demo") as string);
+
+    const kept = writer.keep(work, "demo", record(work) as LeaseRecord);
+
+    expect(kept).toMatchObject({ status: "held", acquired: false, record: { heartbeat_epoch: renews ? at : EPOCH } });
+    expect(record(work)).toMatchObject({ heartbeat_epoch: renews ? at : EPOCH, expires_at_epoch: renews ? at + ttl : EPOCH + granted });
   });
 
   it("should refuse to renew an expired lease and revive it only through ensure", () => {

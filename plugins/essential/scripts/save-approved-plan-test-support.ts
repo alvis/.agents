@@ -200,7 +200,7 @@ export function canonicalBytes(sandbox: Sandbox): Record<string, string | null> 
 }
 
 /**
- * copies the saver beside a state-write that, after each real write, overwrites every FREEZE_INPUTS path (newline-separated) and fails once after its first write to FAIL_AFTER_TARGET
+ * copies the saver beside a writer that, after each real write, overwrites every FREEZE_INPUTS path (newline-separated) and fails once after its first write to FAIL_AFTER_TARGET; artifacts reach it as the `state-write` command, documents in the transaction's process
  * @param sandbox the sandbox receiving the intercepting scripts
  * @returns the intercepting saver's path; run it with REAL_SCRIPTS set to the real scripts directory
  */
@@ -217,25 +217,43 @@ exec "$REAL_SCRIPTS/${command}" "$@"
 `);
     chmodSync(path, 0o755);
   }
-  // the transaction resolves state-write beside itself, so a copy bound to the real codec reaches the intercepting writer
+  // the transaction imports its writer, so a copy bound to the other real modules reaches an intercepting one
   const transaction = resolve(directory, "state-transaction.ts");
-  writeFileSync(transaction, readFileSync(resolve(scripts, "state-transaction.ts"), "utf8").replaceAll('"./state-codec.ts"', JSON.stringify(resolve(scripts, "state-codec.ts"))));
+  const real = (module: string): string => JSON.stringify(resolve(scripts, module));
+  writeFileSync(
+    transaction,
+    readFileSync(resolve(scripts, "state-transaction.ts"), "utf8").replaceAll('"./state-codec.ts"', real("state-codec.ts")).replaceAll('"./state-checkpoint.ts"', real("state-checkpoint.ts")).replaceAll('"./state-tools/lease-write.ts"', '"./intercepted-writer.ts"'),
+  );
   chmodSync(transaction, 0o755);
+  writeFileSync(resolve(directory, "intercepted-writer.ts"), `import { existsSync, writeFileSync } from "node:fs";
+
+import { LeaseWriter as RealWriter } from ${real("state-tools/lease-write.ts")};
+
+export class LeaseWriter extends RealWriter {
+  write(...args: Parameters<RealWriter["write"]>): ReturnType<RealWriter["write"]> {
+    const result = super.write(...args);
+    const flag = import.meta.filename + ".failed";
+
+    for (const path of (process.env.FREEZE_INPUTS ?? "").split("\\n").filter(Boolean)) writeFileSync(path, "changed after staging\\n");
+
+    // the first write to the target replaces it, then fails as a failed checkpoint record would; its restore then succeeds
+    if (args[0].path === process.env.FAIL_AFTER_TARGET && !existsSync(flag)) {
+      writeFileSync(flag, "");
+
+      throw new Error("the checkpoint record failed");
+    }
+
+    return result;
+  }
+}
+`);
   const writer = resolve(directory, "state-write");
   writeFileSync(writer, `#!/usr/bin/env bash
 set -euo pipefail
-args=("$@")
-target=""
-while [[ $# -gt 0 ]]; do
-  if [[ "$1" == --target ]]; then target="$2"; break; fi
-  shift
-done
-"$REAL_SCRIPTS/state-write" "\${args[@]}"
+"$REAL_SCRIPTS/state-write" "$@"
 while IFS= read -r path; do
   [[ -z "$path" ]] || printf 'changed after staging\\n' > "$path"
 done <<<"\${FREEZE_INPUTS:-}"
-# the first write to the target replaces it, then fails as a failed checkpoint record would; its restore then succeeds
-if [[ "$target" == "\${FAIL_AFTER_TARGET:-}" && ! -e "$0.failed" ]]; then : > "$0.failed"; exit 1; fi
 `);
   chmodSync(writer, 0o755);
 

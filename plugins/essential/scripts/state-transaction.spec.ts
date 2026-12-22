@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -12,6 +14,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { runOwnerAction } from "./state-checkpoint.ts";
 import { decodeDocument, encodeDocument } from "./state-codec.ts";
 import {
   commitStateTransaction,
@@ -361,7 +364,7 @@ describe("fn:commitStateTransaction", () => {
         rmSync(join(tree.root, operation.path), { force: true });
       else tree.write(operation.path, operation.content);
 
-      // state-write replaces its target, then its checkpoint record can still fail
+      // the writer replaces its target, then its checkpoint record can still fail
       return operation.path === root && !("restore" in operation)
         ? { status: "failed", detail: "invalid checkpoint record" }
         : { status: "written" };
@@ -404,6 +407,25 @@ describe("fn:commitStateTransaction", () => {
 
     expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO: copy failed midway", unrestored: [] });
     expect({ root: tree.read(root), unresolved: tree.read(unresolved) }).toEqual(before);
+  });
+
+  it("should still name the failed write and its path when the disk then refuses to read it", () => {
+    const tree = createStateTree();
+    const before = tree.read(unresolved);
+    const { writer } = recordingWriter(tree, (operation) => {
+      if (operation.path !== root) return undefined;
+
+      chmodSync(join(tree.root, root), 0o000);
+
+      return { status: "failed", detail: "EIO; its previous bytes are kept at /tmp/state.mdcx.backup" };
+    });
+
+    onTestFinished(() => chmodSync(join(tree.root, root), 0o644));
+
+    const outcome = commitStateTransaction({ workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer });
+
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: `EIO; its previous bytes are kept at /tmp/state.mdcx.backup; restoring ${root}: EIO; its previous bytes are kept at /tmp/state.mdcx.backup`, unrestored: [root] });
+    expect(tree.read(unresolved)).toBe(before);
   });
 
   it("should leave a target another writer changed in place, rolling back only the earlier writes", () => {
@@ -466,10 +488,10 @@ describe("fn:commitStateTransaction", () => {
       if (operation.path !== "actors.mdcx" || operation.restore !== true) return undefined;
 
       restores.push(operation.expected);
-      // another stream amends the shared actors after the guard read them and before state-write starts
+      // another stream amends the shared actors after the guard read them and before its write starts
       tree.write("actors.mdcx", other);
 
-      // as state-write's --expect-sha256 does, a target holding other bytes is left alone
+      // as the lease-verified writer does, a target holding other bytes is left alone
       return operation.expected === sha256(other) ? undefined : { status: "stale", detail: "actors.mdcx changed" };
     });
 
@@ -481,7 +503,7 @@ describe("fn:commitStateTransaction", () => {
     });
 
     expect(restores).toEqual([sha256(amended)]);
-    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO", unrestored: ["actors.mdcx"] });
+    expect(outcome).toEqual({ status: "rolled_back", failed: root, detail: "EIO; restoring actors.mdcx: actors.mdcx changed", unrestored: ["actors.mdcx"] });
     expect(tree.read("actors.mdcx")).toBe(other);
   });
 
@@ -569,7 +591,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "rolled_back",
       failed: root,
-      detail: "invalid checkpoint record",
+      detail: `invalid checkpoint record; restoring ${root}: busy`,
       unrestored: [root],
     });
     expect(tree.read(root)).toBe(STAGED.get(root));
@@ -605,14 +627,16 @@ describe("fn:commitStateTransaction", () => {
     expect(calls).toEqual([decision, retrospective, decisions, "journals.mdcx", root]);
   });
 
-  it("should report a path whose prior bytes could not be restored", () => {
+  it("should report a path whose prior bytes could not be restored, and where they are kept", () => {
     const tree = createStateTree();
     let failures = 0;
-    const { writer } = recordingWriter(tree, (write) =>
-      write.path === root || (write.path === unresolved && failures++ > 0)
-        ? { status: "failed", detail: "disk full" }
-        : undefined,
-    );
+    const { writer } = recordingWriter(tree, (write) => {
+      if (write.path === root) return { status: "failed", detail: "disk full" };
+
+      return write.path === unresolved && failures++ > 0
+        ? { status: "failed", detail: "EIO; its previous bytes are kept at /tmp/unresolved.mdcx.backup" }
+        : undefined;
+    });
 
     const outcome = commitStateTransaction({
       workDirectory: join(tree.root, work),
@@ -624,7 +648,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "rolled_back",
       failed: root,
-      detail: "disk full",
+      detail: `disk full; restoring ${unresolved}: EIO; its previous bytes are kept at /tmp/unresolved.mdcx.backup`,
       unrestored: [unresolved],
     });
   });
@@ -656,7 +680,7 @@ describe("fn:commitStateTransaction", () => {
       expect(outcome).toEqual({
         status: "rolled_back",
         failed: root,
-        detail: "disk full",
+        detail: `disk full; restoring ${decision}: ${removal.detail}`,
         unrestored: [decision],
       });
       expect(existsSync(join(tree.root, decision))).toBe(true);
@@ -686,7 +710,7 @@ describe("fn:commitStateTransaction", () => {
     expect(outcome).toEqual({
       status: "rolled_back",
       failed: root,
-      detail: "disk full",
+      detail: `disk full; restoring ${unresolved}: Error: spawn failed`,
       unrestored: [unresolved],
     });
     expect(existsSync(join(tree.root, decision))).toBe(false);
@@ -794,14 +818,14 @@ describe("cmd:state-transaction", () => {
     };
   };
 
-  it("should commit through the lease-verified state-write", () => {
+  it("should commit under the lease", () => {
     const tree = createStateTree();
 
     const result = run(tree, acquireLease(tree));
 
     expect(result).toEqual({
       exitCode: 0,
-      // no session registered for the stream, so state-write marks no checkpoint
+      // no session registered for the stream, so no checkpoint is marked
       outcome: { status: "committed", written: [decision, unresolved, root], marked: false },
     });
     expect(tree.read(root)).toBe(STAGED.get(root));
@@ -943,29 +967,69 @@ describe("cmd:state-transaction --check", () => {
 });
 
 describe("fn:stateWriter", () => {
+  /** registers a runtime session as the lease's checkpoint owner and reads its record */
+  const tracked = (tree: StateTree) => {
+    const workDirectory = join(tree.root, work);
+    const token = acquireLease(tree);
+    const session = "runtime-1";
+    const file = join(workDirectory, "state/checkpoints", `${createHash("sha256").update(session).digest("hex")}.json`);
+
+    runOwnerAction("track", { work: workDirectory, token, session, files: [], prompt: "" });
+
+    return { workDirectory, token, session, record: () => JSON.parse(readFileSync(file, "utf8")) as { generation: number; targets: string[] } };
+  };
+
+  it("should mark the checkpoint once for a whole set, naming each document it changes", () => {
+    const tree = createStateTree();
+    const { workDirectory, token, record } = tracked(tree);
+
+    const outcome = commitStateTransaction({ workDirectory, token, documents: new Map([...STAGED, [`${work}/goal.mdcx`, tree.read(`${work}/goal.mdcx`)]]) });
+
+    expect(outcome).toMatchObject({ status: "committed", marked: true });
+    expect(record().generation).toBe(1);
+    expect(record().targets.toSorted()).toEqual(["decisions/new-call.mdcx", "state.mdcx", "state/unresolved.mdcx"]);
+  });
+
+  it("should leave the obligation of a set cut short, whose undone document no longer blocks its acknowledgement", () => {
+    const tree = createStateTree();
+    const { workDirectory, token, session, record } = tracked(tree);
+    const write = stateWriter(workDirectory, token, { changes: [...STAGED.keys()].map((path) => ({ target: { scope: "work", path: path.slice(work.length + 1) }, previous: undefined })) });
+
+    const outcome = commitStateTransaction({
+      workDirectory,
+      token,
+      documents: STAGED,
+      writer: (operation) => (operation.path === root ? { status: "failed", detail: "the volume went away" } : write(operation)),
+    });
+
+    expect(outcome).toMatchObject({ status: "rolled_back", unrestored: [] });
+    expect(record()).toMatchObject({ generation: 1, targets: expect.arrayContaining(["decisions/new-call.mdcx"]) });
+
+    const event = tree.read(`${work}/state/journal.mdcx`).replace(/summary: /, "summary: Recovered. ");
+
+    tree.write(`${work}/state/journal.mdcx`, event);
+    expect(runOwnerAction("complete", { work: workDirectory, token, session, generation: 1, files: [], prompt: "" })).toMatchObject({ status: "current" });
+  });
+
   /** a tree whose root registers task-NEW and holds a child depending on it, plus a staged root dropping it */
   const dependentTree = () => {
     const tree = createStateTree();
     tree.write(root, edit("stream", ":: state:task {status: superseded", NEW_TASK));
     tree.write(child, DEPENDENT_CHILD);
-    const registryFile = join(
-      stagingDirectory(new Map([["state.mdcx", example("stream")]])),
-      "state.mdcx",
-    );
 
-    return { tree, registryFile };
+    return { tree, registry: example("stream") };
   };
 
   it("should check a forward write against the staged root registry", () => {
-    const { tree, registryFile } = dependentTree();
-    const writer = stateWriter(join(tree.root, work), acquireLease(tree), { registryFile });
+    const { tree, registry } = dependentTree();
+    const writer = stateWriter(join(tree.root, work), acquireLease(tree), { registry });
 
     expect(writer({ path: child, content: DEPENDENT_CHILD }).status).toBe("failed");
   });
 
   it("should restore prior bytes against the work root on disk, not the staged registry", () => {
-    const { tree, registryFile } = dependentTree();
-    const writer = stateWriter(join(tree.root, work), acquireLease(tree), { registryFile });
+    const { tree, registry } = dependentTree();
+    const writer = stateWriter(join(tree.root, work), acquireLease(tree), { registry });
 
     expect(writer({ path: child, content: DEPENDENT_CHILD, restore: true })).toEqual({
       status: "written",
