@@ -52,7 +52,7 @@ A hand-off sends one bounded mission capsule — objective, acceptance criteria,
 ```text
 generalist-engineer -> code-quality-critic: implementation complete, before commit
 code-quality-critic -> generalist-engineer: gate failure, with findings
-code-quality-critic -> tech-lead: gate pass, or two rounds exhausted
+code-quality-critic -> tech-lead: gate pass, or review rounds exhausted
 testing-evangelist -> generalist-engineer: coverage gap found during implementation
 ```
 
