@@ -665,6 +665,16 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     expect([existsSync(join(work(where), "lease.json")), readFileSync(join(work(where), "state/journal.mdcx"), "utf8")]).toEqual([false, journal]);
   });
 
+  it("should preview a keyed update and leave its key unspent, with the stream named or left to the open one", async () => {
+    const { call } = await inProcess(fixture());
+    const args = { idempotencyKey: crypto.randomUUID(), ops: [{ record: "sync", subject: "release", summary: "Previewed" }] };
+    await call({ name: "state_stream", args: { stream: WORK, action: "open" }, caller: main });
+    for (const stream of [undefined, WORK]) {
+      expect(status(await call({ name: "state_update", args: { ...args, ...(stream && { stream }), dryRun: true }, caller: main }))).toMatchObject({ code: "dry_run", effect: "preview" });
+    }
+    expect(status(await call({ name: "state_update", args: { ...args, stream: WORK }, caller: main }))).toMatchObject({ code: "ok", effect: "committed" });
+  });
+
   it("should report a live lease held elsewhere and not take it", async () => {
     const where = fixture();
     const { call } = await inProcess(where);

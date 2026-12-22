@@ -157,13 +157,14 @@ export function createStateServer(options: StateServerOptions = {}): McpServer {
           stateUpdate(located.root, payload, { caller: session.caller, staged, lease, citing: (opened, refs, depth) => citingNodes(opened, refs, depth) }));
         return reply({ ...result, text: session.leases.scrub(result.text) }, true);
       };
-      if (args.idempotencyKey && !args.stream) return serializeReply(refused("Name the stream explicitly so the request survives a restart"));
+      if (args.idempotencyKey && !args.stream && !input.dryRun) return serializeReply(refused("Name the stream explicitly so the request survives a restart"));
       if (!input.dryRun && input.stream && input.ops?.some(op => isIntent(op) || "append" in op || "insert" in op) && !args.idempotencyKey)
         return serializeReply(refused("Supply a fresh idempotencyKey UUID before appending. Reuse it with identical arguments after a lost reply"));
       // advisory mode runs every unrecorded call as the main agent's, so its keyed writes share one restart-stable owner
       const owner = record?.role === "main" && record.session ? [record.cwd ?? project ?? cwd, record.session] : record === undefined && !enforced && args.idempotencyKey ? [project ?? cwd, "advisory"] : undefined;
       if (!owner || !input.stream || input.dryRun) {
-        if (args.idempotencyKey) return serializeReply(refused("Keyed writes require an authenticated main session and stream"));
+        // a dry run writes nothing, so a key sent with it has nothing to protect
+        if (args.idempotencyKey && !input.dryRun) return serializeReply(refused("Keyed writes require an authenticated main session and stream"));
         return serializeReply(args.replay ? refused("Replay requires the original authenticated main session") : execute(input));
       }
       // serialized after the replay wrapper, so the request ID and replay flags reach the status line

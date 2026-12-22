@@ -73,7 +73,7 @@ Generic ops, each of which may name its own `doc` and `slug`:
 
 | Op | Effect |
 | --- | --- |
-| `{ set: '<ref>.<attribute>' \| '@<attribute>', to, expect? }` | Sets a node attribute or a front-matter key; a value differing from `expect` makes the call `stale` |
+| `{ set: '<ref>.<attribute>' \| '@<attribute>', to, expect? }` | Sets a node attribute or a front-matter key; a value differing from `expect` makes the call `stale`. Moving a task out of `blocked` also removes its `unblock` |
 | `{ replace: '<ref>' \| '<ref>.body', old, new }` | Replaces text that occurs exactly once in the node |
 | `{ insert: node, before? \| after? }` | Inserts a node next to a ref |
 | `{ append: node, section? }` | Appends a node at the end of a section, default the document |

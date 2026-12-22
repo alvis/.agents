@@ -433,6 +433,8 @@ interface Call {
   readonly approval: boolean;
   /** whether a `state_stream` phase move sends the call, so its ops may write the lifecycle keys */
   readonly lifecycle: boolean;
+  /** the `<ref>.unblock` attributes the call's own ops set, which a status op leaves to them */
+  readonly unblocks: ReadonlySet<string>;
 }
 
 /** attributes an op wrote whose locators need receipt hashes */
@@ -735,7 +737,7 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
     throw new Halt({ status: "legacy_stream", text: `legacy Markdown stream: ${legacyStreamIssue(legacy).message}` });
   }
 
-  return callOf(session, resolved.scope, deps);
+  return callOf(session, resolved.scope, input.ops, deps);
 }
 
 /**
@@ -754,17 +756,18 @@ function openMemory(root: string, input: StateUpdateInput, agent: string, deps: 
 
   if (hazard !== undefined) throw new Halt({ status: "refused", text: `refused · ${NOTHING_WRITTEN}: ${hazard}` });
 
-  return { ...callOf(openSession(root), posix.dirname(memoryPath(agent)), deps), memory: agent };
+  return { ...callOf(openSession(root), posix.dirname(memoryPath(agent)), input.ops, deps), memory: agent };
 }
 
 /**
  * opens an empty working set
  * @param session the state root
  * @param scope the folder the call writes in
+ * @param ops the call's ops
  * @param deps the clock
  * @returns the working set
  */
-function callOf(session: StateSession, scope: string, deps: UpdateDeps): Call {
+function callOf(session: StateSession, scope: string, ops: StateUpdateInput["ops"], deps: UpdateDeps): Call {
   return {
     session,
     scope,
@@ -783,6 +786,7 @@ function callOf(session: StateSession, scope: string, deps: UpdateDeps): Call {
     now: deps.now?.() ?? new Date(),
     approval: deps.approval === true,
     lifecycle: deps.lifecycle === true,
+    unblocks: new Set(ops.flatMap((op) => ("set" in op && op.set.endsWith(".unblock") ? [op.set] : []))),
   };
 }
 
@@ -2057,12 +2061,15 @@ function setStep(
     };
   }
 
+  // only a blocked task may hold a condition that unblocks it, so the op that ends the block ends that too
+  const unblocked = node.type === "task" && key === "status" && value !== "blocked" && node.attributes?.unblock !== undefined && !call.unblocks.has(`${ref}.unblock`);
+
   return {
-    edits: [{ action: "setAttribute", target, key, value: value as never }],
+    edits: [{ action: "setAttribute", target, key, value: value as never }, ...(unblocked ? [{ action: "deleteAttribute", target, key: "unblock" } as const] : [])],
     ...(holdsUri(value) ? { fills: [{ path: draft.path, ...(ref === undefined ? {} : { ref }), keys: [key] }] } : {}),
     applied: {
       ...(ref === undefined ? {} : { ref }),
-      change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}`,
+      change: `${op.set.replace(/^@/, "")} → ${shown(op.to)}${unblocked ? `, ${ref}.unblock → absent` : ""}`,
       cites: ref !== undefined,
       added: false,
     },
