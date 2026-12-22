@@ -75,7 +75,6 @@ class StateWriteHarness {
     token: string,
     target: string,
     content = "content\n",
-    env: NodeJS.ProcessEnv = process.env,
     args: readonly string[] = [],
   ) {
     const completed = spawnSync(
@@ -90,7 +89,7 @@ class StateWriteHarness {
         target,
         ...args,
       ],
-      { encoding: "utf8", input: content, env },
+      { encoding: "utf8", input: content },
     );
     return {
       exitCode: completed.status ?? 1,
@@ -100,16 +99,6 @@ class StateWriteHarness {
       >,
       stderr: completed.stderr,
     };
-  }
-  // Puts fake commands first on PATH; each maps a name to its bash body.
-  withFakeCommands(commands: Record<string, string>): NodeJS.ProcessEnv {
-    const bin = resolve(this.root, "bin");
-    mkdirSync(bin, { recursive: true });
-    for (const [name, body] of Object.entries(commands))
-      writeFileSync(resolve(bin, name), `#!/bin/bash\n${body}`, {
-        mode: 0o755,
-      });
-    return { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}` };
   }
   expire(): void {
     const record = JSON.parse(readFileSync(this.leasePath, "utf8")) as Record<
@@ -181,7 +170,7 @@ describe("lease-guarded state writing", () => {
     },
   );
 
-  it("atomically writes content and heartbeats the lease", () => {
+  it("should write content atomically under the lease it was given", () => {
     const harness = new StateWriteHarness();
     const token = harness.acquire();
     const before = JSON.parse(readFileSync(harness.leasePath, "utf8")) as {
@@ -221,78 +210,6 @@ describe("lease-guarded state writing", () => {
     ).toBe(journal);
   });
 
-  describe("on a filesystem that refuses rename over an existing file", () => {
-    // mimics macOS's WebDAV client: renaming to a new name works, over an existing file fails
-    const refusingMv =
-      'for target; do :; done\nif [ -e "$target" ]; then echo "mv: Invalid argument" >&2; exit 1; fi\nexec /bin/mv "$@"\n';
-    const hiddenEntries = (directory: string) =>
-      readdirSync(directory).filter((name) => name.startsWith("."));
-
-    it("should fall back to copying and still heartbeat the lease", () => {
-      const harness = new StateWriteHarness();
-      const token = harness.acquire();
-      const lease = JSON.parse(readFileSync(harness.leasePath, "utf8")) as {
-        heartbeat_epoch: number;
-      };
-      writeFileSync(
-        harness.leasePath,
-        JSON.stringify({ ...lease, heartbeat_epoch: 0 }),
-      );
-      writeFileSync(resolve(harness.workDirectory, "notes.txt"), "old state\n");
-      const env = harness.withFakeCommands({ mv: refusingMv });
-
-      const result = harness.write(token, "notes.txt", "new state\n", env);
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(result.payload).toMatchObject({ status: "written" });
-      expect(
-        readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8"),
-      ).toBe("new state\n");
-      const after = JSON.parse(readFileSync(harness.leasePath, "utf8")) as {
-        heartbeat_epoch: number;
-      };
-      expect(after.heartbeat_epoch).toBeGreaterThan(0);
-      expect(hiddenEntries(harness.workDirectory)).toEqual([]);
-    });
-
-    it("should not need cp, which also copies extended attributes a WebDAV volume refuses", () => {
-      const harness = new StateWriteHarness();
-      const token = harness.acquire();
-      writeFileSync(resolve(harness.workDirectory, "notes.txt"), "old state\n");
-      const env = harness.withFakeCommands({
-        mv: refusingMv,
-        cp: 'echo "cp: could not copy extended attributes: Operation not permitted" >&2\nexit 1\n',
-      });
-
-      const result = harness.write(token, "notes.txt", "new state\n", env);
-
-      expect(result.exitCode, result.stderr).toBe(0);
-      expect(
-        readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8"),
-      ).toBe("new state\n");
-      expect(hiddenEntries(harness.workDirectory)).toEqual([]);
-    });
-
-    it("should restore the previous content when the fallback copy fails partway", () => {
-      const harness = new StateWriteHarness();
-      const token = harness.acquire();
-      writeFileSync(resolve(harness.workDirectory, "notes.txt"), "old state\n");
-      const env = harness.withFakeCommands({
-        mv: refusingMv,
-        // tears the target while writing the staged state-write content, as a dropped connection would
-        cat: 'for source; do :; done\ncase "$(basename "$source")" in .state-write.*) printf "torn"; exit 1 ;; esac\nexec /bin/cat "$@"\n',
-      });
-
-      const result = harness.write(token, "notes.txt", "new state\n", env);
-
-      expect(result.exitCode).not.toBe(0);
-      expect(
-        readFileSync(resolve(harness.workDirectory, "notes.txt"), "utf8"),
-      ).toBe("old state\n");
-      expect(hiddenEntries(harness.workDirectory)).toEqual([]);
-    });
-  });
-
   it("refuses free, expired, and foreign leases", () => {
     const free = new StateWriteHarness();
     expect(free.write("anything", "notes.txt")).toMatchObject({
@@ -308,6 +225,7 @@ describe("lease-guarded state writing", () => {
       exitCode: 4,
       payload: { status: "lease_expired" },
     });
+    expect(existsSync(resolve(expired.workDirectory, "notes.txt"))).toBe(false);
 
     const foreign = new StateWriteHarness();
     foreign.acquire();
@@ -315,6 +233,7 @@ describe("lease-guarded state writing", () => {
       exitCode: 5,
       payload: { status: "lease_foreign" },
     });
+    expect(existsSync(resolve(foreign.workDirectory, "notes.txt"))).toBe(false);
   });
 
   // one target per refusal arm: traversal and absolute path
@@ -348,11 +267,11 @@ describe("lease-guarded state writing", () => {
     const token = harness.acquire();
     harness.write(token, "notes.txt");
     harness.write("wrong", "notes.txt");
-    expect(
-      readdirSync(harness.workDirectory).filter((name) =>
-        name.startsWith(".state-write."),
-      ),
-    ).toEqual([]);
+    expect(readdirSync(harness.workDirectory).sort()).toEqual([
+      "lease.json",
+      "notes.txt",
+      "state",
+    ]);
   });
 });
 
@@ -549,11 +468,11 @@ describe("cmd:state-write expected previous bytes", () => {
     const read = sha256(path);
     writeFileSync(path, "second\n");
 
-    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", read])).toMatchObject({
+    expect(harness.write(token, "notes.txt", "third\n", ["--expect-sha256", read])).toMatchObject({
       exitCode: 3,
       payload: { status: "stale" },
     });
-    expect(harness.write(token, "notes.txt", "third\n", process.env, ["--expect-sha256", sha256(path)])).toMatchObject({
+    expect(harness.write(token, "notes.txt", "third\n", ["--expect-sha256", sha256(path)])).toMatchObject({
       exitCode: 0,
       payload: { status: "written" },
     });

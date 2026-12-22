@@ -190,7 +190,7 @@ export interface UpdateDeps {
   readonly lease: LeaseAccess;
   /** the back-link trace */
   readonly citing: CitingTrace;
-  /** a test seam replacing the lease-verified state-write writer; the server never passes it, so every write checks the lease */
+  /** a test seam replacing the lease-verified writer; the server never passes it, so every write checks the lease */
   readonly writer?: (workDirectory: string, token: string) => StateWriter;
   /** the clock derived timestamps read */
   readonly now?: () => Date;
@@ -265,7 +265,7 @@ const OP_LIMIT = 100;
 /** the most bytes of ops one call carries: the largest real stream's whole `state.mdcx` is ~73 KB, so a legitimate call never nears it */
 const INPUT_LIMIT = 262_144;
 
-/** the lease time a commit needs: it writes a handful of files through state-write, each heartbeating the lease, so a minute covers one stalled on a slow network volume */
+/** the lease time a commit needs: each of its writes renews a lease whose heartbeat has aged, so a minute only has to cover one write stalled on a slow network volume */
 const LEASE_MARGIN_MS = 60_000;
 
 /** the most lines an agent memory keeps, per `essential:templates/memory.md`; past it a write warns */
@@ -3354,7 +3354,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
     workDirectory,
     token: grant.token,
     documents,
-    // state-write checks each target still holds what the call read, closing the gap after the check above
+    // the writer checks each target still holds what the call read, closing the gap after the check above
     expected: new Map(changedDrafts(call).map((draft) => [draft.path, draft.read ?? "none"])),
     ...(deps.writer === undefined ? {} : { writer: deps.writer(workDirectory, grant.token) }),
   });
@@ -3432,7 +3432,7 @@ function commitMemory(call: Call, success: string, covered: ReadonlySet<string>)
  * @param call the working set
  * @param success the reply when every document landed
  * @param covered `<path>#<ref>` of each node the call's reads render
- * @param marked whether state-write marked the owner's checkpoint pending
+ * @param marked whether the writer marked the owner's checkpoint pending
  * @returns the reply, never thrown away by a failing re-read or render once the files are written
  */
 function verified(call: Call, success: string, covered: ReadonlySet<string>, marked: boolean): StateUpdateResult {
@@ -3447,7 +3447,7 @@ function verified(call: Call, success: string, covered: ReadonlySet<string>, mar
     return unverified([`unverified · could not re-read what this call wrote: ${(exception as Error).message}; read it before writing again`]);
   }
 
-  // state-write marks the checkpoint pending only for a session that owns the stream, per `essential:directions/checkpoint.md`
+  // the writer marks the checkpoint pending only for a session that owns the stream, per `essential:directions/checkpoint.md`
   if (differ.length === 0) return { status: "ok", text: `${success}\nverified · ${written.map((draft) => displayOf(call, draft.path)).join(", ")}${marked ? " · checkpoint marked pending" : ""}` };
 
   const homeOf = (applied: Applied): string => call.moved.get(`${applied.path}#${applied.ref}`) ?? applied.path;
@@ -3517,7 +3517,7 @@ function changedSince(call: Call, drafts: readonly Draft[]): StateUpdateResult {
  * words a commit whose earlier writes were rolled back
  * @param call the working set
  * @param outcome the rollback
- * @returns stale when state-write refused a target another writer changed, else the failure
+ * @returns stale when the writer refused a target another writer changed, else the failure
  */
 function rolledBack(call: Call, outcome: Extract<TransactionOutcome, { readonly status: "rolled_back" }>): StateUpdateResult {
   if (outcome.unrestored.length > 0) {
@@ -3527,7 +3527,7 @@ function rolledBack(call: Call, outcome: Extract<TransactionOutcome, { readonly 
     };
   }
 
-  // state-write refused a target that changed since the call read it, and the rollback left that writer's bytes in place
+  // the writer refused a target that changed since the call read it, and the rollback left that writer's bytes in place
   if (outcome.stale === true) return changedSince(call, [call.drafts.get(outcome.failed) as Draft]);
 
   return { status: "write_failed", text: `write failed · ${NOTHING_WRITTEN}: ${outcome.detail}` };

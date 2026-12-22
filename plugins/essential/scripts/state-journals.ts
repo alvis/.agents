@@ -15,7 +15,6 @@ import {
   describeIssue,
   encodeDocument,
   entitiesOf,
-  isFilesystemMetadata,
   isLegacyStatePath,
   legacyPredecessor,
   legacyStreamIssue,
@@ -50,7 +49,7 @@ export interface PublishRetrospectiveParams {
   readonly retrospective: string | Uint8Array;
   /** plaintext token of the lease the caller holds on the stream, which the writer verifies on every write */
   readonly token: string;
-  /** applies each write; defaults to the lease-verified `state-write` that every state write uses */
+  /** applies each write; defaults to the lease-verified writer every state write uses */
   readonly writer?: StateWriter;
 }
 
@@ -511,9 +510,10 @@ function readExistingSummaries(stateRoot: string): Summary[] {
   if (!inspectPath(journalRoot, "directory", false)) return [];
   const summaries: Summary[] = [];
   const byWorkId = new Map<string, Summary>();
+  // a dot name is never a retrospective: a sidecar the file system wrote, or the copy a killed write left staged beside its target
   const listing = (folder: string): string[] =>
     readdirSync(folder)
-      .filter((name) => !isFilesystemMetadata(name))
+      .filter((name) => !name.startsWith("."))
       .sort();
   for (const domain of listing(journalRoot)) {
     if (!SLUG.test(domain))
@@ -674,7 +674,7 @@ function commitPublication(
       return {
         status: "refused",
         code: "write_failed",
-        message: `state-write failed for ${outcome.failed}; ${
+        message: `write failed for ${outcome.failed}: ${outcome.detail}; ${
           outcome.unrestored.length
             ? `unrestored: ${outcome.unrestored.join(", ")}`
             : "earlier writes were rolled back"

@@ -37,7 +37,7 @@ function sessionOn(root: string, runtime: string, options: { readonly role?: "ma
 }
 
 /**
- * a session on the real clock, for the paths that run `state-write`, which judges leases by the system clock
+ * a session on the real clock, for the paths that write under the lease, which the writer judges by the system clock
  * @param root the state root
  * @param runtime the runtime session id
  * @returns the session
@@ -1084,7 +1084,7 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
   });
 });
 
-/** these specs write through `state-write`, as the handover specs do */
+/** these specs write under a real lease, as the handover specs do */
 describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
   const statePath = `works/${WORK}/state.mdcx`;
   const journalPath = `works/${WORK}/state/journal.mdcx`;
@@ -1857,7 +1857,7 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
   });
 });
 
-/** each publication runs state-write and the codec per document, which a loaded full run slows past the default timeout */
+/** each publication decodes and checks every document it writes, which a loaded full run slows past the default timeout */
 describe("fn:stateStream publish", { timeout: 90_000 }, () => {
   const retrospective = example("retrospective").replaceAll("state-lease", WORK);
   const target = `journals/essential/2026-12-01-${WORK}.mdcx`;

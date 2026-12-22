@@ -33,7 +33,7 @@ const RETROSPECTIVE = retrospectiveAt("2026-12-01T09:00:00Z");
 const FILED = `journals/essential/2026-12-01-${WORK}.mdcx`;
 
 /**
- * a main-agent session on the real clock, which the lease-verified `state-write` judges leases by
+ * a main-agent session on the real clock, which the lease-verified writer judges leases by
  * @param root the state root
  * @param role who the harness says the session is
  * @returns the session

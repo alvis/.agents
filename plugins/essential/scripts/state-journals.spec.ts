@@ -160,7 +160,7 @@ class JournalHarness {
   }
 }
 
-// each publication runs state-write, the codec, and the checkpoint recorder per document
+// each publication decodes and checks every document it writes
 const PUBLISH_TIMEOUT = 90_000;
 
 describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
@@ -229,11 +229,12 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
     expect(entitiesOf(harness.overview(), "landed").map(({ ref }) => ref)).toEqual(["landed-state-lease"]);
   });
 
-  it("should publish beside AppleDouble sidecars of journal domains and retrospectives, leaving them in place", () => {
+  it("should publish beside AppleDouble sidecars and the staged copy a killed write left, leaving them in place", () => {
     const harness = new JournalHarness();
     const sidecars = [
       "journals/._essential",
       "journals/essential/._2026-12-01-state-lease.mdcx",
+      "journals/essential/.2026-12-01-state-lease.mdcx.0a1b2c3d4e5f",
     ];
     for (const path of sidecars) writeFileSync(join(harness.state, path), APPLE_DOUBLE);
 
@@ -515,7 +516,7 @@ describe("fn:publishRetrospective", { timeout: PUBLISH_TIMEOUT }, () => {
       status: "refused",
       code: "write_failed",
       unrestored: ["journals.mdcx", target(current)],
-      message: expect.stringContaining(target(current)),
+      message: `write failed for overview.mdcx: disk full; restoring journals.mdcx: cannot restore; restoring ${target(current)}: cannot restore; unrestored: journals.mdcx, ${target(current)}`,
     });
   });
 
