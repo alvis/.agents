@@ -251,7 +251,7 @@ Team hand-off edges are documented by role for readability, but every direct tea
 design-lead → frontend-designer/frontend-implementer/desktop-implementer/mobile-implementer: initiative slice per platform
 design-lead → aesthetic-evaluator: initiative sign-off
 ai-research-lead → ml-engineer/harness-eval-engineer/data-architect: research or experiment slice
-code-quality-critic → tech-lead: gate pass, or two rounds exhausted
+code-quality-critic → tech-lead: gate pass, or review rounds exhausted
 testing-evangelist → frontend-implementer/generalist-engineer: coverage gap found
 frontend-designer → frontend-implementer/desktop-implementer/mobile-implementer: approved design handoff
 frontend-implementer/desktop-implementer/mobile-implementer → aesthetic-evaluator: build complete, fidelity check
