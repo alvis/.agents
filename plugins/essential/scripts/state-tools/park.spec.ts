@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -126,6 +128,19 @@ function snapshot(root: string): Record<string, string> {
 }
 
 /**
+ * keeps the stream's lease as a server that is gone left it, its last heartbeat stale
+ * @param root the state root, whose stream this session holds
+ * @returns puts that lease in place, as a restart finds it
+ */
+function orphaned(root: string): () => void {
+  const path = join(root, "works", WORK, "lease.json");
+  const gone = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  const left = JSON.stringify({ ...(JSON.parse(readFileSync(path, "utf8")) as object), server_pid: gone, host: hostname(), heartbeat_epoch: Math.floor(Date.now() / 1000) - 120 });
+
+  return () => writeFileSync(path, left);
+}
+
+/**
  * a writer that applies every operation to the tree until it reaches the given path, which it refuses with the given status
  * @param root the state root
  * @param refuse the path whose first write is refused
@@ -215,6 +230,42 @@ function unparkEvents(tree: StateTree): number {
 }
 
 describe("fn:stateStream park", { timeout: 90_000 }, () => {
+  it("should take a free lease to park", () => {
+    const tree = liveTree();
+
+    approvePark(tree);
+
+    expect(stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
+    expect(existsSync(join(tree.root, "archive", WORK, "lease.json"))).toBe(false);
+  });
+
+  it.each<{ readonly stop: string; readonly refusal: string; readonly retrospective?: string; readonly deps?: (root: string) => StreamDeps }>([
+    { stop: "a retrospective it cannot file", refusal: "nothing was written", retrospective: "# Untitled\n\nIt has no front matter.\n" },
+    { stop: "a write that fails", refusal: "earlier writes were rolled back and nothing moved", deps: (root) => refusingAt(root, STATE, "failed") },
+  ])("should keep the user's approval good when it takes its own lease back after a restart and is stopped by $stop", ({ refusal, retrospective = RETROSPECTIVE, deps }) => {
+    const tree = liveTree();
+    const park = (text: string, replaced?: StreamDeps) => stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: text }, replaced);
+
+    stateStream(sessionOn(tree.root), { action: "open", stream: WORK });
+    approvePark(tree);
+    const restart = orphaned(tree.root);
+    const before = snapshot(tree.root);
+
+    restart();
+
+    expect(park(retrospective, deps?.(tree.root)).text).toContain(refusal);
+    expect(snapshot(tree.root)).toEqual(before);
+    expect(existsSync(join(tree.root, "works", WORK, "lease.json"))).toBe(false);
+
+    restart();
+
+    const result = park(RETROSPECTIVE);
+
+    expect(result.status, result.text).toBe("ok");
+    expect(result.text.split("\n")[1]).toContain("took back this session's own lease after a server restart");
+    expect(tree.read(`archive/${WORK}/state/journal.mdcx`)).toMatch(/eventType: lease[^\n]*took back this session's own lease/);
+  });
+
   it("should park a blocked working stream in one transaction, move it to archive, and release the lease", () => {
     const tree = liveTree();
     const session = sessionOn(tree.root);
@@ -383,6 +434,26 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     const resent = stateStream(session, { action: "park", reason: `${REASON}, resent`, retrospective: RETROSPECTIVE });
 
     expect(resent.status).toBe("ok");
+    expect(readFileSync(join(tree.root, "archive", WORK, "state/journal.mdcx"), "utf8").split("Parked: ")).toHaveLength(2);
+  });
+
+  it("should journal the park once when a restarted server takes its lease back to finish it", () => {
+    const tree = liveTree();
+    const park = (deps?: StreamDeps) => stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: RETROSPECTIVE }, deps);
+
+    stateStream(sessionOn(tree.root), { action: "open", stream: WORK });
+    approvePark(tree);
+    const restart = orphaned(tree.root);
+
+    restart();
+
+    expect(park(refusingAt(tree.root, STATE, "lease_lost")).status).toBe("lease_lost");
+
+    restart();
+
+    const resent = park();
+
+    expect(resent.status, resent.text).toBe("ok");
     expect(readFileSync(join(tree.root, "archive", WORK, "state/journal.mdcx"), "utf8").split("Parked: ")).toHaveLength(2);
   });
 

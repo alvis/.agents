@@ -235,10 +235,13 @@ describe("class:SessionLeases restart reclaim", () => {
     return work;
   };
 
-  it("should reclaim a live lease of the same session and host whose process is gone and heartbeat is stale", () => {
-    const work = orphaned();
+  it.each([
+    ["live", {}],
+    ["expired", { expires_at_epoch: EPOCH - 1 }],
+  ])("should give back a %s lease of the same session and host whose process is gone and heartbeat is stale, unasked", (_, changes) => {
+    const work = orphaned(changes);
 
-    expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true).takeover(work, "demo")).toMatchObject({ status: "held", kind: "restart", previous: { owner_session: "s1" } });
+    expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true).ensure(work, "demo")).toMatchObject({ status: "held", kind: "restart", previous: { owner_session: "s1" } });
   });
 
   it.each([
@@ -251,7 +254,8 @@ describe("class:SessionLeases restart reclaim", () => {
     const work = orphaned(changes);
     const before = readFileSync(join(work, "lease.json"), "utf8");
 
-    expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true).takeover(work, "demo").status).toMatch(/foreign|orphaned/);
+    for (const verb of ["ensure", "takeover"] as const) expect(new SessionLeases("s1", "pm", () => NOW, TTL_SECONDS, true)[verb](work, "demo").status).toMatch(/foreign|orphaned/);
+
     expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
   });
 
@@ -262,10 +266,14 @@ describe("class:SessionLeases restart reclaim", () => {
     edit(work, { server_pid: deadPid(), host: hostname() });
 
     const before = readFileSync(join(work, "lease.json"), "utf8");
-    const attack = cli(work, "takeover", "--capability", "evil", "--session", "s1");
 
-    expect(attack.code).toBe(5);
-    expect(attack.reply.token).toBeUndefined();
+    for (const verb of ["ensure", "takeover"]) {
+      const attack = cli(work, verb, "--capability", "evil", "--session", "s1");
+
+      expect(attack.code).not.toBe(0);
+      expect(attack.reply.token).toBeUndefined();
+    }
+
     expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
   });
 

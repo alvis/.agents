@@ -9,7 +9,7 @@ Read this before performing main-agent state writes — the core contract carrie
 <holding>
 Send the intended [state update](../references/state-tools.md#state_update) directly. The server validates it before acquiring a free lease and reuses the authenticated session’s in-process token. A preview takes no lease. Never request, copy or persist the token.
 
-On `lease_lost`, inspect the status line's `lease=`. A foreign holder means contention. An orphaned lease means the session lacks its token, often after a process restart. Return to the original process when possible. Otherwise wait for eligibility and explicitly request `state_stream` with `action: "lease", op: "ensure", takeover: true` only when authorized. The server journals the takeover. Never write under another holder’s lease.
+On `lease_lost`, inspect the status line's `lease=`. A foreign holder means contention. An orphaned lease names this session, but the server lacks its token, often because it restarted: resend the same call, which gets the lease back once the old process is gone and its heartbeat is over a minute old, by which time no write it started can still be running. While another process of this session still runs, leave the write to it. Take over any other holder’s lease only once it has expired and only when authorized, through `state_stream` with `action: "lease", op: "ensure", takeover: true`. The server journals both. Never write under another holder’s lease.
 
 After acquisition and any required bootstrap, register the exact runtime session through [checkpoint.md](checkpoint.md) before material work. Registration does not mark unchanged work pending.
 </holding>

@@ -2,7 +2,7 @@
 /**
  * the one implementation of the work-stream lease. `SessionLeases` serves the stream tool in process; as a command, `stream-lease.ts <ensure|acquire|heartbeat|release|status|takeover> --work-dir DIR ...` serves `state-lease`, which only runs it. Both read and write `lease.json` through the same code, so the two can never disagree about the record, the takeover guard, or a corrupt file.
  *
- * `lease.json` stores the token's SHA-256 digest only, so possessing the file never confers the lease. A live lease is never replaced. An expired one yields only to `takeover`, which the caller journals as a `lease` event. Every mutation of a lease that already exists runs under the takeover guard, so a renewal can never overwrite a takeover.
+ * `lease.json` stores the token's SHA-256 digest only, so possessing the file never confers the lease. A live lease is never replaced, except that a restarted stream tool gets its own session's back once the process that held it is gone and its heartbeat is stale. An expired one of another session yields only to `takeover`. The caller journals either as a `lease` event. Every mutation of a lease that already exists runs under the takeover guard, so a renewal can never overwrite a takeover.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -165,7 +165,7 @@ export class SessionLeases {
   }
 
   /**
-   * acquires a free lease, or renews one this session holds, reviving it when it expired; never replaces another session's
+   * acquires a free lease, renews one this session holds, reviving it when it expired, or takes back this session's own when the stream tool that held it is gone; never replaces another session's. The caller journals a returned `previous`.
    * @param work absolute work directory
    * @param workId the stream
    * @param stateRevision the state revision the lease records, kept from the file when absent
@@ -182,7 +182,7 @@ export class SessionLeases {
 
     if (this.owns(workId, found.record)) return this.#refresh(work, workId, true, stateRevision);
 
-    return this.#refusal(found.record, found.expired);
+    return this.#restarted(found.record) ? this.takeover(work, workId) : this.#refusal(found.record, found.expired);
   }
 
   /**
@@ -215,10 +215,10 @@ export class SessionLeases {
       if (this.#corruptAge(work) < this.#ttl) return { status: "corrupt", recent: true };
 
       kind = "corrupt";
-    } else if (found.expired) {
-      kind = "expired";
     } else if (this.#restarted(found.record)) {
       kind = "restart";
+    } else if (found.expired) {
+      kind = "expired";
     } else {
       return this.#refusal(found.record, false);
     }
@@ -374,9 +374,9 @@ export class SessionLeases {
   }
 
   /**
-   * whether a live lease belongs to this session's previous stream tool: only the tool asks, the lease records a server pid, the session and host are the same, that process is gone, and the last heartbeat is older than a guard, so no writer it started can still be in flight. Its token is never on disk, so nothing else proves ownership; the session is the one the tool was started with, never one a caller supplies.
+   * whether a lease belongs to this session's previous stream tool: only the tool asks, the lease records a server pid, the session and host are the same, that process is gone, and the last heartbeat is older than a guard, so no writer it started can still be in flight. Its token is never on disk, so nothing else proves ownership; the session is the one the tool was started with, never one a caller supplies.
    * @param record the lease on file
-   * @returns true when reclaiming it early is safe
+   * @returns true when taking it back is safe, expired or not
    */
   #restarted(record: LeaseRecord): boolean {
     return this.#server && record.server_pid !== undefined && record.owner_session === this.owner && record.host === hostname() && pidGone(record.server_pid) && this.#epoch() - record.heartbeat_epoch > GUARD_SECONDS;
