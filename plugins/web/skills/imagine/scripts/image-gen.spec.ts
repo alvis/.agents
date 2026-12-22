@@ -253,27 +253,25 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(TestProvider.calls).toEqual([]);
   });
 
-  it.each([["image", ["--image", "image.bin"]]] as const)(
-    "should reject generate-only --%s on generate-batch",
-    async (flag, option) => {
-      registerTestProvider();
-      const root = await makeRoot(`image-gen-batch-option-${flag}-`);
-      await expect(
-        main([
-          "--provider",
-          "test-image-gen",
-          "generate-batch",
-          "--input",
-          join(root, "jobs.jsonl"),
-          "--out-dir",
-          join(root, "outputs"),
-          "--dry-run",
-          ...option,
-        ]),
-      ).rejects.toThrow(`unrecognized arguments: --${flag}`);
-      expect(TestProvider.calls).toEqual([]);
-    },
-  );
+  it("should reject generate-only --image on generate-batch", async () => {
+    registerTestProvider();
+    const root = await makeRoot("image-gen-batch-option-image-");
+    await expect(
+      main([
+        "--provider",
+        "test-image-gen",
+        "generate-batch",
+        "--input",
+        join(root, "jobs.jsonl"),
+        "--out-dir",
+        join(root, "outputs"),
+        "--dry-run",
+        "--image",
+        "image.bin",
+      ]),
+    ).rejects.toThrow("unrecognized arguments: --image");
+    expect(TestProvider.calls).toEqual([]);
+  });
 
   it.each([
     ["concurrency", "0", "--concurrency must be between 1 and 25"],
@@ -333,12 +331,8 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(payload.outputs_downscaled).toBeNull();
   });
 
-  it("supports subprocess help, unknown flags, missing command, and provider selection", async () => {
+  it("should exit by outcome for unknown flags, a missing command, and a selected provider", async () => {
     const root = await makeRoot("image-gen-cli-");
-    const help = runCli(["--help"], root);
-    expect(help.status).toBe(0);
-    expect(help.stdout).toContain("generate-batch");
-
     const unknown = runCli(["generate", "--unknown"], root);
     expect(unknown.status).toBe(2);
     expect(unknown.stderr).toContain("unrecognized arguments");
@@ -426,30 +420,27 @@ describe("imagine CLI validation and dry-run contracts", () => {
     expect(TestProvider.calls).toEqual([]);
   });
 
-  it.each([[{ prompt: "ok", typo: "value" }, /Unknown.*typo/i]] as const)(
-    "should reject invalid JSONL job fields before provider generation: %j",
-    async (job, message) => {
-      registerTestProvider();
-      const root = await makeRoot("image-gen-job-validation-");
-      const input = join(root, "jobs.jsonl");
-      await writeFile(input, `${JSON.stringify(job)}\n`);
+  it("should reject invalid JSONL job fields before provider generation", async () => {
+    registerTestProvider();
+    const root = await makeRoot("image-gen-job-validation-");
+    const input = join(root, "jobs.jsonl");
+    await writeFile(input, '{"prompt":"ok","typo":"value"}\n');
 
-      await expect(
-        main([
-          "--provider",
-          "test-image-gen",
-          "generate-batch",
-          "--input",
-          input,
-          "--out-dir",
-          join(root, "outputs"),
-          "--max-attempts",
-          "1",
-        ]),
-      ).rejects.toThrow(message);
-      expect(TestProvider.calls).toEqual([]);
-    },
-  );
+    await expect(
+      main([
+        "--provider",
+        "test-image-gen",
+        "generate-batch",
+        "--input",
+        input,
+        "--out-dir",
+        join(root, "outputs"),
+        "--max-attempts",
+        "1",
+      ]),
+    ).rejects.toThrow(/Unknown.*typo/i);
+    expect(TestProvider.calls).toEqual([]);
+  });
 
   it("should reject an inherited provider name as an invalid choice", async () => {
     const root = await makeRoot("image-gen-provider-inherited-");

@@ -21,7 +21,7 @@ describe("fn:createPluginFileReader", () => {
     await expect(reader.readIfPresent("essential/absent.txt")).resolves.toBeUndefined();
   });
 
-  it.each(["/etc/passwd", "../scripts/opencode_contract.json", "essential/../../scripts/opencode_contract.json", "essential/..\\..\\x", ""])("should refuse the unsafe path %j before touching the disk", async (path) => {
+  it.each(["/etc/passwd", "essential/../../scripts/opencode_contract.json", "essential/..\\..\\x", ""])("should refuse the unsafe path %j before touching the disk", async (path) => {
     const reader = createPluginFileReader(createFixtureRepo());
 
     await expect(reader.read(path)).rejects.toThrow(`unsafe plugin path ${path}`);

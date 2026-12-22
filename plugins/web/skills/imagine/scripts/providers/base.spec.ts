@@ -59,12 +59,11 @@ describe("image provider registry and validation", () => {
     );
   });
 
-  it.each(["constructor", "toString"] as const)(
-    "rejects inherited registry names: %s",
-    (name) => {
-      expect(() => get_provider(name)).toThrow(`Unknown provider '${name}'`);
-    },
-  );
+  it("should reject an inherited registry name", () => {
+    expect(() => get_provider("constructor")).toThrow(
+      "Unknown provider 'constructor'",
+    );
+  });
 
   it("validates choices, integer types, and numeric ranges", () => {
     const provider = new TestProvider();

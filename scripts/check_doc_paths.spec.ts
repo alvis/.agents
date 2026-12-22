@@ -129,14 +129,8 @@ const fixtureCases: readonly FixtureCase[] = [
     documents: { "plugins/alpha/doc.md": "`renamed-dir/tool.py`" },
     expected: ["plugins/alpha/doc.md:1 → renamed-dir/tool.py"],
   },
-  ...["operations", "types", "utilities"].map((directory) => ({
-    name: `reports removed example root ${directory}`,
-    documents: { "plugins/alpha/doc.md": `\`${directory}/missing.py\`` },
-    expected: [`plugins/alpha/doc.md:1 → ${directory}/missing.py`],
-  })),
   ...[
     "config/tool.toml",
-    "config/pytest.ini",
     "scripts/check-docs",
     "plugins/alpha/unknown/",
   ].map((path) => ({
@@ -426,18 +420,10 @@ const fixtureCases: readonly FixtureCase[] = [
     ],
   },
   {
-    name: "ignores external links and pure anchors",
+    name: "ignores pure anchors and external links in any letter case",
     documents: {
       "plugins/alpha/doc.md":
-        "[a](https://example.com/x.md) [b](mailto:x@y.z) [c](#section)",
-    },
-    expected: [],
-  },
-  {
-    name: "matches external schemes case-insensitively",
-    documents: {
-      "plugins/alpha/doc.md":
-        "[a](HtTpS://example.com/x.md) [b](MAILTO:x@y.z) [c](Git+SSH://example.com/x.md)",
+        "[a](https://example.com/x.md) [b](MAILTO:x@y.z) [c](Git+SSH://example.com/x.md) [d](#section)",
     },
     expected: [],
   },

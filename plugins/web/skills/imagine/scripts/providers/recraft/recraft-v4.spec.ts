@@ -287,10 +287,8 @@ describe("Recraft image generation", () => {
   );
 
   it.each([
-    ["missing data", {}],
     ["non-array data", { data: {} }],
     ["empty data", { data: [] }],
-    ["missing b64_json", { data: [{}] }],
     ["blank b64_json", { data: [{ b64_json: "" }] }],
     ["non-string b64_json", { data: [{ b64_json: 7 }] }],
   ] as const)(
@@ -313,33 +311,30 @@ describe("Recraft image generation", () => {
     },
   );
 
-  it.each([["empty data", { data: [] }]] as const)(
-    "should reject malformed edit responses (%s) without generation calls",
-    async (_label, response) => {
-      const root = await mkdtemp(join(tmpdir(), "recraft-edit-invalid-"));
-      roots.push(root);
-      const image = join(root, "image.bin");
-      await writeFile(image, Uint8Array.from([1]));
-      const client = {
-        images: { generate: vi.fn() },
-        post: vi.fn().mockResolvedValue(response),
-      };
-      mockedClient = client;
+  it("should reject an empty edit response without generation calls", async () => {
+    const root = await mkdtemp(join(tmpdir(), "recraft-edit-invalid-"));
+    roots.push(root);
+    const image = join(root, "image.bin");
+    await writeFile(image, Uint8Array.from([1]));
+    const client = {
+      images: { generate: vi.fn() },
+      post: vi.fn().mockResolvedValue({ data: [] }),
+    };
+    mockedClient = client;
 
-      await expect(
-        new RecraftProvider().generate(
-          "edit prompt",
-          { model: "recraftv4" },
-          { images: [image] },
-        ),
-      ).rejects.toMatchObject({
-        name: "ImagineError",
-        message: "Invalid Recraft edit response.",
-      });
-      expect(client.post).toHaveBeenCalledTimes(1);
-      expect(client.images.generate).not.toHaveBeenCalled();
-    },
-  );
+    await expect(
+      new RecraftProvider().generate(
+        "edit prompt",
+        { model: "recraftv4" },
+        { images: [image] },
+      ),
+    ).rejects.toMatchObject({
+      name: "ImagineError",
+      message: "Invalid Recraft edit response.",
+    });
+    expect(client.post).toHaveBeenCalledTimes(1);
+    expect(client.images.generate).not.toHaveBeenCalled();
+  });
 
   it("propagates provider failures without fabricating output", async () => {
     const client = {

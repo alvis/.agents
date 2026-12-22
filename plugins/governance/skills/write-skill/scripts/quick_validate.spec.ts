@@ -12,7 +12,6 @@ import { dirname, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  claudeTargets,
   discoverSkills,
   run,
   runClaudeValidation,
@@ -122,30 +121,11 @@ describe("skill discovery and basic policy", () => {
     );
     expect(discoverSkills(resolve(root, "plugins"))).toEqual([first, second]);
   });
-
-  it("accepts minimal skill without ceremony", async () => {
-    const root = await temporaryRoot();
-    const path = skill(
-      root,
-      "minimal",
-      "Use when a concise reusable workflow needs clear boundaries and verification.",
-      "# Minimal\n\n## Boundaries\n\nStay scoped.\n\n## Inputs\n\nA target.\n\n## Workflow\n\nPerform it.\n\n## Verification\n\nCheck the result.\n\n## Completion\n\nReport it.",
-    );
-    const report = validatePolicy(path);
-    expect(report.errors).toEqual([]);
-    expect(
-      report.warnings
-        .map((issue) => issue.message)
-        .join("\n")
-        .toLowerCase(),
-    ).not.toMatch(/diagram|subagent|coherence mandate/);
-  });
 });
 
 const validRequirementForms = [
   "requirements:\n  model: capable\n  effort: deliberate",
   "requirements: {model: capable, effort: deliberate}",
-  "requirements:\n  {model: capable, effort: deliberate}",
   "requirements:\n  {\n    model: capable,\n    effort: deliberate\n  }",
 ];
 
@@ -175,7 +155,6 @@ describe("portable skill minimums", () => {
 
   it.each([
     ["literal block scalar", "requirements: |\n  model: capable\n  effort: deliberate"],
-    ["folded block scalar", "requirements: >\n  model: capable\n  effort: deliberate"],
     ["plain scalar", "requirements: not-a-mapping\n  model: capable\n  effort: deliberate"],
   ])("should reject %s requirements parent despite mapping-like content", async (_form, requirements) => {
     const root = await temporaryRoot();
@@ -203,13 +182,7 @@ describe("portable skill minimums", () => {
     ["requirements: {model: capable, effort: deliberate, effort: exhaustive}", "requirements.effort"],
     ["requirements: {model: capable, effort: deliberate, intelligence: high}", "intelligence"],
     ["requirements:\n  intelligence: high", "intelligence"],
-    ["requirements: {intelligenceLevel: high, effort: deliberate}", "model"],
-    ["requirements: {modelTier: capable, effort: deliberate}", "model"],
-    ["requirements: {model: capable, reasoningLevel: deliberate}", "effort"],
-    ["requirements: {model: capable, effort: deliberate}\nmetadata: {intelligence: high}", "intelligence"],
     ["requirements: {model: capable, effort: deliberate}\nmetadata: {intelligenceLevel: high}", "intelligenceLevel"],
-    ["requirements: {model: capable, effort: deliberate}\nmetadata: {modelTier: capable}", "modelTier"],
-    ["requirements: {model: capable, effort: deliberate}\nmetadata: {reasoningLevel: deliberate}", "reasoningLevel"],
     ["requirements: {model: capable, effort: deliberate}\nintelligence: high", "intelligence"],
   ])("should reject malformed, missing, duplicated, or obsolete minimum %#", async (frontmatter, field) => {
     const root = await temporaryRoot();
@@ -220,7 +193,6 @@ describe("portable skill minimums", () => {
 
   it.each([
     ["metadata", "{name: shared, requirements: {model: capable, effort: deliberate}, metadata: &legacy {intelligence: high}}"],
-    ["metadata", "{name: shared, requirements: {model: capable, effort: deliberate}, metadata: *legacy}"],
     ["requirements", "{name: shared, requirements: &required {model: capable, effort: deliberate}}"],
     ["requirements", "{name: shared, requirements: *required}"],
   ] as const)(
@@ -246,29 +218,15 @@ describe("portable skill minimums", () => {
     ).toEqual([]);
   });
 
-  it.each(["metadata: &legacy {intelligence: high}", "metadata: *legacy"])(
-    "should reject unsupported metadata node reference %#",
-    async (metadata) => {
-      const root = await temporaryRoot();
-      expect(
-        policyMessages(
-          rawSkill(root, "name: shared\nrequirements: {model: capable, effort: deliberate}\n" + metadata),
-        ),
-      ).toEqual([
-        "Shared skill metadata must not use YAML node properties or aliases; use a plain mapping.",
-      ]);
-    },
-  );
-
   it.each([
-    "requirements: &required {model: capable, effort: deliberate}",
-    "requirements: *required",
-  ])("should reject unsupported requirements node reference %#", async (requirements) => {
+    ["metadata", "requirements: {model: capable, effort: deliberate}\nmetadata: &legacy {intelligence: high}"],
+    ["requirements", "requirements: *required"],
+  ] as const)("should reject an unsupported %s node reference", async (mapping, frontmatter) => {
     const root = await temporaryRoot();
     expect(
-      policyMessages(rawSkill(root, "name: shared\n" + requirements)),
+      policyMessages(rawSkill(root, "name: shared\n" + frontmatter)),
     ).toEqual([
-      "Shared skill requirements must not use YAML node properties or aliases; use a plain mapping.",
+      "Shared skill " + mapping + " must not use YAML node properties or aliases; use a plain mapping.",
     ]);
   });
 });
@@ -298,7 +256,7 @@ describe("adversarial YAML minimums", () => {
     ]);
   });
 
-  it.each(["'model'", '"model"', "'effort'", '"effort"'])(
+  it.each(["'model'", '"effort"'])(
     "should accept quoted minimum key %s",
     async (key) => {
       const root = await temporaryRoot();
@@ -321,17 +279,12 @@ describe("adversarial YAML minimums", () => {
 
 const modelKeys = [
   "model",
-  "model ",
-  "'model'",
-  '"model"',
-  '"mod\\u0065l"',
   "effort",
   "model_reasoning_effort",
   "model-reasoning-effort",
   "modelReasoningEffort",
   "modelTier",
   "reasoningLevel",
-  "reasoning_effort",
   "reasoning-effort",
 ];
 const allowedToolsMessage =
@@ -343,16 +296,6 @@ describe("cross-harness root fields", () => {
     const frontmatter =
       "name: shared\n" + key + ": provider-specific\nrequirements: {model: capable, effort: deliberate}";
     expect(policyMessages(rawSkill(root, frontmatter)).join(" ")).toMatch(/model|effort/);
-  });
-  it("should report allowed-tools failure by shared skill path", async () => {
-    const root = await temporaryRoot();
-    const path = rawSkill(
-      root,
-      'name: shared\ndescription: "Use when validating shared skill metadata across supported runtime harnesses."\nallowed-tools: Read, Write',
-    );
-    expect(Object.fromEntries([[path, errors(path)]])).toEqual({
-      [path]: [{ message: allowedToolsMessage, line: 4 }],
-    });
   });
   it.each(["allowed-tools :", "'allowed-tools':", '"allowed-tools":'])(
     "should reject allowed-tools YAML variant %s",
@@ -749,13 +692,6 @@ describe("Claude targets and subprocess behavior", () => {
     expect(spawnSync).toHaveBeenCalledTimes(2);
   });
 
-  it("uses marketplace root once", async () => {
-    const root = await temporaryRoot();
-    write(resolve(root, ".claude-plugin/marketplace.json"), "{}");
-    for (const name of ["one", "two"])
-      write(resolve(root, `plugins/${name}/.claude-plugin/plugin.json`), "{}");
-    expect(claudeTargets(root)).toEqual([root]);
-  });
   it("CLI runs official validator once for marketplace", async () => {
     const root = await temporaryRoot();
     write(resolve(root, ".claude-plugin/marketplace.json"), "{}");

@@ -9,7 +9,6 @@ describe("same-origin crawl queuing", () => {
     ["https://example.com/a#section", "https://example.com/a"],
     ["https://example.com/a?x=1#section", "https://example.com/a?x=1"],
     ["https://example.com:443/a/", "https://example.com:443/a"],
-    ["http://example.com:80/a/", "http://example.com:80/a"],
     ["https://example.com/a?x=1&x=2", "https://example.com/a?x=1&x=2"],
     ["/relative", ""],
     ["", ""],

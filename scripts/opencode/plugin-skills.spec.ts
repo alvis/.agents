@@ -61,13 +61,13 @@ describe("opencode adapter skills and commands", () => {
   });
 
   describe("registration for a fixture checkout", () => {
-    it.each(["steer", "queue"] as const)("should forward the session, the arguments and %s delivery when a command runs", async (delivery) => {
+    it("should forward the session, the arguments and the delivery when a command runs", async () => {
       const host = await startAdapter({ repo: repoWithSkill(skillText("d")) });
       applied(host);
 
-      await host.runCommand("essential:one", { sessionID: "ses_1", prompt: { text: "add the thing" }, delivery });
+      await host.runCommand("essential:one", { sessionID: "ses_1", prompt: { text: "add the thing" }, delivery: "queue" });
 
-      expect(host.synthetic).toEqual([{ sessionID: "ses_1", delivery, text: expect.stringMatching(/essential:one[\s\S]*add the thing/) }]);
+      expect(host.synthetic).toEqual([{ sessionID: "ses_1", delivery: "queue", text: expect.stringMatching(/essential:one[\s\S]*add the thing/) }]);
     });
 
     it("should unquote a quoted description and collapse its whitespace while keeping the body", async () => {

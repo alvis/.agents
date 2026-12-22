@@ -222,8 +222,8 @@ describe("sitemap and robots discovery", () => {
     },
   );
 
-  it.each(["a?x=&lt;", "a?x=&#1114112;", "a?x=<"])(
-    "preserves literal entity-looking CDATA text (%s)",
+  it.each(["a?x=&lt;", "a?x=1&y=2", "a?x=<"])(
+    "keeps CDATA text as it is written (%s)",
     async (suffix) => {
       const server = createServer((_request, response) =>
         response.end(

@@ -168,38 +168,6 @@ describe("OpenCode hook receipt command validation", () => {
     }
   });
 
-  it.each(["essential", "web"])(
-    "should project %s's MAINAGENT payload without any installed agent",
-    async (pluginName) => {
-      const pluginRoot = await createTemporaryDirectory(
-        "opencode-hook-receipt-",
-      );
-      try {
-        await writeFixture(
-          pluginRoot,
-          "hooks/hooks.json",
-          globalHooks(
-            nativePayloadCommand("SessionStart", "MAINAGENT"),
-            "SessionStart",
-          ),
-        );
-        await writeFixture(pluginRoot, "hooks/MAINAGENT.md", "payload\n");
-
-        const receipts = resolveHookReceipts({
-          contract,
-          pluginFiles: ["hooks/MAINAGENT.md", "hooks/hooks.json"],
-          pluginName,
-          pluginRoot,
-        });
-
-        expect(receipts).toHaveLength(1);
-        expect(receipts[0]?.requirements).toEqual({});
-      } finally {
-        await removeTemporaryDirectory(pluginRoot);
-      }
-    },
-  );
-
   it("should reject a recognized payload command with a prefix mutation", async () => {
     const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
     try {

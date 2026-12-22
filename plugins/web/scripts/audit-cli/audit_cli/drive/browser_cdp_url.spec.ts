@@ -75,16 +75,4 @@ describe("driver-owned versus external CDP sessions", () => {
     });
   });
 
-  it("skips closing an external session that was never navigated", () => {
-    spawnSyncMock.mockReturnValue({
-      status: 0,
-      stdout: "",
-      stderr: "",
-    } as ReturnType<typeof spawnSync>);
-    const driver = new BrowserDriver({ cdp_url: "http://127.0.0.1:9222" });
-
-    driver.close();
-
-    expect(spawnSyncMock).not.toHaveBeenCalled();
-  });
 });

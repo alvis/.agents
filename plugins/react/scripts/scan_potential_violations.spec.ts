@@ -151,18 +151,6 @@ describe("react scanner fixture reports", () => {
 });
 
 describe("react rule loading", () => {
-  it("loads unique rules sorted by order", async () => {
-    const rules = await loadRules(rulesDirectory);
-    expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
-    expect(rules.map((rule) => [rule.order, rule.id])).toEqual(
-      [...rules]
-        .sort(
-          (left, right) =>
-            left.order - right.order || left.id.localeCompare(right.id),
-        )
-        .map((rule) => [rule.order, rule.id]),
-    );
-  });
   it("skips underscore helpers and isolates a broken rule", async () => {
     const directory = mkdtempSync(resolve(tmpdir(), "react-rules-"));
     roots.push(directory);

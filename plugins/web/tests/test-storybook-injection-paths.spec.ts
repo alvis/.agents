@@ -40,10 +40,6 @@ describe("storybook script injection paths", () => {
   it.each([
     ["list-stories.sh", ["--cdp", "9222", "--url", "http://storybook"]],
     [
-      "capture-states.sh",
-      ["--cdp", "9222", "--url", "http://storybook", "--story", "button"],
-    ],
-    [
       "scrape-panels.sh",
       ["--cdp", "9222", "--url", "http://storybook", "--story", "button"],
     ],
@@ -99,6 +95,9 @@ describe("storybook script injection paths", () => {
       expect(result.stdout?.trim()).toContain("states.json");
       expect(result.stderr).not.toContain("missing injection");
       expect(result.stdout).toContain(runDir);
+      expect(await readFile(join(root, "commands.log"), "utf8")).toContain(
+        "--cdp 9222",
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

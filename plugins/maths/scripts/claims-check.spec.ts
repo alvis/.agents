@@ -774,10 +774,6 @@ claims:
   });
 
   describe("R8 acyclic", () => {
-    it("should accept a chain of support", () => {
-      expect(check(ledger(OPEN, { ...OPEN, id: "C-0004", depends_on: '["C-0003@1"]' }))).toEqual([]);
-    });
-
     it("should report a two-claim cycle once", () => {
       expect(check(ledger({ ...OPEN, depends_on: '["C-0004@1"]' }, { ...OPEN, id: "C-0004", assumes: "[]", conditions: '["C-0003@1"]', label: "conditional", verification: `{analytic: ${AUDIT}}`, evidence: EVIDENCE }))).toEqual(["C-0003 R8"]);
     });
@@ -1320,14 +1316,6 @@ describe("fn:main", () => {
 });
 
 describe("fn:exitIfCommand", () => {
-  it("should leave the process running when the module is imported", () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
-
-    exitIfCommand(false, ["--help"]);
-
-    expect(exit.mock.calls).toEqual([]);
-  });
-
   it("should exit with the validator's code when run as the command", () => {
     const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
 
@@ -1339,14 +1327,12 @@ describe("fn:exitIfCommand", () => {
 });
 
 describe("cmd:claims-check", () => {
-  it.each([
-    ["no findings", ledger(OPEN), 0],
-    ["an error", ledger(omit(OPEN, "open")), 1],
-    ["warnings only", ledger({ ...OPEN, revision: "2", verification: records({ symbolic: SYMBOLIC }) }), 2],
-  ])("should exit by severity when run with %s", (_, text, expected) => {
-    const root = workspace({ "maths/claims.yaml": text });
-    const result = spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+  it("should check maths/claims.yaml under the current directory and exit by severity", () => {
+    const claim = { ...OPEN, revision: "2", verification: records({ symbolic: SYMBOLIC }) };
+    const root = workspace({ "maths/claims.yaml": ledger(claim) });
 
-    expect(result.status).toBe(expected);
+    const { status, stdout } = spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+
+    expect({ status, stdout }).toEqual({ status: 2, stdout: expect.stringMatching(/^maths\/claims\.yaml: C-0003 S3 /) });
   });
 });

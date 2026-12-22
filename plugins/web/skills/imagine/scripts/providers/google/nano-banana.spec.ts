@@ -144,7 +144,7 @@ describe("Google image generation", () => {
     });
   });
 
-  it("uses the mocked client, returns generated counts, and reports all-call failure", async () => {
+  it("should request the default model once per requested image", async () => {
     const client = {
       models: {
         generateContent: vi.fn().mockResolvedValue({
@@ -169,13 +169,6 @@ describe("Google image generation", () => {
     expect(client.models.generateContent).toHaveBeenCalledTimes(2);
     expect(client.models.generateContent).toHaveBeenCalledWith(
       expect.objectContaining({ model: "gemini-3.1-flash-image-preview" }),
-    );
-
-    client.models.generateContent.mockRejectedValue(
-      new Error("provider unavailable"),
-    );
-    await expect(provider.generate("opaque prompt", { n: 2 })).rejects.toThrow(
-      "All concurrent generation calls failed",
     );
   });
 

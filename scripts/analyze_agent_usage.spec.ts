@@ -83,10 +83,6 @@ describe("plugin agent discovery", () => {
 });
 
 describe("command line option handling", () => {
-  it("should reject a non-integer --top value with exit code 2", () => {
-    expect(main(["--top", "abc"])).toBe(2);
-  });
-
   it("should accept the inline = form of value options like argparse did", async () => {
     const root = await createTemporaryDirectory("agent-usage-args-");
     try {
@@ -97,6 +93,7 @@ describe("command line option handling", () => {
   });
 
   it("should reject non-integer values in both forms for every numeric option", () => {
+    expect(main(["--top", "abc"])).toBe(2);
     expect(main(["--top=not-a-number"])).toBe(2);
     expect(main(["--show-unused-agents", "soon"])).toBe(2);
     expect(main(["--show-unused-agents=later"])).toBe(2);

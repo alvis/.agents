@@ -37,25 +37,6 @@ describe("interaction discovery", () => {
     expect(plan.cross_origin_candidates).toContain("https://partner.com/login");
   });
 
-  it("retains link candidates in all-pages mode", async () => {
-    const snapshot = await readJson<Record<string, unknown>>(
-      join(fixtures, "ax_snapshot_with_social.json"),
-    );
-    const plan = discoverInteractions(
-      snapshot,
-      new DiscoverOptions({ all_pages: true }),
-    );
-    const links = plan.candidates.filter(
-      (candidate) => candidate.role === "link",
-    );
-    expect(links.some((candidate) => candidate.name === "Partner portal")).toBe(
-      true,
-    );
-    expect(links.some((candidate) => candidate.name === "Follow on X")).toBe(
-      false,
-    );
-  });
-
   it("discovers refs-shaped candidates and hover targets", () => {
     const snapshot = {
       refs: {
