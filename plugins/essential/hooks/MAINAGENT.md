@@ -18,5 +18,3 @@ Ask the user every question, blocking or not, through exactly one channel, never
 <IMPORTANT>
 Put every decision the user must make or approve, every explanation — asked or not, including the end-of-task summary — and every status answer on an `essential:discover` board, shown as `{{PLUGIN_DIR}}/skills/discover/directions/presentation.md#present-the-board` orders. Before committing a change the plan lacks, from review or your own call, put it on a `build-journal` board, which owns its gate. The board asks its questions and collects the answers through its generated reply. Once the user declines boards, use the question tool instead.
 </IMPORTANT>
-
-Before delegating or composing a first task handover, read `{{PLUGIN_DIR}}/directions/delegate.md`; before orchestrating or recording review, read `{{PLUGIN_DIR}}/directions/orchestration.md`.
