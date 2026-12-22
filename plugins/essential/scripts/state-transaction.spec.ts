@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 
 import { runOwnerAction } from "./state-checkpoint.ts";
-import { decodeDocument, encodeDocument } from "./state-codec.ts";
+import { decodeDocument, encodeDocument, scopeFiles } from "./state-codec.ts";
 import {
   commitStateTransaction,
   readStagedDirectory,
@@ -153,6 +153,18 @@ describe("fn:commitStateTransaction", () => {
     });
     expect(calls).toEqual([decision, unresolved, root]);
     expect(tree.read(unresolved)).toBe(STAGED.get(unresolved));
+  });
+
+  it("should check the listing it is handed in place of the folders", () => {
+    const tree = createStateTree();
+    const { writer } = recordingWriter(tree);
+    const listed = scopeFiles(tree.root, work).entries;
+    const transaction = { workDirectory: join(tree.root, work), token: "unused", documents: STAGED, writer };
+
+    tree.write(`${work}/decisions/half-written.mdcx`, "not a document");
+
+    expect(commitStateTransaction(transaction).status).toBe("invalid");
+    expect(commitStateTransaction({ ...transaction, listed }).status).toBe("committed");
   });
 
   it.each([

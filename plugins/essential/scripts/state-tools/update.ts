@@ -165,7 +165,8 @@ export type CitingTrace = (session: StateSession, refs: readonly CitedNode[], de
 
 /** whether the session still holds the stream's lease, and for how long */
 export type LeaseGrant =
-  | { readonly status: "held"; readonly token: string; readonly remainingMs: number }
+  /** `isTaken` when this call took the lease, so another session may have written the stream since the call read it */
+  | { readonly status: "held"; readonly token: string; readonly remainingMs: number; readonly isTaken?: true }
   | { readonly status: "lost"; readonly detail: string };
 
 /** the stream tool's lease, which the engine asks about and renews but never owns */
@@ -3295,7 +3296,11 @@ function isExempt(path: string): boolean {
  * @param call the working set
  */
 function checkGraph(call: Call): void {
-  const refusal = checkStateTransaction({ workDirectory: join(call.session.root, call.scope), documents: stagedOf(call) });
+  const refusal = checkStateTransaction({
+    workDirectory: join(call.session.root, call.scope),
+    documents: stagedOf(call),
+    listed: call.session.documents(call.scope),
+  });
 
   if (refusal !== undefined) throw new Halt(issueReply(call, refusal.issues));
 }
@@ -3363,6 +3368,7 @@ function commit(call: Call, deps: UpdateDeps, success: string, covered: Readonly
     documents,
     // the writer checks each target still holds what the call read, closing the gap after the check above
     expected: new Map(changedDrafts(call).map((draft) => [draft.path, draft.read ?? "none"])),
+    listed: grant.isTaken === true ? undefined : call.session.documents(call.scope),
     ...(deps.writer === undefined ? {} : { writer: deps.writer(workDirectory, grant.token) }),
   });
 

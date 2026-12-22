@@ -1996,6 +1996,25 @@ describe("fn:stateUpdate", () => {
       expect(deps.writes).toEqual([]);
     });
 
+    it("should check a document another session added before this call took the lease", () => {
+      const tree = createStateTree();
+      const deps = depsFor(tree, {
+        lease: {
+          status: () => {
+            tree.write(`${work}/decisions/half-written.mdcx`, "not a document");
+
+            return { ...held(), isTaken: true };
+          },
+          renew: () => held(),
+        },
+      });
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
+
+      expect(result).toEqual({ status: "refused", text: expect.stringContaining("decisions/half-written.mdcx") });
+      expect(deps.writes).toEqual([]);
+    });
+
     it("should refuse as stale when another stream's session changed a shared root document", () => {
       const tree = createStateTree();
       const deps = depsFor(tree, {
