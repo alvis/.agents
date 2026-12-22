@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { defaultQmdRunner } from "./qmd.ts";
 
@@ -170,7 +170,17 @@ describe("defaultQmdRunner", () => {
     });
   });
 
-  it("builds with its defaults without running anything", () => {
-    expect(typeof defaultQmdRunner()).toBe("function");
+  it("should by default run the qmd-index beside these scripts and the qmd on PATH", () => {
+    const { dir, script } = workshop();
+    const indexed = join(dir, "indexed.txt");
+    // qmd-index starts through `env bash`, so this stands in for its interpreter and the real script never runs
+    script("bash", `printf '%s\\n' "$@" > ${indexed}\n${printing(dir, "ensure.json", ensured(dir))}`);
+    script("qmd", printing(dir, "hits.json", REAL_QMD_JSON));
+    vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+
+    const outcome = defaultQmdRunner()({ terms: ["heartbeat"], limit: 1 });
+
+    expect(outcome).toEqual({ status: "ok", hits: [{ file: join(dir, "state", "works", "demo", "state.mdcx"), line: 12 }] });
+    expect(readFileSync(indexed, "utf8")).toMatch(/\/scripts\/qmd-index\nensure\n$/);
   });
 });

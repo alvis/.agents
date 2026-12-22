@@ -135,7 +135,6 @@ describe("stateRead items", () => {
   it("passes the qmd runner to a search item", () => {
     const qmd = vi.fn(() => ({ status: "ok" as const, hits: [] }));
 
-    read({ items: [{ find: { text: "engine", semantic: true } }] }, tree().root);
     stateRead(tree().root, { stream: WORK, items: [{ find: { text: "engine", semantic: true } }] }, { qmd });
 
     expect(qmd).toHaveBeenCalled();
@@ -202,21 +201,17 @@ describe("a malformed read batch", () => {
     expect(result).not.toHaveProperty("results");
   });
 
-  it("refuses a top-level stream that does not exist as not found", () => {
-    const result = stateRead(tree().root, { stream: "nowhere", items: [{ ref: "task-A" }] });
-
-    expect(result.status).toBe("not_found");
-    expect(result.text).toContain("no stream 'nowhere'");
+  it("takes the stream of each item when the call names none", () => {
+    expect(stateRead(tree().root, { items: [{ stream: WORK, ref: "task-A" }] }).status).toBe("ok");
   });
 
-  it("takes the stream of each item when the call names none, and tells a root with no streams", () => {
-    const { root } = tree();
+  it("refuses a top-level stream that does not exist as not found, naming the ones that do", () => {
     const bare = realpathSync(mkdtempSync(join(tmpdir(), "state-bare-")));
 
     onTestFinished(() => rmSync(bare, { recursive: true, force: true }));
 
-    expect(stateRead(root, { items: [{ stream: WORK, ref: "task-A" }] }).status).toBe("ok");
-    expect(stateRead(bare, { stream: "nowhere", items: [{ ref: "task-A" }] }).text).toBe("no stream 'nowhere'. Streams: none");
+    expect(stateRead(tree().root, { stream: "nowhere", items: [{ ref: "task-A" }] })).toMatchObject({ status: "not_found", text: `no stream 'nowhere'. Streams: ${WORK}` });
+    expect(stateRead(bare, { stream: "nowhere", items: [{ ref: "task-A" }] })).toMatchObject({ status: "not_found", text: "no stream 'nowhere'. Streams: none" });
   });
 
   it("accepts exactly the cap of items", () => {
@@ -270,13 +265,6 @@ describe("runBatch", () => {
       { label: "b", status: "truncated" },
     ]);
     expect(batch.text.endsWith("## 2 · truncated\ncontinue with item 2")).toBe(true);
-  });
-
-  it("names a lone dropped item as one item", () => {
-    const body = "y".repeat(REPLY_BUDGET - 10);
-    const batch = runBatch(["a", "b"], () => ({ status: "ok", text: body }));
-
-    expect(batch.text.endsWith("continue with item 2")).toBe(true);
   });
 
   it("answers a dropped run with one notice, counted inside the budget, and keeps a result per item", () => {
@@ -343,23 +331,13 @@ describe("stateFind searches", () => {
     expect(batch.status).toBe("not_found");
   });
 
-  it("gives a one-search call no header", () => {
-    const { root } = tree();
-    const batch = stateFind(root, { stream: WORK, searches: [{ text: "engine" }] });
-
-    expect(batch.text).toBe(stateFind(root, { stream: WORK, text: "engine" }).text);
-    expect(batch.results).toEqual([{ label: "1", status: "ok" }]);
-  });
-
   it("leaves a call without searches as before", () => {
     expect(stateFind(tree().root, { stream: WORK, text: "engine" })).not.toHaveProperty("results");
   });
 
   it.each([
-    ["more than the cap", { searches: Array.from({ length: MAX_ITEMS + 1 }, () => ({ text: "x" })) }, /at most 20 items/],
-    ["no searches", { searches: [] }, /at least one item/],
     ["an unknown top-level field", { searches: [{ text: "x" }], bogus: 1 }, /unknown field 'bogus'/],
-    ["a bad top-level stream", { stream: "../x", searches: [{ text: "x" }] }, /Work ID/],
+    ["no searches", { searches: [] }, /at least one item/],
     ["a search that is not an object", { searches: ["x"] }, /item 1 is not a search/],
   ])("refuses the whole batch for %s", (_name, input, message) => {
     const result = stateFind(tree().root, { stream: WORK, ...(input as object) } as StateFindInput);

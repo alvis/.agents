@@ -421,7 +421,7 @@ describe("class:SessionLeases guard discipline", () => {
     expect(cli(work, "heartbeat", "--token", token, "--session", "s1").code).toBe(0);
   });
 
-  it("should exit 4 for a heartbeat or release on a lease that lapsed or is gone, and 5 for a lease it does not hold", () => {
+  it("should exit 5 for a heartbeat or release of a lease it does not hold, and 4 for a heartbeat on one that lapsed", () => {
     const work = workDirectory();
     const token = cli(work, "acquire", "--capability", "pm", "--session", "s1").reply.token as string;
 

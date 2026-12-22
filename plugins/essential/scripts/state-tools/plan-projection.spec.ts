@@ -111,10 +111,13 @@ describe("fn:buildProjections", () => {
     expect(again.notes).toContain("state.mdcx · unchanged");
   });
 
-  it.each([["goal"], ["context"], ["requirements"], ["boundary"], ["out of scope"], ["tasks"], ["direction"]])("should refuse a plan without the %s heading and name it", (heading) => {
-    const outcome = buildProjections(inputOf({ without: heading }));
+  it("should refuse a plan without its headings, naming each one it needs", () => {
+    const outcome = buildProjections({ ...inputOf(), plan: "# A plan with no section\n" });
 
-    expect(outcome).toEqual({ status: "refused", findings: [expect.stringContaining(`no '${heading.charAt(0).toUpperCase()}${heading.slice(1)}' heading`)] });
+    expect(outcome).toEqual({
+      status: "refused",
+      findings: ["Goal", "Context", "Requirements", "Boundary", "Out of scope", "Tasks", "Direction"].map((heading) => expect.stringContaining(`no '${heading}' heading`)),
+    });
   });
 
   it("should not need the Working environment heading, which the projections omit", () => {
@@ -132,10 +135,12 @@ describe("fn:buildProjections", () => {
     expect(buildProjections({ ...inputOf(), plan }).status).toBe("built");
   });
 
-  it.each([[""], ["—"], ["unassigned"], ["TBD"]])("should refuse a task whose owner column says %j, never guessing one", (role) => {
-    const outcome = buildProjections(inputOf({ role }));
+  it("should refuse every task whose owner column is blank, a dash, unassigned, or TBD, never guessing one", () => {
+    const rows = [["HKA", ""], ["HKB", "—"], ["HKC", "unassigned"], ["HKD", "TBD"]].map(([id, role]) => `| ${id} | Build it. | planned | ${role} | Leo | sonnet | medium | — | new |`);
+    const tasks = ["| ID | Description | Status | Delivery role | Agent | Model | Effort | Review | Change |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...rows].join("\n");
+    const outcome = buildProjections(inputOf({ tasks }));
 
-    expect(outcome).toEqual({ status: "refused", findings: [expect.stringContaining("task-HKE has no owner")] });
+    expect(outcome).toEqual({ status: "refused", findings: ["task-HKA", "task-HKB", "task-HKC", "task-HKD"].map((ref) => expect.stringContaining(`${ref} has no owner`)) });
   });
 
   it("should refuse a task ID that is not one, a duplicate, and a new task already marked done", () => {
@@ -337,34 +342,22 @@ describe("fn:buildProjections subheadings", () => {
     "",
   ].join("\n");
 
-  describe.each([
+  it.each([
     ["level-two", PLAN],
     ["level-three", PLAN.replaceAll(/^## /gm, "### ")],
-  ])("with %s sections", (_, plan) => {
+  ])("should place the subheadings of %s sections: checkpoint tables in the tasks, Expected Delivery in the charter, the rest in plan.mdcx", (_, plan) => {
     const outcome = built(inputOf({}, { plan, goal: undefined, remainder: undefined }));
+    const charterEntities = entitiesOf("charter", outcome.goal).entities;
+    const tasks = entitiesOf("stream", outcome.state).entities;
+    const bodiesOf = (type: string) => charterEntities.filter((entity) => entity.type === type).map((entity) => entity.body?.trim());
+    const checkpointOf = (ref: string) => (tasks.find((entity) => entity.ref === ref)?.attributes.owner as { readonly checkpoint?: string } | undefined)?.checkpoint;
 
-    it("should project every row of every checkpoint table under its checkpoint and keep the checkpoints out of plan.mdcx", () => {
-      const tasks = entitiesOf("stream", outcome.state).entities;
-      const checkpointOf = (ref: string) => (tasks.find((entity) => entity.ref === ref)?.attributes.owner as { readonly checkpoint?: string } | undefined)?.checkpoint;
+    expect(["task-QRY", "task-GEN", "task-FMT", "task-AUD"].map(checkpointOf)).toEqual(["EXPLORE", "IMPLEMENTATION", "IMPLEMENTATION", "REVIEW"]);
+    expect(bodiesOf("criterion")).toEqual(["The report lists every failed job.", "A report generator with its tests."]);
+    expect(bodiesOf("scope")).toEqual(["The report generator.", "Alerting — declined."]);
 
-      expect(["task-QRY", "task-GEN", "task-FMT", "task-AUD"].map(checkpointOf)).toEqual(["EXPLORE", "IMPLEMENTATION", "IMPLEMENTATION", "REVIEW"]);
+    for (const text of ["EXPLORE", "IMPLEMENTATION", "REVIEW", "Rows group by checkpoint", "Survey the job outcome sources", "Generate the report", "Format failed jobs", "Review the generator", "| ID |", "Expected Delivery"]) expect(outcome.remainder).not.toContain(text);
 
-      for (const text of ["EXPLORE", "IMPLEMENTATION", "REVIEW", "Rows group by checkpoint", "Survey the job outcome sources", "Generate the report", "Format failed jobs", "Review the generator", "| ID |"]) expect(outcome.remainder).not.toContain(text);
-    });
-
-    it("should keep Expected Delivery under Requirements in the charter and out of plan.mdcx", () => {
-      const criteria = entitiesOf("charter", outcome.goal).entities.filter((entity) => entity.type === "criterion").map((entity) => entity.body?.trim());
-
-      expect(criteria).toEqual(["The report lists every failed job.", "A report generator with its tests."]);
-      expect(outcome.remainder).not.toContain("Expected Delivery");
-    });
-
-    it("should save a subheading the plan direction does not place in its section, and every section it does not name, in plan.mdcx", () => {
-      const scope = entitiesOf("charter", outcome.goal).entities.filter((entity) => entity.type === "scope").map((entity) => entity.body?.trim());
-
-      expect(scope).toEqual(["The report generator.", "Alerting — declined."]);
-
-      for (const text of ["Rollout notes", "Ship behind the existing nightly schedule.", "Dependencies", "The job outcome store must stay readable.", "🧪 Verification", "Compare a single report with the dashboards.", "Followups", "Retire the three dashboards.", "Survey with QRY"]) expect(outcome.remainder).toContain(text);
-    });
+    for (const text of ["Rollout notes", "Ship behind the existing nightly schedule.", "Dependencies", "The job outcome store must stay readable.", "🧪 Verification", "Compare a single report with the dashboards.", "Followups", "Retire the three dashboards.", "Survey with QRY"]) expect(outcome.remainder).toContain(text);
   });
 });

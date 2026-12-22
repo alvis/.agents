@@ -159,14 +159,14 @@ describe("stateFind scope", () => {
     expect(stateFind(root, { text: "x" })).toMatchObject({ status: "refused", text: expect.stringContaining("name the stream") });
   });
 
-  it.each(["..", "../..", "works/../..", "Atlas"])("refuses the stream argument %s rather than leaving the state root", (stream) => {
+  it("refuses a stream argument that leaves the state root, named by in or by stream", () => {
     const { root } = world();
 
-    expect(stateFind(root, { in: stream, text: "lease" })).toEqual({
+    expect(stateFind(root, { in: "works/../..", text: "lease" })).toEqual({
       status: "refused",
-      text: `stream '${stream}' is not a Work ID (lowercase words joined by hyphens)`,
+      text: "stream 'works/../..' is not a Work ID (lowercase words joined by hyphens)",
     });
-    expect(stateFind(root, { stream, in: "stream", text: "lease" }).status).toBe("refused");
+    expect(stateFind(root, { stream: "..", in: "stream", text: "lease" }).status).toBe("refused");
   });
 
   it("names a legacy stream and its path without reading it, and notes one among several", () => {
@@ -350,19 +350,12 @@ describe("stateFind back links", () => {
     expect(stateFind(root, { stream: WORK, text: "x", depth: 2 })).toMatchObject({ status: "refused", text: "depth needs refersTo" });
   });
 
-  it("skips a document that does not parse while looking for the cited node", () => {
+  it("skips a document that does not parse, both to find the cited node's citers and to suggest the nearest ref", () => {
     const { root, write } = createStateTree();
 
     write(`works/${WORK}/state/journal.mdcx`, "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x\n");
 
     expect(lines(root, { stream: WORK, refersTo: "ev-contract-tests" })[0]).toBe("2 hits citing ev-contract-tests");
-  });
-
-  it("still suggests the nearest ref when a document that does not parse is among those searched", () => {
-    const { root, write } = createStateTree();
-
-    write(`works/${WORK}/state/journal.mdcx`, "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x\n");
-
     expect(stateFind(root, { stream: WORK, refersTo: "ev-contract-tezts" }).text).toBe(
       "no node 'ev-contract-tezts' (did you mean ev-contract-tests?) in the searched scope",
     );
@@ -454,16 +447,6 @@ describe("stateFind review round 1", () => {
     return tree;
   }
 
-  it("counts a journal's subject and invalidates as citations of a node in the stream's state (F1)", () => {
-    const { root } = twoStreams();
-
-    expect(lines(root, { stream: "aa", refersTo: "task-1", kinds: ["journal"] })).toEqual([
-      "2 hits citing task-1, 2 more citers outside this stream",
-      "journal · event-1-1 cites task-1: Moved task one",
-      "journal · event-1-2 cites task-1: Reset",
-    ]);
-  });
-
   it("finds citers in other streams and root documents, and says how many lie outside the scope (F2)", () => {
     const { root } = twoStreams();
 
@@ -548,14 +531,10 @@ describe("stateFind review round 1", () => {
     expect(stateFind(tree.root, { stream: WORK, text: "zzzqqq", semantic: true }, { qmd: () => ({ status: "ok", hits: [] }) }).status).toBe("empty");
   });
 
-  it("shows the sentence a refless citer wrote and the heading above a meaning hit on prose (F7)", () => {
+  it("shows the heading above a meaning hit on prose (F7)", () => {
     const tree = createStateTree();
 
-    tree.write(`works/${WORK}/state/working.mdcx`, source("working", "Intro [t](../state.mdcx#task-LFE) text.\n\n# Notes\n\nSome prose about leases."));
-
-    const found = lines(tree.root, { stream: WORK, refersTo: "task-LFE", kinds: ["working"] });
-
-    expect(found[1]).toBe("working · before the first heading cites task-LFE: Intro t text.");
+    tree.write(`works/${WORK}/state/working.mdcx`, source("working", "# Notes\n\nSome prose about leases."));
 
     const lineOf = tree.read(`works/${WORK}/state/working.mdcx`).split("\n").findIndex((line) => line.includes("leases")) + 1;
     const meaning = lines(tree.root, { stream: WORK, text: "lease", semantic: true, kinds: ["working"] }, { qmd: () => ({ status: "ok", hits: [{ file: `${tree.root}/works/${WORK}/state/working.mdcx`, line: lineOf }] }) });

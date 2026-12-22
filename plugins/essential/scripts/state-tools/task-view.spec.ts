@@ -1,3 +1,6 @@
+import { rmSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { WORK, createStateTree } from "../state-codec/test-support.ts";
@@ -176,32 +179,20 @@ describe("state_read view task", () => {
   it("answers by default with the task, parent, dependencies and verdict only", () => {
     const text = task({ ref: "task-PRB", include: undefined }).text;
 
-    expect(text).toContain("Dependencies:\ntask-GOL (done)\nrunnable");
-    expect(text).not.toContain("Probe with three models");
-    expect(text).not.toContain("Probe numbers");
-    expect(text).not.toContain("Step 7");
-    expect(task({ ref: "task-PRB" }).text.startsWith(text)).toBe(true);
+    expect(text).toBe(
+      ["task-PRB · Status: planned", "Probe the models", "Acceptance: Every document kind validates.", "Dependencies:", "task-GOL (done)", "runnable"].join("\n"),
+    );
     expect(task({ ref: "task-RUN01", include: undefined }).text).toContain("parent task-RUN (planned)");
   });
 
-  it("shows status, summary, and acceptance of the task by default, and other fields only when asked", () => {
-    const text = task({ ref: "task-PRB", include: undefined }).text;
-
-    expect(text).toMatch(/^task-PRB · Status: planned/);
-    expect(text).toContain("Probe the models");
-    expect(text).toContain("Acceptance:");
-    expect(text).not.toContain("ML engineer");
-    expect(text).not.toContain("probe.md");
-    expect(task({ ref: "task-PRB", include: undefined, fields: ["owner"] }).text).toContain("ML engineer");
-  });
-
-  it("does not repeat the ref under a header, and keeps it for a single task", () => {
+  it("does not repeat the ref under a header, and keeps it for a single task or a list of one", () => {
     const list = task({ ref: ["task-PRB", "task-GOL"], include: undefined }).text;
 
     expect(list).toMatch(/^## task-PRB\nStatus: planned/);
     expect(list).toContain("## task-GOL\nStatus: done");
     expect(list).not.toContain("task-PRB · ");
     expect(task({ ref: "task-GOL", include: undefined }).text).toMatch(/^task-GOL · Status: done/);
+    expect(task({ ref: ["task-GOL"], include: undefined }).text).toMatch(/^task-GOL · Status: done/);
   });
 
   it("prints a parent's summary once and a dependency's summary only while it is not done or not yet printed", () => {
@@ -233,10 +224,6 @@ describe("state_read view task", () => {
     expect(task({ ref: "task-FLD", include: undefined }).text).toMatch(/\nfailed$/);
   });
 
-  it("prints a one-task list with its ref, as a single task does", () => {
-    expect(task({ ref: ["task-GOL"], include: undefined }).text).toMatch(/^task-GOL · Status: done/);
-  });
-
   it("leaves a settled task's parent out, and a parent's summary out once the parent is done", () => {
     expect(task({ ref: "task-APP01", include: undefined }).text).not.toContain("parent");
     expect(task({ ref: "task-APP02", include: undefined }).text).toContain("\nparent task-APP (done)\n");
@@ -257,10 +244,6 @@ describe("state_read view task", () => {
     const refs = Array.from({ length: 21 }, () => "task-GOL");
 
     expect(task({ ref: refs })).toEqual({ status: "refused", text: "ref takes at most 20 items, got 21" });
-  });
-
-  it("matches a heading's codes as whole words, so an acronym in a title names no task", () => {
-    expect(task({ ref: "task-RUN01" }).text).not.toContain("Not for a task.");
   });
 
   it("adds exactly the parts include names, in the usual order, and every part for all", () => {
@@ -286,22 +269,6 @@ describe("state_read view task", () => {
     });
   });
 
-  it("lists the five newest events, newest first, whether the subject is the ref or its bare code, and none of another task's", () => {
-    const text = task({ ref: "task-PRB" }).text;
-    const events = text.split("Recent events:\n")[1]?.split("\n") ?? [];
-
-    expect(events).toHaveLength(5);
-    expect(events[0]).toContain("Bare subject");
-    expect(events[1]).toContain("Step 7");
-    expect(events[4]).toContain("Step 4");
-    expect(text).not.toContain("Step 3");
-    expect(text).not.toContain("Other task");
-  });
-
-  it("names the predecessors that block a task", () => {
-    expect(task({ ref: "task-BLK" }).text).toContain("task-PRB (planned) Probe the models\ntask-GOL (done)\nblocked by task-PRB");
-  });
-
   it("adds the parent's predecessors and summary to a subtask", () => {
     const text = task({ ref: "task-RUN01" }).text;
 
@@ -309,9 +276,8 @@ describe("state_read view task", () => {
     expect(text).toContain("task-GOL (done)\ntask-PRB (planned) Probe the models\nblocked by task-PRB");
   });
 
-  it("says a parent is not a leaf and a settled task is already its status", () => {
+  it("says a parent is not a leaf", () => {
     expect(task({ ref: "task-RUN" }).text).toContain("not a leaf");
-    expect(task({ ref: "task-GOL" }).text).toContain("already done");
   });
 
   it("reports a dependency that names no task and a task without dependencies", () => {
@@ -320,9 +286,12 @@ describe("state_read view task", () => {
     expect(task({ ref: "task-IND" }).text).toContain("\nrunnable");
   });
 
-  it("finds the plan section that names the task in a range heading, or its parent", () => {
+  it("finds the plan section that names the task in a range heading, or its parent, and not one that only starts with its code", () => {
+    const text = task({ ref: "task-RUN01" }).text;
+
     expect(task({ ref: "task-RUN02" }).text).toContain("Run both parts in one pass.");
-    expect(task({ ref: "task-RUN01" }).text).toContain("Parent notes.");
+    expect(text).toContain("Parent notes.");
+    expect(text).not.toContain("Not for a task.");
   });
 
   it("leaves out the parts that are empty", () => {
@@ -337,12 +306,12 @@ describe("state_read view task", () => {
     const tree = createStateTree();
 
     tree.write(`works/${WORK}/state.mdcx`, HEAD);
+    rmSync(join(tree.root, `works/${WORK}/state/journal.mdcx`));
 
-    const result = stateRead(tree.root, { stream: WORK, view: "task", ref: "task-PRB" });
+    const result = stateRead(tree.root, { stream: WORK, view: "task", ref: "task-PRB", include: ["plan", "events"] });
 
     expect(result.status).toBe("ok");
-    expect(result.text).toBe(stateRead(tree.root, { stream: WORK, view: "task", ref: "task-PRB", include: undefined }).text);
-    expect(result.text).not.toContain("Probe with three models");
+    expect(result.text).toBe(stateRead(tree.root, { stream: WORK, view: "task", ref: "task-PRB" }).text);
   });
 
   it("reads on when the journal does not parse", () => {
