@@ -47,6 +47,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       });
 
       const before = sandbox.run("ensure", { FAKE_EMBED_RELEASE: sandbox.release });
+
       expect(before.out.mode).toBe("lexical");
 
       writeFileSync(sandbox.release, "");
@@ -59,6 +60,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
 
     it("should start the background embed by hand only when our documents are pending", async () => {
       const sandbox = ensured();
+
       expect(sandbox.run("embed").out.embedding.started).toBe(false);
 
       writeFileSync(join(sandbox.stateRoot, "works/demo/new.md"), "# New\n");
@@ -74,12 +76,12 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(later.sort()).toEqual([...rooted].sort());
     });
 
-    it("should report no collections and start nothing on embed before any ensure", () => {
+    it.each(["embed", "status"] as const)("should report no collections and start nothing on %s before any ensure", (action) => {
       const sandbox = fresh();
 
-      const { out } = sandbox.run("embed");
+      const { out } = sandbox.run(action);
 
-      expect(out).toEqual({ status: "unavailable", mode: null, reason: expect.stringContaining(PREFIX), prefix: PREFIX });
+      expect(out).toEqual({ status: "unavailable", mode: null, reason: expect.stringContaining(`${PREFIX}; run qmd-index ensure`), prefix: PREFIX });
       expect(existsSync(join(sandbox.trees, `${PREFIX}.embed.pid`))).toBe(false);
     });
 
@@ -114,10 +116,6 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
   describe("status", () => {
     it("should report the same shape as ensure and change nothing", async () => {
       const sandbox = fresh();
-      const before = sandbox.run("status");
-      expect(before.out.status).toBe("unavailable");
-      expect(before.out.reason).toMatch(/run qmd-index ensure/);
-
       const ensuredRun = sandbox.run("ensure");
       await sandbox.waitFor(() => sandbox.embedsDone().length === OWN.length);
       const mark = sandbox.calls().length;
@@ -156,6 +154,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
 
     it("should count a document as embedded only when every expected chunk has a vector", () => {
       const sandbox = ensured();
+
       expect(sandbox.run("status").out.embedding.pending).toBe(0);
 
       sandbox.sql(["UPDATE content_vectors SET total_chunks = 2 WHERE hash LIKE '%docs/guide.md'"]);
@@ -172,7 +171,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       const { out } = sandbox.run("status");
 
       expect(out).toMatchObject({ status: "ready", mode: "lexical", embedding: { pending: null } });
-      const roots = Object.fromEntries(out.collections.map((c: { name: string; root: string }) => [c.name, c.root]));
+      const roots = Object.fromEntries(out.collections.map((c) => [c.name, c.root]));
       expect(roots[`${PREFIX}-docs`]).toBe(join(sandbox.trees, PREFIX));
       expect(roots[`${PREFIX}-memory`]).toBe(sandbox.stateRoot);
       expect(Object.values(roots).every((root) => root)).toBe(true);

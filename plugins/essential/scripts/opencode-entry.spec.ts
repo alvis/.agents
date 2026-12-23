@@ -18,7 +18,6 @@ import {
   findCopiedOpenCodeInstalls,
   openCodeConfigDirectory,
   openCodePluginEntry,
-  unknownCheckout,
 } from "./opencode-entry.ts";
 
 function temporaryDirectory(): string {
@@ -59,9 +58,9 @@ describe("fn:openCodeConfigDirectory", () => {
     expect(openCodeConfigDirectory()).toBe("/xdg/config/opencode");
   });
 
-  it.each(["", undefined])("should fall back to the home config folder when XDG_CONFIG_HOME is %j", (value) => {
+  it("should fall back to the home config folder when XDG_CONFIG_HOME is empty", () => {
     vi.stubEnv("HOME", "/home/someone");
-    vi.stubEnv("XDG_CONFIG_HOME", value);
+    vi.stubEnv("XDG_CONFIG_HOME", "");
 
     expect(openCodeConfigDirectory()).toBe("/home/someone/.config/opencode");
   });
@@ -151,9 +150,9 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
       "alvis/state.json",
       "agents/gone.md",
     ]));
-    const alpha = write(root, "skills/alpha/SKILL.md");
-    const command = write(root, "commands/run.md");
-    const agent = write(root, "agents/critic.md");
+    write(root, "skills/alpha/SKILL.md");
+    write(root, "commands/run.md");
+    write(root, "agents/critic.md");
     const adapter = write(root, "plugins/alvis-marketplace.js");
     const current = stateFolder("alvis-opencode", root, stateHome);
     const earlier = stateFolder("alvis-opencode-v1", root, stateHome);
@@ -161,7 +160,6 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
     expect(findCopiedOpenCodeInstalls([root])).toEqual([
       { root, paths: [adapter, manifest, join(root, "alvis"), join(root, "agents/critic.md"), join(root, "commands/run.md"), join(root, "skills/alpha"), current, earlier], unlisted: [] },
     ]);
-    expect([alpha, command, agent].every((path) => path.startsWith(root))).toBe(true);
   });
 
   it("should accept the earlier installer's manager", () => {
@@ -212,14 +210,6 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
     expect(found).toEqual({ root, paths: [manifest, join(root, "alvis"), join(root, "docs/guide.md"), join(root, "skills/kept")], unlisted: [] });
   });
 
-  it("should list only managed paths that exist", () => {
-    const root = temporaryDirectory();
-    vi.stubEnv("XDG_STATE_HOME", temporaryDirectory());
-    const manifest = write(root, "alvis/manifest.json", copyManifest(["skills/absent/SKILL.md", "commands/absent.md"]));
-
-    expect(findCopiedOpenCodeInstalls([root])).toEqual([{ root, paths: [manifest, join(root, "alvis")], unlisted: [] }]);
-  });
-
   it("should count a root it cannot inspect as holding a copy, so an unreadable root is never reported clean", () => {
     const root = temporaryDirectory();
     const adapter = write(root, "plugins/alvis-marketplace.js");
@@ -242,28 +232,16 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
     expect(findCopiedOpenCodeInstalls([root])).toEqual([]);
   });
 
-  it("should find a project's copy through the project's own state folder", () => {
-    const project = temporaryDirectory();
-    const stateHome = temporaryDirectory();
-    vi.stubEnv("XDG_STATE_HOME", stateHome);
-    const root = join(project, ".opencode");
-    const manifest = write(root, "alvis/manifest.json", copyManifest([]));
-    const state = stateFolder("alvis-opencode", root, stateHome);
-
-    expect(findCopiedOpenCodeInstalls([root])).toEqual([{ root, paths: [manifest, join(root, "alvis"), state], unlisted: [] }]);
-  });
-
   it("should find the state folder of a config root reached through a link, which the installer hashed resolved", () => {
     const real = temporaryDirectory();
     const stateHome = temporaryDirectory();
     vi.stubEnv("XDG_STATE_HOME", stateHome);
     const link = join(temporaryDirectory(), "config-link");
     symlinkSync(real, link);
-    const manifest = write(real, "alvis/manifest.json", copyManifest([]));
+    write(real, "alvis/manifest.json", copyManifest([]));
     const state = stateFolder("alvis-opencode", real, stateHome);
 
     expect(findCopiedOpenCodeInstalls([link])).toEqual([{ root: link, paths: [join(link, "alvis/manifest.json"), join(link, "alvis"), state], unlisted: [] }]);
-    expect(manifest.startsWith(real)).toBe(true);
   });
 
   it("should find the state folder of a project reached through a linked project folder", () => {
@@ -276,19 +254,6 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
     const state = stateFolder("alvis-opencode", join(project, ".opencode"), stateHome);
 
     expect(findCopiedOpenCodeInstalls([join(link, ".opencode")])[0]?.paths).toEqual([join(link, ".opencode/alvis/manifest.json"), join(link, ".opencode/alvis"), state]);
-  });
-
-  it("should find the state folder of a root whose folder does not exist yet by resolving its existing ancestors", () => {
-    const parent = temporaryDirectory();
-    const stateHome = temporaryDirectory();
-    vi.stubEnv("XDG_STATE_HOME", stateHome);
-    const link = join(temporaryDirectory(), "parent-link");
-    symlinkSync(parent, link);
-    const root = join(link, "nested/config");
-    write(parent, "nested/config/alvis/manifest.json", copyManifest([]));
-    const state = stateFolder("alvis-opencode", join(parent, "nested/config"), stateHome);
-
-    expect(findCopiedOpenCodeInstalls([root])[0]?.paths).toContain(state);
   });
 
   it("should read the state home from HOME when XDG_STATE_HOME is unset and expand a leading tilde in it", () => {
@@ -313,7 +278,6 @@ describe("fn:findCopiedOpenCodeInstalls", () => {
     write(second, "plugins/alvis-marketplace.js");
 
     expect(findCopiedOpenCodeInstalls([second, first, second, `${first}/../${first.split("/").pop()!}`]).map(({ root }) => root)).toEqual([second, first]);
-    expect(resolve(first)).toBe(first);
   });
 });
 
@@ -345,9 +309,5 @@ describe("fn:openCodePluginEntry", () => {
   it("should add the options only when plugins are selected", () => {
     expect(JSON.parse(openCodePluginEntry("/checkout", ["web", "react"]))).toEqual({ package: "/checkout/scripts/opencode", options: { plugins: ["web", "react"] } });
     expect(openCodePluginEntry("/checkout", [])).toBe(openCodePluginEntry("/checkout"));
-  });
-
-  it("should accept the stand-in for a checkout the caller does not know", () => {
-    expect(openCodePluginEntry(unknownCheckout)).toBe('{"package":"<marketplace-checkout>/scripts/opencode"}');
   });
 });

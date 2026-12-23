@@ -158,7 +158,7 @@ if (["collection", "__sync"].includes(a) && (a !== "collection" || ["add", "remo
 // the fake SDK: it records the store options and the scoped update, then asks the fake qmd to refresh its index
 const FAKE_SDK = `
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -171,11 +171,6 @@ export async function createStore(options) {
       log({ args: ["update"], sdk: { options, update } });
       if (env.FAKE_QMD_FAIL === "update") throw new Error("boom");
       log({ args: ["update-start"] });
-      if (env.FAKE_STEAL_LOCK) {
-        rmSync(env.FAKE_STEAL_LOCK, { recursive: true, force: true });
-        mkdirSync(env.FAKE_STEAL_LOCK);
-        writeFileSync(join(env.FAKE_STEAL_LOCK, "pid"), "1");
-      }
       if (env.FAKE_UPDATE_HOLD) await new Promise((done) => setTimeout(done, Number(env.FAKE_UPDATE_HOLD)));
       spawnSync(join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "qmd"), ["--index", "index", "__sync"], { env });
       log({ args: ["update-end"] });
@@ -194,10 +189,28 @@ export interface Call {
   sdk?: { options?: { dbPath: string; configPath: string }; update?: { collections: string[] } };
 }
 
+/** the report a qmd-index command prints; which fields it holds depends on its status */
+export interface Output {
+  status: string;
+  reason: string;
+  mode: string | null;
+  prefix: string;
+  sha: string | null;
+  collections: { name: string; root: string }[];
+  embedding: { started: boolean; running: boolean; pending: number; index_pending: number };
+}
+
+/** what the fake qmd remembers between calls */
+interface QmdState {
+  collections: Record<string, { path: string; pattern: string; include?: boolean }>;
+  contexts: Record<string, string>;
+  vec: string[];
+}
+
 /** one qmd-index run: its exit code, parsed stdout, and stderr */
 export interface Run {
   code: number | null;
-  out: Record<string, any>;
+  out: Output;
   stderr: string;
 }
 
@@ -376,9 +389,9 @@ export class Sandbox {
       env: { ...this.env, ...extra },
       encoding: "utf8",
     });
-    let out: Record<string, any> = {};
+    let out = {} as Output;
     try {
-      out = JSON.parse(result.stdout);
+      out = JSON.parse(result.stdout) as Output;
     } catch {
       // usage errors print no JSON
     }
@@ -406,7 +419,7 @@ export class Sandbox {
   }
 
   names(run: Run): string[] {
-    return run.out.collections.map((c: { name: string }) => c.name);
+    return run.out.collections.map((c) => c.name);
   }
 
   calls(): Call[] {
@@ -442,11 +455,11 @@ export class Sandbox {
     rmSync(join(this.home, ".config/qmd/index.yml"), { force: true });
   }
 
-  qmdState_(): { collections: Record<string, any>; contexts: Record<string, string>; vec: string[] } {
+  qmdState_(): QmdState {
     return JSON.parse(readFileSync(this.qmdState, "utf8"));
   }
 
-  setQmdState(change: (state: ReturnType<Sandbox["qmdState_"]>) => void): void {
+  setQmdState(change: (state: QmdState) => void): void {
     this.settleEmbeds();
     const state = this.qmdState_();
     change(state);
@@ -545,6 +558,9 @@ function ensuredTemplate(): Sandbox {
     rmSync(join(sandbox.trees, `${PREFIX}.embed.pid`));
   });
 }
+
+// built while a spec file is collected: an ensure on an empty sandbox is the costliest step here, and the first test to need it would pay for it out of its own time limit
+ensuredTemplate();
 
 /** a sandbox before any qmd-index run */
 export function fresh(): Sandbox {

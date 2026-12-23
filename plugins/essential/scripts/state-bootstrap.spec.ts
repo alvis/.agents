@@ -8,7 +8,7 @@ describe("bootstrap documents", () => {
     ["421", "01234567"],
     ["2026", "1e100000"],
   ])(
-    "keeps work ID %s and contract hash %s strings through decoding",
+    "should keep work ID %s and contract hash %s strings through decoding",
     (workId, writtenUnder) => {
       const documents = bootstrapDocuments({
         workId,
@@ -44,7 +44,7 @@ describe("bootstrap documents", () => {
     },
   );
 
-  it("names the repository owner as the human actor who approves", () => {
+  it("should name the repository owner as the human actor who approves", () => {
     const [actors] = bootstrapDocuments({
       workId: "421",
       writtenUnder: "01234567",

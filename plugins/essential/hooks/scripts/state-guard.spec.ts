@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { callerDirectory, takeCallerRecord } from "../../scripts/state-tools/caller-record.ts";
 import { agentDirectories, decideStateTool, installedSlug } from "./state-guard.ts";
@@ -18,11 +18,19 @@ const STREAM = "mcp__plugin_essential_state__state_stream";
 const READ = "mcp__plugin_essential_state__state_read";
 const streamWrite = { stream: "demo", ops: [{ set: "@phase", to: "working" }] };
 const memoryWrite = { agent: "code-quality-critic", ops: [{ set: "fact-a.lastVerified", to: "2026-12-14" }] };
-const scratch: string[] = [];
 
-afterEach(() => {
-  for (const path of scratch.splice(0)) rmSync(path, { recursive: true, force: true });
-});
+/**
+ * makes a folder removed when the calling test finishes
+ * @param name starts the folder's name
+ * @returns its path
+ */
+function temporary(name: string): string {
+  const path = mkdtempSync(join(tmpdir(), `${name}-`));
+
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+
+  return path;
+}
 
 /**
  * decides one payload against a recorder that keeps what it was asked to write
@@ -149,9 +157,8 @@ describe("fn:installedSlug", () => {
     ["general-purpose", undefined],
     ["../code-quality-critic", undefined],
   ])("should map %s to %s", (type, slug) => {
-    const agents = mkdtempSync(join(tmpdir(), "state-guard-agents-"));
+    const agents = temporary("state-guard-agents");
 
-    scratch.push(agents);
     mkdirSync(join(agents, ".essential"));
     writeFileSync(join(agents, ".essential/installation.json"), JSON.stringify({ version: 1, files: [{ path: "code-quality-critic.md", kind: "agent" }, { path: ".essential/references/general-purpose.md", kind: "support" }] }));
 
@@ -173,14 +180,11 @@ describe("cmd:state-guard", () => {
   function run(payload: unknown, env: NodeJS.ProcessEnv) {
     const result = spawnSync(join(plugin, "hooks/scripts/state-guard"), { input: typeof payload === "string" ? payload : JSON.stringify(payload), encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } });
 
-    return { status: result.status, output: result.stdout === "" ? undefined : (JSON.parse(result.stdout) as Record<string, any>) };
+    return { status: result.status, output: result.stdout === "" ? undefined : (JSON.parse(result.stdout) as { readonly decision?: string; readonly reason?: string; readonly hookSpecificOutput?: { readonly permissionDecision?: string } }) };
   }
 
   it("should write the record the server takes by tool-use id though the two sides' TMPDIR differ", () => {
-    const base = mkdtempSync(join(tmpdir(), "state-guard-base-"));
-
-    scratch.push(base);
-
+    const base = temporary("state-guard-base");
     const { status, output } = run(claudePayload(UPDATE, streamWrite), { CLAUDE_PLUGIN_ROOT: plugin, ESSENTIAL_STATE_CALLER_BASE: base, TMPDIR: join(base, "guard-tmp") });
 
     expect([status, output?.hookSpecificOutput?.permissionDecision]).toEqual([0, "allow"]);

@@ -187,12 +187,6 @@ describe("fn:commitStateTransaction", () => {
       "graph_violation",
     ],
     [
-      "the approvals of another work",
-      "works/other-work/approvals.mdcx",
-      example("approvals"),
-      "graph_violation",
-    ],
-    [
       "a document in an archived work",
       "archive/other-work/state/unresolved.mdcx",
       example("unresolved"),

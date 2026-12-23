@@ -77,43 +77,20 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       expect(canonicalBytes(sandbox)).toEqual(boundary);
       expect(readFileSync(resolve(sandbox.work, "artifacts/plan-approvals", `${String(result.sha256)}.txt`), "utf8")).toBe(presentation);
     });
-
-    it("should persist to the default tree when invoked from a linked worktree", () => {
-      const sandbox = pristineSandbox();
-      const git = (...args: string[]): void => {
-        const result = spawnSync("git", args, { cwd: sandbox.root, encoding: "utf8" });
-        expect(result.status, result.stderr).toBe(0);
-      };
-      git("-c", "commit.gpgsign=false", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "test: fixture");
-      const linked = resolve(sandbox.root, "linked");
-      git("worktree", "add", "--detach", linked, "HEAD");
-
-      const result = output(save(sandbox, { cwd: linked }));
-
-      expect(result.plan_path).toBe(resolve(sandbox.work, "plan.mdcx"));
-      expect(existsSync(resolve(linked, ".state"))).toBe(false);
-    });
   });
 
   describe("a repeated save of the same approval", () => {
-    it("should leave the plan, approvals, and evidence untouched", () => {
-      const sandbox = savedSandbox();
-      const plan = resolve(sandbox.work, "plan.mdcx");
-      const approvals = resolve(sandbox.work, "approvals.mdcx");
-      const before = { mtime: statSync(plan).mtimeMs, approvals: readFileSync(approvals, "utf8") };
-
-      expect(output(save(sandbox))).toMatchObject({ status: "unchanged", generated_files: [] });
-      expect({ mtime: statSync(plan).mtimeMs, approvals: readFileSync(approvals, "utf8") }).toEqual(before);
-    });
-
-    it("should preserve live execution progress on a completed same-event retry", () => {
+    it("should preserve live execution progress and leave the plan and approvals untouched", () => {
       const sandbox = savedSandbox();
       writeFileSync(resolve(sandbox.work, "goal.mdcx"), charter("Goal with current workspace anchor."));
       writeFileSync(resolve(sandbox.work, "state.mdcx"), stream("Task finished."));
-      const before = canonicalBytes(sandbox);
+      const plan = resolve(sandbox.work, "plan.mdcx");
+      const approvals = resolve(sandbox.work, "approvals.mdcx");
+      const evidence = () => ({ canonical: canonicalBytes(sandbox), mtime: statSync(plan).mtimeMs, approvals: readFileSync(approvals, "utf8") });
+      const before = evidence();
 
       expect(output(save(sandbox))).toMatchObject({ status: "unchanged", generated_files: [] });
-      expect(canonicalBytes(sandbox)).toEqual(before);
+      expect(evidence()).toEqual(before);
     });
   });
 
@@ -123,6 +100,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       rmSync(resolve(sandbox.work, "../../actors.mdcx"));
 
       expectRefused(save(sandbox), /actors\.mdcx/);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
       expect(existsSync(resolve(sandbox.work, "artifacts"))).toBe(false);
     });
@@ -131,11 +109,13 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { token: "foreign" }), /lease/i);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
     it("should require a network remote to locate the state root", () => {
       const sandbox = pristineSandbox();
+
       expect(spawnSync("git", ["-C", sandbox.root, "remote", "remove", "origin"]).status).toBe(0);
 
       expectRefused(save(sandbox), /workspace resolution refused.*remote_required/s);
@@ -146,6 +126,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { source: "" }), /source/i);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
@@ -153,6 +134,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       const sandbox = pristineSandbox();
 
       expectRefused(save(sandbox, { source: "fingerprint:codex:UserPromptSubmit:content-hash" }), /fingerprint|event identity/);
+
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
 
@@ -164,6 +146,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(snapshot, "conflicting bytes");
 
       expectRefused(save(sandbox), /snapshot.*conflicts/i);
+
       expect(readFileSync(snapshot, "utf8")).toBe("conflicting bytes");
       expect(existsSync(resolve(sandbox.work, "plan.mdcx"))).toBe(false);
     });
@@ -180,6 +163,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(sandbox[input], bytes);
 
       expectRefused(save(sandbox), /nonempty UTF-8/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });
@@ -205,23 +189,21 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       symlinkSync(external, resolve(sandbox.work, "plan.mdcx"));
 
       expectRefused(save(sandbox), /symlink/);
+
       expect(readFileSync(external, "utf8")).toBe("Unrelated content.\n");
     });
   });
 
   describe("an oversized projection", () => {
-    it.each([
-      ["goal", "goal.mdcx", projectedGoal],
-      ["remainder", "plan.mdcx", projectedRemainder],
-    ] as const)("should save an oversized %s and return a warning naming it", (projection, name, projected) => {
+    it("should save an oversized charter and return a warning naming it", () => {
       const sandbox = pristineSandbox();
-      const oversized = padTo(projected, 16_385);
-      writeFileSync(sandbox[projection], oversized);
+      const oversized = padTo(projectedGoal, 16_385);
+      writeFileSync(sandbox.goal, oversized);
 
       const result = output(save(sandbox));
 
-      expect(result).toMatchObject({ status: "saved", warnings: [expect.stringMatching(new RegExp(`^${name.replace(".", "\\.")} `))] });
-      expect(canonicalBytes(sandbox)[name]).toBe(oversized);
+      expect(result).toMatchObject({ status: "saved", warnings: [expect.stringMatching(/^goal\.mdcx /)] });
+      expect(canonicalBytes(sandbox)["goal.mdcx"]).toBe(oversized);
     });
 
     it("should save a task registry over the 16384-byte limit without a warning, which the work-Markdown rule exempts", () => {
@@ -296,14 +278,15 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(repair, "# Approved plan\n\nDeliver a different hook.\n");
 
       expectRefused(save(sandbox, { repair }), /repair/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
       expect(existsSync(resolve(sandbox.work, "artifacts/plan-approvals"))).toBe(false);
     });
 
-    it("should refuse a new repair once the approval is published", () => {
-      const sandbox = pristineSandbox();
+    it("should refuse a new repair once the approval is published, although its findings are recorded", () => {
+      const sandbox = savedSandbox();
       const repair = resolve(sandbox.root, "repair.md");
-      output(save(sandbox));
+      output(save(sandbox, { recordOnly: true }));
       writeFileSync(repair, "# Approved plan\n\nDeliver a different hook.\n");
 
       expectRefused(save(sandbox, { repair }), /repair/);

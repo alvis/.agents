@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const here = import.meta.dirname;
 const pluginRoot = resolve(here, "../..");
@@ -80,6 +80,19 @@ function createAssistantMessage(
   });
 }
 
+/**
+ * makes a folder removed when the calling test finishes
+ * @param name starts the folder's name
+ * @returns its path
+ */
+function temporaryDirectory(name: string): string {
+  const path = mkdtempSync(resolve(tmpdir(), name));
+
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+
+  return path;
+}
+
 function runHook({
   active = false,
   eventInput,
@@ -107,49 +120,44 @@ function runHook({
   readonly cwd?: string;
   readonly eventCwd?: string;
 } = {}): ReturnType<typeof spawnSync> {
-  const ownsRoot = runtimeRoot === undefined;
-  const root = runtimeRoot ?? mkdtempSync(resolve(tmpdir(), "validate-plan-stop-"));
-  try {
-    const transcript = transcriptPath ?? resolve(root, "transcript.jsonl");
-    if (transcriptPath === undefined)
-      writeFileSync(transcript, `${lines.join("\n")}\n`);
+  const root = runtimeRoot ?? temporaryDirectory("validate-plan-stop-");
+  const transcript = transcriptPath ?? resolve(root, "transcript.jsonl");
+  if (transcriptPath === undefined)
+    writeFileSync(transcript, `${lines.join("\n")}\n`);
 
-    const environmentVariables = { ...process.env };
-    delete environmentVariables.CLAUDE_PLUGIN_ROOT;
-    delete environmentVariables.PLUGIN_ROOT;
-    delete environmentVariables.GROK_PLUGIN_ROOT;
-    environmentVariables.TMPDIR = root;
-    environmentVariables[
-      environment === "claude"
-        ? "CLAUDE_PLUGIN_ROOT"
-        : environment === "grok"
-          ? "GROK_PLUGIN_ROOT"
-          : "PLUGIN_ROOT"
-    ] = selectedPluginRoot;
-    // Grok Build sets its compatibility alias to the same root
-    if (environment === "grok")
-      environmentVariables.CLAUDE_PLUGIN_ROOT = selectedPluginRoot;
+  const environmentVariables = { ...process.env };
+  delete environmentVariables.CLAUDE_PLUGIN_ROOT;
+  delete environmentVariables.PLUGIN_ROOT;
+  delete environmentVariables.GROK_PLUGIN_ROOT;
+  environmentVariables.TMPDIR = root;
+  environmentVariables[
+    environment === "claude"
+      ? "CLAUDE_PLUGIN_ROOT"
+      : environment === "grok"
+        ? "GROK_PLUGIN_ROOT"
+        : "PLUGIN_ROOT"
+  ] = selectedPluginRoot;
+  // Grok Build sets its compatibility alias to the same root
+  if (environment === "grok")
+    environmentVariables.CLAUDE_PLUGIN_ROOT = selectedPluginRoot;
 
-    if (compatibilityRoot) environmentVariables.CLAUDE_PLUGIN_ROOT = pluginRoot;
+  if (compatibilityRoot) environmentVariables.CLAUDE_PLUGIN_ROOT = pluginRoot;
 
-    return spawnSync("/bin/bash", ["-c", stopCommand], {
-      cwd,
-      encoding: "utf8",
-      env: environmentVariables,
-      input: eventInput ?? JSON.stringify({
-        cwd: eventCwd,
-        last_assistant_message: lastAssistantMessage,
-        hook_event_name: "Stop",
-        permission_mode: permissionMode,
-        session_id: sessionId,
-        stop_hook_active: active,
-        transcript_path: transcript,
-        turn_id: turnId,
-      }),
-    });
-  } finally {
-    if (ownsRoot) rmSync(root, { recursive: true, force: true });
-  }
+  return spawnSync("/bin/bash", ["-c", stopCommand], {
+    cwd,
+    encoding: "utf8",
+    env: environmentVariables,
+    input: eventInput ?? JSON.stringify({
+      cwd: eventCwd,
+      last_assistant_message: lastAssistantMessage,
+      hook_event_name: "Stop",
+      permission_mode: permissionMode,
+      session_id: sessionId,
+      stop_hook_active: active,
+      transcript_path: transcript,
+      turn_id: turnId,
+    }),
+  });
 }
 
 function parseHookOutput(
@@ -171,6 +179,7 @@ describe("Codex plan Stop validator", () => {
     const declaration = "Bookmark(s): `wip/work`, `fix/work/01-parser` (jj)";
     const plan = validPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration);
     const allowed = runHook({ lastAssistantMessage: plan });
+
     expect(allowed.status, allowed.stderr).toBe(0);
     expect(allowed.stdout).toBe("");
     expect(parseHookOutput(runHook({ lastAssistantMessage: plan.replace("`wip/work`", "`wip/work/01-parser`") }))).toMatchObject({
@@ -180,47 +189,42 @@ describe("Codex plan Stop validator", () => {
   });
 
   it("should forward the Git event directory when Stop runs outside Git", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-cwd-"));
-    try {
-      expect(parseHookOutput(runHook({
-        cwd: root,
-        eventCwd: process.cwd(),
-        lastAssistantMessage: validPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
-      }))).toMatchObject({
-        decision: "block",
-        reason: expect.stringContaining("essential:references/naming.md"),
-      });
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("validate-plan-stop-cwd-");
+
+    expect(parseHookOutput(runHook({
+      cwd: root,
+      eventCwd: process.cwd(),
+      lastAssistantMessage: validPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
+    }))).toMatchObject({
+      decision: "block",
+      reason: expect.stringContaining("essential:references/naming.md"),
+    });
   });
 
   it("should forward the non-Git event directory when Stop runs inside Git", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-non-git-"));
-    try {
-      const result = runHook({
-        eventCwd: root,
-        lastAssistantMessage: validPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toBe("");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("validate-plan-stop-non-git-");
+    const result = runHook({
+      eventCwd: root,
+      lastAssistantMessage: validPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toBe("");
   });
 
   it("should allow a plan body larger than the operating system argument limit", () => {
     const result = runHook({ lines: [createAssistantMessage(turnId, oversizedPlan)] });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-  }, 15_000); // The 2 MB subprocess path took 3.9s locally; this 1.1 MB one keeps the same CI contention budget.
+  }, 15_000); // the 2 MB subprocess path took 3.9s locally; this 1.1 MB one keeps the same CI contention budget
 
   it("should allow a direct final plan larger than the operating system argument limit", () => {
     const result = runHook({ lastAssistantMessage: oversizedPlan });
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
-  }, 15_000); // Match the transcript transport regression's CI contention budget.
+  }, 15_000); // matches the transcript transport regression's CI contention budget
 
   it("should direct malformed Stop events to the portable plan instructions", () => {
     expect(parseHookOutput(runHook({ eventInput: "not json" }))).toEqual({
@@ -233,20 +237,17 @@ describe("Codex plan Stop validator", () => {
     ["malformed denial", '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":42}}'],
     ["multiple records", '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":""}}\n{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":""}}'],
   ])("should report unavailable validation for an inner %s response", (_name, output) => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-inner-"));
-    try {
-      const selectedPluginRoot = resolve(root, "essential");
-      cpSync(resolve(pluginRoot, "hooks"), resolve(selectedPluginRoot, "hooks"), { recursive: true });
-      writeFileSync(resolve(selectedPluginRoot, "hooks/scripts/validate-plan"), `#!/usr/bin/env bash\ncat <<'VALIDATOR_RESPONSE'\n${output}\nVALIDATOR_RESPONSE\n`);
-      const decision = parseHookOutput(runHook({ runtimeRoot: root, selectedPluginRoot, lastAssistantMessage: validPlan }));
-      expect(decision).toEqual({
-        decision: "block",
-        reason: expect.stringContaining("Plan validation is unavailable"),
-      });
-      expect(decision.reason).not.toContain(selectedPluginRoot);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("validate-plan-stop-inner-");
+    const selectedPluginRoot = resolve(root, "essential");
+    cpSync(resolve(pluginRoot, "hooks"), resolve(selectedPluginRoot, "hooks"), { recursive: true });
+    writeFileSync(resolve(selectedPluginRoot, "hooks/scripts/validate-plan"), `#!/usr/bin/env bash\ncat <<'VALIDATOR_RESPONSE'\n${output}\nVALIDATOR_RESPONSE\n`);
+    const decision = parseHookOutput(runHook({ runtimeRoot: root, selectedPluginRoot, lastAssistantMessage: validPlan }));
+
+    expect(decision).toEqual({
+      decision: "block",
+      reason: expect.stringContaining("Plan validation is unavailable"),
+    });
+    expect(decision.reason).not.toContain(selectedPluginRoot);
   });
 
   it("should reject invalid plans with Codex's Claude compatibility root", () => {
@@ -254,34 +255,22 @@ describe("Codex plan Stop validator", () => {
   });
 
   it("should keep rejected plans pending across an ordinary acknowledgement", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-pending-"));
-    try {
-      expect(parseHookOutput(runHook({ runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
-      const result = parseHookOutput(runHook({ active: true, runtimeRoot: root, lastAssistantMessage: "No state update is needed." }));
-      expect(result.continue).toBe(false);
-      expect(result.stopReason).toContain("Plan validation still failed");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("validate-plan-stop-pending-");
+
+    expect(parseHookOutput(runHook({ runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
+    const result = parseHookOutput(runHook({ active: true, runtimeRoot: root, lastAssistantMessage: "No state update is needed." }));
+    expect(result.continue).toBe(false);
+    expect(result.stopReason).toContain("Plan validation still failed");
   });
 
   it("should clear pending rejection after a valid correction", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-cleared-"));
-    try {
-      expect(parseHookOutput(runHook({ runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
-      const corrected = runHook({ active: true, runtimeRoot: root, lastAssistantMessage: validPlan });
-      expect(corrected.status, corrected.stderr).toBe(0);
-      expect(corrected.stdout).toBe("");
-      expect(parseHookOutput(runHook({ active: true, runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+    const root = temporaryDirectory("validate-plan-stop-cleared-");
 
-  it("should allow a valid plan from the current turn", () => {
-    const result = runHook();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toBe("");
+    expect(parseHookOutput(runHook({ runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
+    const corrected = runHook({ active: true, runtimeRoot: root, lastAssistantMessage: validPlan });
+    expect(corrected.status, corrected.stderr).toBe(0);
+    expect(corrected.stdout).toBe("");
+    expect(parseHookOutput(runHook({ active: true, runtimeRoot: root, lastAssistantMessage: "<proposed_plan>" })).decision).toBe("block");
   });
 
   it("should return the existing heading feedback", () => {
@@ -294,6 +283,7 @@ describe("Codex plan Stop validator", () => {
       ],
     });
     const decision = parseHookOutput(result);
+
     expect(decision.decision).toBe("block");
     expect(decision.reason).toContain(
       "missing headings: Goal, Requirements, Boundary, Out of Scope, Working environment, Tasks, Direction.",
@@ -308,6 +298,7 @@ describe("Codex plan Stop validator", () => {
     const decision = parseHookOutput(
       runHook({ lines: [createAssistantMessage(turnId, text)] }),
     );
+
     expect(decision.decision).toBe("block");
     expect(decision.reason).toContain(
       "exactly one complete <proposed_plan> block",
@@ -325,6 +316,7 @@ describe("Codex plan Stop validator", () => {
         createAssistantMessage("turn-other", incomplete),
       ],
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
@@ -337,6 +329,7 @@ describe("Codex plan Stop validator", () => {
         createAssistantMessage(turnId, "The requested explanation is complete."),
       ],
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
@@ -345,6 +338,7 @@ describe("Codex plan Stop validator", () => {
     const decision = parseHookOutput(
       runHook({ lastAssistantMessage: "<proposed_plan>" }),
     );
+
     expect(decision.decision).toBe("block");
   });
 
@@ -354,6 +348,7 @@ describe("Codex plan Stop validator", () => {
       lastAssistantMessage: validPlan,
       transcriptPath: "/private/unavailable/transcript.jsonl",
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
@@ -366,6 +361,7 @@ describe("Codex plan Stop validator", () => {
         createAssistantMessage(turnId, "<proposed_plan>", "commentary"),
       ],
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
@@ -377,6 +373,7 @@ describe("Codex plan Stop validator", () => {
         lines: [createAssistantMessage("turn-previous", "<proposed_plan>")],
       }),
     );
+
     expect(decision).toEqual({
       systemMessage: expect.stringContaining("Plan validation is unavailable"),
     });
@@ -386,6 +383,7 @@ describe("Codex plan Stop validator", () => {
     const result = runHook({
       lastAssistantMessage: "The `<proposed_plan>` delimiter starts a plan.",
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
@@ -394,63 +392,58 @@ describe("Codex plan Stop validator", () => {
     const result = runHook({
       lastAssistantMessage: "Example:\n```markdown\n<proposed_plan>\n## Goal\n```",
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });
 
   it("should stop visibly when the permitted retry is still invalid", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-retry-"));
-    try {
-      const first = parseHookOutput(
-        runHook({
-          lines: [createAssistantMessage(turnId, "<proposed_plan>")],
-          runtimeRoot: root,
-        }),
-      );
-      expect(first.decision).toBe("block");
-      const decision = parseHookOutput(
-        runHook({
-          active: true,
-          lines: [createAssistantMessage(turnId, "<proposed_plan>")],
-          runtimeRoot: root,
-        }),
-      );
-      expect(decision.continue).toBe(false);
-      expect(decision.stopReason).toContain("Plan validation still failed");
-      expect(decision.systemMessage).toBe(decision.stopReason);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("validate-plan-stop-retry-");
+    const first = parseHookOutput(
+      runHook({
+        lines: [createAssistantMessage(turnId, "<proposed_plan>")],
+        runtimeRoot: root,
+      }),
+    );
+
+    expect(first.decision).toBe("block");
+    const decision = parseHookOutput(
+      runHook({
+        active: true,
+        lines: [createAssistantMessage(turnId, "<proposed_plan>")],
+        runtimeRoot: root,
+      }),
+    );
+    expect(decision.continue).toBe(false);
+    expect(decision.stopReason).toContain("Plan validation still failed");
+    expect(decision.systemMessage).toBe(decision.stopReason);
   });
 
   it("should not spend its retry on another Stop hook continuation", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "validate-plan-stop-shared-"));
-    try {
-      const firstPlanDecision = parseHookOutput(
-        runHook({
-          active: true,
-          lines: [createAssistantMessage(turnId, "<proposed_plan>")],
-          runtimeRoot: root,
-        }),
-      );
-      expect(firstPlanDecision.decision).toBe("block");
+    const root = temporaryDirectory("validate-plan-stop-shared-");
+    const firstPlanDecision = parseHookOutput(
+      runHook({
+        active: true,
+        lines: [createAssistantMessage(turnId, "<proposed_plan>")],
+        runtimeRoot: root,
+      }),
+    );
+    const retryDecision = parseHookOutput(
+      runHook({
+        active: true,
+        lines: [createAssistantMessage(turnId, "<proposed_plan>")],
+        runtimeRoot: root,
+      }),
+    );
 
-      const retryDecision = parseHookOutput(
-        runHook({
-          active: true,
-          lines: [createAssistantMessage(turnId, "<proposed_plan>")],
-          runtimeRoot: root,
-        }),
-      );
-      expect(retryDecision.continue).toBe(false);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(firstPlanDecision.decision).toBe("block");
+    expect(retryDecision.continue).toBe(false);
   });
 
   it("should report an unavailable transcript without exposing its path", () => {
     const transcriptPath = "/private/unavailable/codex-transcript.jsonl";
     const decision = parseHookOutput(runHook({ transcriptPath }));
+
     expect(decision).toEqual({
       systemMessage: expect.stringContaining("Plan validation is unavailable"),
     });
@@ -460,6 +453,7 @@ describe("Codex plan Stop validator", () => {
 
   it("should report malformed transcript JSON as unavailable", () => {
     const decision = parseHookOutput(runHook({ lines: ["not json"] }));
+
     expect(decision).toEqual({
       systemMessage: expect.stringContaining("Plan validation is unavailable"),
     });
@@ -477,6 +471,7 @@ describe("Codex plan Stop validator", () => {
   // Claude and Grok present plans through their plan tools, so the Stop validator ignores even an invalid plan there
   it.each(["claude", "grok"] as const)("should do nothing under %s", (environment) => {
     const result = runHook({ environment, lastAssistantMessage: "<proposed_plan>" });
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
   });

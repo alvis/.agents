@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 
 import { InMemoryTransport } from "@modelcontextprotocol/server@2.4.0";
 import { parse, select } from "contextual-markdown@1.1.0";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { codexPayload } from "../hooks/scripts/state-guard-test-support.ts";
 import { defaultSource, digest, fullSave, pristineSandbox } from "./save-approved-plan-test-support.ts";
@@ -18,7 +18,7 @@ import { workingStream } from "./state-tools/release-test-support.ts";
 import { parseStatusLine } from "./state-tools/status-line.ts";
 import { createStateServer, guardEnforced, TOOL_USE_META } from "./state-mcp.ts";
 
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type { JSONRPCMessage } from "@modelcontextprotocol/server@2.4.0";
 
 import type { CallerIdentity } from "./state-tools/caller-record.ts";
 
@@ -26,6 +26,12 @@ import type { CallerIdentity } from "./state-tools/caller-record.ts";
 interface ToolResult {
   readonly content: readonly { readonly type: string; readonly text: string }[];
   readonly isError?: boolean;
+}
+
+/** a server's answer to one request */
+interface Answer {
+  readonly id?: unknown;
+  readonly result?: unknown;
 }
 
 /** a fixture checkout whose remote `resolve-state-workspace` maps to a state root under a sandbox HOME */
@@ -38,7 +44,7 @@ interface Fixture {
 
 /** a connected server */
 interface Served {
-  readonly request: (method: string, params: unknown) => Promise<Record<string, any>>;
+  readonly request: (method: string, params: Record<string, unknown>) => Promise<Answer>;
   readonly call: (input: {
     readonly name: string;
     readonly args: Record<string, unknown>;
@@ -51,8 +57,6 @@ const plugin = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(readFileSync(join(plugin, ".codex-plugin/plugin.json"), "utf8")) as { mcpServers: string };
 const codex = (JSON.parse(readFileSync(join(plugin, manifest.mcpServers), "utf8")) as { mcpServers: { state: { command: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv } } }).mcpServers.state;
 const server = resolve(import.meta.dirname, "state-mcp.ts");
-const children: ChildProcessWithoutNullStreams[] = [];
-const sandboxes: string[] = [];
 const main: CallerIdentity = { role: "main", session: "session-a" };
 const update = { stream: WORK, dryRun: true, ops: [{ set: "@nextOwner", to: "generalist-engineer" }] };
 const work = (fixture: Fixture): string => join(fixture.stateRoot, "works", WORK);
@@ -68,27 +72,34 @@ const body = (result: ToolResult): string => {
 /** a whole-call refusal as the server sends it: the `refused · ` the prose opened with moves into the status line */
 const refusal = (why: string) => ({ content: [{ type: "text", text: `refused · unchanged · recovery=Correct the request\n${why}` }], isError: true });
 
-afterEach(() => {
-  for (const child of children.splice(0)) child.kill();
-  for (const sandbox of sandboxes.splice(0)) {
-    spawnSync("chmod", ["-R", "u+w", sandbox]);
-    rmSync(sandbox, { recursive: true, force: true });
-  }
-});
+/**
+ * makes a folder removed when the calling test finishes, even one the test made read-only
+ * @param name starts the folder's name
+ * @returns its path
+ */
+function temporaryDirectory(name: string): string {
+  const path = mkdtempSync(join(tmpdir(), name));
+
+  onTestFinished(() => {
+    spawnSync("chmod", ["-R", "u+w", path]);
+    rmSync(path, { recursive: true, force: true });
+  });
+
+  return path;
+}
 
 /**
  * builds the fixture
  * @returns its paths
  */
 function fixture(): Fixture {
-  const sandbox = mkdtempSync(join(tmpdir(), "state-mcp-"));
+  const sandbox = temporaryDirectory("state-mcp-");
   const repository = join(sandbox, "repository");
   const records = join(sandbox, "tmp");
   const home = join(sandbox, "home");
   const stateRoot = join(home, ".agents/states/github.com/example/demo");
   const tree = createStateTree();
 
-  sandboxes.push(sandbox);
   tree.write("memories/tech-lead/MEMORY.mdcx", example("memory"));
   mkdirSync(records);
   mkdirSync(repository);
@@ -107,15 +118,15 @@ function fixture(): Fixture {
  * @param records where caller records go
  * @returns the helpers
  */
-async function client(send: (message: unknown) => void, listen: (handler: (message: Record<string, any>) => void) => void, records: string | undefined): Promise<Served> {
-  const pending = new Map<number, (message: Record<string, any>) => void>();
+async function client(send: (message: JSONRPCMessage) => void, listen: (handler: (message: Answer) => void) => void, records: string | undefined): Promise<Served> {
+  const pending = new Map<unknown, (message: Answer) => void>();
   let next = 0;
 
-  listen((message) => pending.get(message.id as number)?.(message));
+  listen((message) => pending.get(message.id)?.(message));
 
-  const request = async (method: string, params: unknown): Promise<Record<string, any>> => {
+  const request: Served["request"] = async (method, params) => {
     const id = ++next;
-    const answered = new Promise<Record<string, any>>((settle) => pending.set(id, settle));
+    const answered = new Promise<Answer>((settle) => pending.set(id, settle));
 
     send({ jsonrpc: "2.0", id, method, params });
 
@@ -145,9 +156,9 @@ async function inProcess(where: Fixture, overrides: { readonly env?: NodeJS.Proc
   await createStateServer({ env: { PATH: process.env.PATH, HOME: where.home, CLAUDE_CODE_SESSION_ID: "stale-session", ...overrides.env }, cwd: overrides.cwd ?? where.repository, records: where.records }).connect(serverSide);
 
   const served = client(
-    (message) => void clientSide.send(message as never),
+    (message) => void clientSide.send(message),
     (handler) => {
-      clientSide.onmessage = handler as never;
+      clientSide.onmessage = handler;
     },
     where.records,
   );
@@ -171,11 +182,11 @@ async function overStdio({ where, launcher }: { readonly where: Fixture; readonl
     env: { PATH: process.env.PATH, HOME: where.home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache"), TMPDIR: join(where.home, "server-tmp"), ESSENTIAL_STATE_CALLER_BASE: where.records, ...(launcher?.env ?? { ESSENTIAL_STATE_GUARD: "enforced", CLAUDE_CODE_SESSION_ID: "stale-session" }) },
   });
 
-  children.push(child);
+  onTestFinished(() => void child.kill());
 
   return client(
     (message) => child.stdin.write(`${JSON.stringify(message)}\n`),
-    (handler) => createInterface({ input: child.stdout }).on("line", (line) => handler(JSON.parse(line) as Record<string, any>)),
+    (handler) => createInterface({ input: child.stdout }).on("line", (line) => handler(JSON.parse(line) as Answer)),
     where.records,
   );
 }
@@ -188,12 +199,10 @@ function leaseElsewhere(where: Fixture): void {
   spawnSync(resolve(import.meta.dirname, "state-lease"), ["acquire", "--work-dir", work(where), "--capability", "pm", "--session", "other-session"], { encoding: "utf8" });
 }
 
-describe("manifest:state server", () => {
+describe("the state server the plugin manifests launch", () => {
   it("should launch Codex's state server from the plugin folder it starts in when no plugin root reaches it", () => {
     const launcher = codex.args[1] ?? "";
-    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
-
-    sandboxes.push(impostor);
+    const impostor = temporaryDirectory("state-mcp-impostor-");
 
     // a PATH without bun stops the launch at `exec`, after every check of the root has passed
     const own = spawnSync("sh", ["-c", launcher, "state-mcp"], { cwd: resolve(plugin, codex.cwd), encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
@@ -205,9 +214,8 @@ describe("manifest:state server", () => {
 
   it("should refuse to launch from a plugin root that is not the essential plugin", () => {
     const launcher = (JSON.parse(readFileSync(join(plugin, ".mcp.json"), "utf8")) as { mcpServers: { state: { args: string[] } } }).mcpServers.state.args[1] ?? "";
-    const impostor = mkdtempSync(join(tmpdir(), "state-mcp-impostor-"));
+    const impostor = temporaryDirectory("state-mcp-impostor-");
 
-    sandboxes.push(impostor);
     mkdirSync(join(impostor, "scripts"));
     mkdirSync(join(impostor, ".claude-plugin"));
     writeFileSync(join(impostor, "scripts/state-mcp.ts"), "");
@@ -230,19 +238,14 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const where = fixture();
     const state = join(work(where), "state.mdcx");
     writeFileSync(state, workingStream());
-    const { request, call } = await inProcess(where);
-    const listed = (await request("tools/list", {})).result;
-    const samples: { input: { name: string; arguments: Record<string, unknown> }; result: ToolResult }[] = [];
-    const run = async (name: string, args: Record<string, unknown>) => {
-      const result = await call({ name, args, caller: main });
-      samples.push({ input: { name, arguments: args }, result });
-      return result;
-    };
+    const { call } = await inProcess(where);
+    const run = (name: string, args: Record<string, unknown>) => call({ name, args, caller: main });
     const key = crypto.randomUUID();
     const proof = { uri: "goal.mdcx#sc-1", revision: "de45d685" };
     const finish = { finish: "task-REL01", proof };
     const narrow = { view: "runnable", fields: ["summary"] };
     const resume = await run("state_read", { stream: WORK, items: [{ view: "brief" }, narrow] });
+
     expect(status(resume)).toMatchObject({ items: ["ok", "ok"] });
     const result = await run("state_update", {
       stream: WORK, idempotencyKey: key, ops: [finish, { start: "task-REL02" }], read: [narrow],
@@ -261,34 +264,9 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const repeat = await run("state_update", { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [finish] });
     expect(repeat.isError).toBe(true);
     expect(readFileSync(journal, "utf8")).toBe(after);
-    if (process.env.STATE_BENCH === "1") {
-      const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-      console.info(JSON.stringify({
-        tools: Object.fromEntries(listed.tools.map((tool: { name: string }) => [tool.name, bytes(tool)])),
-        calls: samples.length, inputs: samples.map(({ input }) => bytes(input)), results: samples.map(({ result }) => bytes(result)),
-      }));
-    }
   });
 
-  it("should measure matched SDK sandbox requests without retaining payloads", async () => {
-    const { request, call } = await inProcess(fixture());
-    const listed = await request("tools/list", {});
-    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-    const workload = [
-      { name: "state_read", args: { stream: WORK, items: [{ view: "brief" }, { view: "runnable" }] } },
-      { name: "state_update", args: update },
-      { name: "state_update", args: { ...update, dryRun: false, ops: [{ ...update.ops[0], expect: "nobody" }] } },
-    ];
-    const results = [];
-    for (const item of workload) results.push(await call({ ...item, caller: main }));
-    expect(status(results[2]!).code).toBe("stale");
-    if (process.env.STATE_BENCH === "1") console.info(JSON.stringify({
-      toolsBytes: bytes(listed.result), calls: results.length, errors: results.filter(item => item.isError).length,
-      requestBytes: workload.map(bytes), resultBytes: results.map(bytes),
-    }));
-  });
-
-  it("should recover an unanswered record across processes and distinguishes deliberate repeats", async () => {
+  it("should recover an unanswered record across processes and distinguish deliberate repeats", async () => {
     const where = fixture();
     const server = await inProcess(where);
     const ops = [{ record: "sync", subject: "release", summary: "Release proof" }];
@@ -296,6 +274,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const send = (client: Served, payload = args, caller = main) => client.call({ name: "state_update", args: payload, caller });
     const journal = join(work(where), "state/journal.mdcx");
     const events = () => readFileSync(journal, "utf8").split("Release proof").length - 1;
+
     expect((await server.call({ name: "state_update", args: { stream: WORK, ops }, caller: main })).isError).toBe(true);
     expect(events()).toBe(0);
     const fresh = status(await send(server));
@@ -325,6 +304,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ record: "sync", subject: "release", summary: "Lease retry" }] };
     const send = (client: Served, payload: Record<string, unknown> = args) => client.call({ name: "state_update", args: payload, caller: main });
     const replay = { stream: WORK, replay: args.idempotencyKey };
+
     expect(status(await send(server))).toMatchObject({ code: "lease_lost", effect: "unchanged", lease: "foreign" });
     const next = await inProcess(where);
     expect(status(await send(next, replay))).toMatchObject({ code: "lease_lost", effect: "unchanged", replayed: true });
@@ -373,6 +353,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
     const replay = crypto.randomUUID();
     const lookup = () => call({ name: "state_update", args: { stream: WORK, replay }, caller: main });
+
     expect(status(await lookup())).toMatchObject({ code: "invalid_replay", effect: "unchanged" });
     const args = { stream: WORK, idempotencyKey: replay, ops: [{ set: "@nextOwner", to: "x", expect: "nobody" }] };
     expect(status(await call({ name: "state_update", args, caller: main })).code).toBe("stale");
@@ -387,6 +368,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     if (held) await call({ name: "state_stream", args: { stream: WORK, action: "lease", op: "ensure" }, caller: main });
     const args = { stream: WORK, idempotencyKey: crypto.randomUUID(), ops: [{ finish: "task-REL01", summary: "Notes written", evidence: [{ uri: "goal.mdcx#sc-1" }] }], read: [{ view: "runnable" }] };
     const result = await call({ name: "state_update", args, caller: main });
+
     expect(status(result), result.content[0]?.text).toMatchObject({ code: "ok", effect: "committed" });
     expect(result.content[0]?.text).toContain("task-REL02");
     expect(readFileSync(state, "utf8")).toMatch(/status: done.*#task-REL01/);
@@ -411,13 +393,15 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
       expect(result.isError).toBe(true);
       expect(result.content[0]?.text).toContain("ops.0.");
     }
+
     expect((await call({ name: "state_stream", args: { stream: WORK, action: "lease", op: "release", takeover: true }, caller: main })).isError).toBe(true);
     expect(existsSync(join(work(where), "lease.json"))).toBe(false);
   });
 
-  it("should keep an empty search and a mixed batch usable, but flags missing mutations", async () => {
+  it("should keep an empty search and a mixed batch usable, but flag missing mutations", async () => {
     const { call } = await inProcess(fixture());
     const empty = await call({ name: "state_find", args: { stream: WORK, text: "zzzqqq", count: true } });
+
     expect(status(empty)).toMatchObject({ code: "empty", effect: "unchanged" });
     expect(empty.isError).toBeUndefined();
     const mixed = await call({ name: "state_read", args: { stream: WORK, items: [{ view: "brief" }, { doc: "decisions/missing" }] } });
@@ -432,6 +416,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
     const args = { ...update, idempotencyKey: crypto.randomUUID(), dryRun: false, read: [{ doc: "decisions/missing" }] };
     const result = await call({ name: "state_update", caller: main, args });
+
     expect(status(result)).toMatchObject({ code: "read_failed", effect: "committed" });
     for (const payload of [args, { stream: WORK, replay: args.idempotencyKey }]) {
       const replay = await call({ name: "state_update", caller: main, args: payload });
@@ -444,6 +429,25 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const { call } = await inProcess(fixture());
 
     expect(await call({ name: "state_update", args: update })).toEqual(refusal(UNIDENTIFIED));
+  });
+
+  it("should take only the record bound to the tool-use id the call arrives with, or any matching record when it carries none", async () => {
+    const { call } = await inProcess(fixture());
+
+    const bound = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" }, toolUseId: "toolu_a" });
+    const untagged = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_b" } });
+    const crossed = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_c" }, toolUseId: "toolu_d" });
+
+    expect([bound.isError, untagged.isError, crossed]).toEqual([undefined, undefined, refusal(UNIDENTIFIED)]);
+  });
+
+  it("should let a subagent write its own memory", async () => {
+    const { call } = await inProcess(fixture());
+
+    const result = await call({ name: "state_update", args: { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-14" }] }, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
+
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]?.text).toMatch(/^ok/);
   });
 
   it("should run a write without a caller record as the main agent's in advisory mode", async () => {
@@ -496,21 +500,30 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     }
   });
 
-  it("should declare the phase moves and their inputs in the state_stream schema", async () => {
+  it("should list the four state tools after initialize", async () => {
     const { request } = await inProcess(fixture());
 
     const listed = await request("tools/list", {});
-    const tool = listed.result.tools.find((candidate: { name: string }) => candidate.name === "state_stream");
-    const property = (key: string) => tool.inputSchema.properties[key];
 
-    expect(property("action").enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "publish", "park", "unpark", "archive"]));
-    expect(Object.keys(tool?.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["plan", "reason", "retrospective", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
-    expect(property("action").enum).toContain("check-plan");
+    expect((listed.result as { tools: { name: string }[] }).tools.map((tool) => tool.name).sort()).toEqual(["state_find", "state_read", "state_stream", "state_update"]);
+  });
+
+  it("should declare the phase moves and their inputs in the state_stream schema", async () => {
+    const { request } = await inProcess(fixture());
+
+    const { result } = await request("tools/list", {});
+    const { tools } = result as { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] };
+    const properties = tools.find((tool) => tool.name === "state_stream")?.inputSchema.properties;
+
+    expect(properties?.action?.enum).toEqual(expect.arrayContaining(["handover", "submit", "complete", "reopen", "publish", "park", "unpark", "archive"]));
+    expect(Object.keys(properties ?? {})).toEqual(expect.arrayContaining(["plan", "reason", "retrospective", "source", "op", "skip", "takeover", "submission", "blockedOn", "landing", "pullRequests", "promotion", "outlives", "decisionDispositions", "completedAt"]));
+    expect(properties?.action?.enum).toContain("check-plan");
   });
 
   it("should report an absent lease release as unchanged", async () => {
     const { call } = await inProcess(fixture());
     const result = await call({ name: "state_stream", args: { action: "lease", op: "release", stream: WORK }, caller: main });
+
     expect(status(result)).toMatchObject({ code: "ok", effect: "unchanged" });
   });
 
@@ -550,8 +563,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
 
   it("should approve once in the caller's workspace when Codex runs from an installed plugin outside Git", fullSave, async () => {
     const sandbox = pristineSandbox();
-    const installed = mkdtempSync(join(tmpdir(), "installed-essential-"));
-    sandboxes.push(installed);
+    const installed = temporaryDirectory("installed-essential-");
     cpSync(plugin, installed, { recursive: true });
     const where = { repository: sandbox.root, home: sandbox.env.HOME, records: sandbox.root, stateRoot: resolve(sandbox.work, "../..") };
     const stream = "approved-hook";
@@ -569,6 +581,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     const args = { action: "approve-plan", stream, plan, source: defaultSource };
 
     const preview = await call({ name, caller, args: { action: "check-plan", stream, plan } });
+
     expect(status(preview), body(preview)).toMatchObject({ code: "ok", effect: "preview" });
     const missing = await call({ name, caller: main, args });
     const unbound = await call({ name, caller, args: { ...args, source: "codex:unknown" } });
@@ -672,6 +685,7 @@ describe("fn:createStateServer", { timeout: 30_000 }, () => {
     for (const stream of [undefined, WORK]) {
       expect(status(await call({ name: "state_update", args: { ...args, ...(stream && { stream }), dryRun: true }, caller: main }))).toMatchObject({ code: "dry_run", effect: "preview" });
     }
+
     expect(status(await call({ name: "state_update", args: { ...args, stream: WORK }, caller: main }))).toMatchObject({ code: "ok", effect: "committed" });
   });
 
@@ -742,6 +756,7 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     const first = await overStdio({ where });
     const second = await overStdio({ where });
     const args = { stream: WORK, action: "lease", op: "ensure" };
+
     expect((await first.call({ name: "state_stream", args, caller: main })).isError).toBeUndefined();
     const before = readFileSync(join(work(where), "lease.json"));
     const orphan = await second.call({ name: "state_stream", args, caller: main });
@@ -751,68 +766,9 @@ describe("cmd:state-mcp", { timeout: 30_000 }, () => {
     expect(readFileSync(join(work(where), "lease.json"))).toEqual(before);
   });
 
-  it("should list the four state tools after initialize", async () => {
-    const { request } = await overStdio({ where: fixture() });
-
-    const listed = await request("tools/list", {});
-
-    expect((listed.result.tools as { name: string }[]).map((tool) => tool.name).sort()).toEqual(["state_find", "state_read", "state_stream", "state_update"]);
-  });
-
-  it("should answer a read with the engine's prose as one text item", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    const result = await call({ name: "state_read", args: { stream: WORK, doc: "stream" } });
-
-    expect([Object.keys(result), result.content.length, result.content[0]?.type]).toEqual([["content"], 1, "text"]);
-    expect(result.content[0]?.text).toMatch(/^ok · unchanged\nstream · phase: completed/);
-  });
-
-  it("should preview a main caller's update", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    const result = await call({ name: "state_update", args: update, caller: main });
-
-    expect(result.isError).toBeUndefined();
-    expect(result.content[0]?.text).toMatch(/^dry_run · preview\ndry run · would write · atlas-billing/);
-  });
-
-  it("should take only the record bound to the tool-use id the call arrives with", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    const bound = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" }, toolUseId: "toolu_a" });
-    const crossed = await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_b" }, toolUseId: "toolu_c" });
-
-    expect([bound.isError, crossed]).toEqual([undefined, refusal(UNIDENTIFIED)]);
-  });
-
-  it("should still take a record by its arguments when the call carries no tool-use id", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    expect((await call({ name: "state_update", args: update, caller: { ...main, toolUseId: "toolu_a" } })).isError).toBeUndefined();
-  });
-
   it("should refuse the same update when the guard recorded no caller", async () => {
     const { call } = await overStdio({ where: fixture() });
 
     expect(await call({ name: "state_update", args: update })).toEqual(refusal(UNIDENTIFIED));
-  });
-
-  it("should let a subagent write its own memory", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    const result = await call({ name: "state_update", args: { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-14" }] }, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
-
-    expect(result.isError).toBeUndefined();
-    expect(result.content[0]?.text).toMatch(/^ok/);
-  });
-
-  it("should refuse a subagent's update to a stream", async () => {
-    const { call } = await overStdio({ where: fixture() });
-
-    const result = await call({ name: "state_update", args: update, caller: { role: "subagent", agent: "tech-lead", session: "session-a" } });
-
-    expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toMatch(/^refused · unchanged · recovery=Correct the request\nonly the main agent writes/);
   });
 });

@@ -81,6 +81,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
       expect(sandbox.names(run)).not.toContain(`${PREFIX}-types-docs`);
       expect(sandbox.names(run)).not.toContain("other-repo-docs");
     }
+
     expect(Object.keys(sandbox.qmdState_().collections)).toContain(`${PREFIX}-types-docs`);
     const touched = sandbox
       .edits()
@@ -91,25 +92,11 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     expect(contexts.every((c) => OWN.some((name) => c.args[2] === `qmd://${name}/`))).toBe(true);
   });
 
-  it("should re-include an excluded collection and replace one whose pattern positively drifted", () => {
+  it("should re-include an excluded collection and replace, with a fresh context, only one whose pattern positively drifted", () => {
     const sandbox = ensured();
     sandbox.setQmdState((state) => {
       state.collections[`${PREFIX}-docs`].include = false;
       state.collections[`${PREFIX}-code`].pattern = "**/*.ts";
-    });
-
-    sandbox.run("ensure");
-
-    const state = sandbox.qmdState_();
-    expect(state.collections[`${PREFIX}-code`].pattern).toBe(CODE_PATTERN);
-    expect(state.collections[`${PREFIX}-docs`].include).toBe(true);
-    expect(state.contexts[`${PREFIX}-code`]).toBeTruthy();
-  });
-
-  it("should migrate a code collection that still has the pre-shell pattern, with a fresh context", () => {
-    const sandbox = ensured();
-    sandbox.setQmdState((state) => {
-      state.collections[`${PREFIX}-code`].pattern = "**/*.{ts,tsx,js,py,go,rs}";
       state.contexts[`${PREFIX}-code`] = "old text";
     });
     const mark = sandbox.calls().length;
@@ -117,7 +104,10 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     sandbox.run("ensure");
 
     const state = sandbox.qmdState_();
+
     expect(state.collections[`${PREFIX}-code`].pattern).toBe(CODE_PATTERN);
+    expect(state.collections[`${PREFIX}-docs`].include).toBe(true);
+    expect(state.contexts[`${PREFIX}-code`]).toBeTruthy();
     expect(state.contexts[`${PREFIX}-code`]).not.toBe("old text");
     const removed = sandbox.calls().slice(mark).filter((c) => c.args[0] === "collection" && c.args[1] === "remove");
     expect(removed.map((c) => c.args[2])).toEqual([`${PREFIX}-code`]);
@@ -161,6 +151,7 @@ describe("cmd:qmd-index", { timeout: CASE_TIMEOUT_MS }, () => {
     sandbox.run("ensure");
 
     const added = sandbox.calls().slice(mark).filter((c) => c.args[0] === "context" && c.args[1] === "add");
+
     expect(added.map((c) => c.args[2])).toEqual(OWN.map((name) => `qmd://${name}/`));
   });
 

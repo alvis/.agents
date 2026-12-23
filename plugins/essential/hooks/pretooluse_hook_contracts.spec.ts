@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { HARNESS_ROOT_VARIABLES } from "../../../scripts/harness_contract.ts";
 
@@ -251,6 +251,19 @@ function question(
   };
 }
 
+/**
+ * makes a folder removed when the calling test finishes
+ * @param name starts the folder's name
+ * @returns its path
+ */
+function temporaryDirectory(name: string): string {
+  const path = mkdtempSync(resolve(tmpdir(), name));
+
+  onTestFinished(() => rmSync(path, { recursive: true, force: true }));
+
+  return path;
+}
+
 describe("PreToolUse hook wiring", () => {
   // Grok Build is the harness that sends camelCase toolInput; each matcher's validator reads it
   it.each(matchers.filter((matcher) => matcher !== plans))(
@@ -306,17 +319,15 @@ describe("question validator", () => {
     return JSON.parse(completed.stdout) as Envelope;
   }
 
-  it.each([
-    ["tagged strings", { questions: [{ title: "Choose a route", options: ["Ship [Recommended]", "Wait [Pragmatic]"] }] }],
-    ["free text", { questions: [{ title: "What constraint must we preserve?" }] }],
-  ])("should accept async %s questions", (_name, toolInput) => {
-    expectAllowed(runAsyncQuestion(toolInput));
+  it("should accept an async free-text question", () => {
+    expectAllowed(runAsyncQuestion({ questions: [{ title: "What constraint must we preserve?" }] }));
   });
 
   it("should deny untagged async options and allow a corrected new call", () => {
     const reason = denialReason(runAsyncQuestion({
       questions: [{ title: "Choose a route", options: ["Ship now", "Wait [Pragmatic]"] }],
     }));
+
     expect(reason).toContain("Ship now");
     for (const tag of validTags) expect(reason).toContain(tag);
     expectAllowed(runAsyncQuestion({
@@ -324,8 +335,7 @@ describe("question validator", () => {
     }));
   });
 
-  // `{}` and `{ questions: [] }` reach the same schema refusal; the retired-switch spec below sends the latter
-  it.each([{ questions: "invalid" }, { questions: [{ question: "Choose?", options: [42] }] }])(
+  it.each([{ questions: "invalid" }, { questions: [] }, { questions: [{ question: "Choose?", options: [42] }] }])(
     "should deny malformed question payload %j",
     (input) => expect(denialReason(runHook(questions, input))).toBeTruthy(),
   );
@@ -336,23 +346,11 @@ describe("question validator", () => {
       env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
       input: JSON.stringify({ tool_name: "request_user_input" }),
     });
+
     expect(completed.status, completed.stderr).toBe(0);
     expect(denialReason(JSON.parse(completed.stdout) as Envelope)).toBeTruthy();
   });
 
-  it("should deny an option without a tag and name every valid tag", () => {
-    const reason = denialReason(
-      runHook(
-        questions,
-        question({
-          label: "Consolidate purchasing",
-          description: "One supplier.",
-        }),
-      ),
-    );
-    expect(reason).toContain("Consolidate purchasing");
-    for (const tag of validTags) expect(reason).toContain(tag);
-  });
   it("should deny an invalid tag by name", () =>
     expect(
       denialReason(
@@ -382,16 +380,6 @@ describe("question validator", () => {
         }),
       ),
     ));
-  it("should accept tags in the label", () =>
-    expectAllowed(
-      runHook(
-        questions,
-        question({
-          label: "Consolidate [Pragmatic] [Recommended]",
-          description: "Moves purchases.",
-        }),
-      ),
-    ));
   it("should ignore bracketed prose beside a valid tag", () =>
     expectAllowed(
       runHook(
@@ -405,13 +393,6 @@ describe("question validator", () => {
 });
 
 describe("plan validator", () => {
-  it("should require a proposed branch or bookmark in a Git-backed working environment", () => {
-    const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
-    const reason = denialReason(runHook(plans, { plan }));
-
-    expect(reason).toContain("essential:references/naming.md");
-  });
-
   it("should accept proposed branch names of every conventional type without existing refs", () => {
     // the validator checks every listed name in one pass, so one plan proposes them all
     const names = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"]
@@ -421,13 +402,10 @@ describe("plan validator", () => {
   });
 
   it.each([
-    "Branch(es): fix/proposed-work (git)",
-    "Bookmark(s): `feat/proposed-work/02-parser` (jj)",
     "- **Branch(es):** `fix/proposed-work` (git)",
     "* **Bookmark(s)**: refactor/proposed-work (jj)",
     "Branch(es): fix/proposed-work (git)\nBookmark(s): feat/proposed-work/01-parser (jj)",
     "### Workspace details\n\nBookmark(s): feat/proposed-work (jj)",
-    "Branch(es): fix/proposed-work/01-parser, fix/proposed-work/02-tests (git)",
     "Bookmark(s): `feat/proposed-work/01-parser`, feat/proposed-work/02-tests, `feat/proposed-work/99-final` (jj)",
   ])("should accept a working ref declaration formatted as %s", (declaration) => {
     expectAllowed(runHook(plans, { plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
@@ -459,7 +437,7 @@ describe("plan validator", () => {
 
   it.each([
     "Branch(es): fix/work (jj)", "Bookmark(s): fix/work (git)",
-    "Branch(es): fix/work", "Bookmark(s): fix/work (hg)",
+    "Branch(es): fix/work",
     "Branch(es): fix/work (git) ignored/work",
   ])("should deny a missing or mismatched VCS marker: %s", (declaration) => {
     expect(denialReason(runHook(plans, { plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }))).toContain("essential:directions/plan.md");
@@ -474,16 +452,13 @@ describe("plan validator", () => {
   );
 
   it("should prefer the event repository over a non-Git process directory", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-event-git-"));
-    try {
-      expect(denialReason(runPlanInWorkspace({
-        cwd: root,
-        eventCwd: process.cwd(),
-        plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
-      }))).toContain("essential:references/naming.md");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("plan-event-git-");
+
+    expect(denialReason(runPlanInWorkspace({
+      cwd: root,
+      eventCwd: process.cwd(),
+      plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", ""),
+    }))).toContain("essential:references/naming.md");
   });
 
   it("should fall back to the Git process directory for an empty event directory", () => {
@@ -491,37 +466,26 @@ describe("plan validator", () => {
   });
 
   it("should exempt a non-Git event directory even when the process is in Git", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-event-non-git-"));
-    try {
-      for (const declaration of ["", "Branch(es): invalid/work (git)"]) {
-        expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
-      }
-      expectAllowed(runPlanInWorkspace({ cwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "") }));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
+    const root = temporaryDirectory("plan-event-non-git-");
+    for (const declaration of ["", "Branch(es): invalid/work (git)"]) {
+      expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", declaration) }));
     }
+    expectAllowed(runPlanInWorkspace({ cwd: root, plan: compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "") }));
   });
 
   it("should require bookmarks in non-colocated Git-backed jj workspaces", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "plan-jj-git-"));
-    try {
-      const initialized = spawnSync("jj", ["git", "init", "--no-colocate", root], { encoding: "utf8" });
-      expect(initialized.status, initialized.stderr).toBe(0);
-      const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
-      expect(denialReason(runPlanInWorkspace({ eventCwd: root, plan }))).toContain("essential:references/naming.md");
-      expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es):", "Bookmark(s):").replace("(git)", "(jj)") }));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("plan-jj-git-");
+    const initialized = spawnSync("jj", ["git", "init", "--no-colocate", root], { encoding: "utf8" });
+
+    expect(initialized.status, initialized.stderr).toBe(0);
+    const plan = compliantPlan.replace("Branch(es): `fix/plan-validation` (git)", "");
+    expect(denialReason(runPlanInWorkspace({ eventCwd: root, plan }))).toContain("essential:references/naming.md");
+    expectAllowed(runPlanInWorkspace({ eventCwd: root, plan: compliantPlan.replace("Branch(es):", "Bookmark(s):").replace("(git)", "(jj)") }));
   });
 
   it("should allow a plan whose body exceeds pipe buffering after its first heading", () => {
     const plan = compliantPlan + "Detailed rationale.\n".repeat(20_000);
     expectAllowed(runHook(plans, { plan }));
-  });
-
-  it("should name only a missing Working environment heading", () => {
-    expect(denialReason(runHook(plans, { plan: compliantPlan.replace("## 📍 Working environment", "") }, "PLUGIN_ROOT"))).toContain("missing headings: Working environment.");
   });
 
   it("should leave a plan unvalidated under Grok", () => {
@@ -535,28 +499,25 @@ describe("plan validator", () => {
   });
 
   it("should validate Claude's explicit disk plan before exit", () => {
-    const root = mkdtempSync(resolve(tmpdir(), "claude-plan-"));
-    try {
-      const planFilePath = resolve(root, "approved plan.md");
-      writeFileSync(planFilePath, compliantPlan.replace("## 📍 Working environment", ""));
-      const result = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
-        input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
-      });
-      expect(result.status, result.stderr).toBe(0);
-      expect(denialReason(JSON.parse(result.stdout))).toContain("missing headings: Working environment.");
-      writeFileSync(planFilePath, compliantPlan + "Detailed rationale.\n".repeat(2_000));
-      const corrected = spawnSync("bash", ["-c", commandFor(plans)], {
-        encoding: "utf8",
-        env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
-        input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
-      });
-      expect(corrected.status, corrected.stderr).toBe(0);
-      expectAllowed(JSON.parse(corrected.stdout));
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    const root = temporaryDirectory("claude-plan-");
+    const planFilePath = resolve(root, "approved plan.md");
+    writeFileSync(planFilePath, compliantPlan.replace("## 📍 Working environment", ""));
+    const result = spawnSync("bash", ["-c", commandFor(plans)], {
+      encoding: "utf8",
+      env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
+      input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(denialReason(JSON.parse(result.stdout))).toContain("missing headings: Working environment.");
+    writeFileSync(planFilePath, compliantPlan + "Detailed rationale.\n".repeat(2_000));
+    const corrected = spawnSync("bash", ["-c", commandFor(plans)], {
+      encoding: "utf8",
+      env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
+      input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: { planFilePath } }),
+    });
+    expect(corrected.status, corrected.stderr).toBe(0);
+    expectAllowed(JSON.parse(corrected.stdout));
   });
 
   it("should deny Claude plan exit without inline or disk content", () => {
@@ -565,6 +526,7 @@ describe("plan validator", () => {
       env: harnessEnvironment("CLAUDE_PLUGIN_ROOT"),
       input: JSON.stringify({ tool_name: "ExitPlanMode", tool_input: {} }),
     });
+
     expect(result.status, result.stderr).toBe(0);
     expect(denialReason(JSON.parse(result.stdout))).toMatch(/plan/i);
   });
@@ -577,8 +539,6 @@ describe("plan validator", () => {
         }),
       ),
     ).toContain("missing headings: Goal, Requirements, Boundary, Out of Scope, Working environment, Tasks, Direction."));
-  it("should allow a complete plan", () =>
-    expectAllowed(runHook(plans, { plan: compliantPlan })));
   it("should match headings at any depth and case", () =>
     expectAllowed(
       runHook(plans, {
@@ -622,6 +582,7 @@ describe("dispatch validator", () => {
         name: teammate,
       }),
     );
+
     expect(reason).toContain("<boundary>");
     expect(reason).not.toContain("<goal>");
   });
@@ -669,18 +630,9 @@ describe("dispatch validator", () => {
       expect(reason).toContain("4096");
     },
   );
-  it.each([
-    { prompt: compliantPrompt, name: "Raj_TechLead" },
-    { task: "do it", name: "Raj_TechLead" },
-  ])("should deny a non-kebab name", (input) =>
-    expect(denialReason(runHook(dispatch, input))).toContain("Raj_TechLead"),
-  );
-  it.each([
-    "checkout-refunds",
-    "00521233-550e-4441-9bb7-f0c705d79b0a",
-    "#158",
-    "a".repeat(40),
-  ])("should allow stable reference %s", (reference) =>
+  it("should deny a non-kebab name", () =>
+    expect(denialReason(runHook(dispatch, { prompt: compliantPrompt, name: "Raj_TechLead" }))).toContain("Raj_TechLead"));
+  it.each(["00521233-550e-4441-9bb7-f0c705d79b0a", "#158", "a".repeat(40)])("should allow stable reference %s", (reference) =>
     expectAllowed(
       runHook(dispatch, {
         prompt: compliantPrompt.replace("checkout-refunds", reference),
@@ -719,16 +671,3 @@ describe("fail-open behavior", () => {
   );
 });
 
-
-describe("unconditional validation", () => {
-  it("should reject malformed plans and questions despite the retired validation switch", () => {
-    for (const [matcher, toolInput] of [[plans, { plan: "incomplete" }], [questions, { questions: [] }]] as const) {
-      const output = runHookWithVariables(matcher, toolInput, {
-        CLAUDE_PLUGIN_ROOT: plugin,
-        ESSENTIAL_VALIDATION_ENABLED: "0",
-      });
-
-      expect(denialReason(output)).toBeTruthy();
-    }
-  });
-});

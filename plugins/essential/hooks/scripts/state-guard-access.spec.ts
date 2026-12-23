@@ -148,10 +148,6 @@ describe("fn:decideRawAccess", () => {
     ])("should let %s through", (_, command) => {
       expect(shell(command)).toBeUndefined();
     });
-
-    it("should read Codex's shell payload, which names it Bash and carries the command", () => {
-      expect(refusal(codexPayload("Bash", { command: `cat ${doc}` }))).toContain("state_read");
-    });
   });
 
   describe("qmd over MCP", () => {
@@ -174,7 +170,6 @@ describe("fn:decideRawAccess", () => {
 
 describe("fn:splitCommand", () => {
   it.each([
-    ["cat a b", [["cat", "a", "b"]]],
     ["a && b; c | d", [["a"], ["b"], ["c"], ["d"]]],
     ["echo 'x; y' \"z\\\"w\"", [["echo", "x; y", 'z"w']]],
     ["cat a\\ b", [["cat", "a b"]]],

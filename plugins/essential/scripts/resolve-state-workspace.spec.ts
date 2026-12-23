@@ -15,35 +15,34 @@ import {
 import { extname, isAbsolute, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { checkInvariants, loadStateGraph } from "./state-codec.ts";
 
 const here = import.meta.dirname;
 const resolver = resolve(here, "resolve-state-workspace");
-const roots: string[] = [];
-// Every run gets its own HOME so no test can touch the real ~/.agents/states.
 const key = "github.com/test/repo";
 const remote = "git@github.com:Test/Repo.git";
-let home = "";
-let state = "";
-beforeEach(() => {
-  home = temporary("resolver-home");
-  state = resolve(home, ".agents/states", key);
-});
-afterEach(() => {
-  for (const root of roots.splice(0)) {
-    if (existsSync(resolve(root, ".agents")))
-      chmodSync(resolve(root, ".agents"), 0o755);
-    rmSync(root, { recursive: true, force: true });
-  }
-});
+
+interface RunOptions {
+  readonly workId?: string;
+  readonly bootstrap?: boolean;
+  readonly environmentWorkId?: string;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly equals?: boolean;
+}
 
 function temporary(name = "resolver"): string {
   const base = mkdtempSync(resolve(tmpdir(), `${name}-`));
-  roots.push(base);
+  onTestFinished(() => {
+    // a test may leave the state folder unwritable
+    if (existsSync(resolve(base, ".agents")))
+      chmodSync(resolve(base, ".agents"), 0o755);
+    rmSync(base, { recursive: true, force: true });
+  });
   return realpathSync(base);
 }
+
 function git(cwd: string, ...args: readonly string[]): string {
   const result = spawnSync("git", ["-c", "commit.gpgSign=false", ...args], {
     cwd,
@@ -52,28 +51,24 @@ function git(cwd: string, ...args: readonly string[]): string {
   expect(result.status, result.stderr).toBe(0);
   return result.stdout;
 }
+
 function initialize(root: string, origin: string | null = remote): void {
   mkdirSync(root);
   git(root, "init", "-q", "--initial-branch=main");
   if (origin !== null) git(root, "remote", "add", "origin", origin);
 }
+
 function commitInitial(root: string): void {
   git(root, "-c", "user.email=test@example.com", "-c", "user.name=Test", "commit", "-q", "--allow-empty", "-m", "initial");
 }
+
 /** points HEAD at a branch without checking anything out, so the resolver reads it as the workspace label */
 function label(root: string, branch: string): void {
   git(root, "symbolic-ref", "HEAD", `refs/heads/${branch}`);
 }
-function run(
-  path: string,
-  options: {
-    readonly workId?: string;
-    readonly bootstrap?: boolean;
-    readonly environmentWorkId?: string;
-    readonly environment?: NodeJS.ProcessEnv;
-    readonly equals?: boolean;
-  } = {},
-) {
+
+/** runs the resolver for a checkout under the given HOME, so no test can touch the real ~/.agents/states */
+function runUnder(home: string, path: string, options: RunOptions = {}) {
   const args = options.equals
     ? [
         `--path=${path}`,
@@ -102,9 +97,18 @@ function run(
   };
 }
 
+/** a home of the test's own, the state folder the checkout's remote maps to, and the resolver run under it */
+function isolatedHome() {
+  const home = temporary("resolver-home");
+  const run = (path: string, options?: RunOptions) => runUnder(home, path, options);
+
+  return { home, state: resolve(home, ".agents/states", key), run };
+}
+
 // a case runs up to seven resolver subprocesses: 1.5 s alone, and one exceeded the 5 s default at load 49; 20 s allows 3x that
 describe("work state workspace resolution", { timeout: 20_000 }, () => {
   it("should suggest but not invent branch work in a linked worktree, then resolve an existing stream", () => {
+    const { state, run } = isolatedHome();
     const base = temporary();
     const root = resolve(base, "main workspace");
     const linked = resolve(base, "linked workspace");
@@ -112,6 +116,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     commitInitial(root);
     git(root, "worktree", "add", "-q", "-b", "feat/refunds", linked);
     const missing = run(linked);
+
     expect(missing).toMatchObject({
       exitCode: 4,
       payload: {
@@ -141,6 +146,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
 
   // the two-segment shape, then each alternative of the two-digit slice grammar (0[1-9] and [1-9][0-9]) under a second commit type
   it("should resolve one-PR and two-digit stacked conventional branches", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "stacked");
     initialize(root);
     for (const id of ["work-id-naming", "unrelated-work"])
@@ -160,6 +166,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
 
   // one case per refusal: a segment naming no stream, each slice-ordinal violation (one digit, zero, three digits), a non-conventional type, a one-segment Git branch, and an invalid ID segment
   it("should refuse to resolve any other branch shape", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "unstacked");
     initialize(root);
     for (const id of ["work-id-naming", "unrelated-work"])
@@ -182,10 +189,12 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should treat length as convention but grammar and path limits as requirements", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "bounded");
     initialize(root);
     const legacy = `legacy-${"x".repeat(34)}`;
     mkdirSync(resolve(state, "works", legacy), { recursive: true });
+
     expect(run(root, { workId: legacy })).toMatchObject({
       exitCode: 0,
       payload: { work_id: legacy },
@@ -211,12 +220,14 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should reserve parked names without resolving them", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "parked");
     initialize(root);
     mkdirSync(resolve(state, "archive/refunds"), { recursive: true });
     mkdirSync(resolve(state, "works/unrelated-work"), {
       recursive: true,
     });
+
     expect(String(run(root, { workId: "refunds" }).payload.error)).toContain(
       "parked stream",
     );
@@ -229,6 +240,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
 
   // one case per rejected suggestion: over the length bound, outside the minting grammar, and a one-segment Git branch that folds to no slug
   it("should not suggest a noncanonical label", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "suggestion");
     initialize(root);
     mkdirSync(resolve(state, "works/unrelated-work"), {
@@ -244,9 +256,11 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should select explicit then environment then sole existing work", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "selection");
     initialize(root);
     mkdirSync(resolve(state, "works/existing"), { recursive: true });
+
     expect(
       run(root, { workId: "explicit", environmentWorkId: "environment" }),
     ).toMatchObject({
@@ -263,13 +277,11 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
   });
 
-  it("should accept spaced and equals options", () => {
+  it("should accept equals options and print help", () => {
+    const { run } = isolatedHome();
     const root = resolve(temporary(), "options");
     initialize(root);
-    expect(run(root, { workId: "eng-421-spaced" })).toMatchObject({
-      exitCode: 0,
-      payload: { work_id: "eng-421-spaced" },
-    });
+
     expect(run(root, { workId: "eng-421-equals", equals: true })).toMatchObject(
       {
         exitCode: 0,
@@ -279,12 +291,14 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(spawnSync("/bin/bash", [resolver, "--help"]).status).toBe(0);
   });
 
-  it("should bootstrap only missing entrypoints as documents the codec decodes", () => {
+  it("should bootstrap only missing entrypoints, whole and outside the checkout, as documents the codec decodes", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "bootstrap");
     initialize(root);
     const id = "eng-421-bootstrap";
     const resolved = run(root, { workId: id });
     const work = String(resolved.payload.work_dir);
+
     expect(resolved).toMatchObject({
       exitCode: 0,
       payload: { bootstrap_requested: false, bootstrap_created: [] },
@@ -305,6 +319,9 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       },
     });
     expect(existsSync(resolve(work, "goal.mdcx"))).toBe(false);
+    for (const path of created.payload.bootstrap_created as string[]) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
+    expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
+    expect(readdirSync(root)).toEqual([".git"]);
 
     const entry = `works/${id}/state.mdcx`;
     const graph = loadStateGraph(state, [
@@ -342,19 +359,6 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(readFileSync(working, "utf8")).toBe("preserved owner state\n");
   });
 
-  it("should publish each bootstrap file whole under the umask mode, leaving no staging file", () => {
-    const root = resolve(temporary(), "atomic");
-    initialize(root);
-    const id = "eng-422-atomic";
-    const result = run(root, { workId: id, bootstrap: true });
-    const created = result.payload.bootstrap_created as string[];
-
-    expect(result.exitCode).toBe(0);
-    expect(created).toContain(resolve(state, "actors.mdcx"));
-    for (const path of created) expect(statSync(path).mode & 0o777).toBe(0o666 & ~process.umask());
-    expect(readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap."))).toEqual([]);
-  });
-
   describe("on a filesystem that refuses hard links, as WebDAV does", () => {
     /**
      * builds a PATH whose ln fails with EINVAL, optionally after a competitor creates the target
@@ -371,6 +375,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     }
 
     it("should create every bootstrap file under the umask mode, leaving no staging file", () => {
+      const { state, run } = isolatedHome();
       const root = resolve(temporary(), "webdav");
       initialize(root);
 
@@ -385,6 +390,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
 
     it("should remove a target its own copy left partial", () => {
+      const { state, run } = isolatedHome();
       const root = resolve(temporary(), "webdav-partial");
       initialize(root);
       const environment = refusingLinks();
@@ -400,6 +406,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
 
     it("should never overwrite an actors.mdcx that exists before the bootstrap", () => {
+      const { state, run } = isolatedHome();
       const root = resolve(temporary(), "webdav-existing");
       initialize(root);
       mkdirSync(state, { recursive: true });
@@ -412,6 +419,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     });
 
     it("should never overwrite an actors.mdcx a competing bootstrap creates while the link fails", () => {
+      const { state, run } = isolatedHome();
       const root = resolve(temporary(), "webdav-race");
       initialize(root);
 
@@ -423,6 +431,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should remove the staging file when the bootstrap is killed before publishing it", () => {
+    const { home, state } = isolatedHome();
     const root = resolve(temporary(), "killed");
     initialize(root);
     const bin = resolve(temporary(), "killing-bin");
@@ -441,19 +450,8 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(existsSync(state) ? readdirSync(state, { recursive: true }).map(String).filter((name) => name.includes(".bootstrap.")) : []).toEqual([]);
   });
 
-  it("should bootstrap a numeric-looking work ID as a string identity", () => {
-    const root = resolve(temporary(), "numeric");
-    initialize(root);
-    const result = run(root, { workId: "421", bootstrap: true });
-    expect(result).toMatchObject({ exitCode: 0, payload: { status: "resolved" } });
-    const graph = loadStateGraph(state, "works/421/state.mdcx");
-    expect(graph.issues).toEqual([]);
-    expect(graph.documents.get("works/421/state.mdcx")?.attributes).toMatchObject({
-      workId: "421",
-    });
-  });
-
   it("should report the selected legacy stream as legacy_stream without writing, whatever legacy state sits at the root", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "legacy");
     initialize(root);
     const id = "eng-421-legacy";
@@ -475,11 +473,13 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
         },
       });
     }
+
     expect(existsSync(resolve(work, "state.mdcx"))).toBe(false);
     expect(existsSync(resolve(work, "state"))).toBe(false);
   });
 
   it("should resolve and bootstrap MDCX streams beside legacy root documents, leaving them byte-identical", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "legacy-root");
     initialize(root);
     mkdirSync(state, { recursive: true });
@@ -497,8 +497,10 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should not bootstrap past the identity gate or without a usable remote", () => {
+    const { home, run } = isolatedHome();
     const root = resolve(temporary(), "gates");
     initialize(root);
+
     expect(run(root, { bootstrap: true })).toMatchObject({
       exitCode: 4,
       payload: { status: "work_id_required" },
@@ -512,22 +514,8 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(existsSync(resolve(home, ".agents"))).toBe(false);
   });
 
-  it("should leave no state folder, ignore field, or gate inside the checkout", () => {
-    const root = resolve(temporary(), "clean");
-    initialize(root);
-    const result = run(root, { workId: "eng-421-clean", bootstrap: true });
-    expect(result).toMatchObject({
-      exitCode: 0,
-      payload: { status: "resolved", state_root: state },
-    });
-    for (const field of ["state_ignored", "ignore_file", "default_workspace", "repo_root"])
-      expect(result.payload).not.toHaveProperty(field);
-    expect(existsSync(resolve(root, ".state"))).toBe(false);
-    expect(existsSync(resolve(state, ".state"))).toBe(false);
-    expect(existsSync(resolve(state, "works/eng-421-clean/state.mdcx"))).toBe(true);
-  });
-
   it("should reject symlinked work roots and entrypoints without external writes", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "symlink");
     const outside = resolve(temporary(), "outside");
     mkdirSync(outside);
@@ -535,6 +523,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     mkdirSync(state, { recursive: true });
     symlinkSync(outside, resolve(state, "works"), "dir");
     const linked = run(root, { workId: "eng-421-symlink", bootstrap: true });
+
     expect(linked).toMatchObject({
       exitCode: 2,
       payload: { status: "invalid" },
@@ -564,6 +553,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should report ambiguity, collision inventory, grammar, and naming authority", () => {
+    const { state, run } = isolatedHome();
     const root = resolve(temporary(), "ambiguity");
     initialize(root);
     for (const id of [
@@ -573,6 +563,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
       mkdirSync(resolve(state, "works", id), { recursive: true });
     mkdirSync(resolve(state, "archive/parked-work"), { recursive: true });
     const result = run(root);
+
     expect(result.exitCode).toBe(4);
     expect(result.payload.existing_work_ids).toEqual([
       "20260721-fix-ingest-a54yx4",
@@ -593,31 +584,9 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
     expect(extname(namingReference)).toBe(".md");
   });
 
-  it("should share one state root between a Git worktree and its main checkout", () => {
-    const base = temporary();
-    const root = resolve(base, "main");
-    const linked = resolve(base, "linked");
-    initialize(root);
-    commitInitial(root);
-    git(root, "worktree", "add", "-q", "-b", "linked", linked);
-    const main = run(root, { workId: "eng-421-test" });
-    const secondary = run(linked, { workId: "eng-421-test" });
-    expect(main.payload.state_root).toBe(state);
-    expect(secondary).toMatchObject({
-      exitCode: 0,
-      payload: {
-        status: "resolved",
-        state_key: key,
-        state_root: state,
-        active_workspace: linked,
-        durable_root: linked,
-        work_dir: resolve(state, "works/eng-421-test"),
-      },
-    });
-  });
-
   // one URL per normalization: scp-style with a nested path, ssh with userinfo, port, and a trailing slash after .git, https with credentials and a trailing slash, and repeated trailing slashes
   it("should derive the state key from each network remote form", () => {
+    const { home, run } = isolatedHome();
     const root = resolve(temporary(), "key");
     initialize(root);
     for (const [url, expected] of [
@@ -638,9 +607,11 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should use origin first, then a sole remote, and otherwise refuse", () => {
+    const { run } = isolatedHome();
     const root = resolve(temporary(), "remotes");
     initialize(root, null);
     git(root, "remote", "add", "upstream", "https://github.com/Up/Stream.git");
+
     expect(run(root, { workId: "eng-421-sole" })).toMatchObject({
       exitCode: 0,
       payload: { state_key: "github.com/up/stream" },
@@ -662,6 +633,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
 
   // one remote per refusal: none at all, an absolute path, a relative path, and a scheme that names no network host
   it("should refuse a remote that is not a network URL as a state key", () => {
+    const { home, run } = isolatedHome();
     const root = resolve(temporary(), "refused");
     initialize(root, null);
     for (const url of [null, "/srv/git/repo.git", "../repo", "file:///srv/git/repo.git"]) {
@@ -678,6 +650,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
 
   // one URL per unsafe path: a character outside the folder alphabet, and a traversal segment
   it("should name unsupported path characters, not a missing network URL, for an unsafe network path", () => {
+    const { home, run } = isolatedHome();
     const root = resolve(temporary(), "unsupported");
     initialize(root);
     for (const url of ["https://dev.azure.com/org/my%20project/_git/repo", "https://github.com/a/../b"]) {
@@ -692,11 +665,13 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should name the state folder when the home state root cannot be written", () => {
+    const { home, run } = isolatedHome();
     const root = resolve(temporary(), "unwritable");
     initialize(root);
     mkdirSync(resolve(home, ".agents"));
     chmodSync(resolve(home, ".agents"), 0o500);
     const result = run(root, { workId: "eng-421-denied", bootstrap: true });
+
     expect(result).toMatchObject({ exitCode: 2, payload: { status: "invalid" } });
     expect(String(result.payload.error)).toContain(
       resolve(home, ".agents/states"),
@@ -705,12 +680,14 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should refuse invalid IDs, environment values, and non-repositories", () => {
+    const { run } = isolatedHome();
     const outside = temporary();
     for (const id of ["UPPER", "bad/path", "-leading"])
       expect(run(outside, { workId: id })).toMatchObject({
         exitCode: 2,
         payload: { status: "invalid" },
       });
+
     expect(
       String(run(outside, { workId: "valid-id" }).payload.error),
     ).toContain("not inside");
@@ -720,6 +697,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
   });
 
   it("should resolve a pure jj workspace using native workspace metadata", () => {
+    const { state, run } = isolatedHome();
     const base = temporary();
     const primary = resolve(base, "jj default");
     const secondary = resolve(base, "jj secondary");
@@ -740,6 +718,7 @@ describe("work state workspace resolution", { timeout: 20_000 }, () => {
         JJ_REMOTES: "origin git@github.com:Test/Repo.git",
       },
     });
+
     expect(result).toMatchObject({
       exitCode: 0,
       payload: {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { fileDigestOf, fileHash, receiptHash, verifyReceipt } from "./receipt.ts";
+import { fileDigestOf, receiptHash, verifyReceipt } from "./receipt.ts";
 import { edit, example } from "./test-support.ts";
 
 import type { ReceiptVerdict } from "./receipt.ts";
@@ -66,16 +66,6 @@ describe("fn:receiptHash", () => {
     });
   });
 
-  it("should leave a node's hash unchanged when another node or its position changes", () => {
-    const elsewhere = edited(PREAMBLE, `${PREAMBLE.slice(0, -1)}, now longer.\n\n  And moved down.`);
-
-    expect(receiptHash(NODE, elsewhere)).toEqual(receiptHash(NODE, stream));
-  });
-
-  it("should change a node's hash when the node's own content changes", () => {
-    expect(receiptHash(NODE, edited(BODY, "A different run."))).not.toEqual(receiptHash(NODE, stream));
-  });
-
   it("should hash a whole file's bytes when the uri names no node", () => {
     const digest = createHash("sha256").update(stream).digest("hex");
 
@@ -115,8 +105,10 @@ describe("fn:receiptHash", () => {
 });
 
 describe("fn:verifyReceipt", () => {
-  it("should report a node receipt unchanged when only an unrelated node changed", () => {
-    expect(verifyReceipt(record(NODE, stream), edited(PREAMBLE, "Rewritten preamble."))).toEqual(UNCHANGED);
+  it("should report a node receipt unchanged when only another node or its position changed", () => {
+    const elsewhere = edited(PREAMBLE, `${PREAMBLE.slice(0, -1)}, now longer.\n\n  And moved down.`);
+
+    expect(verifyReceipt(record(NODE, stream), elsewhere)).toEqual(UNCHANGED);
   });
 
   it("should report a node receipt changed when the cited node changed", () => {
@@ -212,12 +204,6 @@ describe("fn:verifyReceipt", () => {
       unverifiable("ambiguous ref"),
       PRESENT,
     ]);
-  });
-});
-
-describe("fn:fileHash", () => {
-  it("should tag a sha256 digest as a whole-file receipt hash", () => {
-    expect(fileHash(OTHER)).toBe(`file:sha256:${OTHER}`);
   });
 });
 

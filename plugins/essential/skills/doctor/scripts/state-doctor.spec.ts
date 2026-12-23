@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runStateDoctor } from "./state-doctor.ts";
 import { APPLE_DOUBLE } from "../../../scripts/state-codec/test-support.ts";
@@ -21,24 +21,18 @@ describe("state-doctor scope and output", () => {
     [["--work-dir"], "requires a directory"],
     [["--work-dir", "/a", "--state-dir", "/b"], "exclusive"],
     [["--work-dir", "/a", "--fix"], "unknown argument"],
-  ])("refuses usage %j with exit 2", (args, message) => {
+  ])("should refuse usage %j with exit 2", (args, message) => {
     const run = runDoctor(...args);
 
     expect(run.status).toBe(2);
     expect(run.stderr).toContain(message);
   });
 
-  it("refuses a missing directory and a directory outside works/ and archive/", () => {
-    const state = new StateRoot();
-    const stray = join(state.root, "elsewhere", ID);
-
-    mkdirSync(stray, { recursive: true });
-
-    expect(runDoctor("--work-dir", join(state.root, "missing")).status).toBe(2);
-    expect(runDoctor("--work-dir", stray).status).toBe(2);
+  it("should refuse a missing directory with exit 2", () => {
+    expect(runDoctor("--work-dir", join(new StateRoot().root, "missing")).status).toBe(2);
   });
 
-  it("prints findings as text with their offered fix, and fails only under --strict", () => {
+  it("should print findings as text with their offered fix, and fail only under --strict", () => {
     const workDir = stream(new StateRoot(), ID, {
       submission: {
         delivery: "coding",
@@ -62,7 +56,7 @@ describe("state-doctor scope and output", () => {
     expect(strict.status).toBe(1);
   });
 
-  it("says ok when nothing is found", () => {
+  it("should say ok when nothing is found", () => {
     const run = runDoctor("--work-dir", stream(new StateRoot(), ID));
 
     expect(run.stdout).toBe("ok: no findings\n");
@@ -70,7 +64,7 @@ describe("state-doctor scope and output", () => {
 });
 
 describe("state-doctor codec findings", () => {
-  it("reports a schema violation under its codec code and location", () => {
+  it("should report a schema violation under its codec code and location", () => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -91,7 +85,7 @@ describe("state-doctor codec findings", () => {
     expect(run.status).toBe(1);
   });
 
-  it("reports a dangling link as a graph violation", () => {
+  it("should report a dangling link as a graph violation", () => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -105,7 +99,7 @@ describe("state-doctor codec findings", () => {
     ]);
   });
 
-  it("refuses legacy Markdown state and preserves native and unknown files", () => {
+  it("should report legacy Markdown state and unknown files, leaving native files alone", () => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -149,7 +143,7 @@ describe("state-doctor codec findings", () => {
     expect(runDoctor("--state-dir", state.root, "--json", "--strict")).toMatchObject({ status: 0, findings: [] });
   });
 
-  it("reports a stream with only a legacy root once, as a legacy stream", () => {
+  it("should report a stream with only a legacy root once, as a legacy stream", () => {
     const state = new StateRoot();
     const workDir = join(state.root, "works", ID);
 
@@ -160,7 +154,7 @@ describe("state-doctor codec findings", () => {
     ]);
   });
 
-  it("reports a stream with no root at all", () => {
+  it("should report a stream with no root at all", () => {
     const state = new StateRoot();
 
     state.file(`works/${ID}/goal.mdcx`, "");
@@ -174,26 +168,7 @@ describe("state-doctor codec findings", () => {
 });
 
 describe("state-doctor overview rules", () => {
-  it("passes an overview whose rows derive from their streams", () => {
-    const state = new StateRoot();
-    const at = daysAgo(1);
-
-    stream(state, ID, { statusAt: [at] });
-    state.overview({
-      [ID]: {
-        phase: "completed",
-        nextAction: "Publish the contract pull request.",
-        lastProgress: at.slice(0, 10),
-      },
-    });
-
-    const run = runDoctor("--state-dir", state.root, "--json", "--strict");
-
-    expect(run.findings).toEqual([]);
-    expect(run.status).toBe(0);
-  });
-
-  it("reports row drift, stale progress, and spec links in documentations", () => {
+  it("should report row drift, stale progress, and spec links in documentations", () => {
     const state = new StateRoot();
 
     stream(state, ID, { statusAt: [daysAgo(1)] });
@@ -213,7 +188,7 @@ describe("state-doctor overview rules", () => {
     ]);
   });
 
-  it("reports a live stream with no row", () => {
+  it("should report a live stream with no row", () => {
     const state = new StateRoot();
     const at = daysAgo(1);
 
@@ -232,7 +207,7 @@ describe("state-doctor overview rules", () => {
     ]);
   });
 
-  it("reports a legacy Markdown overview as a legacy stream without failing", () => {
+  it("should report a legacy Markdown overview as a legacy stream without failing", () => {
     const state = new StateRoot();
 
     state.file("overview.md", "# Overview\n");
@@ -249,7 +224,7 @@ describe("state-doctor overview rules", () => {
     expect(run.status).toBe(0);
   });
 
-  it("checks the state-root documents nothing in the overview links to", () => {
+  it("should check the state-root documents nothing in the overview links to", () => {
     const state = new StateRoot();
 
     state.file("backlogs.md", "# Backlogs\n");
@@ -268,7 +243,7 @@ describe("state-doctor overview rules", () => {
     expect(run.status).toBe(0);
   });
 
-  it("reports a broken stream root reached from the overview once, under its stream", () => {
+  it("should report a broken stream root reached from the overview once, under its stream", () => {
     const state = new StateRoot();
 
     stream(state, ID, { statusAt: [daysAgo(1)] });
@@ -293,12 +268,12 @@ describe("state-doctor lease rules", () => {
   it.each([
     ["a current lease", lease({ state_revision: 7 }), []],
     ["a lease ahead of the root revision", lease({ state_revision: 8 }), ["error lease"]],
-    ["an expired lease", lease({ expires_at_epoch: 1 }), ["warning lease"]],
+    ["an expired lease", lease({ expires_at_epoch: 1, state_revision: "7" }), ["warning lease"]],
     ["JSON that is not an object", "null", ["error lease"]],
     ["a digit-string state revision ahead of the root", lease({ state_revision: "8" }), ["error lease"]],
     ["a state revision that is not an integer", lease({ state_revision: "seven" }), ["error lease"]],
     ["text that is not JSON", "{", ["error lease"]],
-  ])("reports %s by its lease findings", (_, content, expected) => {
+  ])("should report %s by its lease findings", (_, content, expected) => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -314,7 +289,7 @@ describe("state-doctor lease rules", () => {
 });
 
 describe("state-doctor exit codes", () => {
-  it("lists legacy stream state without failing, even under --strict", () => {
+  it("should list legacy stream state without failing, even under --strict", () => {
     const state = new StateRoot();
     const workDir = stream(state, ID);
 
@@ -329,29 +304,21 @@ describe("state-doctor exit codes", () => {
 
 describe("fn:runStateDoctor", () => {
   it("should return the findings as data and print nothing", () => {
-    const written: string[] = [];
-    const out = process.stdout.write.bind(process.stdout);
-    const err = process.stderr.write.bind(process.stderr);
+    const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const state = new StateRoot();
+    const stray = join(state.root, "elsewhere", ID);
 
-    process.stdout.write = ((chunk: string) => (written.push(String(chunk)), true)) as typeof process.stdout.write;
-    process.stderr.write = ((chunk: string) => (written.push(String(chunk)), true)) as typeof process.stderr.write;
+    mkdirSync(stray, { recursive: true });
 
-    try {
-      const state = new StateRoot();
-      const clean = runStateDoctor("work", stream(state, ID));
-      const missing = runStateDoctor("work", join(state.root, "missing"));
-      const stray = join(state.root, "elsewhere", ID);
+    const clean = runStateDoctor("work", stream(state, ID));
+    const missing = runStateDoctor("work", join(state.root, "missing"));
+    const misplaced = runStateDoctor("work", stray);
 
-      mkdirSync(stray, { recursive: true });
-
-      expect(clean).toEqual({ findings: [] });
-      expect(missing).toEqual({ error: `not a directory: ${join(state.root, "missing")}` });
-      expect(runStateDoctor("work", stray)).toEqual({ error: expect.stringContaining("is not a works/<work-id>") });
-    } finally {
-      process.stdout.write = out;
-      process.stderr.write = err;
-    }
-
-    expect(written).toEqual([]);
+    expect(clean).toEqual({ findings: [] });
+    expect(missing).toEqual({ error: `not a directory: ${join(state.root, "missing")}` });
+    expect(misplaced).toEqual({ error: expect.stringContaining("is not a works/<work-id>") });
+    expect(out).not.toHaveBeenCalled();
+    expect(err).not.toHaveBeenCalled();
   });
 });

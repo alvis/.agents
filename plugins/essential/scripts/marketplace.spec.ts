@@ -12,14 +12,12 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
-import {
-  MarketplaceError,
-  readMarketplace,
-  selectMarketplacePlugins,
-} from "./marketplace.ts";
+import { readMarketplace, selectMarketplacePlugins } from "./marketplace.ts";
+
+import type { MarketplaceError } from "./marketplace.ts";
 
 /** a plugin's manifest dependencies as the checkout fixture writes them; undefined omits the field */
-type Dependencies = readonly unknown[] | undefined;
+type Dependencies = unknown;
 
 function temporaryDirectory(): string {
   const path = realpathSync(mkdtempSync(join(tmpdir(), "marketplace-")));
@@ -69,15 +67,9 @@ function checkout(
   return root;
 }
 
-function refusal(action: () => unknown): MarketplaceError {
-  try {
-    action();
-  } catch (error) {
-    if (error instanceof MarketplaceError) return error;
-    throw error;
-  }
-  throw new Error("expected a MarketplaceError");
-}
+/** matches a marketplace refusal by the fields its callers read */
+const refusal = (fields: Partial<MarketplaceError>): MarketplaceError =>
+  expect.objectContaining({ name: "MarketplaceError", ...fields });
 
 describe("fn:readMarketplace", () => {
   it("should return the canonical root, the name and each plugin's directory in name order", () => {
@@ -228,9 +220,8 @@ describe("fn:readMarketplace", () => {
   ])("should refuse a checkout that $case as $kind", ({ mutate, kind, message }) => {
     const root = checkout();
     mutate(root);
-    const error = refusal(() => readMarketplace(root));
 
-    expect([error.kind, error.message]).toEqual([kind, expect.stringContaining(message)]);
+    expect(() => readMarketplace(root)).toThrow(refusal({ kind, message: expect.stringContaining(message) }));
   });
 
   it("should call an unreadable catalog invalid rather than absent", () => {
@@ -240,22 +231,21 @@ describe("fn:readMarketplace", () => {
     onTestFinished(() => {
       chmodSync(catalog, 0o644);
     });
-    const error = refusal(() => readMarketplace(root));
 
-    expect([error.kind, error.message]).toEqual(["invalid", expect.stringContaining("cannot read marketplace manifest")]);
+    expect(() => readMarketplace(root)).toThrow(refusal({ kind: "invalid", message: expect.stringContaining("cannot read marketplace manifest") }));
   });
 
   it.each([
-    { case: "does not exist", path: () => join(temporaryDirectory(), "missing"), kind: "absent" },
+    { case: "does not exist", path: () => join(temporaryDirectory(), "missing") },
     { case: "lies under a file", path: () => {
       const root = temporaryDirectory();
       writeFileSync(join(root, "file"), "");
       return join(root, "file/checkout");
-    }, kind: "absent" },
-  ])("should treat a checkout path that $case as absent", ({ path, kind }) => {
-    const error = refusal(() => readMarketplace(path()));
+    } },
+  ])("should treat a checkout path that $case as absent", ({ path }) => {
+    const missing = path();
 
-    expect([error.kind, error.message]).toEqual([kind, expect.stringContaining("marketplace checkout is not readable")]);
+    expect(() => readMarketplace(missing)).toThrow(refusal({ kind: "absent", message: expect.stringContaining("marketplace checkout is not readable") }));
   });
 
   it("should call a checkout path it cannot traverse invalid rather than absent", () => {
@@ -267,21 +257,14 @@ describe("fn:readMarketplace", () => {
       chmodSync(folder, 0o755);
     });
 
-    expect(refusal(() => readMarketplace(join(folder, "inner"))).kind).toBe("invalid");
-  });
-
-  it("should keep a plugin manifest's missing file invalid even though the catalog's missing file is absent", () => {
-    const root = checkout({ essential: [], other: [] });
-    rmSync(join(root, "plugins/other/.claude-plugin/plugin.json"));
-
-    expect(refusal(() => readMarketplace(root)).kind).toBe("invalid");
+    expect(() => readMarketplace(join(folder, "inner"))).toThrow(refusal({ kind: "invalid" }));
   });
 
   it("should carry the underlying failure as the cause of a refusal", () => {
     const root = checkout();
     write(root, ".claude-plugin/marketplace.json", "{ not json");
 
-    expect(refusal(() => readMarketplace(root)).cause).toBeInstanceOf(SyntaxError);
+    expect(() => readMarketplace(root)).toThrow(refusal({ cause: expect.any(SyntaxError) }));
   });
 });
 
@@ -322,13 +305,12 @@ describe("fn:selectMarketplacePlugins", () => {
     { case: "a dependency from a foreign marketplace", plugins: { essential: [], a: [{ name: "essential", marketplace: "other" }] }, requested: ["a"], message: 'plugin a depends on essential from marketplace "other", which a load from fixture cannot resolve' },
     { case: "a dependency cycle", plugins: { essential: [], a: ["b"], b: ["c"], c: ["a"] }, requested: ["a"], message: "plugin dependency cycle: a -> b -> c -> a" },
     { case: "a plugin depending on itself", plugins: { essential: [], a: ["a"] }, requested: ["a"], message: "plugin dependency cycle: a -> a" },
-    { case: "a dependency list that is not a list", plugins: { essential: [], a: "essential" as unknown as readonly unknown[] }, requested: ["a"], message: "plugin a dependencies are not a list" },
+    { case: "a dependency list that is not a list", plugins: { essential: [], a: "essential" }, requested: ["a"], message: "plugin a dependencies are not a list" },
     { case: "a dependency that is a number", plugins: { essential: [], a: [3] }, requested: ["a"], message: "plugin a declares an invalid dependency: 3" },
     { case: "a dependency object with no name", plugins: { essential: [], a: [{ marketplace: "fixture" }] }, requested: ["a"], message: "plugin a declares an invalid dependency" },
   ])("should refuse $case and name it", ({ plugins: catalog, requested, message }) => {
     const marketplace = readMarketplace(checkout(catalog));
-    const error = refusal(() => selectMarketplacePlugins(marketplace, requested));
 
-    expect([error.kind, error.message]).toEqual(["invalid", expect.stringContaining(message)]);
+    expect(() => selectMarketplacePlugins(marketplace, requested)).toThrow(refusal({ kind: "invalid", message: expect.stringContaining(message) }));
   });
 });

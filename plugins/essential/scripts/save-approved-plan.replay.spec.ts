@@ -64,6 +64,7 @@ describe("cmd:save-approved-plan", { timeout: 60_000 }, () => {
       writeFileSync(sandbox[input], { input: "# Changed without new approval\n", goal: charter("Changed without approval."), state: stream("Changed without approval."), remainder: plan("Changed without approval.") }[input]);
 
       expectRefused(save(sandbox), /approval event conflicts/);
+
       expect(canonicalBytes(sandbox)).toEqual(before);
     });
   });

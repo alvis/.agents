@@ -23,7 +23,7 @@ export interface Sandbox {
 
 export type SaveResult = ReturnType<typeof spawnSync>;
 
-// Full saves run state-write for each artifact and reached 33 s with eight CI workers. Match the one-minute budget of the save-approved-plan specs.
+// full saves run state-write for each artifact and reached 33 s with eight CI workers; match the one-minute budget of the save-approved-plan specs
 export const fullSave = { timeout: 60_000 };
 
 const scripts = import.meta.dirname;
@@ -69,7 +69,7 @@ function sandboxAt(root: string): Sandbox {
 
   return {
     root,
-    // Keep state private to this copy while the codec reuses the runner’s versioned imports.
+    // keep state private to this copy while the codec reuses the runner’s versioned imports
     env: { HOME: home, BUN_INSTALL_CACHE_DIR: process.env.BUN_INSTALL_CACHE_DIR ?? join(homedir(), ".bun", "install", "cache") },
     work: resolve(home, ".agents/states/github.com/test/repo/works/approved-hook"),
     input: resolve(root, "input.md"),
