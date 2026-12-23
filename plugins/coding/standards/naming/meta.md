@@ -15,12 +15,12 @@ Relationships below explain the selection owned by [WORKFLOW.md](../../direction
 
 This standard enforces requirements beyond typical naming practices:
 
-| Standard Practice                           | Our Stricter Requirement                                               |
-|---------------------------------------------|------------------------------------------------------------------------|
-| Abbreviations often tolerated               | **Only allowlisted abbreviations are allowed**                         |
-| Mixed naming styles across teams            | **One canonical naming model per symbol type**                         |
-| Prefix-heavy type naming (`IUser`, `TUser`) | **No legacy type prefixes**                                            |
-| Mixed `expireAt` / `expiresAt` / `expiry`   | **Two point-in-time forms: recorded `createdAt`, planned `expiresAt`** |
+| Standard Practice                           | Our Stricter Requirement                                                                                      |
+|---------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| Abbreviations often tolerated               | **Only allowlisted abbreviations are allowed**                                                                |
+| Mixed naming styles across teams            | **One canonical naming model per symbol type**                                                                |
+| Prefix-heavy type naming (`IUser`, `TUser`) | **No legacy type prefixes**                                                                                   |
+| Mixed `expireAt` / `expiresAt` / `expiry`   | **Fixed point-in-time forms: recorded `createdAt`, planned `expiresAt`, end of a wait or state `deferUntil`** |
 
 ## Exception Policy
 
