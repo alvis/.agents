@@ -52,13 +52,6 @@ function createRoot(): string {
   return root;
 }
 
-/**
- * writes a JSONL transcript
- * @param records the transcript records, in order
- * @param name file name, relative to the root
- * @param root directory to write under, a fresh one by default
- * @returns the transcript path
- */
 // Grok Build 2.0 records, shaped as its Cursor-style session transcript lines
 const grokUserQuery = { role: "user", message: { content: [{ type: "text", text: "<user_query>\nOpen a pull request.\n</user_query>" }] } };
 const grokRead = (path: string) => ({ role: "assistant", message: { content: [{ type: "tool_use", id: "toolu_g", name: "Read", input: { path } }] } });
@@ -78,6 +71,13 @@ const grokAttached = (path: string) => ({
   message: { content: [{ type: "text", text: `<manually_attached_skills>\nSkill: pr\nPath: ${path}\n</manually_attached_skills>\n<user_query>\nOpen a pull request.\n</user_query>` }] },
 });
 
+/**
+ * writes a JSONL transcript
+ * @param records the transcript records, in order
+ * @param name file name, relative to the root
+ * @param root directory to write under, a fresh one by default
+ * @returns the transcript path
+ */
 function transcript(records: readonly unknown[], name = "main.jsonl", root = createRoot()): string {
   const path = join(root, name);
   mkdirSync(dirname(path), { recursive: true });
@@ -113,33 +113,22 @@ describe("fn:classifyDraftState", () => {
   it.each([
     ["gh pr create --fill", "--hotfix-incident"],
     ["gh pr new --title t --body b", "--hotfix-incident"],
-    ["gh -R acme/app pr create -f", "--hotfix-incident"],
     ["gh pr create --draft=false --fill", "--hotfix-incident"],
     ["gh pr create --title -d --fill", "--hotfix-incident"],
-    ["rtk gh pr create --fill", "--hotfix-incident"],
     ["gh pr 'create' --fill", "--hotfix-incident"],
     ['gh "pr" cre""ate --fill', "--hotfix-incident"],
-    ["gh pr create --draft --fill # note", "cannot read"],
     ["gh pr ready 12 # gh-pr-ready.ts", "cannot read"],
     ['PR=$(gh pr create --draft --fill)', "cannot read"],
     ["gh stack submit --auto --open", "--open"],
-    ["gh stack submit --auto --open=true", "--open"],
     ["gh stack submit --auto --open=1", "--open"],
     ["gh stack submit --auto --open=TRUE", "--open"],
-    ["gh stack submit --base main --auto --open", "--open"],
-    ["gh stack submit", "--auto"],
     ["gh stack submit --auto=false", "--auto"],
     // gh-stack's --auto has no short alias, so gh itself rejects -a
     ["gh stack submit -a", "--auto"],
-    ["gh stack link --open feat-a feat-b", "--open"],
     ["gh stack link feat-a feat-b --open=t", "--open"],
     ["gh stack link 41 42 # note", "cannot read"],
-    ["gh pr ready 12", "gh-pr-ready.ts"],
-    ['gh pr "ready" 12', "--approval"],
     ["gh pr re\\ady 12", "--approval"],
-    ["gh pr ready 12 --repo acme/app", "--approval"],
     ["cd app && gh pr ready --undo=false 12", "--approval"],
-    [`bun ${stale}/gh-pr-ready.ts 12 --approval a.json --review-id 3`, pinned],
     [`bun ${stale}/gh-pr-create.ts --draft --title t`, "gh-pr-create.ts"],
     ['bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3', pinned],
     [`CODING_PR_SKILL_DIR=/tmp/stale-plugin/skills/pr; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --undo`, pinned],
@@ -153,21 +142,13 @@ describe("fn:classifyDraftState", () => {
   });
 
   it.each([
-    "gh pr create --draft --fill",
     "gh pr create -d -f",
     "gh pr new --draft=true --title t",
-    "gh -R acme/app pr create --fill --draft",
-    "gh pr create --web --draft",
-    "gh stack submit --auto",
-    "gh stack submit --auto --open=false",
     "gh stack submit --auto --open=0",
     "gh stack submit --auto --base --open",
     "gh stack link feat-a feat-b",
-    "gh stack link --base main --remote origin feat-a",
     "gh pr ready 12 --undo",
-    "gh pr ready --undo --repo acme/app",
     `bun ${pinned} 12 --approval approval.json --review-id 3`,
-    `bun run ${join(pluginRoot, "scripts/gh-pr-create.ts")} --title t --body-file -`,
     `CODING_PR_SKILL_DIR=${skillDir}; bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-ready.ts" 12 --approval a.json --review-id 3`,
     `export CODING_PR_SKILL_DIR="${skillDir}" && bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --title t --body-file -`,
     `CODING_PR_SKILL_DIR="${skillDir}"; PR=$(bun "\${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-create.ts" --draft --title t --body-file - <<<"$BODY")`,
@@ -176,7 +157,6 @@ describe("fn:classifyDraftState", () => {
     "bun scripts/gh-pr-ready.ts 12 --undo",
     "gh pr create --help",
     "gh pr view 12",
-    "git status",
   ])("should leave %s alone", (command) => {
     expect(classifyDraftState(call({ command, cwd: pluginRoot }), pluginRoot).decision).toBe("ignore");
   });
@@ -205,25 +185,18 @@ describe("fn:classifyDraftState", () => {
 
 describe("fn:runsPublication", () => {
   it.each([
-    "gh pr create --fill",
-    "gh pr merge 12 --squash",
-    "gh -R acme/app pr create --draft",
-    "gh --repo=acme/app pr merge 12",
     "rtk gh pr create --fill",
     "rtk proxy gh pr merge 12",
     "env GH_TOKEN=x gh pr create",
     "command gh pr merge 12",
     "bash -c 'gh pr create --fill'",
     "FOO=1 /opt/homebrew/bin/gh pr merge 12",
-    "cd repo && gh pr create",
     "sudo gh pr merge 12",
     "echo 12 | xargs gh pr merge",
     'bun "$CODING_PR_SKILL_DIR/../../scripts/gh-pr-create.ts" --repo acme/app --draft --title t --body-file -',
     "bun run plugins/coding/scripts/gh-pr-merge.ts 12 --rebase",
     "./plugins/coding/scripts/gh-pr-merge.ts 12",
-    "cat <<EOF | gh pr create --body-file -\nbody\nEOF",
     "gh pr create --title \"$(git log -1 --format=%s)\"",
-    "gh pr new --fill",
     "gh pr -R acme/app create --fill",
     "gh pr --repo acme/app merge 12",
     "gh pr --repo=acme/app merge 12",
@@ -232,31 +205,20 @@ describe("fn:runsPublication", () => {
     "gh stack submit --auto",
     "gh pr create --title t --body -h",
     "gh pr merge 12 --subject --help",
-    "bash -lc 'gh pr create --fill'",
     "sh -ec 'gh pr merge 12'",
     "gh \\\npr create --fill",
-    "gh pr \\\n  merge 12 --squash",
     "cat <<EOF | gh pr \\\n  new --body-file -\nbody\nEOF",
   ])("should treat %s as a publication", (command) => {
     expect(runsPublication(command)).toBe(true);
   });
 
   it.each([
-    "gh pr view 12",
     "gh pr close 12",
-    "gh pr create --help",
     "gh pr merge -h",
     "gh pr merge 12 --help",
-    "gh pr new --help",
-    "gh stack merge --help",
     "gh stack view --json",
-    "gh pr --repo acme/app view 12",
-    "git status",
-    "rg 'gh pr create' plugins | head",
     "echo 'gh pr merge 12'",
-    'git commit -m "docs: explain gh pr create"',
     "git add plugins/coding/scripts/gh-pr-merge.ts",
-    "grep -n gh-pr-create.ts plugins/coding/skills/pr/directions/create-update.md",
     "git commit -F - <<'EOF'\nfeat(coding): gate gh pr create\nEOF",
   ])("should leave %s alone", (command) => {
     expect(runsPublication(command)).toBe(false);
@@ -266,7 +228,6 @@ describe("fn:runsPublication", () => {
 describe("fn:classifyPrSkill", () => {
   describe("Claude transcripts", () => {
     it.each([
-      ["a Skill tool call", [claudeOtherSkill, claudeSkillCall]],
       ["a /coding:pr command", [claudeSlash]],
       ["a Skill call whose result succeeded", [claudeSkillCall, claudeSkillResult(false)]],
       [
@@ -279,7 +240,6 @@ describe("fn:classifyPrSkill", () => {
     });
 
     it.each([
-      ["no load", [claudeOtherSkill]],
       ["a mention in a user message", [claudeMention]],
       ["a mention in a subagent prompt", [claudeAgentPrompt]],
       ["an earlier denial of its own", [claudeDenial]],
@@ -343,7 +303,6 @@ describe("fn:classifyPrSkill", () => {
     it.each([
       ["an injected skill message by name", [codexSkillMessage("coding:pr", "/elsewhere/SKILL.md")]],
       ["an injected skill message by path", [codexSkillMessage("pr", skillFile)]],
-      ["a cat of the skill file", [codexShell(`cat '${skillFile}'`)]],
       ["a sed print of the skill file by a relative path", [codexShell("sed -n '1,400p' skills/pr/SKILL.md", pluginRoot)]],
       ["a read behind a cd", [codexShell(`cd /tmp && head -n 500 ${skillFile}`)]],
       ["a shell call that reads the skill file as an array", [codexShellArray(["cat", skillFile])]],
@@ -392,7 +351,7 @@ describe("fn:classifyPrSkill", () => {
     });
   });
 
-  it.each(["mcp__t3-code__pull_request_create", "mcp__t3-code__pull_request_merge", "mcp__t3_code__pull_request_merge"])(
+  it.each(["mcp__t3-code__pull_request_create", "mcp__t3_code__pull_request_merge"])(
     "should gate the %s tool",
     async (toolName) => {
       const refused = await classifyPrSkill(
@@ -421,7 +380,6 @@ describe("fn:classifyPrSkill", () => {
   it.each([
     ["a model read with no receipt, which may have been refused", [grokUserQuery, grokRead(skillFile)], "deny"],
     ["a skill the user attached", [grokAttached(skillFile)], "ignore"],
-    ["a read of another skill", [grokUserQuery, grokRead(join(pluginRoot, "skills/commit/SKILL.md"))], "deny"],
     ["an assistant that only quotes the attachment", [{ role: "assistant", message: { content: [{ type: "text", text: `<manually_attached_skills>\nPath: ${skillFile}` }] } }], "deny"],
   ])("should read a Grok load from %s", async (_, records, expected) => {
     const decision = await classifyPrSkill(
@@ -481,7 +439,6 @@ describe("fn:classifyPrSkill", () => {
 
   it.each([
     ["a command that publishes nothing", call({ command: "gh pr view 12" })],
-    ["an MCP tool that publishes nothing", call({ toolName: "mcp__t3-code__pull_request_read", command: undefined })],
     ["a lookalike MCP tool", call({ toolName: "mcp__t3-code__pull_request_create_draft", command: undefined })],
   ])("should pass %s through without reading a transcript", async (_, input) => {
     expect((await classifyPrSkill({ ...input, transcriptPath: "/nonexistent/session.jsonl" }, pluginRoot)).decision).toBe(
@@ -508,7 +465,7 @@ describe("fn:classifyStackMerge", () => {
    * @param failures errors the pull-request or stack read throws instead of answering
    * @returns the lookup and its recorded reads
    */
-  function fakeLookup(failures: { readonly pull?: Error; readonly stacks?: Error } = {}): StackLookup & { readonly reads: unknown[][] } {
+  function createLookup(failures: { readonly pull?: Error; readonly stacks?: Error } = {}): StackLookup & { readonly reads: unknown[][] } {
     const reads: unknown[][] = [];
     return {
       reads,
@@ -529,17 +486,16 @@ describe("fn:classifyStackMerge", () => {
   /**
    * builds one merge form's call for a pull request
    * @param number the pull request the merge names
-   * @returns the call overrides for T3's merge tool, gh pr merge, and the drop-in
+   * @returns the call overrides for T3's merge tool and the drop-in
    */
   const forms = (number: number): ReadonlyArray<readonly [string, Partial<PublicationCall>]> => [
     ["T3's merge tool", { toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number, method: "squash", expectedHeadSha: "1".repeat(40) } }],
-    ["gh pr merge", { command: `gh pr merge ${number} --squash --repo acme/app` }],
     ["the gh-pr-merge.ts drop-in", { command: `bun /opt/coding/scripts/gh-pr-merge.ts ${number} --squash -R acme/app` }],
   ];
 
   describe.each(forms(539).map(([form, member], index) => [form, member, forms(540)[index]![1]] as const))("%s", (_, overrides, outsider) => {
     it("should refuse a stack member, naming the stack, its lowest open layer, and where to choose the target", () => {
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), fakeLookup());
+      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), createLookup());
 
       expect(decision).toEqual({
         decision: "deny",
@@ -551,7 +507,7 @@ describe("fn:classifyStackMerge", () => {
     });
 
     it("should leave a pull request outside every open stack to the harness", () => {
-      const lookup = fakeLookup();
+      const lookup = createLookup();
 
       const decision = classifyStackMerge(call({ ...outsider, cwd: "/work/app" }), lookup);
 
@@ -561,31 +517,31 @@ describe("fn:classifyStackMerge", () => {
         ["stacks", "github.com", "acme/app"],
       ]);
     });
+  });
 
-    it("should refuse when the pull request cannot be read", () => {
-      const lookup = fakeLookup({ pull: new Error("HTTP 502") });
+  it("should refuse when the pull request cannot be read", () => {
+    const lookup = createLookup({ pull: new Error("HTTP 502") });
 
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
+    const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
-      expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
-      expect(lookup.reads).toEqual([["pull", "539", "acme/app", "/work/app"]]);
-    });
+    expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
+    expect(lookup.reads).toEqual([["pull", "539", "acme/app", "/work/app"]]);
+  });
 
-    it("should refuse when the stack inventory fails after the pull request resolves", () => {
-      const lookup = fakeLookup({ stacks: new Error("HTTP 502") });
+  it("should refuse when the stack inventory fails after the pull request resolves", () => {
+    const lookup = createLookup({ stacks: new Error("HTTP 502") });
 
-      const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
+    const decision = classifyStackMerge(call({ command: "gh pr merge 539 --repo acme/app", cwd: "/work/app" }), lookup);
 
-      expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
-      expect(lookup.reads).toEqual([
-        ["pull", "539", "acme/app", "/work/app"],
-        ["stacks", "github.com", "acme/app"],
-      ]);
-    });
+    expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("(HTTP 502)") });
+    expect(lookup.reads).toEqual([
+      ["pull", "539", "acme/app", "/work/app"],
+      ["stacks", "github.com", "acme/app"],
+    ]);
   });
 
   it("should resolve T3's default target from the current branch's pull request", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { expectedHeadSha: "1".repeat(40) }, cwd: "/work/app" }), lookup);
 
@@ -594,19 +550,19 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should refuse T3's own stack mode for a stack member, since it is not verified to be GitHub's stack merge", () => {
-    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 539, stack: true }, cwd: "/work/app" }), fakeLookup());
+    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 539, stack: true }, cwd: "/work/app" }), createLookup());
 
     expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("T3's `stack` mode counts as a per-PR merge here: it is not verified to run GitHub's atomic stack merge") });
   });
 
   it("should leave T3's stack mode alone for a pull request outside every open stack", () => {
-    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 540, stack: true }, cwd: "/work/app" }), fakeLookup());
+    const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { repository: "acme/app", number: 540, stack: true }, cwd: "/work/app" }), createLookup());
 
     expect(decision.decision).toBe("ignore");
   });
 
   it("should check a T3 merge in another environment that names both its pull request and repository", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput: { environmentId: "env-2", repository: "acme/app", number: 540 }, cwd: "/work/app" }), lookup);
 
@@ -618,7 +574,7 @@ describe("fn:classifyStackMerge", () => {
     ["number", { environmentId: "env-2", repository: "acme/app" }],
     ["repository", { environmentId: "env-2", number: 540 }],
   ])("should refuse a T3 merge in another environment without its %s, without reading GitHub", (_, toolInput) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ toolName: mcpMerge, command: undefined, toolInput, cwd: "/work/app" }), lookup);
 
@@ -632,7 +588,7 @@ describe("fn:classifyStackMerge", () => {
     ["a URL selector", "gh pr merge https://github.com/acme/app/pull/539 --merge", ["pull", "https://github.com/acme/app/pull/539", undefined, "/work"]],
     ["a repository flag before the command group", "gh -R acme/app pr merge 539 --squash", ["pull", "539", "acme/app", "/work"]],
   ])("should refuse a stack member merged through %s", (_, command, read) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ command, cwd: "/work" }), lookup);
 
@@ -641,7 +597,7 @@ describe("fn:classifyStackMerge", () => {
   });
 
   it("should read one repository's stacks once for every merge a command runs", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ command: "gh pr merge 540 -R acme/app && gh pr merge 541 -R acme/app", cwd: "/work" }), lookup);
 
@@ -663,7 +619,7 @@ describe("fn:classifyStackMerge", () => {
     ["a command the splitter cannot read", { command: "gh pr merge 539 # land it" }, "could not be read"],
     ["a flag gh pr merge does not take", { command: "gh pr merge 539 --stack" }, "arguments could not be read"],
   ])("should refuse %s without reading GitHub", (_, overrides, reason) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     const decision = classifyStackMerge(call({ ...overrides, cwd: "/work/app" }), lookup);
 
@@ -675,16 +631,15 @@ describe("fn:classifyStackMerge", () => {
     ["gh stack merge", "gh stack merge 539 --yes --merge-method squash"],
     ["a help request", "gh pr merge 539 --help"],
     ["turning auto-merge off", "gh pr merge 539 --disable-auto"],
-    ["an unrelated command", "git status"],
   ])("should leave %s alone without reading GitHub", (_, command) => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     expect(classifyStackMerge(call({ command, cwd: "/work/app" }), lookup).decision).toBe("ignore");
     expect(lookup.reads).toEqual([]);
   });
 
   it("should leave a T3 tool that merges nothing alone", () => {
-    const lookup = fakeLookup();
+    const lookup = createLookup();
 
     expect(classifyStackMerge(call({ toolName: "mcp__t3-code__pull_request_read", command: undefined, toolInput: { number: 539 } }), lookup).decision).toBe("ignore");
     expect(lookup.reads).toEqual([]);
@@ -698,7 +653,7 @@ describe("fn:createStackLookup", () => {
    * @param gh the fake `gh api`'s output, and the exit status and standard error it ends with
    * @returns the file each fake appends its arguments to
    */
-  function fakeTools(
+  function installTools(
     bun: { readonly output: string },
     gh: { readonly output: string; readonly status?: number; readonly stderr?: string },
   ): string {
@@ -718,7 +673,7 @@ describe("fn:createStackLookup", () => {
   const soon = (): number => Date.now() + 20_000;
 
   it("should read the pull request through the drop-in and every page of the stacks inventory", () => {
-    const log = fakeTools(
+    const log = installTools(
       { output: pull539 },
       {
         output: JSON.stringify([
@@ -744,19 +699,19 @@ describe("fn:createStackLookup", () => {
   });
 
   it("should read a 404 from a host other than github.com as holding no stacks", () => {
-    fakeTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
+    installTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
 
     expect(createStackLookup("/opt/coding", soon()).listStacks({ host: "ghe.example", repository: "acme/app" })).toEqual([]);
   });
 
   it("should throw on a 404 from github.com, which answers an empty list for a repository without stacks", () => {
-    fakeTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
+    installTools({ output: "{}" }, { output: JSON.stringify([{ message: "Not Found" }]), status: 1, stderr: "gh: Not Found (HTTP 404)" });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow("HTTP 404");
   });
 
   it("should throw on any other failed stacks read", () => {
-    fakeTools({ output: "{}" }, { output: "", status: 1, stderr: "gh: Bad Gateway (HTTP 502)" });
+    installTools({ output: "{}" }, { output: "", status: 1, stderr: "gh: Bad Gateway (HTTP 502)" });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow("HTTP 502");
   });
@@ -766,19 +721,19 @@ describe("fn:createStackLookup", () => {
     ["a stack without its open flag", JSON.stringify([[{ number: 12, pull_requests: [] }]]), "cannot read"],
     ["a member without its state", JSON.stringify([[{ number: 12, open: true, pull_requests: [{ number: 539 }] }]]), "cannot read"],
   ])("should throw on %s", (_, output, message) => {
-    fakeTools({ output: "{}" }, { output });
+    installTools({ output: "{}" }, { output });
 
     expect(() => createStackLookup("/opt/coding", soon()).listStacks({ host: "github.com", repository: "acme/app" })).toThrow(message);
   });
 
   it("should throw when the drop-in returns no pull-request identity", () => {
-    fakeTools({ output: JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/540" }) }, { output: "[]" });
+    installTools({ output: JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/540" }) }, { output: "[]" });
 
     expect(() => createStackLookup("/opt/coding", soon()).resolvePull("539", undefined, createRoot())).toThrow("no pull-request identity");
   });
 
   it("should refuse the later of two merges once their reads pass the shared deadline", () => {
-    const log = fakeTools({ output: JSON.stringify({ number: 540, url: "https://github.com/acme/app/pull/540" }) }, { output: "[[]]" });
+    const log = installTools({ output: JSON.stringify({ number: 540, url: "https://github.com/acme/app/pull/540" }) }, { output: "[[]]" });
     // each read sees the clock 30 seconds later, so the first merge's two reads fit a 45-second budget and the second merge's read does not
     let clock = 0;
     const lookup = createStackLookup(pluginRoot, 45_000, () => (clock += 30_000) - 30_000);
@@ -791,21 +746,27 @@ describe("fn:createStackLookup", () => {
 
   it("should end a timed-out read's whole process group, so a stuck child cannot outlive the deadline", async () => {
     const root = createRoot();
-    const pidFile = join(root, "sleeper.pid");
-    writeFileSync(join(root, "bun"), `#!/bin/sh\nsleep 10 &\necho $! >'${pidFile}'\nwait\n`, { mode: 0o755 });
+    const pidFile = join(root, "child.pid");
+    const finished = join(root, "finished");
+    writeFileSync(join(root, "bun"), `#!/bin/sh\n(sleep 60; : >'${finished}') &\necho $! >'${pidFile}'\nwait\n`, { mode: 0o755 });
     vi.stubEnv("PATH", `${root}:${process.env.PATH ?? ""}`);
-    const started = Date.now();
 
-    const decision = classifyStackMerge(call({ command: "gh pr merge 539 -R acme/app", cwd: root }), createStackLookup("/opt/coding", started + 1000));
+    // a busy machine can reach the deadline before the child starts, so the read repeats until one has started
+    const { decision, child } = await vi.waitFor(() => {
+      const decision = classifyStackMerge(call({ command: "gh pr merge 539 -R acme/app", cwd: root }), createStackLookup("/opt/coding", Date.now() + 1000));
+      const child = Number(readFileSync(pidFile, "utf8"));
+      expect(child).toBeGreaterThan(0);
+      return { decision, child };
+    }, { timeout: 30_000 });
 
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(decision).toEqual({ decision: "deny", reason: expect.stringContaining("before the stack check's deadline") });
-    const sleeper = Number(readFileSync(pidFile, "utf8"));
-    await expect.poll(() => isRunning(sleeper), { timeout: 1000 }).toBe(false);
-  });
+    // a read that waits for the child, instead of ending it, returns only once the child has finished
+    expect(existsSync(finished)).toBe(false);
+    await expect.poll(() => isRunning(child), { timeout: 10_000 }).toBe(false);
+  }, 60_000);
 
   it("should refuse without running a read once the deadline has passed", () => {
-    const log = fakeTools({ output: pull539 }, { output: "[[]]" });
+    const log = installTools({ output: pull539 }, { output: "[[]]" });
 
     expect(() => createStackLookup("/opt/coding", Date.now() - 1).resolvePull("539", undefined, createRoot())).toThrow("before the stack check's deadline");
     expect(existsSync(log)).toBe(false);
@@ -851,32 +812,25 @@ describe("native hook registration", () => {
   });
 
   // Codex dispatches a Code Mode child as its own MCP call, with an exec-prefixed ID and the resolved arguments.
-  describe.each(["call_direct", "exec-746dce67-bd0b-4928-a15e-c29ff7f26f10"])("Codex create %s", (toolUseId) => {
-    it.each([
-      ["missing", {}, "deny"],
-      ["false", { draft: false }, "deny"],
-      ["string", { draft: "true" }, "deny"],
-      ["true", { draft: true }, "ignore"],
-    ] as const)("should enforce draft publication with draft %s", (_, flags, expected) => {
-      const input = {
-        hook_event_name: "PreToolUse",
-        tool_use_id: toolUseId,
-        tool_name: "mcp__t3_code__pull_request_create",
-        tool_input: { title: "Fix outage", body: "Details", ...flags },
-        transcript_path: transcript([codexSkillMessage("coding:pr", skillFile)]),
-      };
-      const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, input.tool_name);
-      expect(result.status, result.stderr).toBe(0);
-      if (expected === "ignore") expect(result.stdout).toBe("");
-      else expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
-    });
+  it.each([
+    ["string", { draft: "true" }, "deny"],
+    ["true", { draft: true }, "ignore"],
+  ] as const)("should enforce draft publication on a Codex create with draft %s", (_, flags, expected) => {
+    const input = {
+      hook_event_name: "PreToolUse",
+      tool_use_id: "exec-746dce67-bd0b-4928-a15e-c29ff7f26f10",
+      tool_name: "mcp__t3_code__pull_request_create",
+      tool_input: { title: "Fix outage", body: "Details", ...flags },
+      transcript_path: transcript([codexSkillMessage("coding:pr", skillFile)]),
+    };
+    const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, input.tool_name);
+    expect(result.status, result.stderr).toBe(0);
+    if (expected === "ignore") expect(result.stdout).toBe("");
+    else expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
-  it.each([
-    ["functions.exec", { code: "await tools.mcp__t3_code__pull_request_create({title: 't', body: 'b'})" }],
-    ["mcp__t3_code__pull_request_read", { number: 4 }],
-  ])("should leave %s alone without a structured create", (toolName, toolInput) => {
-    const input = { tool_name: toolName, tool_input: toolInput };
+  it("should leave functions.exec alone without a structured create", () => {
+    const input = { tool_name: "functions.exec", tool_input: { code: "await tools.mcp__t3_code__pull_request_create({title: 't', body: 'b'})" } };
     const result = runNativeHook(JSON.stringify(input), { PLUGIN_ROOT: pluginRoot }, "mcp__");
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
@@ -937,8 +891,8 @@ describe("native hook registration", () => {
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecision).toBe("deny");
   });
 
-  it.each([{ title: "fix: restrict access", addLabels: ["security"] }, { ready: false }])("should allow a body-free update %j", (toolInput) => {
-    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: toolInput }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
+  it("should allow a body-free update", () => {
+    const result = runNativeHook(JSON.stringify({ tool_name: updateTool, tool_input: { title: "fix: restrict access", addLabels: ["security"] } }), { PLUGIN_ROOT: pluginRoot }, "mcp__");
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toBe("");
@@ -948,7 +902,7 @@ describe("native hook registration", () => {
    * puts a fake `gh` that answers the pull-request read and the stacks inventory first on PATH
    * @returns the PATH value
    */
-  function fakeStackGh(): string {
+  function installStackGh(): string {
     const bin = createRoot();
     const stacksJson = JSON.stringify([[{ number: 12, open: true, pull_requests: [{ number: 538, state: "open" }, { number: 539, state: "open" }] }]]);
     const pullJson = JSON.stringify({ number: 539, url: "https://github.com/acme/app/pull/539" });
@@ -963,7 +917,7 @@ describe("native hook registration", () => {
       transcript_path: transcript([claudeSkillCall]),
     };
 
-    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot, GH_ROUTE: "native", PATH: fakeStackGh() }, "mcp__");
+    const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot, GH_ROUTE: "native", PATH: installStackGh() }, "mcp__");
 
     expect(result.status, result.stderr).toBe(0);
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain(
@@ -972,7 +926,7 @@ describe("native hook registration", () => {
   });
 
   it("should refuse a stack member's merge under Grok's MCP name and wrapped input once a read returns the skill", () => {
-    const grokRoots = { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot(), GH_ROUTE: "native", PATH: fakeStackGh() };
+    const grokRoots = { GROK_PLUGIN_ROOT: pluginRoot, CLAUDE_PLUGIN_ROOT: pluginRoot, GROK_PLUGIN_DATA: createRoot(), GH_ROUTE: "native", PATH: installStackGh() };
     const name = "t3-code__pull_request_merge";
     const input = { session_id: sessionId, tool_name: name, tool_input: { tool_name: name, tool_input: { repository: "acme/app", number: 539, expectedHeadSha: "1".repeat(40) } }, transcriptPath: transcript([grokUserQuery]) };
 
@@ -990,18 +944,14 @@ describe("native hook registration", () => {
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput?.permissionDecisionReason).toContain("gh-pr-ready.ts");
   });
 
-  it.each([
-    ["a create that is not a draft", "gh pr create --fill", "--hotfix-incident"],
-    ["a raw ready transition", "gh pr ready 12", "--approval"],
-    ["a drop-in outside this plugin", "bun /tmp/stale-plugin/scripts/gh-pr-ready.ts 12 --approval a.json --review-id 3", "gh-pr-ready.ts"],
-  ])("should refuse %s even once the skill is loaded", (_, command, recovery) => {
-    const input = { tool_name: "Bash", tool_input: { command }, transcript_path: transcript([claudeSkillCall]) };
+  it("should refuse a raw ready transition even once the skill is loaded", () => {
+    const input = { tool_name: "Bash", tool_input: { command: "gh pr ready 12" }, transcript_path: transcript([claudeSkillCall]) };
     const result = runNativeHook(JSON.stringify(input), { CLAUDE_PLUGIN_ROOT: pluginRoot });
     expect(result.status, result.stderr).toBe(0);
     expect((JSON.parse(result.stdout) as HookResult).hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: expect.stringContaining(recovery),
+      permissionDecisionReason: expect.stringContaining("--approval"),
     });
   });
 

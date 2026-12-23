@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 const helper = resolve(import.meta.dirname, "fetch-review-loop-discussion.sh");
 const prUrl = "https://github.example.test/octo/repo/pull/42";
@@ -30,7 +30,6 @@ const pages: Record<string, unknown[][]> = {
   [inlineCommentsEndpoint]: [[{ id: 4 }, { id: 5 }]],
 };
 const threads = { threads: [{ id: "T1", comment_ids: [4, 5] }] };
-const roots: string[] = [];
 
 interface Fixture {
   readonly failing?: string;
@@ -39,7 +38,7 @@ interface Fixture {
 /** lays out a fake coding plugin whose gh, resolver and threads helper serve fixed pages */
 function fixture({ failing }: Fixture = {}) {
   const root = mkdtempSync(resolve(tmpdir(), "fetch-discussion-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }));
   const bin = resolve(root, "bin");
   const skill = resolve(root, "plugin/skills/pr");
   mkdirSync(bin);
@@ -99,13 +98,9 @@ function record(kind: string, value: unknown) {
   };
 }
 
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { force: true, recursive: true });
-});
-
 describe("pull-request discussion collection", () => {
-  it("should print every page of every discussion kind as tagged records, threads last", () => {
-    const { env } = fixture();
+  it("should read every page of every discussion kind without a write and print tagged records, threads last", () => {
+    const { env, readRequests } = fixture();
 
     const result = spawnSync("/bin/bash", [helper, prUrl], { encoding: "utf8", env });
 
@@ -118,13 +113,6 @@ describe("pull-request discussion collection", () => {
       record("inline_comment", { id: 5 }),
       record("review_threads", threads),
     ]);
-  });
-
-  it("should read each REST connection through every page without a write method or payload", () => {
-    const { env, readRequests } = fixture();
-
-    spawnSync("/bin/bash", [helper, prUrl], { encoding: "utf8", env });
-
     expect(readRequests()).toEqual(
       [issueCommentsEndpoint, reviewsEndpoint, inlineCommentsEndpoint].map(
         (endpoint) => [

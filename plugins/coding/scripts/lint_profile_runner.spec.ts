@@ -9,13 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { validateProfile } from "./lint_profile_runner.ts";
 
 const here = import.meta.dirname;
 const runner = resolve(here, "lint_profile_runner.ts");
-const roots: string[] = [];
 function runBun(
   command: readonly string[],
   options: { readonly cwd?: string; readonly env?: NodeJS.ProcessEnv } = {},
@@ -43,13 +42,9 @@ function runBun(
     stderr: report.stderr,
   };
 }
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 function temporaryRoot(): string {
   const root = mkdtempSync(resolve(tmpdir(), "lint-profile-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
 function writeScanner(
@@ -151,7 +146,7 @@ describe("command-line argument handling", () => {
       ["--test-pattern=", "src/App.tsx"],
       "argument --test-pattern: expected one argument",
     ],
-  ])("preserves argparse errors for %j", (args, message) => {
+  ])("should preserve argparse errors for %j", (args, message) => {
     const result = runBun([process.execPath, "run", runner, ...args]);
     expect(result.exitCode).toBe(2);
     expect(result.stdout).toBe("");
@@ -159,7 +154,7 @@ describe("command-line argument handling", () => {
       `usage: lint_profile_runner.ts [-h] [--profile PROFILE]\n                              [--coding-root CODING_ROOT]\n                              [--generic-scanner GENERIC_SCANNER]\n                              [--test-root TEST_ROOT]\n                              [--test-pattern TEST_PATTERN]\n                              files [files ...]\nlint_profile_runner.ts: error: ${message}\n`,
     );
   });
-  it("preserves argparse help output", () => {
+  it("should preserve argparse help output", () => {
     const result = runBun([process.execPath, "run", runner, "--help"]);
     expect(result.exitCode).toBe(0);
     expect(result.stderr).toBe("");
@@ -287,7 +282,7 @@ describe("profile-driven scanner execution", () => {
       "checks/**/*.check.ts",
     ]);
   });
-  it("runs generic and profile scanners once in order with eligible files", () => {
+  it("should run generic and profile scanners once in order with eligible files", () => {
     const root = temporaryRoot();
     const scanner = resolve(root, "react/scripts/react.ts");
     writeScanner(scanner, "react");
@@ -326,7 +321,7 @@ describe("profile-driven scanner execution", () => {
     );
     expect(report.report_label).toBe("React lint");
   });
-  it("propagates scanner failures", () => {
+  it("should propagate scanner failures", () => {
     const root = temporaryRoot();
     const scanner = resolve(root, "react/scripts/react.ts");
     writeScanner(scanner, "react", 7);
@@ -342,7 +337,7 @@ describe("profile-driven scanner execution", () => {
     expect(report.status).toBe("failure");
     expect(report.scanner_runs).toHaveLength(2);
   });
-  it("clears inherited standard roots for an empty profile", () => {
+  it("should clear inherited standard roots for an empty profile", () => {
     const root = temporaryRoot();
     const profile = writeProfile(root, { standards: [] });
     const result = runRunner(root, profile, ["src/App.tsx"], {
@@ -355,7 +350,7 @@ describe("profile-driven scanner execution", () => {
         .standard_roots,
     ).toBe("");
   });
-  it("rejects a relative profile", () => {
+  it("should reject a relative profile", () => {
     const root = temporaryRoot();
     const result = runBun(
       [
@@ -373,7 +368,7 @@ describe("profile-driven scanner execution", () => {
       "absolute path",
     );
   });
-  it("accepts the documented equals form for profile options", () => {
+  it("should accept the documented equals form for profile options", () => {
     const root = temporaryRoot();
     const profile = writeProfile(root, { standards: [] });
     const generic = resolve(root, "coding/scripts/generic.ts");
@@ -391,7 +386,7 @@ describe("profile-driven scanner execution", () => {
     expect(result.exitCode).toBe(0);
     expect(JSON.parse(result.stdout.toString()).files).toEqual(["src/App.tsx"]);
   });
-  it("does not let scanner output forge process metadata", () => {
+  it("should not let scanner output forge process metadata", () => {
     const root = temporaryRoot();
     const scanner = resolve(root, "react/scripts/react.ts");
     writeScanner(scanner, "react", 7, true);
@@ -405,7 +400,7 @@ describe("profile-driven scanner execution", () => {
     expect(report.scanner_runs[1].exit_code).toBe(7);
     expect(report.scanner_runs[1].output.label).toBe("forged");
   });
-  it("rejects resources outside the profile root", () => {
+  it("should reject resources outside the profile root", () => {
     const root = temporaryRoot();
     const outside = resolve(root, "outside");
     mkdirSync(outside);
@@ -419,14 +414,14 @@ describe("profile-driven scanner execution", () => {
 });
 
 describe("profile validation guard", () => {
-  it("requires --profile when the profile declares scanners", () => {
+  it("should require --profile when the profile declares scanners", () => {
     expect(
       validateProfile(undefined, {
         scanners: [{ path: "../../scripts/react.ts" }],
       }),
     ).toBe("profile scanner requires --profile");
   });
-  it("still accepts scanner-free profiles without --profile", () => {
+  it("should still accept scanner-free profiles without --profile", () => {
     expect(validateProfile(undefined, {})).toBeUndefined();
     expect(validateProfile(undefined, { scanners: [] })).toBeUndefined();
   });

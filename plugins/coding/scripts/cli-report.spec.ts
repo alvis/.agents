@@ -8,19 +8,14 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, isAbsolute } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { runBoundedCli } from "./cli-report.ts";
 
-const roots: string[] = [];
 function fixture(): string {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "cli-report-test-")));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 describe("bounded CLI reports", () => {
   it("should preserve small output and leave report-like arguments after the separator untouched", async () => {

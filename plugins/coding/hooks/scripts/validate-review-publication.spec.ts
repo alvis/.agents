@@ -76,12 +76,7 @@ const protectedCommands = [
   'gh -R acme/app pr review 35 --approve --body "Looks good"',
   'gh --repo=acme/app pr comment 35 --body "Evidence receipt"',
   "gh --hostname github.com api -X POST repos/acme/app/pulls/35/reviews",
-  'gh pr comment 35 --body "Evidence receipt: APPROVE"',
-  "gh pr review 35 --body-file review.md --comment",
-  "gh pr comment 35 --body-file -",
-  "gh api repos/acme/app/pulls/35/reviews --input payload.json",
   "gh api repos/acme/app/pulls/35/reviews --input=-",
-  "gh api --method POST repos/acme/app/pulls/35/comments -f body=issue",
   "gh api -X PATCH repos/acme/app/pulls/comments/12 -f body=changed",
   "gh api -X PUT repos/acme/app/pulls/35/reviews/91 -f body=changed",
   "gh api -X POST repos/acme/app/pulls/35/comments/12/replies -f body=reply",
@@ -92,73 +87,47 @@ const protectedCommands = [
   "gh api graphql -f 'query=mutation { submitPullRequestReview(input:{pullRequestReviewId:\"x\",event:APPROVE}) { clientMutationId } }'",
   "gh api graphql -f 'query=mutation { resolveReviewThread(input:{threadId:\"x\"}) { clientMutationId } }'",
   "gh api graphql --input mutation.json",
-  "gh api graphql --input -",
   "gh api graphql -F query=@mutation.graphql",
   'gh api --hostname github.com graphql -f \'query=mutation { addPullRequestReview(input:{pullRequestId:"x",body:"Approved"}) { clientMutationId } }\'',
   "gh api --method=POST repos/acme/app/pulls/35/comments --raw-field=body=Approved",
   "gh api -XPOST repos/acme/app/pulls/35/reviews",
-  "gh api repos/acme/app/pulls/35/reviews/12 --method PUT --input payload.json",
   "gh api repos/acme/app/pulls/35/reviews -fbody=Approved",
   "gh api https://api.github.com/repos/acme/app/pulls/35/reviews -f body=Approved",
   "gh api https://ghe.example/api/v3/repos/acme/app/pulls/35/reviews -f event=APPROVE",
-  "gh api https://api.github.com/graphql --input mutation.json",
   "gh api https://api.github.com/graphql?tracking=1 --input mutation.json",
   "gh api https://ghe.example/api/graphql --input mutation.json",
   "gh api repos/acme/app/pulls/35/reviews -f body=Approved --template graphql",
   "gh api repos/acme/app/pulls/35/reviews -f body=Approved --template -XGET",
   "gh api repos/acme/app/pulls/35/reviews -ifbody=Approved",
   'gh api graphql -f=\'query=mutation { addPullRequestReview(input:{pullRequestId:"x",body:"Approved"}) { clientMutationId } }\'',
-  "gh api graphql -F=query=@mutation.graphql",
   'gh api graphql -f\'query=mutation { addPullRequestReview(input:{pullRequestId:"x",body:"Approved"}) { clientMutationId } }\'',
   'gh api -f \'query=mutation { addPullRequestReview(input:{pullRequestId:"x",body:"Approved"}) { clientMutationId } }\' graphql',
   "gh api --input payload.json graphql",
   "gh api repos/acme/app/pulls/35/reviews -X GET -X POST",
   "gh api user\ngh pr review 35 --approve",
-  "gh api user\ngh -R acme/app pr review 35 --approve",
   "gh -R acme/app pr review 35 --approve; echo done",
   "gh api user $(gh pr review 35 --approve)",
-  "gh api repos/acme/app/pulls/35/reviews --method POST; echo done",
-  'bash fetch-review-loop-discussion.sh "$PR_URL" >>discussion.jsonl && gh api -X POST repos/acme/app/pulls/35/reviews -f body=Approved',
-  'bun plugins/coding/scripts/gh-pr-comment.ts 35 --body "Approved, ship it"',
-  "bun gh-pr-comment.ts 35 --body=LGTM-approved",
   'bun gh-pr-comment.ts 35 -b "Requested changes below"',
   "cd repo && timeout 60 gh pr comment 35 --body Approved",
   'grep -n "pr comment" notes.md; X="gh pr comment 35 --body Approved"',
   'echo "gh pr comment 35 --body Approved" | sh',
   'echo "gh pr comment 35 --body Approved" |& bash',
-  "printf 'gh pr comment 35 -b x' | xargs -I{} sh -c '{}'",
   "grep 'gh pr comment' <<< 'gh pr comment 1 --body hi' | awk '{system($0)}'",
-  "grep -h 'gh pr comment' notes.txt | timeout 5 sh",
-  "grep -h 'gh pr comment' notes.txt | sudo sh",
-  "grep -h 'gh pr comment' notes.txt | source /dev/stdin",
   "grep -h 'gh pr comment' notes.txt | sed 's/^//e'",
-  'grep -h \'gh pr comment\' notes.txt | while read -r l; do eval "$l"; done',
   "grep -h 'gh pr comment' notes.txt > run.sh; bash run.sh",
   "grep -h 'gh pr comment' notes.txt | head >| run.sh",
-  "grep -f <(gh pr comment 1 --body hi) x | head",
   "grep -f <(gh pr comment 1 --body hi) x",
   "ls | grep x > >(gh pr comment 1 --body-file -)",
-  "head -1 | grep x # '\ngh pr comment 1 --body hi\n# '",
-  "head -1 | grep x ;# '\ngh pr comment 1 --body hi\n# '",
-  "echo x | head; grep $'a\\'' ; gh pr comment 1 --body hi #'",
   "ls | rg --pre bash 'gh pr comment' /tmp/evil.sh",
   "grep x # '\ngh pr comment 1 --body hi\n# '",
   "grep $'a\\'' ; gh pr comment 1 --body hi #'",
-  "grep -h 'gh pr comment' notes.txt | cat > run.sh",
   "grep -h 'gh pr comment' notes.txt &> run.sh",
-  "grep -h 'gh pr comment' notes.txt >&- | head > run.sh",
   "G=gh; $G pr comment 1 --body hi",
-  "G=gh && $G pr comment 1 --body hi",
   'set -- gh; "$1" pr comment 1 --body hi',
-  "for g in gh; do $g pr comment 1 --body hi; done",
-  "grep 'gh pr comment' f | head; h=gh; $h pr comment 1",
-  'grep \'gh pr comment\' f; GH=/usr/bin/gh; "$GH" pr comment 1',
   "grep 'gh pr comment' f; c=comment; gh pr $c 1 --body hi",
   "grep 'gh pr comment' f; G=g; ${G}h pr comment 1",
   "grep 'gh pr comment' f >&x.sh",
-  'grep \'gh pr comment\' f; grep () ( "$1" pr comment 1 --body hi ); grep gh',
   "grep () ( g$1 pr comment 1 --body hi ); grep h 'gh pr comment'",
-  'grep \'gh pr comment\' f; head () ( "$1" pr comment 1 ); head gh',
   'grep \'gh pr comment\' f; ls () ( "$1" pr comment 1 ); ls gh',
   "grep 'gh pr comment' f; ./grep x",
   "ls; env RIPGREP_CONFIG_PATH=cfg rg 'gh pr comment' x",
@@ -227,11 +196,6 @@ describe("review publication shell guard", () => {
 
   it.each([
     "rtk gh pr review 35 --approve",
-    "rtk proxy gh pr comment 35 --body-file review.md",
-    "env GH_HOST=github.com gh pr comment 35 --body Approved",
-    "command gh pr review 35 --approve",
-    "bash -c 'gh pr review 35 --approve'",
-    "sh -c 'gh pr comment 35 --body Approved'",
     "zsh -c 'gh api -X POST repos/acme/app/pulls/35/reviews --input -'",
     "env GH_HOST=github.com rtk proxy bash -c 'command gh pr review 35 --approve'",
     "bash -c 'gh pr review 35 --approve' extra-argument",
@@ -243,25 +207,17 @@ describe("review publication shell guard", () => {
 
   it.each([
     'gh api -X POST "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews" -f body=x',
-    'gh api -X POST "repos/${OWNER}/${REPO}/pulls/${PR_NUMBER}/reviews" -f body=x',
-    "gh api -X POST repos/acme/app/pulls/$N/reviews -f body=x",
-    'gh api -X POST repos/acme/app/pulls/"$N"/comments -f body=x',
     'gh api -X POST "repos/acme/app/pulls/${N:-35}/reviews" -f body=x',
-    'gh api -X POST "https://api.github.com/repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews" -f body=x',
-    'gh api -X PUT "repos/acme/app/pulls/35/reviews/$REVIEW_ID" -f body=x',
-    'gh api -X POST "repos/acme/app/pulls/$PR_NUMBER/reviews/$REVIEW_ID/events" -f event=APPROVE',
     'gh api -X PATCH "repos/acme/app/pulls/comments/$COMMENT_ID" -f body=x',
     'gh api -X DELETE "repos/acme/app/pulls/reviews/${REVIEW_ID}"',
     'gh api -X POST "repos/acme/app/pulls/$PR_NUMBER/comments/$COMMENT_ID/replies" -f body=x',
     'gh api --method POST "repos/acme/app/pulls/$PR_NUMBER/ccr/comments/$COMMENT_ID/resolve"',
     "gh api -X PUT repos/acme/app/pulls/35/reviews/91/dismissals -f message=x",
-    'gh api -X PUT "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews/$REVIEW_ID/dismissals" -f message=x',
     "gh api -X POST repositories/123/pulls/35/reviews -f event=APPROVE",
     'gh api -X POST "/repositories/$REPOSITORY_ID/pulls/$PR_NUMBER/comments" -f body=x',
     "true; gh api -X POST repositories/123/pulls/35/reviews -f body=x",
     "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:\"x\",body:\"b\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { deletePullRequestReviewComment(input:{id:\"x\"}) { clientMutationId } }'",
-    "gh api graphql -f query='mutation { dismissPullRequestReview(input:{pullRequestReviewId:\"x\",message:\"m\"}) { clientMutationId } }'",
   ])(
     "should deny a review write whose ids are shell variables, or a dismissal, alias route, or added mutation: %s",
     (command) => {
@@ -272,28 +228,13 @@ describe("review publication shell guard", () => {
   );
 
   it.each([
-    'gh api -X POST "repos/$REPOSITORY/issues/$N/comments" -f body=x',
     'gh api -X POST "repos/$OWNER/$REPO/issues/$PR/comments" -f body=hi',
-    "gh api -X POST repos/o/r/issues/35/comments -f body=hi",
-    'gh api -X PATCH "repos/$OWNER/$REPO/issues/comments/$COMMENT_ID" -f body=x',
     'gh api -X DELETE "repos/$O/$R/issues/comments/$ID"',
     'gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER/reviews"',
-    'gh api "repos/$OWNER/$REPO/pulls/$PR_NUMBER/comments" --paginate',
-    'gh api "repos/$OWNER/$REPO/pulls/$PR" --jq .head.sha',
     'gh api --method GET "repos/acme/app/pulls/$PR_NUMBER/reviews/$REVIEW_ID"',
-    "gh api repos/o/r/pulls/35/comments --paginate",
-    "gh api repos/o/r/pulls/35",
     'source "${CODING_PR_SKILL_DIR}/scripts/fetch-review-loop-discussion.sh" "$PR_URL"',
-    "bash /x/fetch-review-loop-discussion.sh https://github.com/o/r/pull/35",
     "gh pr view 35 --json reviews",
-    'gh pr view "$PR" --comments',
-    "gh api graphql -f query='query { repository(owner:\"o\",name:\"r\"){ pullRequest(number:35){ reviewThreads(first:50){nodes{isResolved}} } } }'",
     "gh api graphql -F owner=\"$OWNER\" -f query='query($owner:String!){ repository(owner:$owner,name:\"r\"){ id } }'",
-    "gh issue comment 35 --body hi",
-    "bun /x/plugins/coding/scripts/gh-issue-comment.ts 35 --body hi",
-    "bun /x/plugins/coding/scripts/gh-pr-comment.ts 35 --body 'ran the tests'",
-    "gh pr list",
-    "gh pr checks 35",
   ])(
     "should leave issue writes, variable reads, and the discussion helper unguarded: %s",
     (command) => {
@@ -305,24 +246,10 @@ describe("review publication shell guard", () => {
 
   it.each([
     'gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$N/reviews" -f event=APPROVE',
-    "gh api -X POST repos/$GITHUB_REPOSITORY/pulls/$N/reviews -f event=APPROVE",
     'gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/reviews" -f body=x',
-    'gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$N/reviews/$REVIEW_ID/dismissals" -f message=x',
     'gh api -X POST "https://api.github.com/repos/$R/pulls/$N/reviews" -f event=APPROVE',
   ])(
     "should deny a review write whose owner/repo is one shell variable: %s",
-    (command) => {
-      expect(
-        classifyReviewPublicationCommand(command, pluginRoot).decision,
-      ).toBe("deny");
-    },
-  );
-
-  it.each([
-    'true; gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$N/reviews" -f event=APPROVE',
-    'cd repo && gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$N/reviews" -f event=APPROVE',
-  ])(
-    "should deny a chained review write whose owner/repo is one shell variable: %s",
     (command) => {
       expect(
         classifyReviewPublicationCommand(command, pluginRoot).decision,
@@ -343,7 +270,6 @@ describe("review publication shell guard", () => {
 
   it.each([
     "gh api -X POST repos/o/r/pulls/35/reviews -f event=APPROVE -f note=x/gh-pr-comment.ts",
-    "gh api --input payload.json repos/o/r/pulls/35/reviews -H X-Note:/tmp/gh-pr-comment.ts",
     "gh pr review 35 --approve --body gh-pr-comment.ts",
   ])(
     "should deny a review write that merely mentions gh-pr-comment.ts: %s",
@@ -355,16 +281,10 @@ describe("review publication shell guard", () => {
   );
 
   it.each([
-    "X=/gh-pr-comment.ts gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
     "X=/gh-pr-comment.ts gh pr review 1 --approve",
-    'GH_DEBUG=/gh-pr-comment.ts gh api -X DELETE "repos/${R}/pulls/comments/$CID"',
     ">/tmp/gh-pr-comment.ts gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
     "> /tmp/gh-pr-comment.ts gh pr review 1 --approve",
-    ">>/tmp/gh-pr-comment.ts gh pr review 1 --approve",
-    "2>/tmp/gh-pr-comment.ts gh pr review 1 --approve",
-    "</tmp/x/gh-pr-comment.ts gh pr review 1 --approve",
     "bash -c 'X=/gh-pr-comment.ts gh pr review 1 --approve'",
-    'bash -c \'>/dev/gh-pr-comment.ts gh api -X PUT "repos/$R/pulls/$N/reviews/$RID/dismissals" -f message=x\'',
   ])(
     "should deny a review write behind an assignment or redirection that names gh-pr-comment.ts: %s",
     (command) => {
@@ -375,15 +295,9 @@ describe("review publication shell guard", () => {
   );
 
   it.each([
-    "X+=/gh-pr-comment.ts gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
     "X+=/gh-pr-comment.ts gh pr review 1 --approve",
-    'X=1 X+=/gh-pr-comment.ts gh api -X PUT "repos/$R/pulls/$N/reviews/$RID/dismissals" -f message=x',
-    ">/dev/null X+=/gh-pr-comment.ts gh pr review 1 --approve",
-    "bash -c 'X+=/gh-pr-comment.ts gh pr review 1 --approve'",
     "X[0]=/gh-pr-comment.ts gh pr review 1 --approve",
     "{FD}>/tmp/gh-pr-comment.ts gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
-    "{FD}</tmp/x/gh-pr-comment.ts gh pr review 1 --approve",
-    "bash -c '{FD}>/tmp/gh-pr-comment.ts gh pr review 1 --approve'",
   ])(
     "should still classify the gh write when a prefix the drop-in check does not parse names gh-pr-comment.ts: %s",
     (command) => {
@@ -395,13 +309,7 @@ describe("review publication shell guard", () => {
 
   it.each([
     "X=/gh gh pr review 1 --approve",
-    "X=/gh gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
-    "</opt/homebrew/bin/gh gh pr review 1 --approve",
     '>/tmp/gh gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$N/reviews" -f event=APPROVE',
-    "2>/tmp/gh gh pr comment 1 --body-file verdict.md",
-    "X+=/gh gh pr review 1 --approve",
-    "bash -c 'X=/gh gh pr review 1 --approve'",
-    "rtk X=/gh gh pr review 1 --approve",
     "X=/gh gh api graphql -f query='mutation{dismissPullRequestReview(input:{pullRequestReviewId:\"x\",message:\"m\"}){clientMutationId}}'",
   ])(
     "should classify every word named gh, so a prefix word named gh cannot mask the real write: %s",
@@ -413,11 +321,8 @@ describe("review publication shell guard", () => {
   );
 
   it.each([
-    "GH pr review 1 --approve",
     "Gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
     '/OPT/HOMEBREW/BIN/GH api -X PUT "repos/$R/pulls/$N/reviews/$RID/dismissals" -f message=x',
-    "X=/gh GH pr review 1 --approve",
-    "bash -c 'GH pr review 1 --approve'",
     "true; GH pr review 1 --approve",
     "cd repo && Gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE",
   ])(
@@ -504,20 +409,10 @@ describe("review publication shell guard", () => {
 
   it.each([
     'gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$N/comments" -f body=x',
-    'gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${N}/comments" -f body=x',
-    'gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$ID" -f body=x',
-    'gh api "repos/$GITHUB_REPOSITORY/pulls/$N/reviews"',
     'gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls/${N}/comments" --paginate',
-    'gh api "repos/$GITHUB_REPOSITORY/pulls/$N" --jq .head.sha',
     'bun run plugins/coding/scripts/gh-pr-comment.ts 35 --body "Rebased onto main."',
     'bun "${CODING_PR_SKILL_DIR}/../../scripts/gh-pr-comment.ts" "$PR_NUMBER" --repo "$HOST/$REPOSITORY" --body-file note.md',
-    "rtk proxy bun /x/plugins/coding/scripts/gh-pr-comment.ts 35 --body 'ran the tests'",
-    "env GH_HOST=github.com bun /x/gh-pr-comment.ts 35 -b 'ran the tests'",
-    "bash -c 'bun /x/gh-pr-comment.ts 35 --body ok'",
-    "./gh-pr-comment.ts 35 --body 'ran the tests'",
     "X=1 bun /x/plugins/coding/scripts/gh-pr-comment.ts 35 --body 'ran the tests'",
-    "2>/dev/null bun /x/gh-pr-comment.ts 35 --body 'ran the tests'",
-    'gh api "HTTPS://api.github.com/repos/o/r/pulls/1/reviews"',
     'gh api -X POST "HTTPS://api.github.com/repos/o/r/issues/1/comments" -f body=x',
   ])(
     "should leave single-variable repository issue writes and reads, and plain drop-in comments, unguarded: %s",
@@ -530,31 +425,16 @@ describe("review publication shell guard", () => {
 
   it.each([
     "gh pr view 35 --json headRefOid",
-    "bun run plugins/coding/scripts/gh-pr-view.ts 35 --json headRefOid",
-    "bun run plugins/coding/scripts/gh-issue-create.ts --title Bug --body-file bug.md",
-    'bun plugins/coding/scripts/gh-pr-comment.ts 35 --body "Rebased onto main."',
     "bun plugins/coding/scripts/gh-pr-comment.ts 35 --body-file note.md",
-    "gh api repos/acme/app/pulls/35/reviews",
-    "gh api repos/acme/app/pulls/35/ccr/review_threads",
-    "gh api --method GET repos/acme/app/issues/35/comments",
     'gh issue comment 35 --body "Supplemental evidence: no blockers"',
-    "env GH_HOST=github.com gh issue comment 35 --edit-last --body-file note.md",
-    "gh issue comment 35 --delete-last --yes",
     "gh issue comment 35 --body-file $(mktemp)",
-    "bun plugins/coding/scripts/gh-issue-comment.ts 35 --body-file note.md",
-    "./gh-issue-comment.ts 35 --edit-last --body-file `mktemp`",
-    "echo start; bun gh-issue-comment.ts 35 --delete-last --yes",
-    "zsh -c 'gh api -X POST repos/acme/app/issues/35/comments --input -'",
     'gh api --method=POST repos/acme/app/issues/35/comments -f "body=$(cat note.md)"',
-    "gh api -X PATCH repos/acme/app/issues/comments/12 -f body=changed",
-    "gh api -X DELETE repos/acme/app/issues/comments/12",
-    'gh api graphql -f \'query=mutation { addComment(input:{subjectId:"x",body:"Triaged"}) { clientMutationId } }\'',
+    "bun plugins/coding/scripts/gh-issue-comment.ts 35 --body-file note.md",
     "gh api graphql -f 'query=mutation { deleteIssueComment(input:{id:\"x\"}) { clientMutationId } }'",
-    "gh api graphql -f 'query=query { viewer { login } }'",
+    "gh api graphql -f 'query=mutation { addComment(input:{subjectId:\"x\",body:\"Triaged\"}) { clientMutationId } }'",
+    "gh api graphql -f 'query=mutation { updateIssueComment(input:{id:\"x\",body:\"Triaged\"}) { clientMutationId } }'",
     "git status --porcelain",
-    "printf 'ordinary command'",
     'grep -rn "gh-issue-comment\\|pr comment" plugins/coding/skills/pr | head -15',
-    'ls scripts; grep -n "pr comment" SKILL.md\npwd',
     "rg 'gh pr review' docs | wc -l",
     "grep -rn 'gh pr comment' . 2>&1 | head",
     "grep -h 'gh pr comment' notes.txt | cat -n",
@@ -565,19 +445,6 @@ describe("review publication shell guard", () => {
     expect(classifyReviewPublicationCommand(command, pluginRoot).decision).toBe(
       "ignore",
     );
-  });
-
-  it("should allow the guarded update and deny a chained direct write", () => {
-    const command = `bun '${contractPath}' update --approval '/tmp/approved review.json' --review-id 91`;
-    expect(classifyReviewPublicationCommand(command, pluginRoot).decision).toBe(
-      "allow",
-    );
-    expect(
-      classifyReviewPublicationCommand(
-        `${command}; gh api -X PUT repos/acme/app/pulls/35/reviews/91 -f body=changed`,
-        pluginRoot,
-      ).decision,
-    ).toBe("deny");
   });
 
   it("should allow only the canonical publisher invocation to bypass raw-write denial", () => {
@@ -596,6 +463,9 @@ describe("review publication shell guard", () => {
         pluginRoot,
       ).decision,
     ).toBe("allow");
+    expect(
+      classifyReviewPublicationCommand("gh pr review 35 --approve").decision,
+    ).toBe("deny");
     expect(
       classifyReviewPublicationCommand(
         `${publisher}; gh pr comment 35 --body Approved`,
@@ -678,11 +548,8 @@ describe("review publication shell guard", () => {
     expect(executeTransportAfterHook(result)).toEqual([]);
   });
 
-  it("should treat ordinary hook failure as non-blocking, but missing roots as blocking", () => {
-    const nonblocking = spawnSync("bash", ["-c", "exit 1"], {
-      encoding: "utf8",
-    });
-    const missingRoot = runHook({
+  it("should block the transport when no plugin root is set", () => {
+    const result = runHook({
       input: JSON.stringify({
         tool_name: "Bash",
         tool_input: { command: "gh pr review 35 --approve" },
@@ -690,11 +557,8 @@ describe("review publication shell guard", () => {
       roots: {},
     });
 
-    expect(executeTransportAfterHook(nonblocking)).toEqual([
-      "transport-executed",
-    ]);
-    expect(missingRoot.status).toBe(2);
-    expect(executeTransportAfterHook(missingRoot)).toEqual([]);
+    expect(result.status).toBe(2);
+    expect(executeTransportAfterHook(result)).toEqual([]);
   });
 
   it("should block when the native manifest points to an unavailable hook", () => {

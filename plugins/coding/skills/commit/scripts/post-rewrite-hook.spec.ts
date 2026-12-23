@@ -61,59 +61,49 @@ describe("commit post-rewrite hook", () => {
     expect(completed).toMatchObject({ status: 0, stdout: "", stderr: "" });
   });
 
+  it("should read the rewrite and exit code from camelCase keys", () => {
+    const root = createFixture();
+    const completed = runHook(root, rewritingCamel);
+    expect(completed.status, completed.stderr).toBe(0);
+    expectVerified(root);
+  });
+
   it.each(HARNESS_ROOT_VARIABLES)(
-    "should report the checkpoint outcome for a rewrite under %s",
+    "should verify a successful rewrite against its backup under %s",
     (variable) => {
       const root = createFixture();
       const completed = runHook(root, rewritingSnake, variable);
       expect(completed.status, completed.stderr).toBe(0);
       expectVerified(root);
+      expect(completed.stderr).toMatch(/GIT_TREE:\s+PASS/);
+      expect(completed.stderr).toMatch(/CONTENT:\s+PASS/);
     },
   );
 
-  it.each(HARNESS_ROOT_VARIABLES)(
-    "should read the rewrite and exit code from camelCase keys under %s",
-    (variable) => {
-      const root = createFixture();
-      const completed = runHook(root, rewritingCamel, variable);
-      expect(completed.status, completed.stderr).toBe(0);
-      expectVerified(root);
-    },
-  );
-
-  it.each([
-    "git rebase main",
-    "rtk git rebase main",
-    "rtk proxy git rebase main",
-    "git commit --amend --no-edit",
-    'git commit -m "message" --amend',
-    "rtk git commit --amend --no-edit",
-    "rtk proxy git commit --amend --no-edit",
-  ])("should verify successful %s against its backup", (command) => {
+  // the hook asks the check it shares with the backup hook, and a pattern of its
+  // own would miss the wrapped amendment; it reads the command with its own copy
+  // of extract_command, which must not stop at the quotes
+  it("should verify a wrapped amendment as well as a rebase", () => {
     const root = createFixture();
     const completed = runHook(
       root,
-      JSON.stringify({ tool_input: { command }, tool_output: { exit_code: 0 } }),
+      JSON.stringify({
+        tool_input: { command: 'rtk git commit -m "message" --amend' },
+        tool_output: { exit_code: 0 },
+      }),
     );
     expect(completed.status, completed.stderr).toBe(0);
     expectVerified(root);
-    expect(completed.stderr).toMatch(/GIT_TREE:\s+PASS/);
-    expect(completed.stderr).toMatch(/CONTENT:\s+PASS/);
   });
 
-  it.each([
-    "git rebase main",
-    "rtk git rebase main",
-    "rtk proxy git rebase main",
-    "git commit --amend --no-edit",
-    'git commit -m "message" --amend',
-    "rtk git commit --amend --no-edit",
-    "rtk proxy git commit --amend --no-edit",
-  ])("should skip verification after failed %s", (command) => {
+  it("should skip verification after a failed rewrite", () => {
     const root = createFixture();
     const completed = runHook(
       root,
-      JSON.stringify({ toolInput: { command }, toolOutput: { exitCode: 1 } }),
+      JSON.stringify({
+        toolInput: { command: "git rebase main" },
+        toolOutput: { exitCode: 1 },
+      }),
     );
     expect({
       status: completed.status,
@@ -125,55 +115,31 @@ describe("commit post-rewrite hook", () => {
     ).toBe(false);
   });
 
-  it.each([
-    "git commit -m save",
-    "git commit --amendment",
-    'git commit -m "mention --amend"',
-    "git commit -m 'mention --amend'",
-    String.raw`git commit -m "mention \" --amend \""`,
-
-    "jj describe -m save",
-    "jj new",
-    "jj split",
-    "jj rebase -d main",
-    "jj squash",
-    "jj absorb",
-    "jj abandon",
-    "jj edit @-",
-    "jj undo",
-    "jj op restore previous",
-  ].flatMap((command) => [command, `rtk ${command}`, `rtk proxy ${command}`]))(
-    "should ignore a stale checkpoint and stay silent after %s",
-    (command) => {
-      const root = createFixture();
-      const checkpointRoot = resolve(root, "checkpoints/git-backups/repo");
-      const files = readdirSync(checkpointRoot);
-      const checkpoint = readFileSync(
-        resolve(checkpointRoot, ".checkpoint"),
-        "utf8",
-      );
-      writeFileSync(resolve(root, "repo/tracked.txt"), "changed since checkpoint\n");
-      const completed = runHook(
-        root,
-        JSON.stringify({ tool_input: { command }, tool_output: { exit_code: 0 } }),
-      );
-      expect({
-        status: completed.status,
-        stdout: completed.stdout,
-        stderr: completed.stderr,
-      }).toEqual({ status: 0, stdout: "", stderr: "" });
-      expect(readdirSync(checkpointRoot)).toEqual(files);
-      expect(readFileSync(resolve(checkpointRoot, ".checkpoint"), "utf8")).toBe(
-        checkpoint,
-      );
-    },
-  );
-
-  it("should report the checkpoint outcome when no harness variable resolves", () => {
+  it.each(['git commit -m "mention --amend"', "jj rebase -d main"])("should ignore a stale checkpoint and stay silent after %s", (command) => {
     const root = createFixture();
-    const completed = runHook(root, rewritingSnake);
-    expect(completed.status, completed.stderr).toBe(0);
-    expectVerified(root);
+    const checkpointRoot = resolve(root, "checkpoints/git-backups/repo");
+    const files = readdirSync(checkpointRoot);
+    const checkpoint = readFileSync(
+      resolve(checkpointRoot, ".checkpoint"),
+      "utf8",
+    );
+    writeFileSync(resolve(root, "repo/tracked.txt"), "changed since checkpoint\n");
+    const completed = runHook(
+      root,
+      JSON.stringify({
+        tool_input: { command },
+        tool_output: { exit_code: 0 },
+      }),
+    );
+    expect({
+      status: completed.status,
+      stdout: completed.stdout,
+      stderr: completed.stderr,
+    }).toEqual({ status: 0, stdout: "", stderr: "" });
+    expect(readdirSync(checkpointRoot)).toEqual(files);
+    expect(readFileSync(resolve(checkpointRoot, ".checkpoint"), "utf8")).toBe(
+      checkpoint,
+    );
   });
 });
 

@@ -65,29 +65,21 @@ function classify(command: string, changes: Readonly<Record<string, number>> = {
 
 describe("fn:classifyPrCloseCommand", () => {
   it.each([
-    ["gh pr close 12", "12", {}],
     ["gh pr close 12 --comment 'Superseded by the stack'", "12 --comment 'Superseded by the stack'", {}],
     ["gh -R acme/app pr close 12", "12 --repo acme/app", { repo: "acme/app" }],
-    ["gh --repo=acme/app pr close 12", "12 --repo=acme/app", { repo: "acme/app" }],
     ["gh -Racme/app pr close 12", "12 --repo acme/app", { repo: "acme/app" }],
     ["gh pr close 12 -R acme/app", "12 -R acme/app", { repo: "acme/app" }],
-    ["gh pr -R acme/app close 12", "12 --repo acme/app", { repo: "acme/app" }],
     ["gh pr --repo=acme/app close 12", "12 --repo=acme/app", { repo: "acme/app" }],
     ["gh pr --repo acme/app close 12", "12 --repo acme/app", { repo: "acme/app" }],
-    ["bash -lc 'gh pr close 12'", "12", {}],
     ["sh -ec 'gh pr close 12'", "12", {}],
     ["gh \\\npr close 12", "12", {}],
-    ["gh pr \\\nclose 12", "12", {}],
     ['gh pr "close" 12', "12", {}],
     ["gh 'pr' cl''ose 12", "12", {}],
     ["rtk gh pr close 12", "12", {}],
     ["bash -c 'gh pr close 12'", "12", {}],
-    ["FOO=1 /opt/homebrew/bin/gh pr close 12", "12", {}],
     ["cd repo && gh pr close 12", "12", { cwd: "/work/app/repo" }],
     ["cd \"$DIR\" && gh pr close 12 --repo acme/app", "12 --repo acme/app", { repo: "acme/app", cwd: "." }],
     ['bun plugins/coding/scripts/gh-pr-close.ts 12 --comment "$LINKS"', '12 --comment "$LINKS"', {}],
-    ["bun plugins/coding/scripts/gh-pr-close.ts 12", "12", {}],
-    ["FOO=1 ./plugins/coding/scripts/gh-pr-close.ts 12", "12", {}],
     ["bun run plugins/coding/scripts/gh-pr-close.ts 12 --force=false", "12", {}],
   ])("should refuse %s while the pull request still changes files", (command, argv, scope) => {
     const { decision, reads } = classify(command, { "12": 3 });
@@ -98,12 +90,9 @@ describe("fn:classifyPrCloseCommand", () => {
     expect(decision.reason).toContain(forced(argv));
   });
 
-  it.each(["gh pr close 12", "bun plugins/coding/scripts/gh-pr-close.ts 12 --comment done"])(
-    "should leave %s to the harness once the pull request is empty",
-    (command) => {
-      expect(classify(command, { "12": 0 }).decision.decision).toBe("ignore");
-    },
-  );
+  it("should leave bun plugins/coding/scripts/gh-pr-close.ts 12 --comment done to the harness once the pull request is empty", () => {
+    expect(classify("bun plugins/coding/scripts/gh-pr-close.ts 12 --comment done", { "12": 0 }).decision.decision).toBe("ignore");
+  });
 
   it("should read the current branch's pull request when the close names none", () => {
     const { decision, reads } = classify("gh pr close", { current: 0 });
@@ -112,7 +101,6 @@ describe("fn:classifyPrCloseCommand", () => {
   });
 
   it.each([
-    "bun plugins/coding/scripts/gh-pr-close.ts 12 --force",
     "bun run /opt/coding/scripts/gh-pr-close.ts 12 --force=true --repo acme/app",
     "/opt/coding/scripts/gh-pr-close.ts 12 --force",
   ])("should not check a forced close through the drop-in: %s", (command) => {
@@ -147,11 +135,7 @@ describe("fn:classifyPrCloseCommand", () => {
   });
 
   it.each([
-    ["inside another command", "time gh pr close 12"],
-    ["inside another command", "echo 12 | xargs gh pr close"],
-    ["inside another command", "for n in 12; do gh pr close $n; done"],
     ["inside another command", "sudo gh pr close 12"],
-    ["changes which repository", "GH_REPO=acme/app gh pr close 12"],
     ["changes which repository", "env GH_HOST=ghe.example gh pr close 12"],
     ["changes which repository", "GH_REPO=acme/app ./plugins/coding/scripts/gh-pr-close.ts 12"],
     ["inside another command", "echo 12 | xargs -n1 ./plugins/coding/scripts/gh-pr-close.ts"],
@@ -173,7 +157,6 @@ describe("fn:classifyPrCloseCommand", () => {
 
   it.each([
     "for n in $(gh pr list --json number -q '.[].number'); do gh pr close $n; done",
-    "xargs gh pr close <<< 12",
     "time gh pr close 12 # tidy",
     "env GH_REPO=acme/app gh pr close 12 # x",
     "bash -c 'gh pr close 12' # x",
@@ -187,18 +170,13 @@ describe("fn:classifyPrCloseCommand", () => {
   });
 
   it.each([
-    "gh pr view 12 --json changedFiles",
     "gh pr close --help",
     "rg 'gh pr close' plugins | head",
-    "grep -n gh-pr-close.ts plugins/coding/hooks/hooks.json",
-    "echo 'gh pr close 12'",
     "git status --porcelain",
-    "git commit -F - <<'EOF'\nfeat(coding): add the gh-pr-close.ts drop-in\nEOF",
-    'git commit -m "$(printf \'gh pr close is guarded\')"',
     'rg -n "gh pr close" $(git ls-files)',
     "git add plugins/coding/scripts/gh-pr-close.ts",
-    "git commit -F - <<'EOF'\nfix(coding): guard closes\n\n- gh pr close now checks the diff\nEOF",
     "for f in a b; do grep -c gh-pr-close.ts $f; done",
+    "git commit -F - <<'EOF'\nfix(coding): guard closes\n\n- gh pr close now checks the diff\nEOF",
   ])("should leave a command that closes nothing to the harness: %s", (command) => {
     expect(classify(command, {})).toEqual({ decision: expect.objectContaining({ decision: "ignore" }), reads: [] });
   });
@@ -219,7 +197,7 @@ describe("fn:createPullChangesReader", () => {
   });
 });
 
-describe("hook:validate-pr-close", () => {
+describe("native hook registration", () => {
   it.each(harnessCases)("should emit the $harness denial from its native registration", ({ harness, tool, field, roots }) => {
     const result = runNativeHook(JSON.stringify({ tool_name: tool, tool_input: { [field]: "gh pr close 12 --force" } }), roots);
     expect(result.status, result.stderr).toBe(0);

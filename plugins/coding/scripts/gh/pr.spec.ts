@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { CONTRACT_VERSION, createReviewPublicationReceipt } from "../../skills/pr/scripts/review-publication.ts";
 import { detectRoute } from "./detect.ts";
-import { SUBCOMMANDS, UNSUPPORTED } from "./pr.ts";
+import { UNSUPPORTED } from "./pr.ts";
 import { parseRepositorySpec } from "./route.ts";
 import { cloud, requestBody, restCalls, runScript } from "./spec-harness.ts";
 
@@ -242,16 +242,6 @@ describe("fn:detectRoute", () => {
 });
 
 describe("cmd:gh-pr-<subcommand>", () => {
-  it("should ship one drop-in per REST subcommand and none for an unsupported one", () => {
-    // gh-pr-threads.ts has no `gh pr` counterpart and serves itself
-    const dropIns = readdirSync(scripts)
-      .map((name) => /^gh-pr-([a-z-]+)\.ts$/u.exec(name)?.[1])
-      .filter((name) => name !== undefined && name !== "threads")
-      .sort();
-    expect(dropIns).toEqual(Object.keys(SUBCOMMANDS).sort());
-    expect(dropIns.filter((name) => name in UNSUPPORTED)).toEqual([]);
-  });
-
   it("should pass every argument through to gh unchanged outside a cloud session", () => {
     const argv = ["view", "7", "--json", "number", "--repo", "example/project"];
     const result = run(argv, { nativeExit: 5 });
@@ -268,7 +258,7 @@ describe("cmd:gh-pr-<subcommand>", () => {
         "--repo",
         "example/project",
         "--json",
-        "number,state,isDraft,headRefOid,baseRefOid,headRepositoryOwner,mergeStateStatus,statusCheckRollup",
+        "number,state,closed,isDraft,headRefOid,baseRefOid,headRepositoryOwner,mergeStateStatus,mergedAt,mergeCommit,statusCheckRollup",
       ],
       { env: cloud, routes: pullRoutes },
     );
@@ -276,11 +266,15 @@ describe("cmd:gh-pr-<subcommand>", () => {
     expect(JSON.parse(result.stdout)).toEqual({
       number: 7,
       state: "OPEN",
+      closed: false,
       isDraft: true,
       headRefOid: head,
       baseRefOid: base,
       headRepositoryOwner: { id: "U_1", login: "example" },
       mergeStateStatus: "CLEAN",
+      mergedAt: null,
+      // REST names a test merge commit on an open pull request too
+      mergeCommit: null,
       statusCheckRollup: [
         {
           __typename: "CheckRun",
@@ -322,14 +316,6 @@ describe("cmd:gh-pr-<subcommand>", () => {
       labels: [{ id: "L_1", name: "implementation", description: "", color: "ededed" }],
       assignees: [{ id: "U_3", login: "assignee" }],
     });
-  });
-
-  it("should leave the merge commit null on an unmerged pull request", () => {
-    const result = run(["view", "7", "--repo", "example/project", "--json", "mergeCommit,mergedAt,closed"], {
-      env: cloud,
-      routes: pullRoutes,
-    });
-    expect(JSON.parse(result.stdout)).toEqual({ mergeCommit: null, mergedAt: null, closed: false });
   });
 
   it("should list the accepted flags for --help without calling GitHub", () => {
@@ -656,7 +642,7 @@ describe("cmd:gh-pr-<subcommand>", () => {
           { id: "F1", priority: "P1", kind: null, path: null, line: null, side: null, start_line: null, subject: null, title: "Drops the last widget", body: "The slice drops it.", evidence: "src/widgets.ts:4" },
         ],
       },
-    } as never);
+    });
     const result = ready(receipt, { id: 9, user: { login: "publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" }, [], { env: cloud });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("not a passing independent review");
@@ -676,7 +662,7 @@ describe("cmd:gh-pr-<subcommand>", () => {
         ],
         trust_caps: ["spec-unreadable"],
       },
-    } as never);
+    });
     const result = ready(
       receipt,
       { id: 9, user: { login: "publisher" }, commit_id: head, state: "CHANGES_REQUESTED", body: "Needs work" },
@@ -701,14 +687,11 @@ describe("cmd:gh-pr-<subcommand>", () => {
     expect(restCalls(result).filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  it.each([
-    ["a newer workflow run", 11],
-    ["a rerun attempt", 12],
-  ] as const)("should mark ready when %s replaced a cancelled run that then succeeded", (_, cancelledRunId) => {
+  it("should mark ready when a newer workflow run replaced a cancelled run that then succeeded", () => {
     const receipt = approval();
     const result = ready(receipt, postedReview(receipt, "green"), [], {
       env: cloud,
-      runs: [jobRun(cancelledRunId, 33, "cancelled", "2026-09-28T09:00:00Z"), jobRun(12, 34, "success", "2026-09-28T09:05:00Z")],
+      runs: [jobRun(11, 33, "cancelled", "2026-09-28T09:00:00Z"), jobRun(12, 34, "success", "2026-09-28T09:05:00Z")],
       workflows: workflowRoutes({ 11: "pull_request", 12: "pull_request" }),
     });
     expect(result.status, result.stderr).toBe(0);

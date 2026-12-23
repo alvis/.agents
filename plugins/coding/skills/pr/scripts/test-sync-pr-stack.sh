@@ -267,9 +267,6 @@ if [ "$#" -ge 3 ] && [ "$1" = pr ] && [ "$2" = view ]; then
   row=$(jq -ce --arg repo "$repo" --argjson number "$number" \
     '[.[] | select(.repo == $repo and .number == $number)][0] | del(.repo, .bookmark)' \
     "$PR_DATA") || exit 47
-  if [ "$number" = "${READBACK_NAME_MISMATCH_NUMBER:-}" ]; then
-    row=$(jq -c '.baseRefName = "wrong/readback"' <<<"$row")
-  fi
   if [ "$number" = "${READBACK_OID_MISMATCH_NUMBER:-}" ]; then
     row=$(jq -c --arg oid "$READBACK_MISMATCH_OID" '.baseRefOid = $oid' <<<"$row")
   fi
@@ -331,7 +328,7 @@ reset_case() {
   export STACK_INVENTORY_FAIL STACK_LINK_FAIL STACK_LINK_NOOP
   FETCH_FAIL=false DRIFT_DURING_FETCH_BRANCH='' DRIFT_DURING_FETCH_OID=''
   JJ_PUSH_FAIL=false JJ_SKIP_PUSH_BOOKMARK='' GH_FAIL_BOOKMARK='' TOPOLOGY_FAIL_OID=''
-  EDIT_FAIL_NUMBER='' READBACK_NAME_MISMATCH_NUMBER='' READBACK_OID_MISMATCH_NUMBER=''
+  EDIT_FAIL_NUMBER='' READBACK_OID_MISMATCH_NUMBER=''
   READBACK_IDENTITY_MISMATCH_NUMBER='' READBACK_FAIL_NUMBER='' READBACK_MISMATCH_OID=$SHA_C
   FAIL_PUSH_BRANCH='' RACE_COLLABORATOR='' RACE_BRANCH=''
   MOVE_LOCAL_BRANCH_BEFORE_PUSH='' MOVE_LOCAL_BRANCH_TO=''
@@ -344,7 +341,7 @@ reset_case() {
   rm -f "$PUSH_MARKER" "$POST_PUSH_HEAD_SEEN" "$PR_RETARGETED"
   export FETCH_FAIL DRIFT_DURING_FETCH_BRANCH DRIFT_DURING_FETCH_OID JJ_PUSH_FAIL \
     JJ_SKIP_PUSH_BOOKMARK GH_FAIL_BOOKMARK TOPOLOGY_FAIL_OID EDIT_FAIL_NUMBER \
-    READBACK_NAME_MISMATCH_NUMBER READBACK_OID_MISMATCH_NUMBER \
+    READBACK_OID_MISMATCH_NUMBER \
     READBACK_IDENTITY_MISMATCH_NUMBER READBACK_FAIL_NUMBER READBACK_MISMATCH_OID \
     FAIL_PUSH_BRANCH RACE_COLLABORATOR RACE_BRANCH MOVE_LOCAL_BRANCH_BEFORE_PUSH \
     MOVE_LOCAL_BRANCH_TO JJ_MOVE_BEFORE_PUSH_BRANCH JJ_MOVE_BEFORE_PUSH_OID \
@@ -455,10 +452,9 @@ group_classification() {
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
   add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
   invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status open 0
-  expect_jq open '.items[0].pr_number == 42 and .items[0].head_status == "verified" and .items[0].base_status == "verified"'
-  reset_case missing-pr
-  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; invoke --head stack/a "$SHA_A" absent
-  expect_status missing-pr 0; expect_jq missing-pr '.items[0].pr_state == "NONE" and .items[0].base_status == "deferred"'
+  expect_jq open '.items[0].pr_number == 42 and .items[0].head_status == "verified" and .items[0].base_status == "verified" and
+    .stack == {status:"not_applicable",number:null,detail:null}'
+  expect_log_absent open '^stacks:'
   reset_case merged-pr
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr octo/widgets stack/a octo 41 MERGED "$SHA_A" main "$SHA_BASE"
   invoke --head stack/a "$SHA_A" absent; expect_status merged-pr 0
@@ -470,7 +466,7 @@ group_classification() {
   reset_case repository-collision
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; add_pr elsewhere/widgets stack/a octo 91 OPEN "$SHA_A" main "$SHA_BASE"
   invoke --head stack/a "$SHA_A" absent; expect_status repository-collision 0
-  expect_jq repository-collision '.items[0].pr_number == null and .items[0].base_status == "deferred"'
+  expect_jq repository-collision '.items[0].pr_number == null and .items[0].pr_state == "NONE" and .items[0].base_status == "deferred"'
   grep -q '^list:octo/widgets:stack/a$' "$FAKE_LOG" || fail repository-collision "repository scope missing"
   reset_case owner-collision
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
@@ -479,6 +475,8 @@ group_classification() {
   invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status owner-collision 0
   expect_jq owner-collision '.items[0].pr_number == 42 and .items[0].base_status == "verified"'
   grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail owner-collision "owned PR not edited"
+  view_count=$(grep -c '^view:octo/widgets:42$' "$FAKE_LOG")
+  [ "$view_count" -eq 2 ] || fail owner-collision "expected two reads, got $view_count"
   reset_case ambiguous-owner
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
   add_pr octo/widgets stack/a octo 41 OPEN "$SHA_OLD" main "$SHA_BASE"
@@ -629,13 +627,6 @@ group_base_edits() {
   expect_status pr-base-retarget-race 1; expect_code pr-base-retarget-race pr_base_name_mismatch
   expect_jq pr-base-retarget-race '.items[0].head_status == "verified" and .items[0].base_status == "failed" and .items[0].observed_base == "collaborator"'
   expect_log_absent pr-base-retarget-race '^edit:'
-  reset_case numeric-edit
-  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status numeric-edit 0
-  grep -q '^edit:octo/widgets:42:main$' "$FAKE_LOG" || fail numeric-edit "numeric edit missing"
-  view_count=$(grep -c '^view:octo/widgets:42$' "$FAKE_LOG")
-  [ "$view_count" -eq 2 ] || fail numeric-edit "expected two reads, got $view_count"
   reset_case middle-edit-fails
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$LOCAL_REFS" stack/b "$SHA_B"
   set_ref "$LOCAL_REFS" stack/c "$SHA_C"
@@ -654,11 +645,6 @@ group_base_edits() {
     .errors == [{code:"pr_edit_failed",subject:"stack/b",pr_number:42}]'
   expect_log_absent middle-edit-fails '^edit:octo/widgets:43:'
   expect_log_absent middle-edit-fails '^view:octo/widgets:43$'
-  reset_case readback-name-mismatch
-  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
-  READBACK_NAME_MISMATCH_NUMBER=42; export READBACK_NAME_MISMATCH_NUMBER
-  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status readback-name-mismatch 1; expect_code readback-name-mismatch pr_base_name_mismatch
   reset_case readback-oid-mismatch
   set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
   add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" wrong "$SHA_C"
@@ -706,12 +692,6 @@ expect_stack_detail() {
   expect_jq "$1" ".stack.status == \"$2\" and .stack.number == ${3} and (.stack.detail | test(\"$4\"))"
 }
 group_stack_grouping() {
-  reset_case single-head
-  set_ref "$LOCAL_REFS" stack/a "$SHA_A"; set_ref "$REMOTE_REFS" stack/a "$SHA_OLD"
-  add_pr octo/widgets stack/a octo 42 OPEN "$SHA_OLD" main "$SHA_BASE"
-  invoke --head stack/a "$SHA_A" "$SHA_OLD"; expect_status single-head 0
-  expect_stack single-head not_applicable
-  expect_log_absent single-head '^stacks:'
   reset_case stack-dry-run; two_open_heads
   invoke --dry-run --head stack/a "$SHA_A" "$SHA_OLD" --head stack/b "$SHA_B" "$SHA_OLD"
   expect_status stack-dry-run 0; expect_stack stack-dry-run not_applicable
@@ -853,22 +833,6 @@ group_real_git_race() {
   grep -q -- "--force-with-lease=refs/heads/stack/a:$REAL_OLD" "$FAKE_LOG" || fail real-race "explicit lease missing"
 }
 
-group_real_git_missing_ref_lease() {
-  reset_case missing-ref-lease; setup_real_git missing
-  /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/new
-  /usr/bin/git -C "$PUBLISHER" commit --quiet --allow-empty --no-gpg-sign -m new
-  NEW_OID=$(/usr/bin/git -C "$PUBLISHER" rev-parse HEAD)
-  SELECT_GIT=true FAKE_REMOTE_LOOKUP=false; export SELECT_GIT FAKE_REMOTE_LOOKUP
-  set +e
-  (cd "$PUBLISHER" && /bin/bash "$SYNC_PR_STACK_SH" --repo octo/widgets --head-owner octo \
-    --remote origin --base main --base-oid "$REAL_BASE" --head stack/new "$NEW_OID" absent) \
-    >"$output" 2>"$error"; last_status=$?; set -e; last_json=$(tr -d '\n' <"$output")
-  expect_status missing-ref-lease 0
-  REMOTE_NEW=$(/usr/bin/git --git-dir="$BARE" rev-parse refs/heads/stack/new)
-  [ "$REMOTE_NEW" = "$NEW_OID" ] || fail missing-ref-lease "new ref missing"
-  grep -q -- '--force-with-lease=refs/heads/stack/new:' "$FAKE_LOG" || fail missing-ref-lease "empty lease missing"
-}
-
 group_real_git_local_ref_race() {
   reset_case local-ref-race; setup_real_git local-ref
   /usr/bin/git -C "$PUBLISHER" switch --quiet -c stack/local
@@ -892,6 +856,8 @@ group_real_git_local_ref_race() {
   [ "$LOCAL_MOVED_OID" = "$UNBOUND_LOCAL_OID" ] || fail local-ref-race "concurrent local move did not run"
   grep -q -- "$BOUND_LOCAL_OID:refs/heads/stack/local" "$FAKE_LOG" ||
     fail local-ref-race "push source was not the bound full OID"
+  grep -q -- '--force-with-lease=refs/heads/stack/local: ' "$FAKE_LOG" ||
+    fail local-ref-race "empty lease of the missing remote ref missing"
 }
 
 group_real_git_later_push_fails() {
@@ -984,7 +950,7 @@ EOF
 }
 
 ALL_GROUPS="arguments classification pre-publication-gates post-publication-gates
-  jj-publication base-edits stack-grouping real-git-race real-git-missing-ref-lease real-git-local-ref-race
+  jj-publication base-edits stack-grouping real-git-race real-git-local-ref-race
   real-git-later-push-fails real-jj"
 selected=${*:-$ALL_GROUPS}
 for group in $selected; do

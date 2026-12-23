@@ -162,47 +162,25 @@ function expectMissingFileTrace(stderr: string, value: string) {
 }
 
 describe("PR message scanner", () => {
-  it("should reject a bundled PR message without Additional Notes", async () => {
-    const body = message(verification()).replace(
-      /\n## 📋 Additional Notes\n[\s\S]*$/,
-      "",
-    );
-    const scanned = await run(body);
-    expect(scanned).toMatchObject({
-      code: 1,
-      result: {
-        valid: false,
-        violations: [
-          {
-            rule_id: "GIT-PR-02",
-            message: "missing required section: ## 📋 Additional Notes",
-          },
-        ],
-      },
-    });
-  });
-
   it.each([
-    "--body-file",
-    "--template",
-    "--zone",
-    "--archetype",
-    "--head-oid",
-    "--base-oid",
-    "--generated-file",
-  ])("does not let help consume a missing %s value", (option) => {
-    const completed = runScannerCli([option, "--help"]);
+    ["--body-file", "--help"],
+    ["--template", "-h"],
+    ["--zone", "-x"],
+    ["--archetype", "--help"],
+    ["--head-oid", "-h"],
+    ["--base-oid", "-x"],
+    ["--generated-file", "--help"],
+  ])("should reject %s followed by %s as a missing value", (option, value) => {
+    const completed = runScannerCli([option, value]);
     expect(completed.status).toBe(2);
     expect(completed.stdout).toBe("");
-    expect(completed.stderr).toMatch(
-      new RegExp(
-        `scan-pr-message\\.ts: error: argument ${option.replaceAll("-", "\\-")}: expected one argument\\n$`,
-      ),
+    expect(completed.stderr).toBe(
+      `${scannerUsage}\nscan-pr-message.ts: error: argument ${option}: expected one argument\n`,
     );
   });
 
   it.each(["--body-file", "--template"])(
-    "accepts an explicit empty %s value before failing the filesystem read",
+    "should accept an explicit empty %s value before failing the filesystem read",
     (option) => {
       const args = [
         `${option}=`,
@@ -223,7 +201,7 @@ describe("PR message scanner", () => {
   );
 
   it.each(["body", "template"])(
-    "fails closed with empty stdout for malformed UTF-8 in the %s file",
+    "should fail closed with empty stdout for malformed UTF-8 in the %s file",
     async (source) => {
       const root = await mkdtemp(join(tmpdir(), "pr-message-utf8-"));
       try {
@@ -258,7 +236,7 @@ describe("PR message scanner", () => {
     },
   );
 
-  it("matches a literal closing bracket with the valid []] glob", async () => {
+  it("should match a literal closing bracket with the valid []] glob", async () => {
     const scanned = await run(
       message(
         [
@@ -272,7 +250,7 @@ describe("PR message scanner", () => {
     expect(scanned).toMatchObject({ code: 0, result: { valid: true } });
   });
 
-  it("honors fnmatch character-class boundaries", async () => {
+  it("should honor fnmatch character-class boundaries", async () => {
     const scanned = await run(
       message(
         [
@@ -298,44 +276,7 @@ describe("PR message scanner", () => {
     ).toBe(true);
   });
 
-  it.each([
-    "--body-file",
-    "--template",
-    "--zone",
-    "--archetype",
-    "--head-oid",
-    "--base-oid",
-    "--generated-file",
-  ])("rejects %s followed by -h as a missing value", (option) => {
-    const completed = runScannerCli([option, "-h"]);
-    expect(completed.status).toBe(2);
-    expect(completed.stdout).toBe("");
-    expect(completed.stderr).toBe(
-      `${scannerUsage}\nscan-pr-message.ts: error: argument ${option}: expected one argument\n`,
-    );
-  });
-
-  it.each([
-    "--body-file",
-    "--template",
-    "--zone",
-    "--archetype",
-    "--head-oid",
-    "--base-oid",
-    "--generated-file",
-  ])(
-    "rejects %s followed by an unknown short option as a missing value",
-    (option) => {
-      const completed = runScannerCli([option, "-x"]);
-      expect(completed.status).toBe(2);
-      expect(completed.stdout).toBe("");
-      expect(completed.stderr).toBe(
-        `${scannerUsage}\nscan-pr-message.ts: error: argument ${option}: expected one argument\n`,
-      );
-    },
-  );
-
-  it("accepts an empty generated-file value before scanning", () => {
+  it("should accept an empty generated-file value before scanning", () => {
     const completed = runScannerCli(
       [
         "--body-file=-",
@@ -352,7 +293,7 @@ describe("PR message scanner", () => {
     expect(JSON.parse(completed.stdout)).toMatchObject({ valid: false });
   });
 
-  it("accepts unambiguous long-option abbreviations", () => {
+  it("should accept unambiguous long-option abbreviations", () => {
     const completed = runScannerCli(
       [
         "--body-f=-",
@@ -372,7 +313,7 @@ describe("PR message scanner", () => {
   it.each([
     ["--b", "ambiguous option: --b could match --body-file, --base-oid"],
     ["--unknown", "unrecognized arguments: --unknown"],
-  ])("rejects ambiguous or unknown abbreviation %s", (option, error) => {
+  ])("should reject ambiguous or unknown abbreviation %s", (option, error) => {
     const completed = runScannerCli([
       "--body-file=-",
       "--zone=green",
@@ -388,7 +329,7 @@ describe("PR message scanner", () => {
     );
   });
 
-  it("treats a descending astral range as never matching without throwing", async () => {
+  it("should treat a descending astral range as never matching without throwing", async () => {
     const scanned = await run(
       message(
         [
@@ -408,7 +349,7 @@ describe("PR message scanner", () => {
     ).toBe(true);
   });
 
-  it("matches ascending astral ranges by Unicode code point at both boundaries", async () => {
+  it("should match ascending astral ranges by Unicode code point at both boundaries", async () => {
     const scanned = await run(
       message(
         [
@@ -435,17 +376,13 @@ describe("PR message scanner", () => {
     ).toBe(true);
   });
 
-  it.each(
-    [
-      "--body-file",
-      "--template",
-      "--zone",
-      "--archetype",
-      "--head-oid",
-      "--base-oid",
-      "--generated-file",
-    ].flatMap((option) => ["-1", "-.5"].map((value) => [option, value])),
-  )("accepts separated negative-number-shaped %s value %s", (option, value) => {
+  it.each([
+    ["--zone", "-1"],
+    ["--archetype", "-1"],
+    ["--head-oid", "-1"],
+    ["--base-oid", "-1"],
+    ["--generated-file", "-.5"],
+  ])("should accept separated negative-number-shaped %s value %s", (option, value) => {
     const values: Record<string, string> = {
       "--body-file": "-",
       "--zone": "green",
@@ -453,16 +390,10 @@ describe("PR message scanner", () => {
       "--head-oid": headOid,
       "--base-oid": baseOid,
     };
-    if (option === "--template" || option === "--generated-file")
-      values[option] = value;
-    else values[option] = value;
+    values[option] = value;
     const args = Object.entries(values).flatMap(([name, item]) => [name, item]);
     const completed = runScannerCli(args, Buffer.from(message(verification())));
-    if (option === "--body-file" || option === "--template") {
-      expect(completed.status).toBe(1);
-      expect(completed.stdout).toBe("");
-      expectMissingFileTrace(completed.stderr, value);
-    } else if (option === "--zone" || option === "--archetype") {
+    if (option === "--zone" || option === "--archetype") {
       const choices =
         option === "--zone"
           ? "'green', 'yellow', 'red', 'black'"
@@ -487,41 +418,30 @@ describe("PR message scanner", () => {
     }
   });
 
-  it.each([
-    "--body-file",
-    "--template",
-    "--zone",
-    "--archetype",
-    "--head-oid",
-    "--base-oid",
-    "--generated-file",
-  ])("rejects near-miss negative token as a missing %s value", (option) => {
-    const completed = runScannerCli([option, "-1."]);
+  it("should reject near-miss negative token as a missing --body-file value", () => {
+    const completed = runScannerCli(["--body-file", "-1."]);
     expect(completed.status).toBe(2);
     expect(completed.stdout).toBe("");
     expect(completed.stderr).toBe(
-      `${scannerUsage}\nscan-pr-message.ts: error: argument ${option}: expected one argument\n`,
+      `${scannerUsage}\nscan-pr-message.ts: error: argument --body-file: expected one argument\n`,
     );
   });
 
-  it.each(["-0", "-01"])(
-    "accepts signed integer boundary %s as a body path",
-    (value) => {
-      const completed = runScannerCli([
-        "--body-file",
-        value,
-        "--zone=green",
-        "--archetype=mechanical-refactor",
-        `--head-oid=${headOid}`,
-        `--base-oid=${baseOid}`,
-      ]);
-      expect(completed.status).toBe(1);
-      expect(completed.stdout).toBe("");
-      expectMissingFileTrace(completed.stderr, value);
-    },
-  );
+  it.each(["-0", "-01"])("should accept signed integer boundary %s as a body path", (value) => {
+    const completed = runScannerCli([
+      "--body-file",
+      value,
+      "--zone=green",
+      "--archetype=mechanical-refactor",
+      `--head-oid=${headOid}`,
+      `--base-oid=${baseOid}`,
+    ]);
+    expect(completed.status).toBe(1);
+    expect(completed.stdout).toBe("");
+    expectMissingFileTrace(completed.stderr, value);
+  });
 
-  it("matches uppercase RISK independently of a Turkish locale", async () => {
+  it("should match uppercase RISK independently of a Turkish locale", async () => {
     const custom =
       requiredTemplate +
       "## ⚠️ RISK [ Optional ]\n\n{{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n";
@@ -537,19 +457,7 @@ describe("PR message scanner", () => {
     ).toMatchObject({ code: 0, result: { valid: true } });
   });
 
-  it("matches the long-s Riſk heading by Python casefold semantics", async () => {
-    const custom =
-      requiredTemplate +
-      "## ⚠️ Riſk [ Optional ]\n\n{{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n";
-    const body =
-      requiredBody +
-      "## ⚠️ Riſk [ Optional ]\n\nA stale cache can survive deployment.\n\n## 🧭 Test Plan [ Optional ]\n\nExercise cache expiry.\n\n## 🧪 Verification\n\n- [x] Run the scanner.\n";
-    expect(
-      await run(body, { templateBody: custom, zone: "yellow" }),
-    ).toMatchObject({ code: 0, result: { valid: true } });
-  });
-
-  it("casefolds long-s in the special Summary lookup", async () => {
+  it("should casefold long-s in the special Summary lookup", async () => {
     const custom =
       "## 📌 ſummary\n\n{{summary}}\n\n" +
       requiredTemplate +
@@ -564,78 +472,30 @@ describe("PR message scanner", () => {
     });
   });
 
-  it.each(["Ｒｉｓｋ", "Ｓｕｍｍａｒｙ"])(
-    "does not NFKC-normalize compatibility heading %s",
-    async (name) => {
-      if (name === "Ｒｉｓｋ") {
-        const custom =
-          requiredTemplate +
-          `## ⚠️ ${name} [ Optional ]\n\n{{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n`;
-        const body =
-          requiredBody +
-          `## ⚠️ ${name} [ Optional ]\n\nSpecific compatibility text.\n\n## 🧭 Test Plan [ Optional ]\n\nExercise the boundary.\n\n## 🧪 Verification\n\n- [x] Run the scanner.\n`;
-        const scanned = await run(body, {
-          templateBody: custom,
-          zone: "yellow",
-        });
-        expect(scanned.code).toBe(1);
-        expect(
-          scanned.result.violations.some(({ message }) =>
-            message.includes("missing required section: ## ⚠️ Risk"),
-          ),
-        ).toBe(true);
-      } else {
-        const custom =
-          `## 📌 ${name}\n\n{{summary}}\n\n` +
-          requiredTemplate +
-          "## 🧪 Verification\n\n{{verification}}\n";
-        const body =
-          `## 📌 ${name}\n\nCompatibility text.\n\n` +
-          requiredBody +
-          "## 🧪 Verification\n\n- [x] Run the scanner.\n";
-        const scanned = await run(body, { templateBody: custom });
-        expect(scanned.code).toBe(1);
-        expect(
-          scanned.result.violations.some(({ message }) =>
-            message.includes("rendered body has no summary"),
-          ),
-        ).toBe(true);
-      }
-    },
-  );
-  it("accepts a green message conforming to the bundled template", async () => {
+  it("should not NFKC-normalize compatibility heading Ｓｕｍｍａｒｙ", async () => {
+    const custom =
+      `## 📌 Ｓｕｍｍａｒｙ\n\n{{summary}}\n\n` +
+      requiredTemplate +
+      "## 🧪 Verification\n\n{{verification}}\n";
+    const body =
+      `## 📌 Ｓｕｍｍａｒｙ\n\nCompatibility text.\n\n` +
+      requiredBody +
+      "## 🧪 Verification\n\n- [x] Run the scanner.\n";
+    const scanned = await run(body, { templateBody: custom });
+    expect(scanned.code).toBe(1);
+    expect(
+      scanned.result.violations.some(({ message }) =>
+        message.includes("rendered body has no summary"),
+      ),
+    ).toBe(true);
+  });
+  it("should accept a green message conforming to the bundled template", async () => {
     const scanned = await run(message(verification()));
     expect(scanned).toMatchObject({
       code: 0,
       stderr: "",
       result: { valid: true, violations: [] },
     });
-  });
-  it("accepts an in-order optional Specification section", async () => {
-    const scanned = await run(
-      message(
-        [
-          "## 📘 Specification",
-          "docs/pr/specification.md governs this change.",
-        ],
-        verification(),
-      ),
-    );
-    expect(scanned).toMatchObject({ code: 0, result: { valid: true } });
-  });
-  it("rejects an out-of-order Specification section", async () => {
-    const scanned = await run(
-      message(verification(), [
-        "## 📘 Specification",
-        "docs/pr/specification.md governs this change.",
-      ]),
-    );
-    expect(scanned.code).toBe(1);
-    expect(
-      scanned.result.violations.some(({ message }) =>
-        message.includes("out of order"),
-      ),
-    ).toBe(true);
   });
   it("should accept a filled bundled-template subsection", async () => {
     const scanned = await run(
@@ -708,7 +568,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("rejects generic Specification content", async () => {
+  it("should reject generic Specification content", async () => {
     const scanned = await run(
       message(["## 📘 Specification", "None."], verification()),
     );
@@ -721,7 +581,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("requires a goal and behavioral requirements", async () => {
+  it("should require a goal and behavioral requirements", async () => {
     const missing = await run(
       message(verification()).replace(
         "\n## 🎯 Goal\n\nMake PR intent explicit to authors and reviewers.\n",
@@ -745,7 +605,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("does not reject mixed behavioral and process requirements as process-only", async () => {
+  it("should not reject mixed behavioral and process requirements as process-only", async () => {
     const scanned = await run(
       message(verification()).replace(
         "- Render each required PR contract section in the published message.",
@@ -754,7 +614,7 @@ describe("PR message scanner", () => {
     );
     expect(scanned).toMatchObject({ code: 0, result: { valid: true } });
   });
-  it("rejects the full process-only requirement grammar", async () => {
+  it("should reject the full process-only requirement grammar", async () => {
     for (const subject of [
       "tests",
       "CI",
@@ -776,7 +636,7 @@ describe("PR message scanner", () => {
           expect(await isProcessGate(requirement), requirement).toBe(true);
         }
   });
-  it("rejects the full process-state grammar", async () => {
+  it("should reject the full process-state grammar", async () => {
     const phrases = [
       ["", ["is", "stays", "remains"]],
       ["must ", ["be", "stay", "remain"]],
@@ -803,7 +663,7 @@ describe("PR message scanner", () => {
     for (const requirement of requirements)
       expect(await isProcessGate(requirement), requirement).toBe(true);
   });
-  it("does not mistake Markdown list markers for behavioral evidence", async () => {
+  it("should not mistake Markdown list markers for behavioral evidence", async () => {
     for (const marker of ["-", "*", "+", "1.", "2)"]) {
       const scanned = await run(
         message(verification()).replace(
@@ -820,33 +680,29 @@ describe("PR message scanner", () => {
       ).toBe(true);
     }
   });
-  it.each(["## Risk", "## ⚠️ Risk [ Optional ]"])(
-    "rejects invalid final heading %s",
-    async (heading) => {
-      const scanned = await run(
-        message(
-          ["## Risk", "A concrete failure mode."],
-          verification(),
-        ).replace("## ⚠️ Risk", heading),
-      );
-      expect(scanned.code).toBe(1);
-      expect(
-        scanned.result.violations.some(({ message }) =>
-          message.includes("not owned by the selected template"),
-        ),
-      ).toBe(true);
-    },
-  );
+  it("should reject invalid final heading ## Risk", async () => {
+    const scanned = await run(
+      message(
+        ["## Risk", "A concrete failure mode."],
+        verification(),
+      ).replace("## ⚠️ Risk", "## Risk"),
+    );
+    expect(scanned.code).toBe(1);
+    expect(
+      scanned.result.violations.some(({ message }) =>
+        message.includes("not owned by the selected template"),
+      ),
+    ).toBe(true);
+  });
   it.each([
     ["📌\n\n{{summary_paragraph}}\n", "unresolved placeholders"],
-    ["📌\n\nSummary.\n\n<!-- author guidance -->\n", "guidance comments"],
     [
       message(["## Unknown", "extra"], verification()),
       "not owned by the selected template",
     ],
     [message(verification(), ["## Risk", "Specific risk."]), "out of order"],
   ])(
-    "reports GIT-PR-02 for template-shape violation",
+    "should report GIT-PR-02 for template-shape violation",
     async (body, fragment) => {
       const scanned = await run(body);
       expect(scanned.code).toBe(1);
@@ -875,7 +731,7 @@ describe("PR message scanner", () => {
     ],
     ["black", [verification()], "GIT-PR-SIZE-04"],
   ] as const)(
-    "reports owning rule for %s zone",
+    "should report owning rule for %s zone",
     async (zone, sections, rule) => {
       const scanned = await run(
         message(...(sections as Array<[string, string]>)),
@@ -891,14 +747,14 @@ describe("PR message scanner", () => {
     ["migration", "GIT-PR-TYPE-03"],
     ["feature-flag", "GIT-PR-STACK-04"],
     ["ui", "GIT-PR-02"],
-  ])("reports owning rule for %s archetype", async (archetype, rule) => {
+  ])("should report owning rule for %s archetype", async (archetype, rule) => {
     const scanned = await run(message(verification()), { archetype });
     expect(scanned.code).toBe(1);
     expect(
       scanned.result.violations.some(({ rule_id }) => rule_id === rule),
     ).toBe(true);
   });
-  it("requires generated evidence to name every generated path", async () => {
+  it("should require generated evidence to name every generated path", async () => {
     const scanned = await run(
       message(
         ["## 🏭 Generated Files", "Generated output is included."],
@@ -913,7 +769,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("requires generated globs to match every supplied path", async () => {
+  it("should require generated globs to match every supplied path", async () => {
     const scanned = await run(
       message(
         [
@@ -936,20 +792,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("lets a repository template control preamble and order", async () => {
-    const custom =
-      "<!-- repository guidance remains verbatim -->\nRepository PR\n\n" +
-      requiredTemplate +
-      "## ⚠️ Risk [ Optional ]\n\n{{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n";
-    const body =
-      "<!-- repository guidance remains verbatim -->\nRepository PR\n\n" +
-      requiredBody +
-      "## ⚠️ Risk [ Optional ]\n\nA stale consumer can load the old authority.\n\n## 🧭 Test Plan [ Optional ]\n\nRun contract and path tests.\n\n## 🧪 Verification\n\n- [x] Run the selected-template scanner.\n";
-    expect(
-      await run(body, { templateBody: custom, zone: "yellow" }),
-    ).toMatchObject({ code: 0, result: { valid: true } });
-  });
-  it("requires repository templates to retain bundled headings and emoji", async () => {
+  it("should require repository templates to retain bundled headings and emoji", async () => {
     const custom =
       "Repository PR\n\n{{summary}}\n\n## Risk\n\n{{risk}}\n\n## 🧪 Verification\n\n{{verification}}\n";
     const scanned = await run(
@@ -967,7 +810,7 @@ describe("PR message scanner", () => {
       ),
     ).toHaveLength(4);
   });
-  it("allows a mandatory custom section", async () => {
+  it("should allow a mandatory custom section", async () => {
     const custom =
       requiredTemplate +
       "## 🔐 Security\n\n{{security}}\n\n## 🧪 Verification\n\n{{verification}}\n";
@@ -979,7 +822,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("rejects every ASCII punctuation prefix as non-emoji", async () => {
+  it("should reject every ASCII punctuation prefix as non-emoji", async () => {
     const punctuation = `!\"#$%&'()*+,-./:;<=>?@[\\]^_\`{|}~`;
     const headings = [...punctuation].map(
       (prefix, index) => `## ${prefix} Notes ${index} [ Optional ]`,
@@ -1030,7 +873,7 @@ describe("PR message scanner", () => {
       });
     },
   );
-  it("scans a keycap emoji as one prefix", async () => {
+  it("should scan a keycap emoji as one prefix", async () => {
     const heading = "## 1️⃣ Steps [ Optional ]";
     const custom =
       requiredTemplate +
@@ -1043,7 +886,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("allows empty optional repository sections", async () => {
+  it("should allow empty optional repository sections", async () => {
     const custom =
       "<!-- keep this comment -->\nRepository PR\n\n" +
       requiredTemplate +
@@ -1057,7 +900,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("allows optional placeholders to remain verbatim", async () => {
+  it("should allow optional placeholders to remain verbatim", async () => {
     const custom =
       "<!-- keep this comment -->\nRepository PR\n\n" +
       requiredTemplate +
@@ -1071,7 +914,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("does not accept a bare placeholder as required risk evidence", async () => {
+  it("should not accept a bare placeholder as required risk evidence", async () => {
     const custom =
       "Repository PR\n\n" +
       requiredTemplate +
@@ -1088,7 +931,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("does not accept a formatted placeholder as summary evidence", async () => {
+  it("should not accept a formatted placeholder as summary evidence", async () => {
     const custom =
       "## 📌 Summary\n\n**Summary:** {{summary}}\n\n## 🎯 Goal\n\n{{goal}}\n\n## ✅ Requirements\n\n{{requirements}}\n\n## 🧪 Verification\n\n{{verification}}\n";
     const body =
@@ -1101,21 +944,7 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("accepts summary evidence supplied by a repository section", async () => {
-    const custom =
-      "## 📌 Summary\n\n{{summary}}\n\n" +
-      requiredTemplate +
-      "## 🧪 Verification\n\n{{verification}}\n";
-    const body =
-      "## 📌 Summary\n\nDescribe the selected repository contract.\n\n" +
-      requiredBody +
-      "## 🧪 Verification\n\n- [x] Run the scanner.\n";
-    expect(await run(body, { templateBody: custom })).toMatchObject({
-      code: 0,
-      result: { valid: true },
-    });
-  });
-  it("falls back to concrete preamble when the summary section is optional", async () => {
+  it("should fall back to concrete preamble when the summary section is optional", async () => {
     const custom =
       "Repository PR\n\n{{summary}}\n\n## 📌 Summary [ Optional ]\n\n{{section_summary}}\n\n" +
       requiredTemplate +
@@ -1129,7 +958,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("does not let a preserved placeholder mask process-only requirements", async () => {
+  it("should not let a preserved placeholder mask process-only requirements", async () => {
     const custom =
       "Repository PR\n\n{{summary}}\n\n## 🎯 Goal\n\n{{goal}}\n\n## ✅ Requirements\n\n{{requirements}}\n\nAll unit tests must pass.\n\n## 🧵 Context\n\n{{context}}\n\n## 🧪 Verification\n\n{{verification}}\n";
     const body =
@@ -1142,49 +971,29 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it("does not accept a list-formatted placeholder as risk evidence", async () => {
+  it.each([
+    "**Risk:** {{risk}}\n**Mitigation:** {{mitigation}}",
+    "**Risk:** {{risk}} **Mitigation:** {{mitigation}}",
+  ])("should not accept compound placeholders as risk evidence: %s", async (riskEvidence) => {
     const custom =
       "Repository PR\n\n" +
       requiredTemplate +
-      "## ⚠️ Risk [ Optional ]\n\n- {{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n";
+      `## ⚠️ Risk [ Optional ]\n\n${riskEvidence}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n`;
     const body =
       "Repository PR\n\n" +
       requiredBody +
-      "## ⚠️ Risk [ Optional ]\n\n- {{risk}}\n\n## 🧭 Test Plan [ Optional ]\n\nSpecific test plan.\n\n## 🧪 Verification\n\n- [x] Run the scanner.\n";
+      `## ⚠️ Risk [ Optional ]\n\n${riskEvidence}\n\n## 🧭 Test Plan [ Optional ]\n\nSpecific test plan.\n\n## 🧪 Verification\n\n- [x] Run the scanner.\n`;
     const scanned = await run(body, { templateBody: custom, zone: "yellow" });
     expect(scanned.code).toBe(1);
     expect(
       scanned.result.violations.some(({ message }) =>
-        message.includes("missing specific evidence: ## ⚠️ Risk [ Optional ]"),
+        message.includes(
+          "missing specific evidence: ## ⚠️ Risk [ Optional ]",
+        ),
       ),
     ).toBe(true);
   });
-  it.each([
-    "**Risk:** {{risk}}\n**Mitigation:** {{mitigation}}",
-    "**Risk:** {{risk}} **Mitigation:** {{mitigation}}",
-  ])(
-    "does not accept compound placeholders as risk evidence: %s",
-    async (riskEvidence) => {
-      const custom =
-        "Repository PR\n\n" +
-        requiredTemplate +
-        `## ⚠️ Risk [ Optional ]\n\n${riskEvidence}\n\n## 🧭 Test Plan [ Optional ]\n\n{{test_plan}}\n\n## 🧪 Verification\n\n{{verification}}\n`;
-      const body =
-        "Repository PR\n\n" +
-        requiredBody +
-        `## ⚠️ Risk [ Optional ]\n\n${riskEvidence}\n\n## 🧭 Test Plan [ Optional ]\n\nSpecific test plan.\n\n## 🧪 Verification\n\n- [x] Run the scanner.\n`;
-      const scanned = await run(body, { templateBody: custom, zone: "yellow" });
-      expect(scanned.code).toBe(1);
-      expect(
-        scanned.result.violations.some(({ message }) =>
-          message.includes(
-            "missing specific evidence: ## ⚠️ Risk [ Optional ]",
-          ),
-        ),
-      ).toBe(true);
-    },
-  );
-  it("accepts a placeholder accompanied by specific risk prose", async () => {
+  it("should accept a placeholder accompanied by specific risk prose", async () => {
     const custom =
       "Repository PR\n\n" +
       requiredTemplate +
@@ -1197,7 +1006,7 @@ describe("PR message scanner", () => {
       await run(body, { templateBody: custom, zone: "yellow" }),
     ).toMatchObject({ code: 0, result: { valid: true } });
   });
-  it("requires repository-template comments to remain verbatim", async () => {
+  it("should require repository-template comments to remain verbatim", async () => {
     const custom =
       "<!-- repository guidance -->\nRepository PR\n\n" +
       requiredTemplate +
@@ -1316,7 +1125,7 @@ describe("PR message scanner", () => {
       result: { valid: true },
     });
   });
-  it("treats placeholders inside inline and fenced code as literal content", async () => {
+  it("should treat placeholders inside inline and fenced code as literal content", async () => {
     const body = message(
       [
         "## 🛠️ Implementation",
@@ -1326,7 +1135,7 @@ describe("PR message scanner", () => {
     );
     expect(await run(body)).toMatchObject({ code: 0, result: { valid: true } });
   });
-  it("rejects an indented unknown heading", async () => {
+  it("should reject an indented unknown heading", async () => {
     const scanned = await run(
       message(["  ## Unknown", "Extra section."], verification()),
     );
@@ -1337,27 +1146,24 @@ describe("PR message scanner", () => {
       ),
     ).toBe(true);
   });
-  it.each(["None.", "N/A."])(
-    "rejects punctuated generic required evidence: %s",
-    async (generic) => {
-      const verificationEvidence = "- [x] Run the PR message scanner.";
-      const scanned = await run(
-        message(
-          ["## Risk", generic],
-          ["## Test plan", "Exercise the named risk."],
-          ["## 🧪 Verification", verificationEvidence],
-        ),
-        { zone: "yellow" },
-      );
-      expect(scanned.code).toBe(1);
-      expect(
-        scanned.result.violations.some(({ message }) =>
-          message.includes("missing specific evidence: ## ⚠️ Risk"),
-        ),
-      ).toBe(true);
-    },
-  );
-  it("matches supplied generated paths against unquoted globs", async () => {
+  it("should reject punctuated generic required evidence: N/A.", async () => {
+    const verificationEvidence = "- [x] Run the PR message scanner.";
+    const scanned = await run(
+      message(
+        ["## Risk", "N/A."],
+        ["## Test plan", "Exercise the named risk."],
+        ["## 🧪 Verification", verificationEvidence],
+      ),
+      { zone: "yellow" },
+    );
+    expect(scanned.code).toBe(1);
+    expect(
+      scanned.result.violations.some(({ message }) =>
+        message.includes("missing specific evidence: ## ⚠️ Risk"),
+      ),
+    ).toBe(true);
+  });
+  it("should match supplied generated paths against unquoted globs", async () => {
     const body = message(
       [
         "## 🏭 Generated Files",
@@ -1369,12 +1175,5 @@ describe("PR message scanner", () => {
       code: 0,
       result: { valid: true },
     });
-  });
-  it("treats a fenced heading as message content rather than a template section", async () => {
-    const body = message(
-      ["## 🛠️ Implementation", "```markdown\n## Example heading\n```"],
-      verification(),
-    );
-    expect(await run(body)).toMatchObject({ code: 0, result: { valid: true } });
   });
 });

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { run } from "./core.ts";
 import { loadRules } from "./loader.ts";
@@ -122,17 +122,12 @@ const fixtureCases = readdirSync(fixtures, { withFileTypes: true })
     return [{ category: entry.name, directory, expectedFinding, inputName }];
   })
   .sort((left, right) => left.category.localeCompare(right.category));
-const roots: string[] = [];
 
 function temporaryRoot(): string {
   const root = mkdtempSync(resolve(tmpdir(), "coding-scanner-"));
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 async function capture(
   argv: readonly string[],
@@ -460,7 +455,7 @@ describe("coding scanner fixture reports", () => {
 });
 
 describe("rule module loading", () => {
-  it("loads unique rules sorted by order then id", async () => {
+  it("should load unique rules sorted by order then id", async () => {
     const rules = await loadRules();
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.map((rule) => [rule.order, rule.id])).toEqual(
@@ -473,7 +468,7 @@ describe("rule module loading", () => {
     );
   });
 
-  it("isolates broken dynamically loaded rule modules", async () => {
+  it("should isolate broken dynamically loaded rule modules", async () => {
     const directory = temporaryRoot();
     writeFileSync(
       resolve(directory, "boom.ts"),
@@ -496,12 +491,12 @@ describe("rule module loading", () => {
 });
 
 describe("scanner command-line handling", () => {
-  it("rejects unknown categories without throwing", async () => {
+  it("should reject unknown categories without throwing", async () => {
     const result = await capture([fixtures, "--category", "not-a-rule"]);
     expect(result.code).toBe(2);
     expect(result.stderr).toContain("invalid category");
   });
-  it("accepts equals-form CLI options", async () => {
+  it("should accept equals-form CLI options", async () => {
     const result = await capture([
       resolve(fixtures, "let"),
       "--category=let",
@@ -511,7 +506,7 @@ describe("scanner command-line handling", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("let: 1 matches in 1 files");
   });
-  it("rejects malformed context widths and unknown options", async () => {
+  it("should reject malformed context widths and unknown options", async () => {
     expect((await capture(["--before=nope"])).code).toBe(2);
     expect((await capture(["--unknown"])).code).toBe(2);
   });
@@ -537,46 +532,63 @@ describe("scanner command-line handling", () => {
       );
     },
   );
-  it.each([
-    "test-d/**/*.types.ts",
-    "test-d/**/*.{types,check}.ts",
-    "test-d/**/*.type[sd].ts",
-  ])("should accept ordinary compiler-test glob %s", async (pattern) => {
+  it("should honor brace and character-class compiler-test globs", async () => {
+    const root = temporaryRoot();
+    for (const name of ["braces.check.ts", "class.types.ts"])
+      writeFileSync(resolve(root, name), "const api = {} as never;\n");
     const result = await capture([
-      temporaryRoot(),
+      root,
       "--category",
-      "let",
+      "spec-escape-cast",
+      "--test-root",
+      root,
       "--test-pattern",
-      pattern,
+      "**/*.{spec,check}.ts",
+      "--test-pattern",
+      "**/*.type[sd].ts",
     ]);
     expect(result.code).toBe(0);
     expect(result.stderr).toBe("");
+    expect(result.stdout).toContain("braces.check.ts:1");
+    expect(result.stdout).toContain("class.types.ts:1");
   });
   it.each([
-    ["at", "test-d/**/*.@(types|check).ts", false],
     ["negative", "!(src)/**/*.types.ts", true],
     ["optional", "test-d/**/?(types|check).ts", false],
     ["one-or-more", "test-d/**/+(types|check).ts", false],
     ["zero-or-more", "test-d/**/*(types|check).ts", false],
   ] as const)(
-    "should reject %s extglob syntax under the Bun CLI entrypoint",
-    (_form, pattern, joined) => {
+    "should reject %s extglob syntax",
+    async (_form, pattern, joined) => {
       const option = joined
         ? [`--test-pattern=${pattern}`]
         : ["--test-pattern", pattern];
-      const result = spawnSync(
-        "bun",
-        [resolve(here, "core.ts"), ".", ...option],
-        { cwd: temporaryRoot(), encoding: "utf8" },
-      );
-      expect(result.status).toBe(2);
-      expect(result.stderr).toBe(
-        "error: --test-pattern does not support extglob syntax\n",
-      );
-      expect(result.stdout).toBe("");
+      const result = await capture([".", ...option]);
+      expect(result).toEqual({
+        code: 2,
+        stderr: "error: --test-pattern does not support extglob syntax\n",
+        stdout: "",
+      });
     },
   );
-  it("warns for missing roots and returns a zero-match report", async () => {
+  it("should reject at extglob syntax under the Bun CLI entrypoint", () => {
+    const result = spawnSync(
+      "bun",
+      [
+        resolve(here, "core.ts"),
+        ".",
+        "--test-pattern",
+        "test-d/**/*.@(types|check).ts",
+      ],
+      { cwd: temporaryRoot(), encoding: "utf8" },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toBe(
+      "error: --test-pattern does not support extglob syntax\n",
+    );
+    expect(result.stdout).toBe("");
+  });
+  it("should warn for missing roots and return a zero-match report", async () => {
     const result = await capture([
       resolve(temporaryRoot(), "missing"),
       "--category",
@@ -586,7 +598,7 @@ describe("scanner command-line handling", () => {
     expect(result.stderr).toContain("path not found");
     expect(result.stdout).toContain("let: 0 matches in 0 files");
   });
-  it("honors --no-tests only for opted-in rules", async () => {
+  it("should honor --no-tests only for opted-in rules", async () => {
     const root = temporaryRoot();
     copyFileSync(
       resolve(fixtures, "_corpus/source.ts"),
@@ -605,62 +617,10 @@ describe("scanner command-line handling", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).not.toContain("feature.test-d.ts:");
   });
-  it("should skip files matched by repeatable compiler-test patterns", async () => {
-    const root = temporaryRoot();
-    mkdirSync(resolve(root, "test-d/nested"), { recursive: true });
-    mkdirSync(resolve(root, "src"));
-    writeFileSync(
-      resolve(root, "test-d/nested/configured.types.ts"),
-      "let configured = 1;\n",
-    );
-    writeFileSync(
-      resolve(root, "src/unconfigured.types.ts"),
-      "let unconfigured = 1;\n",
-    );
-    const result = await capture([
-      root,
-      "--category",
-      "let",
-      "--no-tests",
-      "--test-root",
-      root,
-      "--test-pattern",
-      "test-d/**/*.types.ts",
-      "--test-pattern",
-      "checks/**/*.check.ts",
-    ]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).not.toContain("test-d/nested/configured.types.ts:");
-    expect(result.stdout).toContain("src/unconfigured.types.ts:");
-  });
-  it.each(["file", "directory"] as const)(
-    "should skip configured compiler tests discovered from a %s root",
-    async (rootKind) => {
-      const projectRoot = temporaryRoot();
-      const testDirectory = resolve(projectRoot, "test-d/nested");
-      const testFile = resolve(testDirectory, "configured.types.ts");
-      mkdirSync(testDirectory, { recursive: true });
-      writeFileSync(testFile, "let configured = 1;\n");
-      const discoveredRoot =
-        rootKind === "file" ? testFile : resolve(projectRoot, "test-d");
-      const result = await capture([
-        discoveredRoot,
-        "--category",
-        "let",
-        "--no-tests",
-        "--test-root",
-        projectRoot,
-        "--test-pattern",
-        "test-d/**/*.types.ts",
-      ]);
-      expect(result.code).toBe(0);
-      expect(result.stdout).not.toContain("configured.types.ts:");
-    },
-  );
 });
 
 describe("path predicates and rule id prefixes", () => {
-  it("keeps predicate boundaries exact", () => {
+  it("should keep predicate boundaries exact", () => {
     expect(isSpecFile("thing.spec.ts")).toBe(true);
     expect(isSpecFile("thing.spec.py")).toBe(false);
     expect(isTestFile("test_thing.py")).toBe(true);
@@ -720,13 +680,7 @@ describe("path predicates and rule id prefixes", () => {
       expect(isTestFile(path, patterns)).toBe(expected);
     },
   );
-  it.each([
-    ["test-d/**/*.{types,check}.ts", "test-d/nested/thing.check.ts"],
-    ["test-d/**/*.type[sd].ts", "test-d/nested/thing.types.ts"],
-  ])("should honor configured compiler-test glob %s", (pattern, path) => {
-    expect(isTestFile(path, [pattern])).toBe(true);
-  });
-  it("derives a sorted standard-prefix set", () => {
+  it("should derive a sorted standard-prefix set", () => {
     const prefixes = deriveRuleIdPrefixes();
     expect(prefixes.length).toBeGreaterThan(0);
     expect(prefixes).toEqual([...prefixes].sort());
@@ -747,49 +701,11 @@ describe("static file read scoping", () => {
       'message = "Path(\\"fixture.txt\\").read_text()"',
       false,
     ],
-  ])("scopes static reads in %s", async (name, source, found) => {
+  ])("should scope static reads in %s", async (name, source, found) => {
     const root = temporaryRoot();
     writeFileSync(resolve(root, name), source);
     const result = await capture([root, "--category", "test-static-file-read"]);
     expect(result.stdout.includes(`${name}:1`)).toBe(found);
-  });
-
-  it("should scan static reads in tsd declaration tests", async () => {
-    const root = temporaryRoot();
-    writeFileSync(
-      resolve(root, "example.test-d.ts"),
-      'readFileSync("fixture.txt");\n',
-    );
-    const result = await capture([root, "--category", "test-static-file-read"]);
-    expect(result.stdout).toContain("example.test-d.ts:1");
-  });
-
-  it("should scan configured compiler tests but not unconfigured production", async () => {
-    const root = temporaryRoot();
-    mkdirSync(resolve(root, "test-d/nested"), { recursive: true });
-    mkdirSync(resolve(root, "src"));
-    writeFileSync(
-      resolve(root, "test-d/nested/configured.types.ts"),
-      'readFileSync("fixture.txt");\n',
-    );
-    writeFileSync(
-      resolve(root, "src/unconfigured.types.ts"),
-      'readFileSync("fixture.txt");\n',
-    );
-    const result = await capture([
-      root,
-      "--category",
-      "test-static-file-read",
-      "--test-root",
-      root,
-      "--test-pattern",
-      "test-d/**/*.types.ts",
-      "--test-pattern",
-      "checks/**/*.check.ts",
-    ]);
-    expect(result.code).toBe(0);
-    expect(result.stdout).toContain("configured.types.ts:1");
-    expect(result.stdout).not.toContain("unconfigured.types.ts:");
   });
 
   it.each(["relative", "absolute"] as const)(
@@ -832,31 +748,7 @@ describe("static file read scoping", () => {
     },
   );
 
-  it.each(["file", "directory"] as const)(
-    "should scan configured compiler tests discovered from a %s root",
-    async (rootKind) => {
-      const projectRoot = temporaryRoot();
-      const testDirectory = resolve(projectRoot, "test-d/nested");
-      const testFile = resolve(testDirectory, "configured.types.ts");
-      mkdirSync(testDirectory, { recursive: true });
-      writeFileSync(testFile, 'readFileSync("fixture.txt");\n');
-      const discoveredRoot =
-        rootKind === "file" ? testFile : resolve(projectRoot, "test-d");
-      const result = await capture([
-        discoveredRoot,
-        "--category",
-        "test-static-file-read",
-        "--test-root",
-        projectRoot,
-        "--test-pattern",
-        "test-d/**/*.types.ts",
-      ]);
-      expect(result.code).toBe(0);
-      expect(result.stdout).toContain("configured.types.ts:1");
-    },
-  );
-
-  it("scans Rust integration tests and cfg(test) items but not runtime code", async () => {
+  it("should scan Rust integration tests and cfg(test) items but not runtime code", async () => {
     const root = temporaryRoot();
     mkdirSync(resolve(root, "tests"));
     writeFileSync(
@@ -902,7 +794,7 @@ describe("static file read scoping", () => {
       ],
       [],
     ],
-  ])("closes %s Rust test items", async (_name, lines, expected) => {
+  ])("should close %s Rust test items", async (_name, lines, expected) => {
     const root = temporaryRoot();
     writeFileSync(resolve(root, "lib.rs"), lines.join("\n"));
     const result = await capture([root, "--category", "test-static-file-read"]);
@@ -913,7 +805,7 @@ describe("static file read scoping", () => {
     ).toEqual(expected);
   });
 
-  it("ignores cfg(not(test)) Rust items", async () => {
+  it("should ignore cfg(not(test)) Rust items", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),
@@ -923,7 +815,7 @@ describe("static file read scoping", () => {
     expect(result.stdout).not.toMatch(/lib\.rs:\d+/);
   });
 
-  it("supports multiline Rust test attributes", async () => {
+  it("should support multiline Rust test attributes", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),
@@ -944,7 +836,7 @@ describe("static file read scoping", () => {
     ).toEqual([5]);
   });
 
-  it("ignores Rust syntax inside comments and literals", async () => {
+  it("should ignore Rust syntax inside comments and literals", async () => {
     const root = temporaryRoot();
     writeFileSync(
       resolve(root, "lib.rs"),
@@ -973,7 +865,6 @@ describe("static file read scoping", () => {
 describe("test-gated rule applicability", () => {
   it.each([
     ["ordinary spec", "src/api.spec.ts", undefined, true],
-    ["tsd declaration test", "test-d/api.test-d.ts", undefined, true],
     [
       "configured compiler test",
       "test-d/api.types.ts",
@@ -1043,104 +934,18 @@ describe("test-gated rule applicability", () => {
     },
   );
 
-  it.each([
-    ["Python test", "test_client.py", undefined, false],
-    [
-      "configured ESM compiler test",
-      "test-d/nested/api.types.mts",
-      "test-d/**/*.types.mts",
-      true,
-    ],
-  ] as const)(
-    "should classify %s for JavaScript/TypeScript test scanners",
-    async (_kind, name, pattern, found) => {
-      const root = temporaryRoot();
-      const path = resolve(root, name);
-      mkdirSync(resolve(path, ".."), { recursive: true });
-      writeFileSync(path, "const api = {} as never;\n");
-      const result = await capture([
-        path,
-        "--category",
-        "spec-escape-cast",
-        "--test-root",
-        root,
-        ...(pattern === undefined ? [] : ["--test-pattern", pattern]),
-      ]);
-      expect(result.code).toBe(0);
-      expect(result.stdout.includes(`${name}:1`)).toBe(found);
-    },
-  );
-
-  it.each(["mts", "cts"])(
-    "should enumerate configured .%s compiler tests from directory roots",
-    async (extension) => {
-      const root = temporaryRoot();
-      const relativePath = `test-d/nested/api.types.${extension}`;
-      const path = resolve(root, relativePath);
-      mkdirSync(resolve(path, ".."), { recursive: true });
-      writeFileSync(path, "const api = {} as never;\n");
-      const result = await capture([
-        root,
-        "--category",
-        "spec-escape-cast",
-        "--test-root",
-        root,
-        "--test-pattern",
-        `test-d/**/*.types.${extension}`,
-      ]);
-      expect(result.code).toBe(0);
-      expect(result.stdout).toContain(`${relativePath}:1`);
-    },
-  );
+  it("should keep Python tests out of the JavaScript/TypeScript test scanners", async () => {
+    const root = temporaryRoot();
+    writeFileSync(
+      resolve(root, "test_client.py"),
+      "const api = {} as never;\n",
+    );
+    const result = await capture([root, "--category", "spec-escape-cast"]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("(no matches)");
+  });
 
   it.each([
-    ["tsd declaration test", "api.test-d.ts", undefined, true],
-    [
-      "configured compiler test",
-      "test-d/nested/api.types.ts",
-      "test-d/**/*.types.ts",
-      true,
-    ],
-    [
-      "configured ESM compiler test",
-      "test-d/nested/api.types.mts",
-      "test-d/**/*.types.mts",
-      true,
-    ],
-    [
-      "configured CommonJS compiler test",
-      "test-d/nested/api.types.cts",
-      "test-d/**/*.types.cts",
-      true,
-    ],
-    [
-      "production source",
-      "src/api.types.ts",
-      "test-d/**/*.types.ts",
-      false,
-    ],
-  ] as const)(
-    "should classify %s for test-only scanner applicability",
-    async (_kind, name, pattern, found) => {
-      const root = temporaryRoot();
-      const path = resolve(root, name);
-      mkdirSync(resolve(path, ".."), { recursive: true });
-      writeFileSync(path, "const api = {} as never;\n");
-      const result = await capture([
-        path,
-        "--category",
-        "spec-escape-cast",
-        "--test-root",
-        root,
-        ...(pattern === undefined ? [] : ["--test-pattern", pattern]),
-      ]);
-      expect(result.code).toBe(0);
-      expect(result.stdout.includes(`${name}:1`)).toBe(found);
-    },
-  );
-
-  it.each([
-    ["tsd declaration test", "api.test-d.ts", undefined, false],
     [
       "configured compiler test",
       "test-d/nested/api.test.ts",

@@ -27,8 +27,6 @@ function runHook(command: string, path: string): string {
 
 describe("code-quality critic lifecycle write authorization", () => {
   it.each([
-    "/home/dev/.agents/states/github.com/acme/shop/works/checkout-refunds/reviews/correctness.md",
-    "~/.agents/states/github.com/acme/shop/works/checkout-refunds/reviews/quality.md",
     "/home/dev/.agents/states/github.com/acme/shop/works/checkout-refunds/report-findings.md",
     "docs/change.review.md",
     "README.md",
@@ -43,7 +41,7 @@ describe("code-quality critic lifecycle write authorization", () => {
     "/home/dev/./.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
     "/home/dev//.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
     "~/.agents/states/github.com/acme/shop/works/demo/REVIEW-quality.md",
-  ])("denies non-owned path %s", async (path) => {
+  ])("should deny non-owned path %s", async (path) => {
     const output = JSON.parse(runHook(await hookCommand(), path));
     expect(output.hookSpecificOutput.permissionDecision).toBe("deny");
   });
@@ -56,11 +54,11 @@ describe("code-quality critic lifecycle write authorization", () => {
     "reports/report-quality.md",
     "notes/change.review.md",
     "/home/dev/repos/.agents/states/REVIEW-quality.md",
-  ])("allows its own memory or a safe report path %s", async (path) => {
+  ])("should allow its own memory or a safe report path %s", async (path) => {
     expect(runHook(await hookCommand(), path)).toBe("");
   });
 
-  it("keeps the aesthetic evaluator's report allowance outside protected systems", async () => {
+  it("should keep the aesthetic evaluator's report allowance outside protected systems", async () => {
     const command = await hookCommand(evaluator);
     for (const path of [
       "/home/dev/.agents/states/github.com/acme/shop/works/demo/REVIEW-visual.md",

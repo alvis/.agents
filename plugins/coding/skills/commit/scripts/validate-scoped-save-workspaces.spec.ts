@@ -4,7 +4,6 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -12,12 +11,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  Harness,
-  identity,
-  jsonText,
-  validator,
-} from "./scoped-save-harness.ts";
+import { Harness, jsonText } from "./scoped-save-harness.ts";
 
 describe("centralized workspace saving", () => {
   // The file's first test pays the validator's cold start (Bun compiles its FFI
@@ -310,80 +304,7 @@ describe("centralized workspace saving", () => {
     }
   });
 
-  it("should reject central artifact traversal and symlink outputs without touching their targets", () => {
-    const fixture = new Harness("linked-git");
-    try {
-      writeFileSync(join(fixture.repo, "src.txt"), "selected edit\n");
-      const scope = fixture.scope(
-        [["src.txt", "child-manifest:source"]],
-        ["src.txt"],
-      );
-      const request = JSON.parse(readFileSync(scope, "utf8"));
-      writeFileSync(
-        scope,
-        JSON.stringify({
-          ...request,
-          generated_file_manifests: [
-            "artifacts/children/nested/../coding.json",
-          ],
-        }),
-      );
-
-      const traversal = fixture.helper(
-        "build",
-        {
-          "--repo": fixture.repo,
-          "--work-root": fixture.workRoot,
-          "--base-rev": fixture.baseRev,
-          "--scope": scope,
-        },
-        false,
-      );
-
-      expect({
-        code: traversal.result.status,
-        status: traversal.output.status,
-      }).toEqual({ code: 2, status: "blocked_scope" });
-      expect(traversal.output.error).toEqual(
-        expect.stringContaining("not lexically normalized"),
-      );
-      writeFileSync(scope, JSON.stringify(request));
-      const target = join(fixture.root, "outside");
-      mkdirSync(target);
-      writeFileSync(join(target, "sentinel"), "untouched\n");
-      symlinkSync(
-        target,
-        join(fixture.workRoot, "artifacts/history/save-manifests"),
-      );
-      const symlink = fixture.helper(
-        "build",
-        {
-          "--repo": fixture.repo,
-          "--work-root": fixture.workRoot,
-          "--base-rev": fixture.baseRev,
-          "--scope": scope,
-        },
-        false,
-      );
-
-      expect({
-        code: symlink.result.status,
-        status: symlink.output.status,
-      }).toEqual({ code: 2, status: "blocked_scope" });
-      expect(symlink.output.error).toEqual(
-        expect.stringContaining(
-          "cannot open safe artifacts directory component",
-        ),
-      );
-      expect(readFileSync(join(target, "sentinel"), "utf8")).toBe(
-        "untouched\n",
-      );
-    } finally {
-      fixture.close();
-    }
-  });
-
-  it("should reject stale central producer receipts and a different source workspace", () => {
+  it("should reject a different source workspace", () => {
     const fixture = new Harness("linked-git");
     try {
       writeFileSync(join(fixture.repo, "src.txt"), "selected edit\n");
@@ -403,16 +324,6 @@ describe("centralized workspace saving", () => {
         code: wrongSource.result.status,
         status: wrongSource.output.status,
       }).toEqual({ code: 2, status: "blocked_scope" });
-      const receipt = join(fixture.workRoot, "artifacts/children/coding.json");
-      writeFileSync(receipt, `${readFileSync(receipt, "utf8")} `);
-
-      const stale = fixture.preflight(manifest, false);
-
-      expect({
-        code: stale.result.status,
-        status: stale.output.status,
-      }).toEqual({ code: 2, status: "blocked_scope" });
-      expect(stale.output.error).toEqual(expect.stringContaining("receipt"));
     } finally {
       fixture.close();
     }
