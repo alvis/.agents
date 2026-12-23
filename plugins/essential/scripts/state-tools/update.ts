@@ -690,7 +690,8 @@ function openCall(root: string, input: StateUpdateInput, deps: UpdateDeps): Call
 
   if (input.ops.length === 0) throw new Halt({ status: "refused", text: "refused · no ops" });
 
-  if (input.ops.length > OP_LIMIT) {
+  // a phase move adds its own ops to the caller's, which staging them has already counted
+  if (input.ops.length > OP_LIMIT && deps.lifecycle !== true) {
     throw new Halt({ status: "refused", text: `refused · ${input.ops.length} ops; a call carries at most ${OP_LIMIT}` });
   }
 
@@ -1233,14 +1234,24 @@ function intentState(call: Call, stream: Draft, op: IntentOp, index: number): In
  */
 function eventRef(call: Call, revision: unknown): string {
   const at = (typeof revision === "number" ? revision : 0) + 1;
-  const pattern = new RegExp(`#event-${at}-(\\d+)\\b`, "g");
-  const journals = new Set([
-    ...call.session.documents(call.scope).filter((path) => kindForPath(path) === "journal"),
-    ...[...call.drafts.values()].filter((draft) => draft.kind === "journal").map((draft) => draft.path),
-  ]);
-  const taken = [...journals].flatMap((path) => [...(call.drafts.get(path)?.source ?? call.session.content(path) ?? "").matchAll(pattern)].map((match) => Number(match[1])));
 
-  return `event-${at}-${Math.max(0, ...taken) + 1}`;
+  return `event-${at}-${nextEventSequence(call.session, call.scope, at, new Map([...call.drafts.values()].map((draft) => [draft.path, draft.source])))}`;
+}
+
+/**
+ * numbers a revision's next event after those every journal file of the stream holds, since a full journal continues in another file
+ * @param session the open state root
+ * @param scope the stream's folder
+ * @param revision the revision the event carries
+ * @param changed path → source of each document the write has already changed, read in place of the one on disk
+ * @returns the sequence
+ */
+export function nextEventSequence(session: Pick<StateSession, "documents" | "content">, scope: string, revision: number, changed: ReadonlyMap<string, string> = new Map()): number {
+  const pattern = new RegExp(`#event-${revision}-(\\d+)\\b`, "g");
+  const journals = [...new Set([...session.documents(scope), ...changed.keys()])].filter((path) => kindForPath(path) === "journal");
+  const taken = journals.flatMap((path) => [...(changed.get(path) ?? session.content(path) ?? "").matchAll(pattern)].map((match) => Number(match[1])));
+
+  return Math.max(0, ...taken) + 1;
 }
 
 /**

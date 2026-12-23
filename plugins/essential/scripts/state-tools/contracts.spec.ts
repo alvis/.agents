@@ -20,6 +20,7 @@ const REFERRED: Readonly<Record<string, Published>> = {
   items: { ...FIND, ...READ },
   read: { ...FIND, ...READ },
   pullRequests: { submission: published(streamSchema).submission ?? {} },
+  ops: published(updateSchema),
 };
 
 /**

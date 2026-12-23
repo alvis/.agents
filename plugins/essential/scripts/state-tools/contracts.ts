@@ -367,10 +367,12 @@ const allowed: Record<(typeof STREAM_ACTIONS)[number], string[]> = {
   lease: ["op", "takeover"],
   checkpoint: ["op", "reason", "eventId", "generation", "files"],
   handover: ["summary", "next", "skip"],
-  submit: ["summary", "next", "submission", "blockedOn"],
+  submit: ["summary", "next", "ops", "submission", "blockedOn"],
   complete: [
     "summary",
     "next",
+    "ops",
+    "submission",
     "blockedOn",
     "landing",
     "promotion",
@@ -426,7 +428,8 @@ export const streamSchema = z
       .optional(),
     takeover: flag(taken("takeover", "take an expired lease, only when the user asked")),
     blockedOn: text(taken("blockedOn", "the wait or blocker that remains")).optional(),
-    submission: submission.describe(taken("submission", "required")).optional(),
+    ops: updateSchema.shape.ops.unwrap().meta({ description: taken("ops", "applied first, in the same write"), notation: "[as in state_update]" }).optional(),
+    submission: submission.describe(taken("submission", "required, by complete only when never submitted")).optional(),
     landing: completion.landing.meta({ description: taken("landing", "evidence links, required"), examples: [["state/001-evidence.mdcx#ev-tests"]] }).optional(),
     promotion: completion.promotion.describe(taken("promotion", "required")).optional(),
     pullRequests: submission.options[0].shape.pullRequests
