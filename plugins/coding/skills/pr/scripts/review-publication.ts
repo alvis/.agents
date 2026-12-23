@@ -374,7 +374,7 @@ const PROTECTED_GRAPHQL_PATTERN =
 const MAX_GH_CANDIDATES = 8;
 
 const modulePath = fileURLToPath(import.meta.url);
-const defaultPluginRoot = resolve(dirname(modulePath), "../../../..");
+const defaultPluginRoot = resolve(dirname(modulePath), "../../..");
 const templateDirectory = resolve(dirname(modulePath), "../templates");
 
 /**
