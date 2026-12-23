@@ -480,6 +480,12 @@ describe("review publication shell guard", () => {
     ).not.toBe("allow");
   });
 
+  it("should recognize its own publisher when no plugin root is given", () => {
+    const publisher = `bun '${contractPath}' publish --approval '/tmp/approved review.json'`;
+
+    expect(classifyReviewPublicationCommand(publisher).decision).toBe("allow");
+  });
+
   it.each(harnessCases)(
     "should emit a $harness denial before a shell transport can write",
     ({ harness, tool, field, roots }) => {
