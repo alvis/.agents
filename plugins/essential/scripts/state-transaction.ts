@@ -80,6 +80,11 @@ export interface StateTransaction {
   readonly writer?: StateWriter;
   /** state-root-relative path → the {@link StagedWrite.expected} digest its write verifies */
   readonly expected?: ReadonlyMap<string, string>;
+  /**
+   * the stream's documents as {@link scopeFiles} lists them, from a caller that already listed them and knows no other
+   * session wrote since; the check lists the folders itself without it, one request per folder on a network volume
+   */
+  readonly listed?: readonly string[];
 }
 
 /** how a transaction ended */
@@ -148,11 +153,11 @@ function placementIssues(path: string, workId: string): StateIssue[] {
 
 /**
  * validates a staged set against the whole stream it overlays, without writing anything
- * @param transaction work directory and staged documents
+ * @param transaction work directory, staged documents, and the stream's listing when the caller holds one
  * @returns the refusal, or undefined when the set may be committed
  */
 export function checkStateTransaction(
-  transaction: Pick<StateTransaction, "workDirectory" | "documents">,
+  transaction: Pick<StateTransaction, "workDirectory" | "documents" | "listed">,
 ): TransactionRefusal | undefined {
   const workDirectory = realpathSync(transaction.workDirectory);
   const stateRoot = dirname(dirname(workDirectory));
@@ -185,7 +190,7 @@ export function checkStateTransaction(
   // the stream's unstaged documents link into the staged ones, so the check loads them all
   const entries = [
     ...new Set([
-      ...scopeFiles(stateRoot, stream).entries.filter(
+      ...(transaction.listed ?? scopeFiles(stateRoot, stream).entries).filter(
         (path) => legacyStream || !isLegacyStatePath(path),
       ),
       ...paths,

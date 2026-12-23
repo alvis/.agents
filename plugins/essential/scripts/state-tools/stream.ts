@@ -31,7 +31,7 @@ import type { ProjectionOutcome } from "./plan-projection.ts";
 import type { TaskNode } from "./presets.ts";
 import type { ParkCapabilities, UnparkCapabilities } from "./park.ts";
 import type { LeaseOutcome } from "./stream-lease.ts";
-import type { Caller, LeaseAccess, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
+import type { Caller, LeaseAccess, LeaseGrant, NodeInput, StagedUpdate, StateUpdateResult, StateValue, UpdateOp } from "./update.ts";
 
 /** the actions of `state_stream`, in the order a refusal of an unknown one lists them */
 export const STREAM_ACTIONS = ["open", "resume", "status", "lease", "check-plan", "approve-plan", "checkpoint", "handover", "submit", "complete", "reopen", "publish", "park", "unpark", "check", "archive"] as const;
@@ -602,10 +602,11 @@ export function updateUnderLease(session: StreamSession, write: (lease: LeaseAcc
   let taken: { readonly call: Call; readonly held: Held } | undefined;
   let result: StateUpdateResult;
   let note: ReturnType<typeof journalTaken>;
+  const markTaken = (grant: LeaseGrant): LeaseGrant => (taken === undefined || grant.status === "lost" ? grant : { ...grant, isTaken: true });
 
   try {
     result = write({
-      ...lease,
+      renew: (workId) => markTaken(lease.renew(workId)),
       status(workId) {
         if (session.caller.role === "main" && session.leases.tokenFor(workId, directory(workId)) === undefined) {
           const call: Call = { session, input: { action: "lease" }, workId, work: directory(workId), deps: {}, notes: [], unused: false };
@@ -620,7 +621,7 @@ export function updateUnderLease(session: StreamSession, write: (lease: LeaseAcc
           taken = { call, held };
         }
 
-        return lease.status(workId);
+        return markTaken(lease.status(workId));
       },
     });
   } finally {

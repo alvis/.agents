@@ -16,6 +16,7 @@ import { newStreamSession, PLAN_PREVIEW_HINT, stateStream, updateUnderLease } fr
 
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { StreamDeps, StreamInput, StreamSession } from "./stream.ts";
+import type { LeaseGrant } from "./update.ts";
 
 const NOW = new Date("2026-12-14T10:00:00Z");
 const LATER = new Date("2026-12-14T12:00:00Z");
@@ -2174,6 +2175,23 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     const tree = createStateTree();
 
     expect(stateStream(liveOn(tree.root, "session-a"), { ...input, stream: WORK }).status).toBe("ok");
+  });
+
+  it("should mark a lease as taken only for the update that took it", () => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+    const grants: LeaseGrant[] = [];
+    const update = (): ReturnType<typeof updateUnderLease> =>
+      updateUnderLease(session, (lease) => {
+        grants.push(lease.status(WORK), lease.renew(WORK));
+
+        return { status: "ok", text: "ok" };
+      });
+
+    update();
+    update();
+
+    expect(grants.map((grant) => grant.status === "held" && grant.isTaken === true)).toEqual([true, true, false, false]);
   });
 
   it("should journal a lease it took back even when the update then throws", () => {
