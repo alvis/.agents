@@ -180,6 +180,22 @@ if [[ "$harness" == claude ]]; then
   candidates=$(jq -er --arg key "$plugin_name@$marketplace" '
     [.plugins[$key][]?.installPath | select(type == "string")] | unique[]
   ' "$registry" 2>/dev/null) || exit 1
+  # Claude Code runs the plugins of a marketplace added by its local folder, or
+  # by its catalog file there, from that folder, while the copy its registry
+  # records stays as it was at install
+  folder=$(jq -er --arg name "$marketplace" '
+    .[$name] | select(.source.source == "directory" or .source.source == "file") | .installLocation | strings
+  ' "$claude_home/plugins/known_marketplaces.json" 2>/dev/null) || folder=
+  if [[ -n "$folder" ]]; then
+    # a source is relative to the folder when it is . or starts with ./, and to
+    # the catalog's plugin root otherwise
+    plugin_source=$(jq -er --arg name "$plugin_name" '
+      (.metadata.pluginRoot // ".") as $base |
+      [.plugins[] | select(.name == $name) | .source | strings] | if length == 1 then .[0] else empty end |
+      if . == "." or startswith("./") then . else "\($base)/\(.)" end
+    ' "$folder/.claude-plugin/marketplace.json" 2>/dev/null) || plugin_source=
+    [[ -z "$plugin_source" ]] || emit_plugin_root "$folder/$plugin_source" "$@" || true
+  fi
   resolved=
   while IFS= read -r candidate; do
     [[ "$candidate" != *$'\n'* ]] || exit 1

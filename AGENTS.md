@@ -14,7 +14,7 @@ Give every fact one authoritative file. A second mention links to that authority
 
 Do not hard-wrap prose: every paragraph occupies one source line. Within a plugin, relative file references stay inside that plugin; name a cross-plugin file as `<plugin>:<path-within-plugin>` instead of escaping through `../` or spelling a repository-relative `plugins/<plugin>/...` path.
 
-A plugin may load or execute scripts only inside itself or a declared dependency. Resolve a dependency with the invoking plugin's `scripts/plugin-root <plugin>` projection; never infer sibling or cache layouts in a hook. [`ADR-5`](docs/architecture/decisions/harness/adr-5-install-record-plugin-resolution.md) owns the accepted resolver design and its single duplication exception.
+A plugin may load or execute scripts only inside itself or a declared dependency. Resolve a dependency with the invoking plugin's `scripts/plugin-root <plugin>` projection; never infer sibling or cache layouts in a hook. [`ADR-6`](docs/architecture/decisions/harness/adr-6-running-copy-plugin-resolution.md) owns the accepted resolver design and its single duplication exception.
 
 ## Route the task
 

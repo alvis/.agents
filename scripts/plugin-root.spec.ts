@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { projectPluginRoot } from "./plugin-root-projection.ts";
 
@@ -504,6 +504,111 @@ describe("installed plugin root resolution", () => {
       stdout: "",
       stderr: "",
     });
+  });
+});
+
+describe("Claude local marketplace resolution", () => {
+  /** what differs from a plugin installed from a marketplace folder that still offers it */
+  interface ClaudeInstall {
+    readonly source?: Readonly<Record<string, string>>;
+    readonly catalog?: Readonly<Record<string, unknown>>;
+    readonly isInstalled?: boolean;
+  }
+
+  /** the folder's plugin, the copy recorded at install, and the environment the resolver runs in */
+  interface ClaudeLayout {
+    readonly live: string;
+    readonly recorded: string;
+    readonly environment: Readonly<Record<string, string>>;
+  }
+
+  /**
+   * lays out a marketplace folder, the copy Claude Code recorded at install, and a plugin of another marketplace that needs it
+   * @param root empty directory that holds the layout
+   * @param install what differs from the ordinary installation
+   * @returns the folder's plugin, the recorded copy, and the environment the resolver runs in
+   */
+  function installClaude(root: string, install: ClaudeInstall = {}): ClaudeLayout {
+    const marketplace = join(root, "alvis");
+    const configuration = join(root, "configuration");
+    const live = createPlugin(join(marketplace, "plugins/essential"), "essential", "claude");
+    const recorded = createPlugin(join(configuration, "plugins/cache/alvis/essential/1.0.0"), "essential", "claude");
+    const core = declareDependencies(join(root, "downstream/plugins/core"), [{ name: "essential", marketplace: "alvis" }]);
+
+    createPlugin(join(marketplace, "plugins/coding"), "coding", "claude");
+    mkdirSync(join(marketplace, ".claude-plugin"), { recursive: true });
+    writeFileSync(
+      join(marketplace, ".claude-plugin/marketplace.json"),
+      JSON.stringify({ name: "alvis", plugins: [{ name: "essential", source: "./plugins/essential" }], ...install.catalog }),
+    );
+    writeFileSync(
+      join(configuration, "plugins/installed_plugins.json"),
+      JSON.stringify({ plugins: install.isInstalled === false ? {} : { "essential@alvis": [{ installPath: recorded }] } }),
+    );
+    writeFileSync(
+      join(configuration, "plugins/known_marketplaces.json"),
+      JSON.stringify({ alvis: { source: install.source ?? { source: "directory", path: marketplace }, installLocation: marketplace } }),
+    );
+
+    return { live, recorded, environment: { CLAUDE_CONFIG_DIR: configuration, CLAUDE_PLUGIN_ROOT: core } };
+  }
+
+  it.each<[string, ClaudeInstall]>([
+    ["the marketplace was added by its folder", {}],
+    ["the marketplace was added by its catalog file", { source: { source: "file", path: "/alvis/.claude-plugin/marketplace.json" } }],
+    ["the catalog names the plugin below its plugin root", { catalog: { metadata: { pluginRoot: "./plugins" }, plugins: [{ name: "essential", source: "essential" }] } }],
+    ["the catalog has a plugin root but names the plugin's whole path", { catalog: { metadata: { pluginRoot: "./plugins" } } }],
+  ])("should resolve a plugin from its marketplace's folder, not the copy recorded at install, when %s", (_case, install) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plugin-root-claude-local-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const { live, environment } = installClaude(root, install);
+
+    expect(runResolver("essential", environment)).toMatchObject({ status: 0, stdout: `${live}\n`, stderr: "" });
+  });
+
+  it("should resolve a plugin that is the marketplace's folder itself, whatever the catalog's plugin root", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plugin-root-claude-whole-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const { live, environment } = installClaude(root, { catalog: { metadata: { pluginRoot: "./plugins" }, plugins: [{ name: "essential", source: "." }] } });
+    const folder = createPlugin(resolve(live, "../.."), "essential", "claude");
+
+    expect(runResolver("essential", environment)).toMatchObject({ status: 0, stdout: `${folder}\n`, stderr: "" });
+  });
+
+  it("should run a resource of the marketplace's folder with its arguments", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plugin-root-claude-exec-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const { live, environment } = installClaude(root);
+
+    mkdirSync(join(live, "scripts"));
+    writeFileSync(join(live, "scripts/echo.ts"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
+
+    const result = spawnSync("/bin/bash", [resolver, "essential", "--exec", "scripts/echo.ts", "two words", "SessionStart"], {
+      encoding: "utf8",
+      env: { ...cleanEnvironment(), ...environment },
+    });
+
+    expect(result).toMatchObject({ status: 0, stdout: JSON.stringify(["two words", "SessionStart"]) });
+  });
+
+  it.each<[string, ClaudeInstall]>([
+    ["the marketplace was added from GitHub", { source: { source: "github", repo: "alvis/.agents" } }],
+    ["the folder no longer lists the plugin", { catalog: { plugins: [] } }],
+    ["the listed folder holds another plugin", { catalog: { plugins: [{ name: "essential", source: "./plugins/coding" }] } }],
+  ])("should resolve the recorded copy when %s", (_case, install) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plugin-root-claude-recorded-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const { recorded, environment } = installClaude(root, install);
+
+    expect(runResolver("essential", environment)).toMatchObject({ status: 0, stdout: `${recorded}\n`, stderr: "" });
+  });
+
+  it("should not resolve a plugin the folder offers but Claude Code has not installed", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plugin-root-claude-uninstalled-")));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const { environment } = installClaude(root, { isInstalled: false });
+
+    expect(runResolver("essential", environment)).toMatchObject({ status: 1, stdout: "", stderr: "" });
   });
 });
 
