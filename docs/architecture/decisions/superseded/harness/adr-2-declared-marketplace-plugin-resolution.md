@@ -1,6 +1,6 @@
 > **Status:** Superseded
 >
-> **Superseded by:** [ADR-5 — Resolve installed plugins from their declared marketplace through harness install records](../../harness/adr-5-install-record-plugin-resolution.md)
+> **Superseded by:** [ADR-5 — Resolve installed plugins from their declared marketplace through harness install records](adr-5-install-record-plugin-resolution.md)
 >
 > **What changed:** Partial change: under Grok Build the resolver now finds a dependency through Grok Build 2.0's installed-plugin registry, selecting the one copy installed from the invoking plugin's own marketplace source and honoring a declared marketplace only when it names that marketplace, and it checks only `.claude-plugin/plugin.json` as Grok Build's harness manifest; plugins Grok Build loads from Claude Code keep the source-layout and cache rules, and everything else is unchanged.
 

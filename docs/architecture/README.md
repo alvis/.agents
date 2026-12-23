@@ -14,4 +14,4 @@
 | --- | --- |
 | [ADR-3: Keep work state in the home directory, keyed by the repository remote](decisions/state/adr-3-home-state-root.md) | Accepted |
 | [ADR-4: Reach MDCX work state only through four MCP tools](decisions/state/adr-4-state-tools.md) | Accepted |
-| [ADR-5: Resolve installed plugins from their declared marketplace through harness install records](decisions/harness/adr-5-install-record-plugin-resolution.md) | Accepted |
+| [ADR-6: Resolve installed plugins from their declared marketplace, in the copy each harness runs](decisions/harness/adr-6-running-copy-plugin-resolution.md) | Accepted |

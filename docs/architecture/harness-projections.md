@@ -44,9 +44,9 @@ Native static `SessionStart` payload commands derive from [`nativePayloadCommand
 
 ## Installed dependency resolution
 
-Native hooks execute only plugin-local scripts or scripts in declared dependencies. Each plugin carries a generated `scripts/plugin-root` projection from the canonical root `scripts/plugin-root`; [ADR-5](decisions/harness/adr-5-install-record-plugin-resolution.md) owns why this resolver is the single permitted duplicated executable.
+Native hooks execute only plugin-local scripts or scripts in declared dependencies. Each plugin carries a generated `scripts/plugin-root` projection from the canonical root `scripts/plugin-root`; [ADR-6](decisions/harness/adr-6-running-copy-plugin-resolution.md) owns why this resolver is the single permitted duplicated executable.
 
-The resolver takes one plugin name and returns that plugin's canonical installed root. The lookup targets the marketplace that the invoking plugin's manifest declares for that dependency, or the invoking plugin's own marketplace otherwise. Claude Code uses its installed-plugin registry, Codex uses the target marketplace cache with ambiguity rejection, and Grok Build reads `${GROK_HOME:-~/.grok}/installed-plugins/registry.json` for the same marketplace only. Every candidate is verified against its harness manifest, and an absent or ambiguous dependency exits 1 with empty stdout.
+The resolver takes one plugin name and returns that plugin's canonical installed root. The lookup targets the marketplace that the invoking plugin's manifest declares for that dependency, or the invoking plugin's own marketplace otherwise. Claude Code uses its installed-plugin registry, or the marketplace's own folder when the marketplace is a local one; Codex uses the target marketplace cache with ambiguity rejection, and Grok Build reads `${GROK_HOME:-~/.grok}/installed-plugins/registry.json` for the same marketplace only. Every candidate is verified against its harness manifest, and an absent or ambiguous dependency exits 1 with empty stdout.
 
 ## State tools and guard
 
