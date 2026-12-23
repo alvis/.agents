@@ -10,7 +10,7 @@ import { LegacyStream, runOwnerAction } from "../state-checkpoint.ts";
 import { decodeDocument, describeIssue, entitiesOf } from "../state-codec.ts";
 import { publishRetrospective } from "../state-journals.ts";
 import { CompletionAttributes, stream as streamModel } from "../state-model/stream.ts";
-import { checkStateTransaction, commitStateTransaction } from "../state-transaction.ts";
+import { ACTORS, attempt, checkStateTransaction, commitStateTransaction, stateWriter } from "../state-transaction.ts";
 import { ARCHIVE_DAYS, progressDate } from "./ages.ts";
 import { approvalRecordDirectory, checkApprovalSource, consumeApproval } from "./approval-record.ts";
 import { citingNodes } from "./backlinks.ts";
@@ -335,7 +335,7 @@ function open(call: Call): StreamResult {
 }
 
 /**
- * writes the documents a new stream starts with
+ * writes the documents a new stream starts with, and the state root's actors when no stream has created them
  * @param call the call
  * @returns the paths written, one per line, or a refusal
  */
@@ -345,21 +345,40 @@ function bootstrap(call: Call): StreamResult {
 
   if (token === undefined) return { status: "lease_lost", text: `lease_lost · ${describeLoss(workId, { status: "free" })}` };
 
-  const documents = bootstrapDocuments({
-    workId,
-    writtenUnder: stateContractRevision(),
-    timestamp: stampOf(call),
-  }).filter((document) => !existsSync(join(session.root, document.path)));
+  const missing = new Map(
+    bootstrapDocuments({
+      workId,
+      writtenUnder: stateContractRevision(),
+      timestamp: stampOf(call),
+    })
+      .filter((document) => !existsSync(join(session.root, document.path)))
+      .map((document) => [document.path, document.content]),
+  );
+  const actors = missing.get(ACTORS);
+  const created: string[] = [];
+
+  // every stream shares the actors, so they are created outside this stream's transaction, whose rollback could not remove them
+  if (actors !== undefined) {
+    const result = attempt((deps.writer ?? stateWriter)(work, token), { path: ACTORS, content: actors, expected: "none" });
+
+    // stale: another stream created them first, and its file stays
+    if (result.status !== "written" && result.status !== "stale") return { status: "failed", text: `failed · bootstrap of ${workId} wrote nothing: ${result.detail}` };
+
+    if (result.status === "written") created.push(ACTORS);
+
+    missing.delete(ACTORS);
+  }
+
   const outcome = commitStateTransaction({
     workDirectory: work,
     token,
-    documents: new Map(documents.map((document) => [document.path, document.content])),
+    documents: missing,
     ...(deps.writer === undefined ? {} : { writer: deps.writer(work, token) }),
   });
 
-  if (outcome.status !== "committed") return { status: "failed", text: `failed · bootstrap of ${workId} wrote nothing: ${JSON.stringify(outcome)}` };
+  if (outcome.status !== "committed") return { status: "failed", text: `failed · bootstrap of ${workId} wrote ${created.length > 0 ? `only ${ACTORS}` : "nothing"}: ${JSON.stringify(outcome)}` };
 
-  return { status: "ok", text: outcome.written.join("\n") };
+  return { status: "ok", text: [...created, ...outcome.written].join("\n") };
 }
 
 /**

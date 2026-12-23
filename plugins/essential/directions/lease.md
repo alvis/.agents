@@ -17,11 +17,11 @@ After acquisition and any required bootstrap, register the exact runtime session
 ## First-use work-memory bootstrap
 
 <bootstrap>
-After the main agent completes [establish-work-stream.md](establish-work-stream.md) and the resolver returns `resolved`, it calls `state_stream` `open` with the selected ID before delegating or creating any other work artifact. One call takes the lease and creates whichever of `state/working.mdcx`, `state/journal.mdcx`, and `state.mdcx` a new stream lacks, never `goal.mdcx`, which an approved plan writes. An existing file is preserved byte-for-byte, so an interrupted first use is safe to repeat. The initial files carry identity, revision counters at `1`, explicit placeholders, and the journal's append-only header; downstream owners replace placeholders with observed truth. The main agent adds the paths of the reply's `wrote` lines to the combined `generated_files` manifest.
+After the main agent completes [establish-work-stream.md](establish-work-stream.md) and the resolver returns `resolved`, it calls `state_stream` `open` with the selected ID before delegating or creating any other work artifact. For a new stream, one call takes the lease and creates whichever of the state root's `actors.mdcx` and the stream's `state/working.mdcx`, `state/journal.mdcx`, and `state.mdcx` is missing, never `goal.mdcx`, which an approved plan writes. An existing file is preserved byte-for-byte, so an interrupted first use is safe to repeat. The initial files carry identity, revision counters at `1`, explicit placeholders, and the journal's append-only header; downstream owners replace placeholders with observed truth. The main agent adds the paths of the reply's `wrote` lines to the combined `generated_files` manifest.
 
 Identity selection remains separate and contextual: opening never derives or mints an ID, and it cannot bypass `work_id_required` or `remote_required`.
 
-The first stream of a repository also needs the state root's `actors.mdcx`, which only the resolver creates. When `open` fails naming that file, run the resolver with the same ID and `--bootstrap`, which creates it with the stream's three files, then send `open` again. The same command bootstraps a stream from a shell that has no state tools:
+From a shell that has no state tools, the resolver creates the same files:
 
 ```bash
 "$ESSENTIAL_ROOT/scripts/resolve-state-workspace" --work-id=<selected-work-id> --bootstrap
