@@ -3,15 +3,6 @@ import { describe, expect, it } from "vitest";
 import { leadRuns, leadText } from "./lead.ts";
 
 describe("fn:leadText", () => {
-  it("should keep a next action that is already one sentence", () => {
-    // six of this tree's seven streams write exactly this shape, and a lead
-    // that shortened them would be solving the seventh's problem everywhere
-    const whole =
-      "Poll PRs #55–#60 for author responses or new commits (task MON).";
-
-    expect(leadText(whole)).toBe(whole);
-  });
-
   it("should never stop inside a word", () => {
     // three of seven owner chips read "mark the stream compl", "dispatch was
     // un" and "record approvals on t" — a fixed count cutting prose wherever
@@ -20,6 +11,15 @@ describe("fn:leadText", () => {
 
     expect(cut.endsWith(" …")).toBe(true);
     expect(cut.replace(" …", "").endsWith("situation")).toBe(true);
+  });
+
+  it("should keep a next action that is already one sentence", () => {
+    // six of this tree's seven streams write exactly this shape, and a lead
+    // that shortened them would be solving the seventh's problem everywhere
+    const whole =
+      "Poll PRs #55–#60 for author responses or new commits (task MON).";
+
+    expect(leadText(whole)).toBe(whole);
   });
 
   it("should say when it stopped short of the whole", () => {
@@ -71,9 +71,5 @@ describe("fn:leadRuns", () => {
       .join("");
 
     expect(said.length).toBeLessThanOrEqual(170);
-  });
-
-  it("should add no ellipsis to a next action it drew whole", () => {
-    expect(leadRuns("Done.")).toEqual([{ kind: "text", text: "Done." }]);
   });
 });

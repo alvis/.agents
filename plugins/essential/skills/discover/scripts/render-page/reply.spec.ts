@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed, refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import { asksIn, questionsOf, renderReply, replyTemplate } from "./reply.ts";
 
@@ -20,24 +21,15 @@ function page(template: string, extra: Partial<PageData> = {}): PageData {
 }
 
 describe("fn:replyTemplate", () => {
-  it("should fill provenance and caveats but leave answers for the runtime", () => {
+  it("should fill provenance from sections then sources, and leave answers for the runtime", () => {
     // the runtime refills {{answers}} on every keystroke; leaving the other
     // markers filled here is what keeps it from re-deriving them each time
     const filled = replyTemplate(
       page("{{answers}}\n{{provenance}}", {
-        sources: [{ label: "Load test", level: "measured" }],
-      }),
-    );
-
-    expect(filled).toBe("{{answers}}\n- measured: Load test");
-  });
-
-  it("should sweep sections and sources together, sections first", () => {
-    const filled = replyTemplate(
-      page("{{provenance}}", {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               {
@@ -51,7 +43,7 @@ describe("fn:replyTemplate", () => {
       }),
     );
 
-    expect(filled).toBe("- assumed: in-section\n- assumed: in-footer");
+    expect(filled).toBe("{{answers}}\n- assumed: in-section\n- assumed: in-footer");
   });
 
   it("should caution when a page rests on an invented figure", () => {
@@ -69,8 +61,8 @@ describe("fn:replyTemplate", () => {
   });
 
   it("should refuse a template that is not a string", () => {
-    expect(() => replyTemplate(page(undefined as never))).toThrow(
-      new RenderError("reply.template: required non-empty string, received undefined"),
+    expect(() => replyTemplate(page(malformed(7)))).toThrow(
+      new RenderError("reply.template: required non-empty string, received 7"),
     );
   });
 });
@@ -82,6 +74,7 @@ describe("fn:renderReply", () => {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               { type: "note", id: "q1", ref: "Q1", label: "Owner", ask: "Who?" },
@@ -111,6 +104,7 @@ describe("fn:renderReply", () => {
         sections: [
           {
             id: "s",
+            label: "S",
             title: "T",
             blocks: [
               {
@@ -199,39 +193,18 @@ describe("fn:questionsOf", () => {
 });
 
 describe("fn:asksIn", () => {
-  /**
-   * builds a list holding one malformed question at the given depth
-   * @returns the blocks, with the question inside a disclosure
-   */
-  function malformed(): Block[] {
-    return [
+  it("should name a refused question by its own path rather than its list's", () => {
+    const blocks: Block[] = [
       { type: "prose", text: "before" },
       {
         type: "disclosure",
         summary: "Working",
         blocks: [
-          { type: "note", id: "held", ref: "Q1", label: "Held", ask: "?", response: "maybe" },
+          malformed({ type: "note", id: "held", ref: "Q1", label: "Held", ask: "?", response: "maybe" }),
         ],
       },
-    ] as Block[];
-  }
+    ];
 
-  it("should name a refused question by its own path rather than its list's", () => {
-    expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(
-      /^sections\[1\]\.blocks\[1\]\.blocks\[0\]\.response:/,
-    );
-  });
-
-  it("should still refuse with a RenderError", () => {
-    expect(() => asksIn(malformed(), "sections[1].blocks")).toThrow(RenderError);
-  });
-
-  it("should list each question with where it stands, nested ones included", () => {
-    const blocks = [
-      { type: "note", id: "a", ref: "Q1", label: "A", ask: "?" },
-      { type: "disclosure", summary: "More", blocks: [{ type: "note", id: "b", ref: "Q2", label: "B", ask: "?" }] },
-    ] as Block[];
-
-    expect(asksIn(blocks, "blocks").map(({ question }) => question.id)).toEqual(["a", "b"]);
+    expect(refusalOf(() => asksIn(blocks, "sections[1].blocks"))).toBe('sections[1].blocks[1].blocks[0].response: required one of "decision", "follow-up", received "maybe"');
   });
 });

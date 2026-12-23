@@ -3,12 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  fixture,
-  removeDirectory,
-  temporaryDirectory,
-} from "../test-support.ts";
-import { RenderError } from "./error.ts";
+import { fixture, refusalOf, temporaryDirectory } from "../test-support.ts";
 import { readRun, renderRun } from "./run.ts";
 
 /**
@@ -86,59 +81,40 @@ describe("fn:readRun", () => {
   });
 
   it("should refuse a run with no boards at all", () => {
-    expect(() =>
-      readRun(JSON.stringify({ label: "Empty", boards: [] }), "run.json"),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() =>
+        readRun(JSON.stringify({ label: "Empty", boards: [] }), "run.json"),
+      ),
+    ).toBe("run.boards: required non-empty array, received []");
   });
 });
 
 describe("fn:renderRun", () => {
   it("should give every board the same set, each marking itself", async () => {
     const root = await temporaryDirectory();
-    try {
-      const run = await fixture(root, "run.json", RUN);
-      await fixture(root, "first.json", board("first"));
-      await fixture(root, "hub.json", board("hub", "board-hub"));
-      const out = join(root, "out");
+    const run = await fixture(root, "run.json", RUN);
+    await fixture(root, "first.json", board("first"));
+    await fixture(root, "hub.json", board("hub", "board-hub"));
+    const out = join(root, "out");
 
-      const written = await renderRun(run, out);
-      const [first, hub] = await Promise.all(
-        written.map(async (path) => readFile(path, "utf8")),
-      );
+    const written = await renderRun(run, out);
+    const [first, hub] = await Promise.all(
+      written.map(async (path) => readFile(path, "utf8")),
+    );
 
-      expect(written).toEqual([join(out, "first.html"), join(out, "hub.html")]);
-      for (const html of [first, hub]) {
-        expect(html).toContain('data-board-link="first"');
-        expect(html).toContain('data-board-link="hub"');
-        // counted on the links themselves: the stylesheet the page carries
-        // also names the attribute, and matching the bare attribute counts
-        // the CSS rules too
-        expect(
-          html.match(/data-board-link="[^"]+" href="[^"]+" aria-current="page"/gu),
-        ).toHaveLength(1);
-      }
-      expect(first).toMatch(/data-board-link="first"[^>]*aria-current="page"/u);
-      expect(hub).toMatch(/data-board-link="hub"[^>]*aria-current="page"/u);
-    } finally {
-      await removeDirectory(root);
+    expect(written).toEqual([join(out, "first.html"), join(out, "hub.html")]);
+    for (const html of [first, hub]) {
+      expect(html).toContain('data-board-link="first"');
+      expect(html).toContain('data-board-link="hub"');
+      // counted on the links themselves: the stylesheet the page carries
+      // also names the attribute, and matching the bare attribute counts
+      // the CSS rules too
+      expect(
+        html.match(/data-board-link="[^"]+" href="[^"]+" aria-current="page"/gu),
+      ).toHaveLength(1);
     }
-  });
-
-  it("should refuse a board whose own id the run does not list", async () => {
-    const root = await temporaryDirectory();
-    try {
-      const run = await fixture(root, "run.json", RUN);
-      // the run calls it `first`; the board calls itself something else, so
-      // neither entry can be marked current
-      await fixture(root, "first.json", board("renamed"));
-      await fixture(root, "hub.json", board("hub", "board-hub"));
-
-      await expect(renderRun(run, join(root, "out"))).rejects.toThrow(
-        /does not list the board being rendered/u,
-      );
-    } finally {
-      await removeDirectory(root);
-    }
+    expect(first).toMatch(/data-board-link="first"[^>]*aria-current="page"/u);
+    expect(hub).toMatch(/data-board-link="hub"[^>]*aria-current="page"/u);
   });
 
   it("should render the same bytes twice, into two directories", async () => {
@@ -147,31 +123,40 @@ describe("fn:renderRun", () => {
     // handed in, so a stamp, a random id or a leaked path would land here. The
     // excerpt is what sends the board through the formatter and highlighter
     const root = await temporaryDirectory();
-    try {
-      const run = await fixture(root, "run.json", RUN);
-      const first = JSON.parse(board("first")) as {
-        sections: { blocks: unknown[] }[];
-      };
-      first.sections[0]!.blocks.push({
-        type: "code",
-        language: "typescript",
-        code: "const answer = { value: 42 };",
-      });
-      await fixture(root, "first.json", JSON.stringify(first));
-      await fixture(root, "hub.json", board("hub", "board-hub"));
+    const run = await fixture(root, "run.json", RUN);
+    const first = JSON.parse(board("first")) as {
+      sections: { blocks: unknown[] }[];
+    };
+    first.sections[0]!.blocks.push({
+      type: "code",
+      language: "typescript",
+      code: "const answer = { value: 42 };",
+    });
+    await fixture(root, "first.json", JSON.stringify(first));
+    await fixture(root, "hub.json", board("hub", "board-hub"));
 
-      const read = async (out: string): Promise<string[]> =>
-        Promise.all(
-          (await renderRun(run, join(root, out))).map(async (path) =>
-            readFile(path, "utf8"),
-          ),
-        );
-      const [before, after] = [await read("a"), await read("b")];
+    const read = async (out: string): Promise<string[]> =>
+      Promise.all(
+        (await renderRun(run, join(root, out))).map(async (path) =>
+          readFile(path, "utf8"),
+        ),
+      );
+    const [before, after] = [await read("a"), await read("b")];
 
-      expect(after).toStrictEqual(before);
-    } finally {
-      await removeDirectory(root);
-    }
+    expect(after).toStrictEqual(before);
+  });
+
+  it("should refuse a board whose own id the run does not list", async () => {
+    // the run calls it `first`; the board calls itself something else, so
+    // neither entry can be marked current
+    const root = await temporaryDirectory();
+    const run = await fixture(root, "run.json", RUN);
+    await fixture(root, "first.json", board("renamed"));
+    await fixture(root, "hub.json", board("hub", "board-hub"));
+
+    await expect(renderRun(run, join(root, "out"))).rejects.toThrow(
+      /does not list the board being rendered/u,
+    );
   });
 
   it("should report a run file it cannot read by path", async () => {

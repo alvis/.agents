@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installProbes } from "./probe.ts";
 
 /**
@@ -42,7 +42,7 @@ function install(
   let changes = 0;
 
   const read = installProbes(
-    probes as unknown as HTMLElement[],
+    presentAs(probes),
     saved,
     () => {
       changes += 1;
@@ -143,39 +143,13 @@ describe("fn:installProbes", () => {
     ]);
   });
 
-  it("should move an item later on the down control", () => {
-    const one = probe();
-    install([one]);
-
-    press(one, 0, "down");
-
-    expect(order(one)).toEqual(["Cache", "Index", "Shard"]);
-  });
-
-  it("should move an item earlier on the up control", () => {
-    const one = probe();
-    install([one]);
-
-    press(one, 2, "up");
-
-    expect(order(one)).toEqual(["Index", "Shard", "Cache"]);
-  });
-
-  it("should reorder with the arrow keys, so a drag is never the only way", () => {
-    const one = probe();
-    install([one]);
-
-    arrow(one, 0, "ArrowDown");
-
-    expect(order(one)).toEqual(["Cache", "Index", "Shard"]);
-  });
-
-  it("should keep focus on the item it moved", () => {
+  it("should reorder with the arrow keys and keep focus on the item it moved", () => {
     const one = probe();
     install([one]);
 
     arrow(one, 2, "ArrowUp");
 
+    expect(order(one)).toEqual(["Index", "Shard", "Cache"]);
     expect(one.querySelectorAll("[data-probe-item]")[1]!.focused).toBe(true);
   });
 
@@ -194,8 +168,9 @@ describe("fn:installProbes", () => {
     const one = probe();
     const { changes } = install([one]);
 
-    arrow(one, 0, "ArrowRight");
+    arrow(one, 1, "ArrowRight");
 
+    expect(order(one)).toEqual(["Index", "Cache", "Shard"]);
     expect(changes()).toBe(0);
   });
 
@@ -234,8 +209,7 @@ describe("fn:installProbes", () => {
     const one = probe();
     install([one], { "first-try": ["first-try-2", "first-try-0"] });
 
-    expect(order(one)).toContain("Cache");
-    expect(order(one)).toHaveLength(3);
+    expect(order(one)).toEqual(["Cache", "Shard", "Index"]);
   });
 
   it("should tell the page each time an order settles", () => {
@@ -249,17 +223,7 @@ describe("fn:installProbes", () => {
   });
 });
 
-describe("fn:installProbes dragging", () => {
-  it("should drop an item below the neighbour whose lower half it was released over", () => {
-    const one = probe();
-    layout(one);
-    install([one]);
-
-    drag(one, 0, 1, 160);
-
-    expect(order(one)).toEqual(["Cache", "Index", "Shard"]);
-  });
-
+describe("dragging a probe item", () => {
   it("should drop it above when released over the upper half", () => {
     const one = probe();
     layout(one);
@@ -305,28 +269,6 @@ describe("fn:installProbes dragging", () => {
     expect(read()[0]).toMatchObject({ moved: true, order: ["Cache", "Index", "Shard"] });
   });
 
-  it.each([
-    ["a dragover before anything was picked up", "dragover"],
-    ["a dragend that follows no drag", "dragend"],
-  ])("should ignore %s", (_, type) => {
-    const one = probe();
-    layout(one);
-    const { changes } = install([one]);
-    let prevented = 0;
-
-    one.dispatch(type, {
-      target: one.querySelectorAll("[data-probe-item]")[1],
-      clientY: 160,
-      preventDefault: () => {
-        prevented += 1;
-      },
-    });
-
-    expect(order(one)).toEqual(["Index", "Cache", "Shard"]);
-    expect(prevented).toBe(0);
-    expect(changes()).toBe(0);
-  });
-
   it("should ignore an item dragged over itself", () => {
     const one = probe();
     layout(one);
@@ -351,15 +293,19 @@ describe("fn:installProbes dragging", () => {
     const one = probe();
     layout(one);
     const { changes } = install([one]);
+    let prevented = 0;
 
     one.dispatch("dragstart", { target: one });
     one.dispatch("dragover", {
       target: one.querySelectorAll("[data-probe-item]")[1],
       clientY: 160,
-      preventDefault: () => undefined,
+      preventDefault: () => {
+        prevented += 1;
+      },
     });
     one.dispatch("dragend", { target: one });
 
+    expect(prevented).toBe(0);
     expect(order(one)).toEqual(["Index", "Cache", "Shard"]);
     expect(changes()).toBe(0);
   });

@@ -16,7 +16,7 @@ function html(block: unknown): string {
   return renderBlock(block as Block, "b", emptyContext());
 }
 
-describe("fn:renderBlock list", () => {
+describe("lists", () => {
   it("should draw a bulleted list by default and bold each lead", () => {
     const drawn = html({
       type: "list",
@@ -48,7 +48,7 @@ describe("fn:renderBlock list", () => {
   });
 });
 
-describe("fn:renderBlock tldr", () => {
+describe("summaries up front", () => {
   it("should default its heading and carry strong-lead bullets", () => {
     const drawn = html({ type: "tldr", points: [{ lead: "Not a launch.", text: "One race." }] });
 
@@ -63,7 +63,7 @@ describe("fn:renderBlock tldr", () => {
   });
 });
 
-describe("fn:renderBlock code", () => {
+describe("code excerpts", () => {
   it("should escape the excerpt rather than pass any markup through", () => {
     const drawn = html({
       type: "code",
@@ -96,7 +96,7 @@ describe("fn:renderBlock code", () => {
   });
 });
 
-describe("fn:renderBlock faq and glossary", () => {
+describe("FAQ and glossary entries", () => {
   it("should let an answer carry provenance, which is the point of the block", () => {
     const drawn = html({
       type: "faq",
@@ -134,7 +134,7 @@ describe("fn:renderBlock faq and glossary", () => {
   });
 });
 
-describe("fn:renderBlock readiness", () => {
+describe("readiness readings", () => {
   it("should state the reading in text as well as drawing the bar", () => {
     const drawn = html({ type: "readiness", items: [{ label: "ready", value: 3, of: 5 }] });
 
@@ -159,7 +159,7 @@ describe("fn:renderBlock readiness", () => {
   });
 });
 
-describe("fn:renderBlock owners", () => {
+describe("owners", () => {
   it("should derive initials and hide the glyph from the reader who hears it", () => {
     const drawn = html({ type: "owners", people: [{ name: "Rina Solberg", due: "Jul 28" }] });
 
@@ -180,7 +180,7 @@ describe("fn:renderBlock owners", () => {
   });
 });
 
-describe("fn:renderBlock risk-matrix", () => {
+describe("the risk matrix", () => {
   it("should spell the rating out, not leave it to the pill colour", () => {
     const drawn = html({
       type: "risk-matrix",
@@ -209,7 +209,7 @@ describe("fn:renderBlock risk-matrix", () => {
   });
 });
 
-describe("fn:renderBlock failure-map", () => {
+describe("the failure map", () => {
   it("should draw all three stages, each labelled in words", () => {
     const drawn = html({
       type: "failure-map",
@@ -234,7 +234,7 @@ describe("fn:renderBlock failure-map", () => {
   });
 });
 
-describe("fn:renderBlock timeline", () => {
+describe("timelines", () => {
   it("should spell each state out beside the dot", () => {
     const drawn = html({
       type: "timeline",
@@ -253,7 +253,7 @@ describe("fn:renderBlock timeline", () => {
   });
 });
 
-describe("fn:renderBlock kanban", () => {
+describe("kanban lanes", () => {
   it("should draw each lane with its count, including an empty one", () => {
     const drawn = html({
       type: "kanban",
@@ -314,7 +314,7 @@ describe("fn:renderBlock kanban", () => {
   });
 });
 
-describe("fn:renderBlock callout", () => {
+describe("callouts", () => {
   it("should announce its tone in words as well as in colour", () => {
     const drawn = html({ type: "callout", tone: "bad", title: "Watch the race", text: "It bites." });
 
@@ -340,7 +340,7 @@ describe("fn:renderBlock callout", () => {
   });
 });
 
-describe("fn:renderBlock table columns", () => {
+describe("table columns", () => {
   it("should keep a bare string column valid and emit no colgroup for it", () => {
     const drawn = html({ type: "table", columns: ["A", "B"], rows: [[{ text: "1" }, { text: "2" }]] });
 

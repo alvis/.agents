@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { temporaryDirectory } from "../test-support.ts";
 import { packDocument } from "./pack.ts";
 
 /** a one-pixel PNG, so an inlined picture has real bytes behind it. */
@@ -16,7 +16,7 @@ const PIXEL = Buffer.from("iVBORw0KGgo=", "base64");
  * @returns the packed document
  */
 async function pack(files: Record<string, string | Buffer>, entry = "app.html"): Promise<string> {
-  const base = await mkdtemp(join(tmpdir(), "pack-test-"));
+  const base = await temporaryDirectory();
   for (const [name, body] of Object.entries(files)) {
     await mkdir(join(base, name, ".."), { recursive: true });
     await writeFile(join(base, name), body);

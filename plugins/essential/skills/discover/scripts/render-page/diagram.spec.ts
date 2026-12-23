@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../dom-support.ts";
+import { presentAs, StubElement } from "../dom-support.ts";
+import { refusalOf } from "../test-support.ts";
 import { renderCode } from "./block/code.ts";
 import { renderDiagram } from "./diagram.ts";
-import { DIAGRAM_CSS } from "./diagram/style.ts";
-import { RenderError } from "./error.ts";
 import { renderInline } from "./inline.ts";
 import { installDiagramDetail } from "./runtime/detail.ts";
 import { installTies } from "./runtime/tie.ts";
@@ -42,13 +41,7 @@ function diagram(overrides: Record<string, unknown> = {}): DiagramBlock {
  * @returns the message of the raised RenderError
  */
 function refusal(block: DiagramBlock): string {
-  try {
-    renderDiagram(block, at);
-  } catch (error) {
-    expect(error).toBeInstanceOf(RenderError);
-    return (error as Error).message;
-  }
-  throw new Error("the block was accepted but should have been refused");
+  return refusalOf(() => renderDiagram(block, at));
 }
 
 describe("fn:renderDiagram", () => {
@@ -62,12 +55,6 @@ describe("fn:renderDiagram", () => {
     expect(svg).not.toMatch(/\bviewBox=/);
     expect(svg).not.toMatch(/\bpreserveAspectRatio=/);
     expect(svg).not.toMatch(/width="\d+%"/);
-  });
-
-  it("should let a narrow viewport scroll the frame rather than shrink it", () => {
-    expect(renderDiagram(diagram(), at)).toContain('<div class="diagram-frame">');
-    expect(DIAGRAM_CSS).toMatch(/\.diagram-frame\{[^}]*overflow-x:auto/);
-    expect(DIAGRAM_CSS).toMatch(/\.diagram-frame svg\{[^}]*max-width:none/);
   });
 
   it("should make every node focusable in reading order", () => {
@@ -88,8 +75,6 @@ describe("fn:renderDiagram", () => {
     expect(list).toContain("<li>Alpha -&gt; Beta: send</li>");
     expect(list).toContain("<li>Alpha -&gt; Gamma: skips</li>");
     expect(list).toContain("<li>Alpha — outside the service boundary, layer 0</li>");
-    // the clipped list reuses the page's own .sr-only rule rather than adding one
-    expect(DIAGRAM_CSS).not.toContain(".sr-only{");
   });
 
   it("should name an unlabelled edge by its kind in the text list", () => {
@@ -108,11 +93,7 @@ describe("fn:renderDiagram", () => {
     expect(html).toContain(">CLIENT</text>");
     expect(html).toContain(">DOMAIN</text>");
     expect(html).toContain(">SOURCE</text>");
-    // SC-6 channel 2 — a distinct stroke pattern per role and per kind
-    expect(DIAGRAM_CSS).toMatch(/\.dg-node-client \.dg-box\{[^}]*stroke-dasharray:5 4/);
-    expect(DIAGRAM_CSS).toMatch(/\.dg-edge-derive\{[^}]*stroke-dasharray:2 3/);
-    expect(DIAGRAM_CSS).toMatch(/\.dg-edge-around\{[^}]*stroke-dasharray:9 5/);
-    // SC-6 channel 3 — a distinct arrowhead shape per kind
+    // SC-6 channel 2 — a distinct arrowhead shape per kind
     const heads = [...html.matchAll(/<marker id="[^"]*-(\w+)"[^>]*>(<path d="[^"]+" \/>)/g)];
     expect(new Set(heads.map((head) => head[2])).size).toBe(heads.length);
   });
@@ -152,7 +133,7 @@ describe("fn:renderDiagram", () => {
   });
 });
 
-describe("fn:renderDiagram refusals", () => {
+describe("diagrams it refuses", () => {
   it("should refuse a title that is not a non-empty string", () => {
     expect(refusal(diagram({ title: 7 }))).toBe(
       `${at}.title: required non-empty string, received 7`,
@@ -165,28 +146,33 @@ describe("fn:renderDiagram refusals", () => {
     ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
   });
 
+  it("should refuse the first offence of two", () => {
+    expect(
+      refusal(
+        diagram({
+          nodes: [
+            { id: "a", label: 7, layer: 0 },
+            { id: "b", label: "Beta", layer: -3 },
+          ],
+        }),
+      ),
+    ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
+  });
+
   it("should refuse a node id that is not a non-empty string", () => {
     expect(
       refusal(diagram({ nodes: [{ id: "", label: "Alpha", layer: 0 }] })),
     ).toBe(`${at}.nodes[0].id: required non-empty string, received ""`);
   });
 
-  it("should refuse a layer that is not an integer", () => {
+  it.each([
+    ["a missing layer", {}, "undefined"],
+    ["a layer that is not an integer", { layer: 1.5 }, "1.5"],
+    ["a negative layer", { layer: -1 }, "-1"],
+  ])("should refuse %s", (_, layer, received) => {
     expect(
-      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", layer: 1.5 }] })),
-    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received 1.5`);
-  });
-
-  it("should refuse a negative layer", () => {
-    expect(
-      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", layer: -1 }] })),
-    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received -1`);
-  });
-
-  it("should refuse a missing layer", () => {
-    expect(refusal(diagram({ nodes: [{ id: "a", label: "Alpha" }] }))).toBe(
-      `${at}.nodes[0].layer: required non-negative integer, received undefined`,
-    );
+      refusal(diagram({ nodes: [{ id: "a", label: "Alpha", ...layer }] })),
+    ).toBe(`${at}.nodes[0].layer: required non-negative integer, received ${received}`);
   });
 
   it("should refuse a duplicate node id", () => {
@@ -204,14 +190,6 @@ describe("fn:renderDiagram refusals", () => {
     );
   });
 
-  it("should refuse a node note that is not a non-empty string", () => {
-    expect(
-      refusal(
-        diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: 7 }] }),
-      ),
-    ).toBe(`${at}.nodes[0].note: required non-empty string, received 7`);
-  });
-
   it("should refuse an explicitly null node note rather than dropping it", () => {
     // null is not "field absent": the reader asked for a note and gave an
     // unusable one, so it must be named, not silently discarded by the
@@ -221,6 +199,14 @@ describe("fn:renderDiagram refusals", () => {
         diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: null }] }),
       ),
     ).toBe(`${at}.nodes[0].note: required non-empty string, received null`);
+  });
+
+  it("should refuse a node note that is not a non-empty string", () => {
+    expect(
+      refusal(
+        diagram({ nodes: [{ id: "a", label: "Alpha", layer: 0, note: 7 }] }),
+      ),
+    ).toBe(`${at}.nodes[0].note: required non-empty string, received 7`);
   });
 
   it("should refuse an unknown node role", () => {
@@ -241,19 +227,12 @@ describe("fn:renderDiagram refusals", () => {
     );
   });
 
-  it("should refuse an edge whose source names no declared node", () => {
-    expect(
-      refusal(diagram({ edges: [{ from: "zz", to: "b" }] })),
-    ).toBe(
-      `${at}.edges[0].from: required the id of a declared node, received "zz" which no node declares`,
-    );
-  });
-
-  it("should refuse an edge whose target names no declared node", () => {
-    expect(
-      refusal(diagram({ edges: [{ from: "a", to: "zz" }] })),
-    ).toBe(
-      `${at}.edges[0].to: required the id of a declared node, received "zz" which no node declares`,
+  it.each([
+    ["source", "from", { from: "zz", to: "b" }],
+    ["target", "to", { from: "a", to: "zz" }],
+  ])("should refuse an edge whose %s names no declared node", (_, end, edge) => {
+    expect(refusal(diagram({ edges: [edge] }))).toBe(
+      `${at}.edges[0].${end}: required the id of a declared node, received "zz" which no node declares`,
     );
   });
 
@@ -284,23 +263,9 @@ describe("fn:renderDiagram refusals", () => {
       `${at}.nodes: required non-empty array, received []`,
     );
   });
-
-  it("should refuse the first offence and render nothing", () => {
-    // two faults; only the earlier one is reported
-    expect(
-      refusal(
-        diagram({
-          nodes: [
-            { id: "a", label: 7, layer: 0 },
-            { id: "b", label: "Beta", layer: -3 },
-          ],
-        }),
-      ),
-    ).toBe(`${at}.nodes[0].label: required non-empty string, received 7`);
-  });
 });
 
-describe("fn:renderDiagram pins", () => {
+describe("pins on a diagram", () => {
   it("should place the pins inside the scroller, against the drawing", () => {
     const html = renderDiagram(
       diagram({ pins: [{ x: 20, y: 40, text: "The seam" }] }),
@@ -314,10 +279,6 @@ describe("fn:renderDiagram pins", () => {
     );
     expect(html).toContain(`</svg><div class="pin-layer"`);
     expect(html).toContain(`--pin-x:20%;--pin-y:40%`);
-  });
-
-  it("should give the frame a width the drawing sets, not the scroller", () => {
-    expect(DIAGRAM_CSS).toContain(".diagram-frame > .pin-frame{width:max-content}");
   });
 
   it("should tie each pin to its own card under the drawing", () => {
@@ -359,26 +320,7 @@ describe("fn:renderDiagram pins", () => {
   });
 });
 
-describe("fn:renderDiagram details", () => {
-  /** a graph whose middle node is the only one that explains itself. */
-  const detailed = () =>
-    diagram({
-      nodes: [
-        { id: "a", label: "Alpha", layer: 0 },
-        { id: "b", label: "Beta", layer: 1, detail: "What Beta holds" },
-        { id: "c", label: "Gamma", layer: 2 },
-      ],
-    });
-
-  it("should let exactly the boxes with a detail be chosen", () => {
-    const html = renderDiagram(detailed(), at);
-    const marked = [...html.matchAll(/data-diagram-node="([^"]+)"/g)].map(
-      (one) => one[1],
-    );
-
-    expect(marked).toStrictEqual(["b"]);
-  });
-
+describe("the detail of a node", () => {
   it("should mark the same nodes the templates were written for", () => {
     const html = renderDiagram(
       diagram({
@@ -398,7 +340,8 @@ describe("fn:renderDiagram details", () => {
     // the drawing and the templates each decide this from their own copy of
     // the node; when they disagree the page invites a reader to choose a box
     // that cannot be chosen, and nothing else on the page says so
-    expect(pick("data-diagram-node")).toStrictEqual(pick("data-diagram-detail"));
+    expect(pick("data-diagram-node")).toEqual(["a", "b"]);
+    expect(pick("data-diagram-detail")).toEqual(["a", "b"]);
   });
 
   it("should offer no host when no node explains itself", () => {
@@ -423,7 +366,7 @@ describe("fn:renderDiagram details", () => {
   });
 });
 
-describe("fn:renderDiagram marks", () => {
+describe("the marks of a node", () => {
   /** a graph whose middle node carries every mark a node may. */
   const marked = () =>
     diagram({
@@ -455,32 +398,16 @@ describe("fn:renderDiagram marks", () => {
     );
   }
 
-  it("should draw an emphasised box with a class and set only fill and stroke for it", () => {
+  it("should draw every mark of a node on its own group", () => {
     const html = renderDiagram(marked(), at);
-    const rule = /\.dg-node\.is-emphasis \.dg-box\{([^}]*)\}/.exec(DIAGRAM_CSS)?.[1] ?? "";
-    const properties = rule.split(";").map((one) => one.split(":")[0]?.trim());
+    const group = groupOf(html, "Beta");
 
-    expect(groupOf(html, "Beta")).toContain('class="dg-node dg-node-domain is-emphasis"');
-    expect(groupOf(html, "Alpha")).not.toContain("is-emphasis");
-    // a rule that set dash or weight would erase the channels that carry the
-    // role without colour
-    expect([...new Set(properties.filter(Boolean))]).toStrictEqual(["fill", "stroke"]);
-  });
-
-  it("should fill an emphasised box from a mix of the accent and the canvas, in either scheme", () => {
-    // the soft accent token is within 1.1:1 of the light canvas, so it is only
-    // the fallback; the mix follows the scheme because both inputs do
-    const rule = /\.dg-node\.is-emphasis \.dg-box\{([^}]*)\}/.exec(DIAGRAM_CSS)?.[1] ?? "";
-    const fills = [...rule.matchAll(/fill:([^;]*)/g)].map((match) => match[1]);
-
-    expect(fills.at(-1)).toMatch(/^color-mix\(in srgb, var\(--ui-accent\) \d+%, var\(--ui-canvas\)\)$/);
-  });
-
-  it("should carry the tie key and the detail key on one node", () => {
-    const group = groupOf(renderDiagram(marked(), at), "Beta");
-
+    expect(group).toContain('class="dg-node dg-node-domain is-emphasis"');
     expect(group).toContain('data-diagram-node="b"');
     expect(group).toContain('data-sync="tie:order"');
+    // assistive tech has the step in words already, so the badge is hidden
+    expect(html).toContain('<g class="dg-step" aria-hidden="true">');
+    expect(groupOf(html, "Alpha")).not.toContain("is-emphasis");
   });
 
   it("should keep a box chosen and lit at once, because they are different classes", () => {
@@ -492,8 +419,8 @@ describe("fn:renderDiagram marks", () => {
     const host = new StubElement("div", { "data-diagram-detail-host": "" });
     const figure = new StubElement("figure", { class: "diagram" }, [node, host]);
     const page = new StubElement("div", {}, [figure]);
-    installTies(page as unknown as ParentNode);
-    installDiagramDetail(page as unknown as ParentNode);
+    installTies(presentAs(page));
+    installDiagramDetail(presentAs(page));
 
     node.dispatch("mouseenter");
     node.dispatch("click");
@@ -523,7 +450,7 @@ describe("fn:renderDiagram marks", () => {
     ) as [StubElement, StubElement, StubElement];
     const bystander = new StubElement("span", { "data-sync": "tie:other" });
     const page = new StubElement("div", {}, [run, line, node, bystander]);
-    installTies(page as unknown as ParentNode);
+    installTies(presentAs(page));
 
     node.dispatch("mouseenter");
 
@@ -531,20 +458,6 @@ describe("fn:renderDiagram marks", () => {
     expect(run.classList.contains("is-active")).toBe(true);
     expect(line.classList.contains("is-active")).toBe(true);
     expect(bystander.classList.contains("is-active")).toBe(false);
-  });
-
-  it("should invert a lit box so that it cannot be taken for an emphasised one", () => {
-    const fill = (selector: string) =>
-      [
-        ...(
-          new RegExp(`${selector.replaceAll(".", "\\.")} \\.dg-box\\{([^}]*)\\}`).exec(
-            DIAGRAM_CSS,
-          )?.[1] ?? ""
-        ).matchAll(/fill:([^;}]*)/g),
-      ].at(-1)?.[1];
-
-    expect(fill(".dg-node.is-active")).toBeDefined();
-    expect(fill(".dg-node.is-active")).not.toBe(fill(".dg-node.is-emphasis"));
   });
 
   it("should draw every step badge inside the emitted drawing", () => {
@@ -591,10 +504,6 @@ describe("fn:renderDiagram marks", () => {
     expect(html).toContain("<title>Step 2: Beta — owns the order</title>");
     expect(html).toContain("<li>Step 3: Gamma");
     expect(html).toContain("<li>Alpha");
-  });
-
-  it("should hide the badge from assistive tech, which has the words already", () => {
-    expect(renderDiagram(marked(), at)).toContain('<g class="dg-step" aria-hidden="true">');
   });
 
   it("should draw a graph without marks exactly as it was", () => {

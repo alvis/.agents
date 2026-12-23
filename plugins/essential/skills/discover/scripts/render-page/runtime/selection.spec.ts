@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { PillElement, presentAs, StubElement } from "../../dom-support.ts";
 import {
   installSelection,
   isInDialog,
@@ -11,92 +11,86 @@ import {
 
 import type { Picked } from "./selection.ts";
 
-/** the pill the runtime builds, with the layout surface it reads. */
-class StubPill extends StubElement {
-  /** the inline style the pill is positioned through */
-  readonly style: Record<string, string> = {};
-  /** how wide the pill measures once it is no longer hidden */
-  offsetWidth = 120;
-  /** the button type, which the runtime sets so the pill submits nothing */
-  type = "";
-  /** the class the stylesheet hangs on */
-  className = "";
-
-  /** builds the pill as `createElement("button")` would. */
-  constructor() {
-    super("button");
-  }
+/** a page the reader can select on, and the handles a test drives it through. */
+interface Page {
+  /** the pill the run creates */
+  pill: PillElement;
+  /** reports a selection of some text inside a node, as the browser would */
+  select: (quote: string, node: unknown) => void;
+  /** reports a selection exactly as given */
+  report: (selection: unknown) => void;
+  /** says the selection moved, leaving whatever that deferred still pending */
+  move: () => void;
+  /** says the selection moved, and runs what that deferred, as the zero timer does */
+  settle: () => void;
+  /** sends the document a keystroke, with whatever else the event carries */
+  press: (key: string, event?: Record<string, unknown>) => void;
 }
 
-/** what `window.getSelection()` should report */
-let picked: unknown;
-/** the pill the run created */
-let pill: StubPill;
-/** the document-level handlers, by event type */
-let listening: Record<string, ((event: unknown) => void)[]>;
-/** the deferred refreshes `setTimeout` collected */
-let deferred: (() => void)[];
-/** how wide the viewport is */
-let clientWidth: number;
-
-beforeEach(() => {
-  picked = null;
-  pill = new StubPill();
-  listening = {};
-  deferred = [];
-  clientWidth = 400;
-  globalThis.Node = class NodeStub {
-    static readonly ELEMENT_NODE = 1;
-  } as unknown as typeof Node;
-  globalThis.document = {
+/**
+ * opens a page with nothing selected
+ * @param layout how the page is laid out
+ * @param layout.clientWidth how wide the viewport is
+ * @param layout.scrollX how far the page is scrolled sideways
+ * @param layout.scrollY how far the page is scrolled down
+ * @returns the page
+ */
+function openPage({ clientWidth = 400, scrollX = 0, scrollY = 0 } = {}): Page {
+  const pill = new PillElement();
+  const listening: Record<string, ((event: unknown) => void)[]> = {};
+  const deferred: (() => void)[] = [];
+  let picked: unknown = null;
+  vi.stubGlobal(
+    "Node",
+    class {
+      static readonly ELEMENT_NODE = 1;
+    },
+  );
+  vi.stubGlobal("document", {
     createElement: () => pill,
     body: { append: () => undefined },
-    get documentElement() {
-      return { clientWidth };
-    },
+    documentElement: { clientWidth },
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       (listening[type] ??= []).push(handler);
     },
-  } as unknown as Document;
-  globalThis.window = {
+  });
+  vi.stubGlobal("window", {
     getSelection: () => picked,
     setTimeout: (run: () => void) => deferred.push(run),
-    scrollX: 0,
-    scrollY: 0,
-  } as unknown as Window & typeof globalThis;
-});
+    scrollX,
+    scrollY,
+  });
+  const report = (selection: unknown): void => {
+    picked = selection;
+  };
+  const move = (): void => listening.selectionchange?.forEach((handler) => handler({}));
 
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { window?: Window }).window;
-  delete (globalThis as { Node?: typeof Node }).Node;
-});
-
-/**
- * reports a selection over an element, as the browser would
- * @param text what the reader selected
- * @param node the range's common ancestor
- * @param rect where the selection sits
- */
-function select(
-  text: string,
-  node: unknown,
-  rect: Partial<DOMRect> = { left: 100, bottom: 200 },
-): void {
-  picked = {
-    isCollapsed: false,
-    rangeCount: 1,
-    toString: () => text,
-    getRangeAt: () => {
+  return {
+    pill,
+    report,
+    move,
+    select: (quote, node) => {
       const live = {
         commonAncestorContainer: node,
         startContainer: node,
         endContainer: node,
-        getBoundingClientRect: () => rect,
+        getBoundingClientRect: () => ({ left: 100, bottom: 200 }),
       };
-
-      return { ...live, cloneRange: () => ({ ...live, copied: true }) };
+      report({
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => quote,
+        getRangeAt: () => ({ ...live, cloneRange: () => ({ ...live, copied: true }) }),
+      });
     },
+    settle: () => {
+      move();
+      deferred.splice(0).forEach((run) => run());
+    },
+    press: (key, event = {}) =>
+      listening.keydown?.forEach((handler) =>
+        handler({ key, target: null, preventDefault: () => undefined, ...event }),
+      ),
   };
 }
 
@@ -114,21 +108,11 @@ function passage(id = "intro"): StubElement {
   return held;
 }
 
-/**
- * sends a keystroke to the document
- * @param key the key pressed
- * @param event whatever else the event carries
- */
-function press(key: string, event: Record<string, unknown> = {}): void {
-  for (const handler of listening.keydown ?? [])
-    handler({ key, target: null, preventDefault: () => undefined, ...event });
-}
-
 describe("fn:isTyping", () => {
   it.each(["input", "textarea", "select"])(
     "should stand a shortcut aside inside a %s",
     (tag) => {
-      expect(isTyping(new StubElement(tag) as unknown as EventTarget)).toBe(true);
+      expect(isTyping(presentAs(new StubElement(tag)))).toBe(true);
     },
   );
 
@@ -136,11 +120,11 @@ describe("fn:isTyping", () => {
     const held = new StubElement("div");
     held.isContentEditable = true;
 
-    expect(isTyping(held as unknown as EventTarget)).toBe(true);
+    expect(isTyping(presentAs(held))).toBe(true);
   });
 
   it("should let a shortcut through on an ordinary element", () => {
-    expect(isTyping(new StubElement("p") as unknown as EventTarget)).toBe(false);
+    expect(isTyping(presentAs(new StubElement("p")))).toBe(false);
   });
 
   it("should let a shortcut through where the target has no tag at all", () => {
@@ -159,14 +143,14 @@ describe("fn:isInDialog", () => {
     const field = new StubElement("p");
     new StubElement("dialog", { open: "" }, [field]);
 
-    expect(isInDialog(field as unknown as EventTarget)).toBe(true);
+    expect(isInDialog(presentAs(field))).toBe(true);
   });
 
   it("should not hold inside a dialog that is closed", () => {
     const field = new StubElement("p");
     new StubElement("dialog", {}, [field]);
 
-    expect(isInDialog(field as unknown as EventTarget)).toBe(false);
+    expect(isInDialog(presentAs(field))).toBe(false);
   });
 
   it("should not hold where the target cannot be walked up from", () => {
@@ -176,36 +160,40 @@ describe("fn:isInDialog", () => {
 });
 
 describe("fn:readSelection", () => {
-  it("should read the passage and the section it sits in", () => {
+  it("should read the passage, its section and a copy of its range", () => {
+    // the live range follows the selection, so only a copy stays put when the
+    // selection collapses
+    const { select } = openPage();
     select("a quote", passage("risks"));
 
-    expect(readSelection()).toMatchObject({
+    const read = readSelection();
+
+    expect(read).toMatchObject({
       sectionId: "risks",
       quote: "a quote",
+      range: { copied: true },
     });
-  });
-
-  it("should hand back a copy of the range, which stays put when the selection collapses", () => {
-    select("a quote", passage("risks"));
-
-    expect(readSelection()?.range).toMatchObject({ copied: true });
+    expect(read?.card).toBeUndefined();
   });
 
   it("should resolve the section from a text node's parent", () => {
     // a selection inside one paragraph has a text node as its common
     // ancestor, which is the ordinary case rather than the exception
+    const { select } = openPage();
     select("a quote", { nodeType: 3, parentElement: passage("risks") });
 
     expect(readSelection()?.sectionId).toBe("risks");
   });
 
   it("should collapse the whitespace the reader dragged across", () => {
+    const { select } = openPage();
     select("a  \n  quote", passage());
 
     expect(readSelection()?.quote).toBe("a quote");
   });
 
   it("should refuse a selection that is only whitespace", () => {
+    const { select } = openPage();
     select("   \n ", passage());
 
     expect(readSelection()).toBeNull();
@@ -216,7 +204,8 @@ describe("fn:readSelection", () => {
     ["the selection is empty", { isCollapsed: true, rangeCount: 1 }],
     ["the selection has no range", { isCollapsed: false, rangeCount: 0 }],
   ])("should refuse where %s", (_, reported) => {
-    picked = reported;
+    const { report } = openPage();
+    report(reported);
 
     expect(readSelection()).toBeNull();
   });
@@ -224,8 +213,9 @@ describe("fn:readSelection", () => {
   it("should refuse a selection the reader is editing rather than reading", () => {
     // selecting inside the note dialog is how a reader revises what they
     // wrote; offering to note it would nest a note in a note
-    const field = new StubElement("p");
-    new StubElement("div", { "data-note-dialog": "" }, [field]);
+    const { select } = openPage();
+    const field = passage();
+    field.parent!.attributes["data-note-dialog"] = "";
 
     select("a quote", field);
 
@@ -233,6 +223,7 @@ describe("fn:readSelection", () => {
   });
 
   it("should refuse a selection outside any section", () => {
+    const { select } = openPage();
     select("a quote", new StubElement("p"));
 
     expect(readSelection()).toBeNull();
@@ -242,6 +233,7 @@ describe("fn:readSelection", () => {
     // a triple-click on a table cell, or on the last line of a code block,
     // ends the range in whatever follows the section: the passage is still
     // the reader's, and refusing it is what left those blocks un-notable
+    const { report } = openPage();
     const body = new StubElement("div", { "data-section-body": "" });
     const cell = new StubElement("td");
     body.append(cell);
@@ -249,7 +241,7 @@ describe("fn:readSelection", () => {
     const next = new StubElement("p");
     new StubElement("section", { "data-section": "", "data-section-id": "code" }, [next]);
     const cut: unknown[] = [];
-    picked = {
+    report({
       isCollapsed: false,
       rangeCount: 1,
       toString: () => "five times\nCode",
@@ -264,13 +256,14 @@ describe("fn:readSelection", () => {
           getBoundingClientRect: () => ({ left: 0, bottom: 0 }),
         }),
       }),
-    };
+    });
 
     expect(readSelection()).toMatchObject({ sectionId: "diffs", quote: "five times" });
     expect(cut).toStrictEqual([body, 1]);
   });
 
   it("should name the question the passage sits in", () => {
+    const { select } = openPage();
     const held = new StubElement("p");
     const card = new StubElement(
       "fieldset",
@@ -284,6 +277,7 @@ describe("fn:readSelection", () => {
   });
 
   it("should name a card that carries a label but no ref", () => {
+    const { select } = openPage();
     const held = new StubElement("p");
     const card = new StubElement("li", { "data-card": "", "data-card-label": "Retry storm" }, [held]);
     new StubElement("section", { "data-section": "", "data-section-id": "risks" }, [card]);
@@ -291,57 +285,41 @@ describe("fn:readSelection", () => {
 
     expect(readSelection()?.card).toStrictEqual({ label: "Retry storm" });
   });
-
-  it("should name no card for a passage in plain prose", () => {
-    select("a quote", passage());
-
-    expect(readSelection()?.card).toBeUndefined();
-  });
 });
 
 describe("fn:placePill", () => {
-  it("should unhide the pill before it is measured", () => {
+  it("should measure the pill unhidden, and hold it clear of the right edge", () => {
     // `offsetWidth` is zero while hidden, so a selection near the right edge
     // would push the pill off-screen and scroll the whole document sideways
+    const { pill } = openPage();
     pill.hidden = true;
 
-    placePill(pill as unknown as HTMLElement, { left: 100, bottom: 200 } as DOMRect);
+    placePill(presentAs(pill), { left: 380, bottom: 200 } as DOMRect);
 
     expect(pill.hidden).toBe(false);
-  });
-
-  it("should sit under the selection", () => {
-    placePill(pill as unknown as HTMLElement, { left: 100, bottom: 200 } as DOMRect);
-
-    expect(pill.style.top).toBe("208px");
-    expect(pill.style.left).toBe("100px");
-  });
-
-  it("should hold the pill clear of the right edge", () => {
-    placePill(pill as unknown as HTMLElement, { left: 380, bottom: 200 } as DOMRect);
-
     expect(pill.style.left).toBe("272px");
   });
 
   it("should hold the pill clear of the left edge", () => {
-    placePill(pill as unknown as HTMLElement, { left: -50, bottom: 200 } as DOMRect);
+    const { pill } = openPage();
+
+    placePill(presentAs(pill), { left: -50, bottom: 200 } as DOMRect);
 
     expect(pill.style.left).toBe("8px");
   });
 
   it("should keep the margin where the pill cannot fit at all", () => {
-    clientWidth = 40;
+    const { pill } = openPage({ clientWidth: 40 });
 
-    placePill(pill as unknown as HTMLElement, { left: 30, bottom: 200 } as DOMRect);
+    placePill(presentAs(pill), { left: 30, bottom: 200 } as DOMRect);
 
     expect(pill.style.left).toBe("8px");
   });
 
   it("should place the pill in document coordinates, not viewport ones", () => {
-    (globalThis.window as unknown as { scrollX: number; scrollY: number }).scrollX = 15;
-    (globalThis.window as unknown as { scrollX: number; scrollY: number }).scrollY = 500;
+    const { pill } = openPage({ scrollX: 15, scrollY: 500 });
 
-    placePill(pill as unknown as HTMLElement, { left: 100, bottom: 200 } as DOMRect);
+    placePill(presentAs(pill), { left: 100, bottom: 200 } as DOMRect);
 
     expect(pill.style.top).toBe("708px");
     expect(pill.style.left).toBe("115px");
@@ -350,41 +328,33 @@ describe("fn:placePill", () => {
 
 describe("fn:installSelection", () => {
   /**
-   * installs the watcher and collects what it offers to note
-   * @returns the passages noted and the reader for the pending one
+   * opens a page with the watcher installed, and collects what it offers to note
+   * @returns the page, the passages noted and the reader for the pending one
    */
-  function watch(): { noted: Picked[]; pending: () => Picked | null } {
+  function watch(): Page & { noted: Picked[]; pending: () => Picked | null } {
+    const page = openPage();
     const noted: Picked[] = [];
 
-    return { noted, pending: installSelection((found) => noted.push(found)) };
+    return { ...page, noted, pending: installSelection((found) => noted.push(found)) };
   }
 
-  /** lets the deferred refresh run, as the zero timer does. */
-  function settle(): void {
-    for (const handler of listening.selectionchange ?? []) handler({});
-    for (const run of deferred.splice(0)) run();
-  }
-
-  it("should ship the pill hidden, with nothing selected to note", () => {
-    watch();
-
-    expect(pill.hidden).toBe(true);
-  });
-
-  it("should offer the pill once a passage is selected", () => {
-    watch();
-    select("a quote", passage());
+  it("should offer the pill, and report the passage, once one is selected", () => {
+    // the section controls read the passage, so a press on one notes the
+    // selection rather than the whole section
+    const { pending, pill, select, settle } = watch();
+    select("a quote", passage("risks"));
 
     settle();
 
     expect(pill.hidden).toBe(false);
+    expect(pending()).toMatchObject({ sectionId: "risks" });
   });
 
   it("should withdraw the offer when the selection goes", () => {
-    watch();
+    const { pill, report, select, settle } = watch();
     select("a quote", passage());
     settle();
-    picked = null;
+    report(null);
 
     settle();
 
@@ -394,10 +364,10 @@ describe("fn:installSelection", () => {
   it("should defer the read so the selection has settled", () => {
     // by a timer rather than a frame: a frame callback is not delivered in the
     // automation this project verifies with (R-37)
-    watch();
+    const { pill, select, move } = watch();
     select("a quote", passage());
 
-    for (const handler of listening.selectionchange ?? []) handler({});
+    move();
 
     expect(pill.hidden).toBe(true);
   });
@@ -405,7 +375,7 @@ describe("fn:installSelection", () => {
   it("should hold the selection against the press that collapses it", () => {
     // pressing a button collapses the selection before the click arrives,
     // which would take the quote with it
-    watch();
+    const { pill } = watch();
     let prevented = false;
 
     pill.dispatch("mousedown", { preventDefault: () => (prevented = true) });
@@ -414,7 +384,7 @@ describe("fn:installSelection", () => {
   });
 
   it("should note the selected passage when the pill is pressed", () => {
-    const { noted } = watch();
+    const { noted, pill, select, settle } = watch();
     select("a quote", passage("risks"));
     settle();
 
@@ -424,38 +394,29 @@ describe("fn:installSelection", () => {
   });
 
   it("should do nothing when the pill is pressed with nothing selected", () => {
-    const { noted } = watch();
+    const { noted, pill } = watch();
 
     pill.dispatch("click");
 
     expect(noted).toStrictEqual([]);
   });
 
-  it.each(["n", "N"])("should note the passage on %s", (key) => {
-    const { noted } = watch();
-    select("a quote", passage());
-    settle();
-
-    press(key);
-
-    expect(noted).toHaveLength(1);
-  });
-
-  it("should take the key back from the browser, so it types nothing", () => {
-    watch();
+  it.each(["n", "N"])("should note the passage on %s, and take the key back from the browser", (key) => {
+    const { noted, select, settle, press } = watch();
     select("a quote", passage());
     settle();
     let prevented = false;
 
-    press("n", { preventDefault: () => (prevented = true) });
+    press(key, { preventDefault: () => (prevented = true) });
 
+    expect(noted).toHaveLength(1);
     expect(prevented).toBe(true);
   });
 
   it.each(["metaKey", "ctrlKey", "altKey"])(
     "should leave %s+n to the browser",
     (modifier) => {
-      const { noted } = watch();
+      const { noted, select, settle, press } = watch();
       select("a quote", passage());
       settle();
 
@@ -466,7 +427,7 @@ describe("fn:installSelection", () => {
   );
 
   it("should ignore the key while the reader is typing", () => {
-    const { noted } = watch();
+    const { noted, select, settle, press } = watch();
     select("a quote", passage());
     settle();
 
@@ -476,7 +437,7 @@ describe("fn:installSelection", () => {
   });
 
   it("should ignore the key inside an open dialog", () => {
-    const { noted } = watch();
+    const { noted, select, settle, press } = watch();
     select("a quote", passage());
     settle();
     const field = new StubElement("p");
@@ -488,20 +449,10 @@ describe("fn:installSelection", () => {
   });
 
   it("should ignore the key with nothing selected", () => {
-    const { noted } = watch();
+    const { noted, press } = watch();
 
     press("n");
 
     expect(noted).toStrictEqual([]);
-  });
-
-  it("should report the passage currently selected", () => {
-    // the section controls need this, so a press notes the selection rather
-    // than the whole section
-    const { pending } = watch();
-    select("a quote", passage("risks"));
-    settle();
-
-    expect(pending()).toMatchObject({ sectionId: "risks" });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf, without } from "../../test-support.ts";
 import { renderObservations } from "./observation.ts";
-import { RenderError } from "../error.ts";
 import { freshIds } from "../id.ts";
 
 import type { PageIds } from "../id.ts";
@@ -54,17 +54,11 @@ describe("fn:renderObservations", () => {
     expect(drawn).toContain("<fieldset class=\"question\" id=\"qs-noticed\"");
     expect(drawn).toContain('data-question-id="noticed"');
     expect(drawn).toContain('data-question-ref="O1"');
+    // the store, the reply and the restore path all branch on the kind; one of
+    // its own would be a fourth copy of the checklist serialisation
+    expect(drawn).toContain('data-question-kind="checklist"');
     expect(drawn).toContain('data-question-label="Which of these land"');
     expect(drawn).toContain('<span class="q-ref">O1</span>Which of these land');
-  });
-
-  it("should save under the checklist contract rather than its own", () => {
-    // the store, the reply and the restore path all branch on this attribute;
-    // a kind of its own would be a fourth copy of the checklist serialisation
-    const drawn = draw();
-
-    expect(drawn).toContain('data-question-kind="checklist"');
-    expect(drawn).not.toContain('data-question-kind="observations"');
   });
 
   it("should draw one card per item, in the order authored", () => {
@@ -99,23 +93,16 @@ describe("fn:renderObservations", () => {
   it("should refuse two cards that would save as one tick", () => {
     const twice = [BASE.items[0], BASE.items[0]] as Observation[];
 
-    expect(() => draw({ items: twice })).toThrow(RenderError);
-    expect(() => draw({ items: twice })).toThrow(
+    expect(refusalOf(() => draw({ items: twice }))).toMatch(
       /^sections\[0\]\.blocks\[0\]\.items\[1\]\.title: .*"The wizard cannot be resumed"/,
     );
   });
 
   it("should name the path of every field it requires", () => {
-    const cases: [Partial<Observation>, string][] = [
-      [{ title: undefined }, "sections[0].blocks[0].items[1].title"],
-      [{ found: undefined }, "sections[0].blocks[0].items[1].found"],
-      [{ impact: undefined }, "sections[0].blocks[0].items[1].impact"],
-    ];
-
-    for (const [broken, path] of cases)
+    for (const field of ["title", "found", "impact"] as const)
       expect(() =>
-        draw({ items: [BASE.items[0]!, { ...BASE.items[1]!, ...broken }] }),
-      ).toThrow(path);
+        draw({ items: [BASE.items[0]!, without(BASE.items[1]!, field)] }),
+      ).toThrow(`sections[0].blocks[0].items[1].${field}`);
   });
 
   it("should refuse an empty set, naming where it sits", () => {

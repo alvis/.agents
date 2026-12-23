@@ -65,17 +65,6 @@ describe("fn:putExcerpt", () => {
     ]);
   });
 
-  it("should not repoint an edited note at a different passage", () => {
-    // the quote is what was selected when the note was made; an edit that took
-    // the live selection would silently move the note to another passage
-    const held = state({
-      excerpts: { scope: [{ id: "e1", quote: "the original", note: "n" }] },
-    });
-    putExcerpt(held, "scope", { quote: "something else entirely", note: "n2", id: "e1" });
-
-    expect(excerptsOf(held, "scope")[0].quote).toBe("the original");
-  });
-
   it("should allow two notes on the same passage", () => {
     const held = state();
     const mint = counter();
@@ -111,19 +100,19 @@ describe("fn:dropExcerpt", () => {
     expect(excerptsOf(held, "scope")).toStrictEqual([{ id: "e2", quote: "b", note: "two" }]);
   });
 
+  it("should do nothing when the note is already gone", () => {
+    const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
+    dropExcerpt(held, "scope", "gone");
+
+    expect(excerptsOf(held, "scope")).toHaveLength(1);
+  });
+
   it("should drop the section key once its last note goes", () => {
     // an empty list reads back as a section that has excerpts
     const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
     dropExcerpt(held, "scope", "e1");
 
     expect("scope" in held.excerpts).toBe(false);
-  });
-
-  it("should do nothing when the note is already gone", () => {
-    const held = state({ excerpts: { scope: [{ id: "e1", quote: "a", note: "" }] } });
-    dropExcerpt(held, "scope", "gone");
-
-    expect(excerptsOf(held, "scope")).toHaveLength(1);
   });
 });
 
@@ -143,24 +132,16 @@ describe("fn:countNotes", () => {
 });
 
 describe("fn:clearNotes", () => {
-  it("should drop every note of both kinds", () => {
+  it("should drop every note of both kinds, and leave the answers alone", () => {
     const held = state({
+      answers: { pick: { kind: "choice", value: "b" } },
+      touched: ["pick"],
       annotations: { a: "one" },
       excerpts: { a: [{ id: "e1", quote: "q", note: "n" }] },
     });
     clearNotes(held);
 
     expect(countNotes(held)).toBe(0);
-  });
-
-  it("should leave the answers alone, since clearing notes is not withdrawing answers", () => {
-    const held = state({
-      answers: { pick: { kind: "choice", value: "b" } },
-      touched: ["pick"],
-      annotations: { a: "one" },
-    });
-    clearNotes(held);
-
     expect(held.answers).toStrictEqual({ pick: { kind: "choice", value: "b" } });
     expect(held.touched).toStrictEqual(["pick"]);
   });

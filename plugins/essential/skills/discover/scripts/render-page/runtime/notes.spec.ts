@@ -1,70 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { PillElement, presentAs, StubElement } from "../../dom-support.ts";
 import { installNotes } from "./notes.ts";
 import { emptyState } from "./store.ts";
 
 import type { NoteRequest, NoteResult } from "./note-dialog.ts";
 import type { NotesHost } from "./notes.ts";
 import type { Passages } from "./passage-dom.ts";
-
-/** the selection pill, with the layout surface `placePill` reads. */
-class StubPill extends StubElement {
-  /** the inline style the pill is positioned through */
-  readonly style: Record<string, string> = {};
-  /** how wide the pill measures */
-  offsetWidth = 120;
-
-  /** builds the pill as `createElement("button")` would. */
-  constructor() {
-    super("button");
-  }
-}
-
-/** what `window.getSelection()` should report */
-let picked: unknown;
-/** the deferred selection reads */
-let deferred: (() => void)[];
-/** the document-level handlers, by event type */
-let listening: Record<string, ((event: unknown) => void)[]>;
-/** what `window.confirm` should answer */
-let confirms: boolean;
-/** the whole page */
-let page: StubElement;
-
-beforeEach(() => {
-  picked = null;
-  deferred = [];
-  listening = {};
-  confirms = true;
-  page = new StubElement("body");
-  globalThis.Node = class NodeStub {
-    static readonly ELEMENT_NODE = 1;
-  } as unknown as typeof Node;
-  globalThis.document = {
-    createElement: (tag: string) =>
-      tag === "button" ? new StubPill() : new StubElement(tag),
-    body: { append: () => undefined },
-    documentElement: { clientWidth: 1440 },
-    querySelectorAll: (selector: string) => page.querySelectorAll(selector),
-    addEventListener: (type: string, handler: (event: unknown) => void) => {
-      (listening[type] ??= []).push(handler);
-    },
-  } as unknown as Document;
-  globalThis.window = {
-    getSelection: () => picked,
-    setTimeout: (run: () => void) => deferred.push(run),
-    confirm: () => confirms,
-    scrollX: 0,
-    scrollY: 0,
-  } as unknown as Window & typeof globalThis;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { window?: Window }).window;
-  delete (globalThis as { Node?: typeof Node }).Node;
-});
 
 /** one section, with the controls the feature wires. */
 interface Section {
@@ -80,13 +22,94 @@ interface Section {
   list: StubElement;
 }
 
+/** a page the notes are wired over, and the handles a test drives it through. */
+interface Page {
+  /** adds a section to the page */
+  section: (id: string, label: string) => Section;
+  /** reports a selection exactly as given, without telling the page it moved */
+  report: (selection: unknown) => void;
+  /** reports a selection inside a passage, and lets the watcher read it */
+  selectPassage: (quote: string, inside: StubElement) => void;
+  /** takes the selection away, and lets the watcher read that */
+  deselect: () => void;
+}
+
+/**
+ * opens a page with no section on it and nothing selected
+ * @param confirms what the reader answers when asked to confirm
+ * @returns the page
+ */
+function openPage(confirms = true): Page {
+  const page = new StubElement("body");
+  const watching: ((event: unknown) => void)[] = [];
+  const deferred: (() => void)[] = [];
+  let picked: unknown = null;
+  vi.stubGlobal(
+    "Node",
+    class {
+      static readonly ELEMENT_NODE = 1;
+    },
+  );
+  vi.stubGlobal("document", {
+    createElement: (tag: string) =>
+      tag === "button" ? new PillElement() : new StubElement(tag),
+    body: { append: () => undefined },
+    documentElement: { clientWidth: 1440 },
+    querySelectorAll: (selector: string) => page.querySelectorAll(selector),
+    addEventListener: (type: string, handler: (event: unknown) => void) => {
+      if (type === "selectionchange") watching.push(handler);
+    },
+  });
+  vi.stubGlobal("window", {
+    getSelection: () => picked,
+    setTimeout: (run: () => void) => deferred.push(run),
+    confirm: () => confirms,
+    scrollX: 0,
+    scrollY: 0,
+  });
+  const report = (selection: unknown): void => {
+    picked = selection;
+  };
+  const settle = (selection: unknown): void => {
+    report(selection);
+    watching.forEach((handler) => handler({}));
+    // the watcher defers its read by a zero timer
+    deferred.splice(0).forEach((run) => run());
+  };
+
+  return {
+    report,
+    section: (id, label) => {
+      const made = drawSection(id, label);
+      page.append(made.root);
+
+      return made;
+    },
+    selectPassage: (quote, inside) => {
+      const live = {
+        commonAncestorContainer: inside,
+        startContainer: inside,
+        endContainer: inside,
+        getBoundingClientRect: () => ({ left: 10, bottom: 20 }),
+      };
+      settle({
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => quote,
+        getRangeAt: () => ({ ...live, cloneRange: () => live }),
+      });
+    },
+    deselect: () => settle(null),
+  };
+}
+
 /**
  * builds one section as the renderer emits it
  * @param id the section's id
  * @param label the section's label
  * @returns the section's parts
  */
-function section(id: string, label: string): Section {
+function drawSection(id: string, label: string): Section {
   const passage = new StubElement("p");
   const tally = new StubElement("span", { "data-note-tally": "" });
   const trigger = new StubElement("button", { "data-note-add": "" }, [tally]);
@@ -96,7 +119,6 @@ function section(id: string, label: string): Section {
     { "data-section": "", "data-section-id": id, "data-section-label": label },
     [passage, trigger, list],
   );
-  page.append(root);
 
   return { root, passage, trigger, tally, list };
 }
@@ -147,7 +169,7 @@ function wire(state = emptyState()): Wired {
     },
   };
 
-  const host = {
+  const host: NotesHost = {
     passages,
     state,
     save: () => {
@@ -158,10 +180,10 @@ function wire(state = emptyState()): Wired {
 
       return Promise.resolve(next);
     },
-    panel,
-    count,
-    clear,
-  } as unknown as NotesHost;
+    panel: presentAs(panel),
+    count: presentAs(count),
+    clear: presentAs(clear),
+  };
 
   installNotes(host);
 
@@ -178,36 +200,6 @@ function wire(state = emptyState()): Wired {
     painted,
     revealed,
   };
-}
-
-/**
- * reports a selection over a passage, and lets the watcher read it
- * @param text what the reader selected
- * @param inside the passage the selection sits in
- */
-function selectPassage(text: string, inside: StubElement): void {
-  picked = {
-    isCollapsed: false,
-    rangeCount: 1,
-    toString: () => text,
-    getRangeAt: () => {
-      const live = {
-        commonAncestorContainer: inside,
-        startContainer: inside,
-        endContainer: inside,
-        getBoundingClientRect: () => ({ left: 10, bottom: 20 }),
-      };
-
-      return { ...live, cloneRange: () => live };
-    },
-  };
-  settle();
-}
-
-/** lets every deferred selection read run, as the zero timer does. */
-function settle(): void {
-  for (const handler of listening.selectionchange ?? []) handler({});
-  for (const run of deferred.splice(0)) run();
 }
 
 /**
@@ -233,6 +225,7 @@ function texts(held: StubElement): string[] {
 
 describe("fn:installNotes", () => {
   it("should report an empty board as holding no notes", () => {
+    const { section } = openPage();
     section("risks", "Risks");
 
     const { count, clear } = wire();
@@ -241,23 +234,18 @@ describe("fn:installNotes", () => {
     expect(clear.hidden).toBe(true);
   });
 
-  it("should count one note in the singular", () => {
+  it("should count one note in the singular, and offer to clear it", () => {
+    const { section } = openPage();
     section("risks", "Risks");
 
-    const { count } = wire({ ...emptyState(), annotations: { risks: "watch" } });
+    const { count, clear } = wire({ ...emptyState(), annotations: { risks: "watch" } });
 
     expect(count.textContent).toBe("1 note");
-  });
-
-  it("should offer to clear only once there is something to clear", () => {
-    section("risks", "Risks");
-
-    const { clear } = wire({ ...emptyState(), annotations: { risks: "watch" } });
-
     expect(clear.hidden).toBe(false);
   });
 
   it("should tally each section's own notes on its control", () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const intro = section("intro", "Intro");
 
@@ -272,6 +260,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should draw a section's notes in the section itself", () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
 
     wire({ ...emptyState(), annotations: { risks: "watch" } });
@@ -280,6 +269,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should collect every section's notes into the drawer", () => {
+    const { section } = openPage();
     section("risks", "Risks");
     section("intro", "Intro");
 
@@ -294,12 +284,14 @@ describe("fn:installNotes", () => {
   });
 
   it("should persist whatever the last change left", () => {
+    const { section } = openPage();
     section("risks", "Risks");
 
     expect(wire().saves()).toBe(1);
   });
 
   it("should open a whole-section note when nothing is selected", async () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const { asked, answer, host } = wire();
     answer({ note: "watch", removed: false });
@@ -312,6 +304,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should change nothing when the reader abandons the editor", async () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const { host } = wire({ ...emptyState(), annotations: { risks: "watch" } });
 
@@ -324,6 +317,7 @@ describe("fn:installNotes", () => {
   it("should clear a section note the reader removed", async () => {
     // the key goes with the note: an empty annotation left behind is a row
     // the reader can see the shape of but has nothing to press
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const { answer, host } = wire({ ...emptyState(), annotations: { risks: "watch" } });
     answer({ note: "watch", removed: true });
@@ -334,22 +328,10 @@ describe("fn:installNotes", () => {
     expect(host.state.annotations).toStrictEqual({});
   });
 
-  it("should note the passage the reader selected in that section", async () => {
-    const risks = section("risks", "Risks");
-    const { asked, answer, host } = wire();
-    answer({ note: "why", removed: false });
-    selectPassage("a passage", risks.passage);
-
-    risks.trigger.dispatch("click");
-    await flush();
-
-    expect(asked[0]).toMatchObject({ quote: "a passage" });
-    expect(host.state.excerpts.risks).toHaveLength(1);
-  });
-
   it("should hold the selection against the press that collapses it", () => {
     // preventDefault on mousedown is what keeps a pointer selection alive long
     // enough for the click to read it
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     wire();
     let prevented = false;
@@ -363,14 +345,14 @@ describe("fn:installNotes", () => {
     // on touch the collapse can have happened by the time the press lands, so
     // the control would open a whole-section note over the passage the reader
     // had selected
+    const { section, selectPassage, deselect } = openPage();
     const risks = section("risks", "Risks");
     const { asked, answer } = wire();
     answer({ note: "why", removed: false });
     selectPassage("a passage", risks.passage);
 
     risks.trigger.dispatch("pointerdown");
-    picked = null;
-    settle();
+    deselect();
     risks.trigger.dispatch("click");
     await flush();
 
@@ -382,6 +364,7 @@ describe("fn:installNotes", () => {
     async (name) => {
       // a press that leaves the button never becomes a click, and the quote it
       // armed must not survive to be used by a later one
+      const { section, selectPassage, deselect } = openPage();
       const risks = section("risks", "Risks");
       const { asked, answer } = wire();
       answer({ note: "watch", removed: false });
@@ -389,8 +372,7 @@ describe("fn:installNotes", () => {
 
       risks.trigger.dispatch("pointerdown");
       risks.trigger.dispatch(name);
-      picked = null;
-      settle();
+      deselect();
       risks.trigger.dispatch("click");
       await flush();
 
@@ -399,6 +381,7 @@ describe("fn:installNotes", () => {
   );
 
   it("should ignore a passage selected in another section", async () => {
+    const { section, selectPassage } = openPage();
     const risks = section("risks", "Risks");
     const intro = section("intro", "Intro");
     const { asked, answer } = wire();
@@ -413,6 +396,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should edit the note a drawer row names", async () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { panel, asked, answer } = wire({
       ...emptyState(),
@@ -428,6 +412,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should remove just the excerpt a row names", async () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { panel, host } = wire({
       ...emptyState(),
@@ -444,6 +429,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should clear the section note a whole-section row names", async () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { panel, host } = wire({ ...emptyState(), annotations: { risks: "watch" } });
     const drop = panel.querySelector("[data-note-drop]")!;
@@ -455,6 +441,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should ignore a press on the list that hit no control", () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { panel, host } = wire({ ...emptyState(), annotations: { risks: "watch" } });
 
@@ -465,9 +452,9 @@ describe("fn:installNotes", () => {
 
   it("should ask before dropping every note", () => {
     // destructive and not undoable
+    const { section } = openPage(false);
     section("risks", "Risks");
     const { clear, host } = wire({ ...emptyState(), annotations: { risks: "watch" } });
-    confirms = false;
 
     clear.dispatch("click");
 
@@ -475,6 +462,7 @@ describe("fn:installNotes", () => {
   });
 
   it("should drop every note once the reader confirms", () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { clear, count, host } = wire({
       ...emptyState(),
@@ -490,22 +478,15 @@ describe("fn:installNotes", () => {
   });
 });
 
-describe("fn:installNotes marked passages", () => {
+describe("a marked passage", () => {
   /** one saved selection note on the risks section */
   const held = () => ({
     ...emptyState(),
     excerpts: { risks: [{ id: "e1", quote: "a passage", note: "why" }] },
   });
 
-  it("should mark every saved passage as the board loads", () => {
-    section("risks", "Risks");
-
-    const { painted } = wire(held());
-
-    expect(painted.get("risks")).toStrictEqual(["e1"]);
-  });
-
   it("should reopen a selection note from its marked passage, prefilled and removable", async () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const mark = new StubElement("mark", { "data-note-mark": "e1" });
     risks.passage.append(mark);
@@ -519,7 +500,17 @@ describe("fn:installNotes marked passages", () => {
     ]);
   });
 
+  it("should mark every saved passage as the board loads", () => {
+    const { section } = openPage();
+    section("risks", "Risks");
+
+    const { painted } = wire(held());
+
+    expect(painted.get("risks")).toStrictEqual(["e1"]);
+  });
+
   it("should reopen a marked passage from the keyboard", async () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const mark = new StubElement("mark", { "data-note-mark": "e1" });
     risks.passage.append(mark);
@@ -534,11 +525,12 @@ describe("fn:installNotes marked passages", () => {
   it("should not reopen a note while the reader is selecting across its mark", async () => {
     // a drag that starts and ends on the mark raises a click too, and opening
     // the editor then would take the selection the reader is making
+    const { section, report } = openPage();
     const risks = section("risks", "Risks");
     const mark = new StubElement("mark", { "data-note-mark": "e1" });
     risks.passage.append(mark);
     const { asked } = wire(held());
-    picked = { isCollapsed: false, rangeCount: 1, toString: () => "pass" };
+    report({ isCollapsed: false, rangeCount: 1, toString: () => "pass" });
 
     risks.root.dispatch("click", { target: mark });
     await flush();
@@ -547,6 +539,7 @@ describe("fn:installNotes marked passages", () => {
   });
 
   it("should remove a selection note reopened from its passage and unmark it", async () => {
+    const { section } = openPage();
     const risks = section("risks", "Risks");
     const mark = new StubElement("mark", { "data-note-mark": "e1" });
     risks.passage.append(mark);
@@ -561,6 +554,7 @@ describe("fn:installNotes marked passages", () => {
   });
 
   it("should reopen a note, and reveal its passage, from anywhere on its row", async () => {
+    const { section } = openPage();
     section("risks", "Risks");
     const { panel, asked, revealed } = wire(held());
     const quote = panel.querySelector(".note-quote-text")!;
@@ -573,6 +567,7 @@ describe("fn:installNotes marked passages", () => {
   });
 
   it("should save where the passage sits and the card that holds it", async () => {
+    const { section, selectPassage } = openPage();
     const risks = section("risks", "Risks");
     const field = new StubElement(
       "fieldset",

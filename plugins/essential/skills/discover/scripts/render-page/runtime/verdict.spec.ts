@@ -1,13 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { StubElement } from "../../dom-support.ts";
 import { installVerdicts } from "./verdict.ts";
-
-/** the click handler `installVerdicts` registers on the document. */
-let click: (event: { target: StubElement }) => void;
-
-/** every field the installer reported an answer for, in order. */
-let answered: StubElement[];
 
 /**
  * builds a decision question with both verdicts, a note field, and a textarea
@@ -44,43 +38,43 @@ function pressed(field: StubElement): string[] {
     .map((button) => button.attributes["aria-pressed"]);
 }
 
-/** whatever `document` held before a test replaced it. */
-let held: unknown;
+/** a click as the document's own listener receives it. */
+type Click = (event: { target: StubElement }) => void;
 
-beforeEach(() => {
-  answered = [];
-  held = Reflect.get(globalThis, "document");
-  Reflect.set(globalThis, "document", {
-    addEventListener: (type: string, handler: typeof click) => {
-      if (type === "click") click = handler;
+/**
+ * installs the verdicts on a document that hands back its click listener
+ * @returns the listener, and every field the installer reported an answer for, in order
+ */
+function installed(): { click: Click; answered: unknown[] } {
+  const clicks: Click[] = [];
+  const answered: unknown[] = [];
+  vi.stubGlobal("document", {
+    addEventListener: (type: string, handler: Click) => {
+      if (type === "click") clicks.push(handler);
     },
   });
   installVerdicts((field) => void answered.push(field));
-});
 
-afterEach(() => void Reflect.set(globalThis, "document", held));
+  return { click: (event) => clicks.forEach((handler) => handler(event)), answered };
+}
 
 describe("fn:installVerdicts", () => {
-  it("should press the verdict the reader clicked", () => {
-    const field = decision();
-
-    click({ target: field.querySelectorAll("[data-verdict]")[0] });
-
-    expect(pressed(field)).toStrictEqual(["true", "false"]);
-    expect(answered).toStrictEqual([field]);
-  });
-
-  it("should clear the other verdict, because the two are exclusive", () => {
+  it("should press the verdict clicked and clear the other, because the two are exclusive", () => {
+    const { click, answered } = installed();
     const field = decision();
     const [approve, change] = field.querySelectorAll("[data-verdict]");
 
     click({ target: approve });
+    const first = pressed(field);
     click({ target: change });
 
+    expect(first).toStrictEqual(["true", "false"]);
     expect(pressed(field)).toStrictEqual(["false", "true"]);
+    expect(answered).toStrictEqual([field, field]);
   });
 
   it("should unmark the field when the pressed verdict is clicked again", () => {
+    const { click } = installed();
     const field = decision();
     const [approve] = field.querySelectorAll("[data-verdict]");
 
@@ -91,6 +85,7 @@ describe("fn:installVerdicts", () => {
   });
 
   it("should reveal and focus the note only when change is newly pressed", () => {
+    const { click } = installed();
     const field = decision();
     const [, change] = field.querySelectorAll("[data-verdict]");
 
@@ -103,6 +98,7 @@ describe("fn:installVerdicts", () => {
   });
 
   it("should hide the note again when change is un-pressed", () => {
+    const { click } = installed();
     const field = decision();
     const [, change] = field.querySelectorAll("[data-verdict]");
 
@@ -113,6 +109,7 @@ describe("fn:installVerdicts", () => {
   });
 
   it("should keep the note hidden for approve", () => {
+    const { click } = installed();
     const field = decision();
     const [approve] = field.querySelectorAll("[data-verdict]");
 
@@ -123,6 +120,7 @@ describe("fn:installVerdicts", () => {
   });
 
   it("should ignore a click that reached no verdict", () => {
+    const { click, answered } = installed();
     const field = decision();
 
     click({ target: field.querySelector("textarea")! });
@@ -134,6 +132,7 @@ describe("fn:installVerdicts", () => {
   it("should keep one decision block out of another's state", () => {
     // the listener is delegated from the document, so it must survive however
     // many decision blocks a page carries
+    const { click } = installed();
     const first = decision();
     const second = decision();
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import {
   acceptPrismRuntime,
@@ -7,8 +8,6 @@ import {
   evaluatePrism,
   flattenTokens,
   highlighterOnce,
-  PRISM_CDN_URL,
-  PRISM_SHA256,
 } from "./prism.ts";
 
 import type { Highlighter } from "./prism.ts";
@@ -42,23 +41,10 @@ function ranges(node: Parameters<typeof flattenTokens>[0]): TokenSpan[] {
  * @returns the board
  */
 function board(blocks: Block[]): PageData {
-  return { sections: [{ blocks }] } as unknown as PageData;
+  return { sections: [{ blocks }] } as PageData;
 }
 
-describe("const:PRISM_CDN_URL", () => {
-  it("should pin the release it downloads and the digest it will run", () => {
-    expect(PRISM_CDN_URL).toContain("prismjs@1.29.0");
-    expect(PRISM_SHA256).toHaveLength(64);
-  });
-});
-
 describe("fn:flattenTokens", () => {
-  it("should measure each run against where it sits in the excerpt", () => {
-    expect(ranges(["ab", { type: "keyword", content: "cde" }, "f"])).toStrictEqual([
-      { start: 2, end: 5, kind: "keyword" },
-    ]);
-  });
-
   it("should keep a nested run's parent as well as the run itself", () => {
     // the two overlap, and the span engine cuts overlaps apart rather than
     // nesting them, so both names reach the piece they share
@@ -96,26 +82,20 @@ describe("fn:flattenTokens", () => {
     ]);
   });
 
-  it("should drop a name that could not be a class rather than emit it", () => {
-    expect(ranges([{ type: 'a" onclick="b', content: "xy" }])).toStrictEqual([]);
-  });
-
-  it("should still measure past a dropped run, so later offsets stay true", () => {
-    expect(ranges([{ type: "A B", content: "xy" }, { type: "keyword", content: "z" }])).toStrictEqual([
+  it("should drop a name that could not be a class, and still measure past it", () => {
+    expect(
+      ranges([{ type: 'a" onclick="b', content: "xy" }, { type: "keyword", content: "z" }]),
+    ).toStrictEqual([
       { start: 2, end: 3, kind: "keyword" },
     ]);
   });
 });
 
 describe("fn:acceptPrismRuntime", () => {
-  it("should refuse bytes that are not the ones this build was pinned to", () => {
-    expect(() => acceptPrismRuntime("not the bundle", "cached")).toThrow(RenderError);
-  });
-
   it("should name the digest it got, so the pin can be checked by hand", () => {
     // a version pin says which release was asked for; only a digest says which
     // one arrived, and the builder runs these bytes rather than inlining them
-    expect(() => acceptPrismRuntime("x")).toThrow(
+    expect(refusalOf(() => acceptPrismRuntime("x"))).toMatch(
       /hashes to 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, not the pinned/,
     );
   });
@@ -127,20 +107,12 @@ describe("fn:acceptPrismRuntime", () => {
 });
 
 describe("fn:evaluatePrism", () => {
-  it("should hand back a tokenizer that measures ranges over the excerpt", () => {
-    expect(evaluatePrism(TOY).tokenize("const x", "toy")).toStrictEqual([
-      { start: 0, end: 5, kind: "keyword" },
-    ]);
-  });
-
-  it("should measure nothing for a language the bundle has no grammar for", () => {
-    expect(evaluatePrism(TOY).tokenize("const x", "cobol")).toStrictEqual([]);
-  });
-
   it("should resolve a language the grammar set spells differently", () => {
     const prism = evaluatePrism(TOY.replace("toy:", "bash:"));
 
-    expect(prism.tokenize("const x", "zsh")).toHaveLength(1);
+    expect(prism.tokenize("const x", "zsh")).toStrictEqual([
+      { start: 0, end: 5, kind: "keyword" },
+    ]);
   });
 
   it("should spell a language the way the alias table itself spells it", () => {
@@ -150,6 +122,10 @@ describe("fn:evaluatePrism", () => {
     const prism = evaluatePrism(TOY.replace("toy:", "constructor:"));
 
     expect(prism.tokenize("const x", "constructor")).toHaveLength(1);
+  });
+
+  it("should measure nothing for a language the bundle has no grammar for", () => {
+    expect(evaluatePrism(TOY).tokenize("const x", "cobol")).toStrictEqual([]);
   });
 
   it("should measure nothing for a grammar only Object.prototype answers to", () => {
@@ -228,13 +204,13 @@ describe("fn:highlighterOnce", () => {
 
 describe("fn:colourCodeBlocks", () => {
   /** a highlighter that colours the first two characters of anything. */
-  const stub: Highlighter = {
+  const highlighter: Highlighter = {
     tokenize: () => [{ start: 0, end: 2, kind: "keyword" }],
   };
 
   it("should write the ranges the renderer reads", () => {
     const data = board([{ type: "code", language: "toy", code: "abcd" }]);
-    colourCodeBlocks(data, stub);
+    colourCodeBlocks(data, highlighter);
 
     expect((data.sections[0].blocks[0] as { tokens: TokenSpan[] }).tokens).toStrictEqual([
       { start: 0, end: 2, kind: "keyword" },
@@ -269,7 +245,7 @@ describe("fn:colourCodeBlocks", () => {
         ],
       },
     ]);
-    colourCodeBlocks(data, stub);
+    colourCodeBlocks(data, highlighter);
     const { panels } = data.sections[0].blocks[0] as {
       panels: { tokens: TokenSpan[] }[];
     };

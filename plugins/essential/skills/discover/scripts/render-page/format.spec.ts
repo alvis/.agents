@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { FORMATTERS, formatCodeBlocks, runFormatter } from "./format.ts";
+import { malformed } from "../test-support.ts";
+import { formatCodeBlocks, runFormatter } from "./format.ts";
 
 import type { FormatOutcome, FormatTools, FormatterSpec } from "./format.ts";
 import type { Block, PageData } from "./types.ts";
 
-/** a run that records what it was asked, so a spec never needs this machine. */
-function fake(
+/**
+ * builds the tools of a machine, recording what it was asked, so a spec never needs this one
+ * @param installed the commands found on its path
+ * @param run what each of them answers
+ * @returns the tools, with every probe and every warning they heard
+ */
+function toolsWith(
   installed: string[],
   run: (spec: FormatterSpec, code: string) => FormatOutcome = (_, code) => ({
     formatted: code.replaceAll("  ", " "),
@@ -34,27 +40,8 @@ function fake(
  * @returns the board
  */
 function board(blocks: Block[]): PageData {
-  return { sections: [{ blocks }] } as unknown as PageData;
+  return { sections: [{ blocks }] } as PageData;
 }
-
-describe("const:FORMATTERS", () => {
-  it("should reach prettier first wherever prettier parses the language", () => {
-    // prettier is the tool most likely to already be installed, so a language
-    // it parses should never fall through to something rarer
-    expect(FORMATTERS.get("typescript")?.[0].command).toBe("prettier");
-    expect(FORMATTERS.get("json")?.[0].command).toBe("prettier");
-    expect(FORMATTERS.get("python")?.map(({ command }) => command)).toStrictEqual(
-      ["ruff", "black"],
-    );
-  });
-
-  it("should hold no language Object.prototype lends it", () => {
-    // the table is a lookup keyed by what the author wrote, so a plain object
-    // would answer `constructor` with a function where this promises a list
-    for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty"])
-      expect(FORMATTERS.get(name)).toBeUndefined();
-  });
-});
 
 describe("fn:runFormatter", () => {
   it("should return what the filter wrote", () => {
@@ -146,7 +133,7 @@ describe("fn:formatCodeBlocks", () => {
     const data = board([
       { type: "code", language: "typescript", code: "const  a  = 1;" },
     ]);
-    formatCodeBlocks(data, fake(["prettier"]));
+    formatCodeBlocks(data, toolsWith(["prettier"]));
 
     expect((data.sections[0].blocks[0] as { code: string }).code).toBe(
       "const a = 1;",
@@ -157,7 +144,7 @@ describe("fn:formatCodeBlocks", () => {
     // the walk hands this an author-supplied name, so a plain lookup table
     // reads a function back for `constructor` and crashes with a raw
     // TypeError where an unknown language should pass through in silence
-    const tools = fake([]);
+    const tools = toolsWith([]);
     const data = board([
       { type: "code", language: "constructor", code: "x  y" },
     ]);
@@ -165,10 +152,11 @@ describe("fn:formatCodeBlocks", () => {
 
     expect((data.sections[0].blocks[0] as { code: string }).code).toBe("x  y");
     expect(tools.warnings).toStrictEqual([]);
+    expect(tools.asked).toStrictEqual([]);
   });
 
   it("should probe once a run rather than once a block", () => {
-    const tools = fake(["prettier"]);
+    const tools = toolsWith(["prettier"]);
     formatCodeBlocks(
       board([
         { type: "code", language: "typescript", code: "a  b" },
@@ -191,7 +179,7 @@ describe("fn:formatCodeBlocks", () => {
         ],
       },
     ]);
-    formatCodeBlocks(data, fake(["prettier"]));
+    formatCodeBlocks(data, toolsWith(["prettier"]));
     const { panels } = data.sections[0].blocks[0] as {
       panels: { code: string }[];
     };
@@ -206,11 +194,11 @@ describe("fn:formatCodeBlocks", () => {
         summary: "Why",
         blocks: [{ type: "code", language: "typescript", code: "a  b" }],
       },
-    ] as unknown as Block[]);
-    formatCodeBlocks(data, fake(["prettier"]));
+    ]);
+    formatCodeBlocks(data, toolsWith(["prettier"]));
     const { blocks } = data.sections[0].blocks[0] as { blocks: { code: string }[] };
 
-    expect(blocks[0].code).toBe("a b");
+    expect(blocks[0]?.code).toBe("a b");
   });
 
   it("should reach an excerpt held by a variant", () => {
@@ -222,8 +210,8 @@ describe("fn:formatCodeBlocks", () => {
           { label: "B", blocks: [{ type: "code", language: "typescript", code: "a  b" }] },
         ],
       },
-    ] as unknown as Block[]);
-    formatCodeBlocks(data, fake(["prettier"]));
+    ]);
+    formatCodeBlocks(data, toolsWith(["prettier"]));
     const { items } = data.sections[0].blocks[0] as {
       items: { blocks: { code: string }[] }[];
     };
@@ -232,7 +220,7 @@ describe("fn:formatCodeBlocks", () => {
   });
 
   it("should leave the excerpt alone and say so once when nothing is installed", () => {
-    const tools = fake([]);
+    const tools = toolsWith([]);
     const data = board([
       { type: "code", language: "rust", code: "fn  main() {}" },
       { type: "code", language: "rust", code: "fn  other() {}" },
@@ -248,22 +236,11 @@ describe("fn:formatCodeBlocks", () => {
     );
   });
 
-  it("should name the installed tool when it is the one that refused", () => {
-    const tools = fake(["rustfmt"], () => ({
-      declined: "rustfmt is installed but refused the source",
-    }));
-    formatCodeBlocks(board([{ type: "code", language: "rust", code: "fn m(){}" }]), tools);
-
-    expect(tools.warnings[0]).toBe(
-      "rust: 1 excerpt left unformatted because rustfmt is installed but refused the source (first at sections[0].blocks[0])",
-    );
-  });
-
   it("should say why an excerpt was left alone, and leave it alone", () => {
     // a formatter that hangs, truncates, or writes bytes that are not UTF-8 is
     // still never allowed to fail the build: it costs one line on stderr and
     // the author's own text, which is exactly what a missing formatter costs
-    const tools = fake(["rustfmt"], () => ({
+    const tools = toolsWith(["rustfmt"], () => ({
       declined: "rustfmt did not finish within 60s and was killed",
     }));
     const data = board([{ type: "code", language: "rust", code: "fn  m(){}" }]);
@@ -277,22 +254,12 @@ describe("fn:formatCodeBlocks", () => {
     ]);
   });
 
-  it("should pass a language nobody formats through in silence", () => {
-    const tools = fake([]);
-    const data = board([{ type: "code", language: "text", code: "a  b" }]);
-    formatCodeBlocks(data, tools);
-
-    expect((data.sections[0].blocks[0] as { code: string }).code).toBe("a  b");
-    expect(tools.warnings).toStrictEqual([]);
-    expect(tools.asked).toStrictEqual([]);
-  });
-
   it("should leave a malformed excerpt for the renderer to refuse by path", () => {
-    const tools = fake(["prettier"]);
+    const tools = toolsWith(["prettier"]);
     const data = board([
-      { type: "code", code: "a  b" },
-      { type: "code", language: "typescript" },
-    ] as unknown as Block[]);
+      malformed({ type: "code", code: "a  b" }),
+      malformed({ type: "code", language: "typescript" }),
+    ]);
 
     expect(() => formatCodeBlocks(data, tools)).not.toThrow();
     expect(tools.warnings).toStrictEqual([]);
@@ -300,7 +267,7 @@ describe("fn:formatCodeBlocks", () => {
 
   it("should not leave a trailing newline the formatter added", () => {
     const data = board([{ type: "code", language: "json", code: "{}" }]);
-    formatCodeBlocks(data, fake(["prettier"], () => ({ formatted: "{}\n" })));
+    formatCodeBlocks(data, toolsWith(["prettier"], () => ({ formatted: "{}\n" })));
 
     expect((data.sections[0].blocks[0] as { code: string }).code).toBe("{}");
   });

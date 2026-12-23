@@ -1,41 +1,43 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installSectionSpy } from "./spy.ts";
 
-/** what the observer was handed, and what it was told to watch. */
-let observed: StubElement[];
+/** what the observer tells the installer about the sections it watches. */
+type Notify = (entries: { isIntersecting: boolean; target: { id: string } }[]) => void;
 
-/** the callback the installer gave the observer. */
-let notify: (entries: { isIntersecting: boolean; target: { id: string } }[]) => void;
+/**
+ * installs the spy on a drawer, over an observer a test drives itself
+ * @param root the drawer holding the links
+ * @param sections the sections the document reports
+ * @returns what the observer was told to watch, its callback and its options
+ */
+function installed(
+  root: StubElement,
+  sections: StubElement[] = [],
+): {
+  observed: StubElement[];
+  notify: Notify;
+  options: IntersectionObserverInit | undefined;
+} {
+  const observed: StubElement[] = [];
+  const built: { notify: Notify; options: IntersectionObserverInit | undefined }[] = [];
+  vi.stubGlobal("document", { querySelectorAll: () => sections });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(notify: Notify, options?: IntersectionObserverInit) {
+        built.push({ notify, options });
+      }
+      observe(node: StubElement): void {
+        observed.push(node);
+      }
+    },
+  );
+  installSectionSpy(presentAs(root));
 
-/** the options the observer was built with. */
-let options: IntersectionObserverInit | undefined;
-
-/** the sections the document reports. */
-let sections: StubElement[];
-
-beforeEach(() => {
-  observed = [];
-  sections = [];
-  globalThis.IntersectionObserver = class {
-    constructor(callback: typeof notify, init?: IntersectionObserverInit) {
-      notify = callback;
-      options = init;
-    }
-    observe(node: StubElement): void {
-      observed.push(node);
-    }
-  } as unknown as typeof IntersectionObserver;
-  globalThis.document = {
-    querySelectorAll: () => sections,
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-  delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
-});
+  return { observed, ...built[0]! };
+}
 
 /**
  * builds a drawer holding one nav link per section id
@@ -72,23 +74,17 @@ function link(root: StubElement, id: string): StubElement {
 
 describe("fn:installSectionSpy", () => {
   it("should watch every section the page declares", () => {
-    sections = [new StubElement("section", { id: "a", "data-section": "" })];
-    installSectionSpy(drawer(["a"]));
+    const sections = [new StubElement("section", { id: "a", "data-section": "" })];
+
+    const { observed } = installed(drawer(["a"]), sections);
 
     expect(observed).toStrictEqual(sections);
   });
 
-  it("should mark the link for the section being read", () => {
-    const root = drawer(["a", "b"]);
-    installSectionSpy(root);
-    notify([{ isIntersecting: true, target: { id: "a" } }]);
-
-    expect(link(root, "a").getAttribute("aria-current")).toBe("location");
-  });
-
   it("should mark exactly one link, dropping the mark off the others", () => {
     const root = drawer(["a", "b"]);
-    installSectionSpy(root);
+    const { notify } = installed(root);
+
     notify([{ isIntersecting: true, target: { id: "a" } }]);
     notify([{ isIntersecting: true, target: { id: "b" } }]);
 
@@ -100,7 +96,8 @@ describe("fn:installSectionSpy", () => {
     // both directions arrive through the same callback, and treating a
     // departure as an arrival would move the mark to whatever just scrolled off
     const root = drawer(["a", "b"]);
-    installSectionSpy(root);
+    const { notify } = installed(root);
+
     notify([{ isIntersecting: true, target: { id: "a" } }]);
     notify([{ isIntersecting: false, target: { id: "b" } }]);
 
@@ -110,7 +107,7 @@ describe("fn:installSectionSpy", () => {
   it("should read the middle band of the viewport, not its whole height", () => {
     // a full-height band marks every section on screen at once, which on a
     // short page is all of them
-    installSectionSpy(drawer([]));
+    const { options } = installed(drawer([]));
 
     expect(options).toStrictEqual({ rootMargin: "-20% 0px -70% 0px" });
   });

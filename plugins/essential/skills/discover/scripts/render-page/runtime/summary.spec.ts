@@ -1,21 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { paintSummary } from "./summary.ts";
 
 import type { NoteRow } from "./note-view.ts";
 import type { AnswerLine } from "./reply.ts";
 import type { SummaryTargets } from "./summary.ts";
-
-beforeEach(() => {
-  globalThis.document = {
-    createElement: (tag: string) => new StubElement(tag),
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
 
 /** the drawer's elements, and how often the live region was rewritten. */
 interface Drawer {
@@ -37,6 +27,9 @@ interface Drawer {
  * @returns the drawer's elements
  */
 function drawer(template = "{{summary}}\n\n{{answers}}"): Drawer {
+  vi.stubGlobal("document", {
+    createElement: (tag: string) => new StubElement(tag),
+  });
   const list = new StubElement("ul", { "data-summaries": "" });
   const count = new StubElement("p", { "data-unanswered-count": "" });
   const reply = new StubElement("pre", { "data-reply": "", "data-template": template });
@@ -54,11 +47,7 @@ function drawer(template = "{{summary}}\n\n{{answers}}"): Drawer {
   });
 
   return {
-    targets: {
-      list,
-      count,
-      reply,
-    } as unknown as SummaryTargets,
+    targets: presentAs<SummaryTargets>({ list, count, reply }),
     list,
     count,
     reply,
@@ -79,6 +68,7 @@ function line(change: Partial<AnswerLine> = {}): AnswerLine {
     response: "decision",
     recommended: [],
     touched: true,
+    defaults: false,
     ...change,
   };
 }
@@ -149,23 +139,18 @@ describe("fn:paintSummary", () => {
     expect(list.children).toHaveLength(1);
   });
 
-  it("should stand a dash where a question is unanswered", () => {
+  it("should stand a dash where a question is unanswered, and mark which rows are not", () => {
     // an empty cell reads as a rendering fault rather than as a gap the
     // reader still has to fill
     const { targets, list } = drawer();
 
-    paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
+    paintSummary(targets, [line({ value: "" }), line()], new Set(), ["a", "b"]);
 
     expect(texts(list)).toContain("—");
-    expect(list.children[0]?.dataset.answered).toBe("false");
-  });
-
-  it("should mark a row that carries an answer", () => {
-    const { targets, list } = drawer();
-
-    paintSummary(targets, [line()], new Set(), ["a"]);
-
-    expect(list.children[0]?.dataset.answered).toBe("true");
+    expect(list.children.map((row) => row.dataset.answered)).toStrictEqual([
+      "false",
+      "true",
+    ]);
   });
 
   it("should show an untouched follow-up's default as its answer", () => {
@@ -204,6 +189,7 @@ describe("fn:paintSummary", () => {
     );
 
     expect(count.textContent).toBe("2 unanswered");
+    expect(count.dataset.settled).toBe("false");
   });
 
   it("should not rewrite an unchanged tally", () => {
@@ -217,7 +203,7 @@ describe("fn:paintSummary", () => {
     expect(announced()).toBe(1);
   });
 
-  it("should announce a tally that changed", () => {
+  it("should announce a tally that changed, and that nothing is left", () => {
     const { targets, announced, count } = drawer();
     paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
 
@@ -225,22 +211,7 @@ describe("fn:paintSummary", () => {
 
     expect(announced()).toBe(2);
     expect(count.textContent).toBe("0 unanswered");
-  });
-
-  it("should say when nothing is left unanswered", () => {
-    const { targets, count } = drawer();
-
-    paintSummary(targets, [line()], new Set(), ["a"]);
-
     expect(count.dataset.settled).toBe("true");
-  });
-
-  it("should say when something is still unanswered", () => {
-    const { targets, count } = drawer();
-
-    paintSummary(targets, [line({ value: "" })], new Set(), ["a"]);
-
-    expect(count.dataset.settled).toBe("false");
   });
 
   it("should fill the reply from the template the page stored", () => {

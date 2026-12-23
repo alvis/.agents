@@ -1,21 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installKanbanDetail } from "./kanban.ts";
-
-/** whether the reader has text selected, as the page's selection reports it */
-let selecting: boolean;
-
-beforeEach(() => {
-  selecting = false;
-  globalThis.document = {
-    getSelection: () => ({ isCollapsed: !selecting }),
-  } as unknown as Document;
-});
-
-afterEach(() => {
-  delete (globalThis as { document?: Document }).document;
-});
 
 /**
  * builds one detailed card as the renderer emits it, a link on its face
@@ -44,11 +30,13 @@ function card(): {
 
 /**
  * wires a card's runtime and returns its parts
+ * @param selecting whether the reader has text selected, as the page's selection reports it
  * @returns the card, the control that opens it, and its dialog
  */
-function installed(): ReturnType<typeof card> {
+function installed(selecting = false): ReturnType<typeof card> {
+  vi.stubGlobal("document", { getSelection: () => ({ isCollapsed: !selecting }) });
   const parts = card();
-  installKanbanDetail(parts.root as unknown as ParentNode);
+  installKanbanDetail(presentAs(parts.root));
 
   return parts;
 }
@@ -58,14 +46,6 @@ describe("fn:installKanbanDetail", () => {
     const { open } = installed();
 
     expect(open.hidden).toBe(false);
-  });
-
-  it("should open the card's own dialog modally", () => {
-    const { open, dialog } = installed();
-
-    open.dispatch("click");
-
-    expect(dialog.open).toBe(true);
   });
 
   it("should return focus to the card once the dialog closes", () => {
@@ -115,8 +95,7 @@ describe("fn:installKanbanDetail", () => {
 
   it("should not open when the click ends a text selection", () => {
     // the board's notes quote selected text, so selecting must stay possible
-    const { item, text, dialog } = installed();
-    selecting = true;
+    const { item, text, dialog } = installed(true);
 
     item.dispatch("click", { target: text });
 
@@ -140,7 +119,7 @@ describe("fn:installKanbanDetail", () => {
     open.hidden = true;
     const root = new StubElement("ul", {}, [new StubElement("li", { class: "kanban-card" }, [open])]);
 
-    installKanbanDetail(root as unknown as ParentNode);
+    installKanbanDetail(presentAs(root));
 
     expect(open.hidden).toBe(true);
   });

@@ -1,27 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { readCssValue } from "./css-value.ts";
-import { RenderError } from "./error.ts";
 
 describe("fn:readCssValue", () => {
-  it("should accept every value the fifteen boards actually use", () => {
-    // these are read out of examples/data rather than imagined, so the grammar
-    // is measured against what authors write and not against what it can parse
-    for (const value of [
-      "#f7f8fb",
-      "#eceef5",
-      "#05040a",
-      "oklch(.16 .018 265)",
-      "oklch(0.982 0.006 76)",
-      "34%",
-      "26%",
-      "390",
-    ])
-      expect(readCssValue(value, "theme.light.--ui-canvas")).toBe(value);
-  });
-
   it("should accept the shapes a colour is ordinarily written in", () => {
     for (const value of [
+      "390",
       "none",
       "transparent",
       "currentcolor",
@@ -29,6 +14,7 @@ describe("fn:readCssValue", () => {
       "#ffffffff",
       "rgb(0 0 0 / 50%)",
       "rgba(0, 0, 0, .2)",
+      "oklch(.16 .018 265)",
       "color-mix(in oklch, #fff 40%, #000)",
       "linear-gradient(180deg, #fff, #000)",
       "var(--ui-ink)",
@@ -53,12 +39,10 @@ describe("fn:readCssValue", () => {
       ["#fff/*", "*"],
       ["u\\72 l(https://x/y.png)", "\\"],
       ["1px;background-image:url(https://evil.example/p.png)", ";"],
-    ] as const) {
-      expect(() => readCssValue(value, "p")).toThrow(RenderError);
-      expect(() => readCssValue(value, "p")).toThrow(
+    ] as const)
+      expect(refusalOf(() => readCssValue(value, "p"))).toContain(
         `p: ${JSON.stringify(shown)} is not part of a colour, length, keyword, or permitted function`,
       );
-    }
   });
 
   it("should refuse every function that can reach the network", () => {

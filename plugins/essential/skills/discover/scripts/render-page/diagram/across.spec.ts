@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { refusalOf, without } from "../../test-support.ts";
 import { renderDiagram } from "../diagram.ts";
-import { RenderError } from "../error.ts";
 import {
   ACROSS_GAP,
   CAPTION_PAD,
@@ -159,14 +159,7 @@ function columnsOf(placement: Placement, layer: number): number[] {
  * @returns the message of the raised RenderError
  */
 function refusal(block: DiagramBlock): string {
-  try {
-    place(block, at);
-  } catch (error) {
-    expect(error).toBeInstanceOf(RenderError);
-
-    return (error as Error).message;
-  }
-  throw new Error("the block was accepted but should have been refused");
+  return refusalOf(() => place(block, at));
 }
 
 /**
@@ -182,7 +175,7 @@ function diagramsIn(value: unknown): DiagramBlock[] {
   return Object.values(value).flatMap(diagramsIn);
 }
 
-describe("fn:place across flow", () => {
+describe("an across flow", () => {
   it("should draw no box over another", () => {
     const drawn = boxes(place(pipeline(), at));
     const clashes = drawn.flatMap((box, index) =>
@@ -293,7 +286,7 @@ describe("fn:place across flow", () => {
   });
 });
 
-describe("fn:place across flow refusals", () => {
+describe("across flows it refuses", () => {
   it("should refuse an edge that skips a layer", () => {
     const block = chain(5, { wrap: 2 });
 
@@ -314,7 +307,7 @@ describe("fn:place across flow refusals", () => {
     expect(refusal(chain(3, { flow: "down", wrap: 2 }))).toBe(
       `${at}.wrap: required only with "flow": "across", received 2 with a down flow`,
     );
-    expect(refusal(chain(3, { flow: undefined, wrap: 2 }))).toBe(
+    expect(refusal(without(chain(3, { wrap: 2 }), "flow"))).toBe(
       `${at}.wrap: required only with "flow": "across", received 2 with a down flow`,
     );
   });
@@ -335,7 +328,7 @@ describe("fn:place across flow refusals", () => {
   });
 });
 
-describe("fn:renderDiagram down flow", () => {
+describe("a down flow", () => {
   /** every example diagram that declares no flow, which is every one drawn before across existed. */
   const blocks = readdirSync(EXAMPLES)
     .filter((name) => name.endsWith(".json"))

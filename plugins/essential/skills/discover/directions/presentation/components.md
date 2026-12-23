@@ -391,7 +391,7 @@ A single-answer question.
 }
 ```
 
-`tags` come from a closed vocabulary — `Architectural`, `Ideal`, `Recommended`, `Pragmatic`, `Hotfix`, `Workaround` — and a tag outside it is refused rather than drawn, because an unrecognised word in a badge reads as an endorsement the page never made. Each tag has its own colour, held apart from every other by a measured threshold in `scripts/render-page/style/token.spec.ts`.
+`tags` come from a closed vocabulary — `Architectural`, `Ideal`, `Recommended`, `Pragmatic`, `Hotfix`, `Workaround` — and a tag outside it is refused rather than drawn, because an unrecognised word in a badge reads as an endorsement the page never made. Each tag has its own colour.
 
 A material decision must explain its recommendation: a `Recommended` badge states which without stating why.
 

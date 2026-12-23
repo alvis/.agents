@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed } from "../../test-support.ts";
 import { renderProbe } from "./probe.ts";
 import { freshIds } from "../id.ts";
 
@@ -93,7 +94,7 @@ describe("fn:renderProbe", () => {
   });
 
   it("should refuse an item that is not text", () => {
-    expect(() => draw({ items: [42] as unknown as string[] })).toThrow(
+    expect(() => draw({ items: [malformed(42)] })).toThrow(
       /items\[0\]/,
     );
   });

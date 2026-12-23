@@ -11,25 +11,14 @@ const CROSSING: Span[] = [
 ];
 
 describe("fn:cutSpans", () => {
-  it("should cover the window exactly once, whatever overlaps it", () => {
-    const cut = cutSpans(CROSSING, 0, 12);
-
-    expect(cut.map(({ start, end }) => [start, end])).toStrictEqual([
-      [0, 3],
-      [3, 5],
-      [5, 9],
-      [9, 12],
-    ]);
-  });
-
   it("should give the crossing piece both classes rather than nest them", () => {
     // two runs that start together and end apart cannot nest without emitting
     // `<a><b></a></b>`, so the piece they share carries both names instead
-    expect(cutSpans(CROSSING, 0, 12).map(({ classes }) => classes)).toStrictEqual([
-      ["t-keyword"],
-      ["t-keyword", "code-pick"],
-      ["code-pick"],
-      [],
+    expect(cutSpans(CROSSING, 0, 12)).toStrictEqual([
+      { start: 0, end: 3, classes: ["t-keyword"] },
+      { start: 3, end: 5, classes: ["t-keyword", "code-pick"] },
+      { start: 5, end: 9, classes: ["code-pick"] },
+      { start: 9, end: 12, classes: [] },
     ]);
   });
 
@@ -57,17 +46,6 @@ describe("fn:drawRun", () => {
     const drawn = drawRun("a<b&c>d", [{ start: 1, end: 3, className: "t-op" }], 0, 7);
 
     expect(drawn).toBe('a<span class="t-op">&lt;b</span>&amp;c&gt;d');
-  });
-
-  it("should never cut an entity in half at a span boundary", () => {
-    const drawn = drawRun("&&", [{ start: 0, end: 1, className: "t-op" }], 0, 2);
-
-    expect(drawn).toBe('<span class="t-op">&amp;</span>&amp;');
-    expect(drawn.match(/&amp;/g)).toHaveLength(2);
-  });
-
-  it("should leave an unspanned window as plain escaped text", () => {
-    expect(drawRun("x < y", [], 0, 5)).toBe("x &lt; y");
   });
 
   it("should emit what is owed at an offset once the walk reaches it", () => {

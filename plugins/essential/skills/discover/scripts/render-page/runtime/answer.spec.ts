@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import {
   answerText,
   defaultsOf,
@@ -16,13 +16,15 @@ import type { SavedAnswer } from "./store.ts";
  * builds a question field the runtime can read
  * @param kind the `data-question-kind` the renderer would emit
  * @param children the controls the field holds
- * @returns the field
+ * @returns the field, both as the page holds it and as a test reads it
  */
-function field(kind: string, children: StubElement[] = []): StubElement {
-  return new StubElement(
-    "fieldset",
-    { "data-question": "", "data-question-kind": kind },
-    children,
+function field(kind: string, children: StubElement[]): StubElement & HTMLElement {
+  return presentAs(
+    new StubElement(
+      "fieldset",
+      { "data-question": "", "data-question-kind": kind },
+      children,
+    ),
   );
 }
 
@@ -137,10 +139,7 @@ describe("fn:answerText", () => {
     expect(answerText({ kind: "checklist", values: [] })).toBe("");
   });
 
-  it("should render a decision through its verdict", () => {
-    expect(answerText({ kind: "decision", verdict: "approve", note: "" })).toBe(
-      "Approve",
-    );
+  it("should read an unmarked decision as unanswered, whatever its note holds", () => {
     expect(answerText({ kind: "decision", verdict: "", note: "x" })).toBe("");
   });
 

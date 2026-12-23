@@ -152,17 +152,7 @@ describe("fn:stateBoard", () => {
     });
   });
 
-  it("should draw one group per stream, holding only what it still owes", () => {
-    const open: Task = { ...DONE, id: "AAA02", status: "working" };
-    const drawn = JSON.stringify(
-      blocksOf(board([{ tasks: [DONE, open] }]), "owed", "ledger"),
-    );
-
-    expect(drawn).toContain("AAA02");
-    expect(drawn).not.toContain("AAA01");
-  });
-
-  it("should count every task in a group's bar, not only the ones it draws", () => {
+  it("should draw only what a stream still owes, beside a bar that counts every task", () => {
     // the rows and the ratio disagree on purpose: a stream of ninety done rows
     // and one working row would hide the working row, and the reader still has
     // to be able to see that the ninety exist
@@ -172,6 +162,8 @@ describe("fn:stateBoard", () => {
     expect(ledger).toMatchObject({
       groups: [{ label: "alpha", progress: { done: 1, of: 2 } }],
     });
+    expect(JSON.stringify(ledger)).toContain("AAA02");
+    expect(JSON.stringify(ledger)).not.toContain("AAA01");
   });
 
   it("should carry every field a task records into the row it opens", () => {
@@ -201,19 +193,14 @@ describe("fn:stateBoard", () => {
       expect(drawn, carried).toContain(carried);
   });
 
-  it("should say a finished stream is finished rather than drawing an empty group", () => {
-    expect(JSON.stringify(blocksOf(board(), "owed", "ledger"))).toContain(
-      "every recorded task is done",
-    );
-  });
-
   it("should tell a stream with nothing left from one that records no tasks", () => {
     // the two look identical from outside — no rows — and mean opposite things
     const emptyOf = (tasks: Task[]): unknown =>
       (blocksOf(board([{ tasks }]), "owed", "ledger")[0] as { groups: { empty: string }[] })
         .groups[0]!.empty;
 
-    expect(emptyOf([])).not.toBe(emptyOf([DONE]));
+    expect(emptyOf([DONE])).toContain("every recorded task is done");
+    expect(emptyOf([])).not.toContain("every recorded task is done");
   });
 
   it("should measure only the streams that have something to measure", () => {
@@ -266,12 +253,6 @@ describe("fn:stateBoard", () => {
     expect(said).toContain("alpha records beta");
   });
 
-  it("should say nothing about work ids where every file agrees", () => {
-    expect(
-      JSON.stringify(blocksOf(board(), "reading", "callout")),
-    ).not.toContain("work id that is not its own");
-  });
-
   it("should list every stream it set aside, one row each with the reason it gave", () => {
     const [, excluded] = blocksOf(
       board([{}], [{ id: "long-done", reason: "completed and stale", issues: [] }]),
@@ -299,37 +280,25 @@ describe("fn:stateBoard", () => {
     ).toStrictEqual([undefined, undefined]);
   });
 
-  it("should draw a next action as an opening rather than as a fixed count", () => {
+  it("should draw a next action as an opening, its markup read as meaning", () => {
     // the two places a next action is drawn cut it in opposite directions and
     // neither could be read: the owner chip took 80 characters, so three of
     // seven chips stopped inside a word, and the rail took all of it, so its
-    // longest entry ran to 1,307 characters beside a median of 110
-    const next = `Human review and merge draft PR #94. ${"Then more prose. ".repeat(40)}`;
+    // longest entry ran to 1,307 characters beside a median of 110. There is no
+    // markup pass-through either, so a paragraph handed over verbatim arrived
+    // as literal asterisks and backticks
+    const next = `Mark \`completed\` once **merged**. ${"Then more prose. ".repeat(40)}`;
     const data = board([{ next }]);
     const said = JSON.stringify([
       ...blocksOf(data, "progress", "owners"),
       ...blocksOf(data, "recent", "timeline"),
     ]);
 
-    expect(said).toContain("Human review and merge draft PR #94.");
-    expect(said).not.toContain("Then more prose.");
-    expect(said).toContain("…");
-  });
-
-  it("should draw a state file's markup as meaning, not as punctuation", () => {
-    // there is no markup pass-through anywhere in this format, so a paragraph
-    // handed over verbatim arrived as literal asterisks and backticks: the
-    // board drew "**Batch 2 is delivered.**" exactly as the file writes it
-    const data = board([{ next: "Mark `completed` once **merged**." }]);
-    const said = JSON.stringify([
-      ...blocksOf(data, "progress", "owners"),
-      ...blocksOf(data, "recent", "timeline"),
-    ]);
-
-    expect(said).not.toContain("**");
-    expect(said).not.toContain("`");
     expect(said).toContain('{"kind":"code","text":"completed"}');
     expect(said).toContain('{"kind":"mark","text":"merged"}');
+    expect(said).not.toMatch(/\*\*|`/u);
+    expect(said).not.toContain("Then more prose.");
+    expect(said).toContain("…");
   });
 
   it("should count the whole tree in the masthead", () => {

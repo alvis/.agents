@@ -1,22 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
+import { emptyContext } from "../context.ts";
 import { RenderError } from "../error.ts";
-import { freshIds } from "../id.ts";
 
-import type { PageContext } from "../context.ts";
 import type { Block } from "../types.ts";
-
-/**
- * builds an empty render context
- * @returns the context
- */
-function context(): PageContext {
-  return {
-    ids: freshIds(),
-    files: {},
-  };
-}
 
 /**
  * renders a disclosure
@@ -27,11 +16,11 @@ function html(block: Partial<Extract<Block, { type: "disclosure" }>>): string {
   return renderBlock(
     { type: "disclosure", summary: "Why", blocks: [{ type: "prose", text: "Because." }], ...block } as Block,
     "blocks[0]",
-    context(),
+    emptyContext(),
   );
 }
 
-describe("fn:renderBlock disclosure", () => {
+describe("disclosures", () => {
   it("should fold its content behind a native summary", () => {
     expect(html({})).toBe(
       '<details class="disclosure"><summary>Why</summary><div class="disclosure-body"><p class="prose">Because.</p></div></details>',
@@ -40,14 +29,6 @@ describe("fn:renderBlock disclosure", () => {
 
   it("should open on load when the author asked it to", () => {
     expect(html({ open: true })).toContain('<details class="disclosure" open>');
-  });
-
-  it("should draw whole blocks, not only text", () => {
-    const drawn = html({
-      blocks: [{ type: "code", language: "ts", code: "x" }],
-    });
-
-    expect(drawn).toContain('<pre class="code" data-language="ts">');
   });
 
   it("should nest, so a long aside can fold its own detail away", () => {
@@ -65,7 +46,7 @@ describe("fn:renderBlock disclosure", () => {
   });
 
   it("should refuse a disclosure with nothing to disclose", () => {
-    expect(() => html({ blocks: [] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ blocks: [] }))).toBe("blocks[0].blocks: required non-empty array, received []");
   });
 
   it("should escape a summary rather than let it author markup", () => {

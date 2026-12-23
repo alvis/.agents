@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installFilters } from "./filter.ts";
 
 /**
@@ -37,27 +37,23 @@ function dimmed(items: StubElement[]): boolean[] {
 }
 
 describe("fn:installFilters", () => {
-  it("should dim what a chip does not match", () => {
+  it("should dim what a chip does not match, hide nothing, and mark the chip", () => {
     const { scope, chips, items } = board();
-    installFilters(scope as unknown as ParentNode);
+    installFilters(presentAs(scope));
 
     chips[1]!.dispatch("click");
 
     expect(dimmed(items)).toEqual([false, false, true]);
-  });
-
-  it("should never hide an item, so the set the reader sees stays whole", () => {
-    const { scope, chips, items } = board();
-    installFilters(scope as unknown as ParentNode);
-
-    chips[1]!.dispatch("click");
-
     expect(items.map((item) => item.hidden)).toEqual([false, false, false]);
+    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]);
   });
 
   it("should undim everything when the reader goes back to all", () => {
     const { scope, chips, items } = board();
-    installFilters(scope as unknown as ParentNode);
+    installFilters(presentAs(scope));
 
     chips[1]!.dispatch("click");
     chips[0]!.dispatch("click");
@@ -65,16 +61,16 @@ describe("fn:installFilters", () => {
     expect(dimmed(items)).toEqual([false, false, false]);
   });
 
-  it("should mark which chip is the current selection", () => {
-    const { scope, chips } = board();
-    installFilters(scope as unknown as ParentNode);
+  it("should match an item carrying several tags", () => {
+    const item = new StubElement("li", { "data-filter-item": "critical open" });
+    const chip = new StubElement("button", { "data-filter": "open" });
+    const bar = new StubElement("div", { "data-filter-chips": "" }, [chip]);
+    const scope = new StubElement("section", {}, [bar, item]);
+    installFilters(presentAs(scope));
 
-    chips[1]!.dispatch("click");
+    chip.dispatch("click");
 
-    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
-      "false",
-      "true",
-    ]);
+    expect(item.classList.contains("is-dimmed")).toBe(false);
   });
 
   it("should leave the counts on the chips exactly as rendered", () => {
@@ -82,27 +78,12 @@ describe("fn:installFilters", () => {
     count.textContent = "2";
     const chip = new StubElement("button", { "data-filter": "critical" }, [count]);
     const bar = new StubElement("div", { "data-filter-chips": "" }, [chip]);
-    const scope = new StubElement("section", {}, [
-      bar,
-      new StubElement("li", { "data-filter-item": "watch" }),
-    ]);
-    installFilters(scope as unknown as ParentNode);
+    const item = new StubElement("li", { "data-filter-item": "watch" });
+    installFilters(presentAs(new StubElement("section", {}, [bar, item])));
 
     chip.dispatch("click");
 
     expect(count.textContent).toBe("2");
-  });
-
-  it("should match an item carrying several tags", () => {
-    const item = new StubElement("li", { "data-filter-item": "critical open" });
-    const chip = new StubElement("button", { "data-filter": "open" });
-    const bar = new StubElement("div", { "data-filter-chips": "" }, [chip]);
-    const scope = new StubElement("section", {}, [bar, item]);
-    installFilters(scope as unknown as ParentNode);
-
-    chip.dispatch("click");
-
-    expect(item.classList.contains("is-dimmed")).toBe(false);
   });
 
   describe("a region that names its own scope", () => {
@@ -148,7 +129,7 @@ describe("fn:installFilters", () => {
 
     it("should dim only the items of its own scope when a bar sits inside it", () => {
       const { scope, inner, rows, findings } = nested();
-      installFilters(scope as unknown as ParentNode);
+      installFilters(presentAs(scope));
 
       inner[1]!.dispatch("click");
 
@@ -158,7 +139,7 @@ describe("fn:installFilters", () => {
 
     it("should not dim a nested scope's items when the bar above it filters", () => {
       const { scope, outer, rows, findings } = nested();
-      installFilters(scope as unknown as ParentNode);
+      installFilters(presentAs(scope));
 
       outer[1]!.dispatch("click");
 
@@ -171,10 +152,10 @@ describe("fn:installFilters", () => {
     const chip = new StubElement("button", { "data-filter": "x" });
     const bar = new StubElement("div", { "data-filter-chips": "" }, [chip]);
     const scope = new StubElement("section", {}, [bar]);
+    installFilters(presentAs(scope));
 
-    expect(() => {
-      installFilters(scope as unknown as ParentNode);
-      chip.dispatch("click");
-    }).not.toThrow();
+    chip.dispatch("click");
+
+    expect(chip.getAttribute("aria-pressed")).toBeNull();
   });
 });

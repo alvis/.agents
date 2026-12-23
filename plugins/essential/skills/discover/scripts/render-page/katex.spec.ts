@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { refusalOf } from "../test-support.ts";
 import { RenderError } from "./error.ts";
 import {
   acceptKatexFile,
@@ -12,7 +13,7 @@ import {
 } from "./katex.ts";
 
 import type { Katex } from "./katex.ts";
-import type { Block, PageData } from "./types.ts";
+import type { PageData } from "./types.ts";
 
 /** a bundle that publishes the one function this build asks a bundle for. */
 const TOY = `
@@ -39,7 +40,7 @@ const katex = katexOnce();
  * @returns the board
  */
 function board(blocks: unknown[]): PageData {
-  return { sections: [{ blocks: blocks as Block[] }] } as unknown as PageData;
+  return { sections: [{ blocks }] } as PageData;
 }
 
 /**
@@ -60,14 +61,8 @@ async function familiesFor(tex: string): Promise<string[]> {
 }
 
 describe("fn:acceptKatexFile", () => {
-  it("should refuse bytes that are not the ones this build pinned", () => {
-    expect(() => acceptKatexFile("katex.min.js")("not the bundle")).toThrow(
-      RenderError,
-    );
-  });
-
   it("should name the digest it got, so the pin can be checked by hand", () => {
-    expect(() => acceptKatexFile("katex.min.css")("x")).toThrow(
+    expect(refusalOf(() => acceptKatexFile("katex.min.css")("x"))).toMatch(
       /hashes to 2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881, not the pinned 00e0b094/,
     );
   });
@@ -116,7 +111,7 @@ describe("fn:evaluateKatex", () => {
     expect(() => evaluateKatex("var katex = {};")).toThrow(
       "the KaTeX bundle ran but published no renderToString function",
     );
-    expect(() => evaluateKatex("var notKatex = 1;")).toThrow(RenderError);
+    expect(refusalOf(() => evaluateKatex("var notKatex = 1;"))).toBe("the KaTeX bundle ran but published no renderToString function, so it is not the typesetter");
   });
 
   it("should keep the bundle's globals apart from this process's", () => {
@@ -222,7 +217,7 @@ describe("fn:typesetMath", () => {
     expect(await familiesFor("\\mathtt{x}")).toContain("KaTeX_Typewriter");
   });
 
-  it("should carry every face of a kept family, as woff2 data and nothing else", async () => {
+  it("should carry every other rule, and every face of a kept family as woff2 data", async () => {
     const css = await typesetMath(board([{ type: "math", tex: "x" }]), await katex());
     const main = [...css.matchAll(/@font-face\{[^}]*font-family:KaTeX_Main;[^}]*\}/g)].map(
       ([face]) => face,
@@ -232,11 +227,6 @@ describe("fn:typesetMath", () => {
     for (const face of main)
       expect(face).toMatch(/src:url\(data:font\/woff2;base64,[A-Za-z0-9+/=]+\) format\("woff2"\)\}$/);
     expect(css).not.toMatch(/url\(fonts\//);
-  });
-
-  it("should keep every rule that is not a face", async () => {
-    const css = await typesetMath(board([{ type: "math", tex: "x" }]), await katex());
-
     expect(css).toContain(".katex .mathbb");
     expect(css).toContain(".katex-display{display:block");
   });

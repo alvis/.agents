@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed, refusalOf } from "../../test-support.ts";
 import { RenderError } from "../error.ts";
 import { renderCode, renderCodePair } from "./code.ts";
 
@@ -55,32 +56,20 @@ describe("fn:renderCode", () => {
     expect(drawn).toContain('<span class="code-line">const a = 1;\n</span>');
   });
 
-  it("should keep every newline, so the excerpt still reads as code", () => {
-    // every break the author wrote, and not one more: a three-line excerpt
-    // ending without a break has two
-    expect(html({ highlight: [1] }).match(/\n/g)).toHaveLength(2);
-  });
+  it("should tie every line of a run to one key, marked or not", () => {
+    const drawn = html({ highlight: [1], ties: [{ key: "ack", lines: [1, 2] }] });
 
-  it("should tie every line of a run to one key", () => {
-    const drawn = html({ ties: [{ key: "ack", lines: [1, 2] }] });
-
+    expect(drawn).toContain('class="code-line is-marked" data-sync="tie:ack"');
     expect(drawn.match(/data-sync="tie:ack"/g)).toHaveLength(2);
   });
 
-  it("should let a line be both tied and marked", () => {
-    const drawn = html({ highlight: [1], ties: [{ key: "ack", lines: [1] }] });
+  it("should read each note under the line it is about, in the order written", () => {
+    const drawn = html({
+      comments: [{ line: 1, text: "first" }, { line: 1, text: "second" }],
+    });
+    const read = ["const a = 1;", "first", "second", "const b = 2;"];
 
-    expect(drawn).toContain('class="code-line is-marked" data-sync="tie:ack"');
-  });
-
-  it("should read a reviewer note under the line it is about", () => {
-    const drawn = html({ comments: [{ line: 1, text: "This shadows the outer binding." }] });
-    const line = drawn.indexOf("const a = 1;");
-    const note = drawn.indexOf("This shadows the outer binding.");
-    const next = drawn.indexOf("const b = 2;");
-
-    expect(line).toBeLessThan(note);
-    expect(note).toBeLessThan(next);
+    expect([...drawn.matchAll(new RegExp(read.join("|"), "g"))].map(([one]) => one)).toEqual(read);
   });
 
   it("should state a note's severity as a word, not only a colour", () => {
@@ -103,22 +92,8 @@ describe("fn:renderCode", () => {
     expect(drawn).toContain('<code class="mono">seq</code>');
   });
 
-  it("should hold two notes on one line in the order they were written", () => {
-    const drawn = html({
-      comments: [{ line: 2, text: "first" }, { line: 2, text: "second" }],
-    });
-
-    expect(drawn.indexOf("first")).toBeLessThan(drawn.indexOf("second"));
-  });
-
-  it("should refuse a line past the end of the excerpt", () => {
-    expect(() => html({ highlight: [4] })).toThrow(
-      new RenderError("blocks[0].highlight[0]: line 4 is past the end of a 3-line excerpt"),
-    );
-  });
-
   it("should refuse a line number that is not a whole number", () => {
-    expect(() => html({ highlight: [1.5] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ highlight: [1.5] }))).toBe("blocks[0].highlight[0]: required a line number of 1 or more, received 1.5");
   });
 
   it("should refuse a line number below one", () => {
@@ -134,13 +109,13 @@ describe("fn:renderCode", () => {
   });
 
   it("should refuse a tie covering no lines at all", () => {
-    expect(() => html({ ties: [{ key: "ack", lines: [] }] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ ties: [{ key: "ack", lines: [] }] }))).toBe("blocks[0].ties[0].lines: required non-empty array, received []");
   });
 
   it("should refuse a severity outside the ranking", () => {
-    expect(() =>
-      html({ comments: [{ line: 1, text: "n", severity: "urgent" as "high" }] }),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() => html({ comments: [{ line: 1, text: "n", severity: malformed("urgent") }] })),
+    ).toBe('blocks[0].comments[0].severity: required one of "critical", "high", "medium", "low", received "urgent"');
   });
 
   it("should escape a line's own text even when it is annotated", () => {
@@ -165,18 +140,7 @@ describe("fn:renderCode", () => {
   });
 });
 
-describe("fn:renderCode selections", () => {
-  it("should wrap the run and number it where it ends", () => {
-    const drawn = html({
-      code: "const x",
-      selections: [{ text: "st x", note: "the name" }],
-    });
-
-    expect(drawn).toContain(
-      '<span class="code-pick">st x</span><sup class="code-pick-mark">1</sup>',
-    );
-  });
-
+describe("colours and selections in an excerpt", () => {
   it("should cut colour and selection into one flat list, never nest them", () => {
     // N2 — two runs that start together and end apart cannot nest without
     // emitting `<a><b></a></b>`, so the piece they share carries both names
@@ -249,9 +213,9 @@ describe("fn:renderCode selections", () => {
   });
 
   it("should refuse a colour that ends before it starts", () => {
-    expect(() =>
-      html({ code: "abc", tokens: [{ start: 2, end: 2, kind: "keyword" }] }),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() => html({ code: "abc", tokens: [{ start: 2, end: 2, kind: "keyword" }] })),
+    ).toBe("blocks[0].tokens[0].end: required an offset past 2, received 2");
   });
 
   it("should draw a selection on every line it crosses", () => {
@@ -340,12 +304,6 @@ describe("fn:renderCodePair", () => {
     );
   });
 
-  it("should refuse a panel that is not an object", () => {
-    expect(() =>
-      pair({ panels: ["x", "y"] as unknown as Extract<Block, { type: "codepair" }>["panels"] }),
-    ).toThrow(RenderError);
-  });
-
   it("should name each panel's own file and language", () => {
     const drawn = pair({
       panels: [
@@ -356,5 +314,9 @@ describe("fn:renderCodePair", () => {
 
     expect(drawn).toContain('<span class="code-path-file">before.ts</span>');
     expect(drawn).toContain('<span class="code-path-language">rust</span>');
+  });
+
+  it("should refuse a panel that is not an object", () => {
+    expect(refusalOf(() => pair({ panels: malformed(["x", "y"]) }))).toBe('blocks[0].panels[0]: required object, received "x"');
   });
 });

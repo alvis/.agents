@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf, without } from "../../test-support.ts";
 import { renderGate, renderQuiz } from "./quiz.ts";
 import { renderBlock } from "../block.ts";
 import { emptyContext } from "../context.ts";
-import { RenderError } from "../error.ts";
 
 import type { PageContext } from "../context.ts";
 import type { Block, QuizOption } from "../types.ts";
@@ -106,10 +106,6 @@ describe("fn:renderQuiz", () => {
     expect(drawn.match(/quiz-mark/gu)).toHaveLength(2);
   });
 
-  it("should give every option in one question the same radio name", () => {
-    expect(draw().match(/name="quiz-reply"/gu)).toHaveLength(2);
-  });
-
   it("should name its radio group the way every other question names one", () => {
     // a name is what groups radios, and only the quiz prefixed one. A quiz `x`
     // and a choice `q-x` are two distinct ids, so both pass the freshness
@@ -126,7 +122,7 @@ describe("fn:renderQuiz", () => {
           label: "A plain choice",
           ask: "Which one?",
           choices: [{ value: "This one" }],
-        } as unknown as Block,
+        },
         "sections[0].blocks[1]",
         page,
       );
@@ -136,17 +132,9 @@ describe("fn:renderQuiz", () => {
   });
 
   it("should refuse a link back to a section the board does not have", () => {
-    expect(() => draw({ explains: "nowhere" })).toThrow(RenderError);
-    expect(() => draw({ explains: "nowhere" })).toThrow(
+    expect(refusalOf(() => draw({ explains: "nowhere" }))).toMatch(
       /^sections\[5\]\.blocks\[1\]\.explains: .*"nowhere"/,
     );
-  });
-
-  it("should check the link back against the whole page, not the part drawn so far", () => {
-    // the target sits further down the board than the question does, which is
-    // the ordinary case: the quiz is last and the sections it cites are above
-    // it only sometimes
-    expect(() => draw({ explains: "fold" }, pageWith(["fold"]))).not.toThrow();
   });
 
   it("should refuse a quiz nobody can pass", () => {
@@ -232,20 +220,12 @@ describe("fn:renderGate", () => {
     // "0 of 0 answered so far" beside a merge verdict reads as a merge that was
     // considered, and the runtime's own count is all that stands between that
     // and a gate reporting itself cleared on nobody's answer
-    expect(() => gate(emptyContext())).toThrow(RenderError);
-    expect(() => gate(emptyContext())).toThrow(/^sections\[5\]\.blocks\[5\]: /);
+    expect(refusalOf(() => gate(emptyContext()))).toMatch(/^sections\[5\]\.blocks\[5\]: /);
   });
 
   it("should name the verdict that is missing, by its own path", () => {
     expect(() =>
-      renderGate(
-        { ...GATE, fail: undefined } as unknown as Extract<
-          Block,
-          { type: "gate" }
-        >,
-        "sections[5].blocks[5]",
-        pageWith(),
-      ),
+      renderGate(without(GATE, "fail"), "sections[5].blocks[5]", pageWith()),
     ).toThrow("sections[5].blocks[5].fail");
   });
 });

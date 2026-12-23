@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
 import { emptyContext } from "../context.ts";
 import { RenderError } from "../error.ts";
@@ -17,7 +18,7 @@ function html(block: unknown, page?: PageContext): string {
   return renderBlock(block as Block, "b", page ?? emptyContext());
 }
 
-describe("fn:renderBlock tradeoffs", () => {
+describe("trade-offs", () => {
   const block = {
     type: "tradeoffs",
     wins: ["Ships this quarter."],
@@ -33,12 +34,6 @@ describe("fn:renderBlock tradeoffs", () => {
     expect(drawn).toContain('<div class="tradeoff-column" data-tradeoff="costs">');
     expect(drawn).toContain('<div class="tradeoff-column" data-tradeoff="fails">');
     expect(drawn).toContain("<li>Traffic passes 5k rps.</li>");
-  });
-
-  it("should not reuse the choice block's .tradeoffs class", () => {
-    // the choice block's inline pros/cons strip owns .tradeoffs and lays it
-    // out as a flex row; reusing the name here would restyle both
-    expect(html(block)).not.toContain('class="tradeoffs"');
   });
 
   it("should head the panel with its own title when one is given", () => {
@@ -69,7 +64,7 @@ describe("fn:renderBlock tradeoffs", () => {
   });
 });
 
-describe("fn:renderBlock table row provenance", () => {
+describe("the provenance of a table row", () => {
   const columns = ["Option", "Notes"];
 
   it("should keep a bare cell array working", () => {
@@ -139,13 +134,15 @@ describe("fn:renderBlock table row provenance", () => {
   });
 
   it("should refuse a level outside the scale by path", () => {
-    expect(() =>
-      html({
-        type: "table",
-        columns,
-        rows: [{ cells: [{ text: "A" }, { text: "B" }], provenance: { level: "vibes" } }],
-      }),
-    ).toThrow(RenderError);
+    expect(
+      refusalOf(() =>
+        html({
+          type: "table",
+          columns,
+          rows: [{ cells: [{ text: "A" }, { text: "B" }], provenance: { level: "vibes" } }],
+        }),
+      ),
+    ).toBe('b.rows[0].provenance.level: required one of "measured", "estimated", "assumed", "invented", received "vibes"');
   });
 
   it("should still refuse a shaped row whose width misses the header", () => {
@@ -165,7 +162,7 @@ describe("fn:renderBlock table row provenance", () => {
   });
 });
 
-describe("fn:renderBlock finding citation anchors", () => {
+describe("the citation anchor of a finding", () => {
   const item = { title: "Retries amplify load", severity: "elevated", text: "Body." };
 
   it("should draw the id as a mono badge and an anchor target", () => {
@@ -195,8 +192,8 @@ describe("fn:renderBlock finding citation anchors", () => {
   });
 
   it("should refuse an id that cannot survive as a fragment", () => {
-    expect(() => html({ type: "findings", items: [{ ...item, id: "F 1" }] })).toThrow(
-      RenderError,
+    expect(refusalOf(() => html({ type: "findings", items: [{ ...item, id: "F 1" }] }))).toBe(
+      'b.items[0].id: finding id "F 1" must match [A-Za-z0-9_-]+ to be a safe URL fragment',
     );
   });
 

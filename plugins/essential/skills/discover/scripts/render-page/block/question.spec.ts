@@ -4,6 +4,8 @@ import { renderBlock } from "../block.ts";
 import { RenderError } from "../error.ts";
 
 import { emptyContext } from "../context.ts";
+import { QUESTION_CSS } from "../style/question.ts";
+import { ruleFor } from "../../test-support.ts";
 
 import type { Block } from "../types.ts";
 
@@ -69,6 +71,15 @@ describe("fn:renderBlock decision", () => {
     expect(drawn).toContain('data-verdict="approve" aria-pressed="false">Approve</button>');
     expect(drawn).toContain('data-verdict-label="Ask">Ask</button>');
     expect(drawn).toContain(">What to change</label>");
+  });
+
+  it("should draw each button in a colour of its own once pressed", () => {
+    const words = [...html(DECISION).matchAll(/data-verdict="(\w+)"/gu)].map(([, word]) => word);
+    const rules = words.map((word) =>
+      ruleFor(QUESTION_CSS, `.verdict[data-verdict="${word}"][aria-pressed="true"]`),
+    );
+
+    expect(new Set(rules).size).toBe(2);
   });
 
   it("should escape a label, which is author text drawn into markup", () => {

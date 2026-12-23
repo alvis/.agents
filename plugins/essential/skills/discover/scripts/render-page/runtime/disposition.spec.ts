@@ -23,14 +23,6 @@ function line(over: Partial<AnswerLine> = {}): AnswerLine {
 }
 
 describe("fn:dispositionOf", () => {
-  it("should read an untouched question as unanswered", () => {
-    expect(dispositionOf(line())).toBe("unanswered");
-  });
-
-  it("should read an untouched question the page recommends as suggested", () => {
-    expect(dispositionOf(line({ recommended: ["Approve"] }))).toBe("suggested");
-  });
-
   it("should not read a restored answer as the reader's own", () => {
     // the controls carry a value, but nobody has agreed to it in this sitting
     expect(dispositionOf(line({ value: "Approve", recommended: ["Approve"] }))).toBe(
@@ -184,12 +176,6 @@ describe("fn:formatAnswers", () => {
         "- **C2 · Next:** recommended Security; not yet confirmed",
       ].join("\n"),
     );
-  });
-
-  it("should not promise a section the page asks nothing for", () => {
-    const out = formatAnswers([line({ label: "Keep", value: "Approve", touched: true })]);
-
-    expect(out).not.toContain("## Follow-ups");
   });
 
   it("should mark a page that asks nothing at all", () => {

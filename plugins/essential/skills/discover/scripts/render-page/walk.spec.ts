@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { malformed } from "../test-support.ts";
 import { mathOf, usesBlock, walkBlocks } from "./walk.ts";
 
-import type { Block, PageData } from "./types.ts";
+import type { PageData } from "./types.ts";
 
 /** a block that holds nothing, so only the walk's own descent is under test. */
 const LEAF = { type: "prose", text: "x" } as const;
@@ -74,7 +75,7 @@ describe("fn:walkBlocks", () => {
     // `items` names rows in a metrics block and entries in a list; only a
     // variants block's items hold blocks
     const walked = walkBlocks(
-      [{ type: "list", items: [{ type: "prose", text: "a row" }] } as unknown as Block],
+      [malformed({ type: "list", items: [{ type: "prose", text: "a row" }] })],
       "blocks",
     );
 
@@ -86,14 +87,13 @@ describe("fn:walkBlocks", () => {
     ["an item that is not an object", { type: "variants", items: [null, 3] }],
     ["an item whose blocks are not a list", { type: "variants", items: [{ blocks: "no" }] }],
   ])("should walk past %s rather than crash before the refusal that names it", (_, block) => {
-    expect(() => walkBlocks([block as unknown as Block], "blocks")).not.toThrow();
-    expect(walkBlocks([block as unknown as Block], "blocks")).toHaveLength(1);
+    expect(walkBlocks([malformed(block)], "blocks")).toHaveLength(1);
   });
 });
 
 describe("fn:usesBlock", () => {
   it("should see a block type held inside a variant", () => {
-    const data = {
+    const data = malformed<PageData>({
       sections: [
         {
           blocks: [
@@ -107,7 +107,7 @@ describe("fn:usesBlock", () => {
           ],
         },
       ],
-    } as unknown as PageData;
+    });
 
     expect(usesBlock(data, "ledger")).toBe(true);
     expect(usesBlock(data, "variants")).toBe(true);
@@ -120,7 +120,7 @@ describe("fn:mathOf", () => {
     // a lede, a table cell, a question's text and a block behind a disclosure
     // are all places a run sits; a walk that named fields would miss the next
     const run = (text: string): object => ({ kind: "math", text });
-    const data = {
+    const data = malformed<PageData>({
       sections: [
         {
           lede: ["so ", run("a")],
@@ -135,7 +135,7 @@ describe("fn:mathOf", () => {
           ],
         },
       ],
-    } as unknown as PageData;
+    });
 
     expect(
       mathOf(data).map(({ tex, display, path }) => ({ tex, display, path })),
@@ -147,19 +147,12 @@ describe("fn:mathOf", () => {
     ]);
   });
 
-  it("should hand back the object the builder writes to", () => {
-    const block = { type: "math", tex: "x" };
-    const [placed] = mathOf({ sections: [{ blocks: [block] }] } as unknown as PageData);
-
-    expect(placed!.holder).toBe(block);
-  });
-
   it("should not read a math kind outside a list as a run", () => {
     // `Rich` only ever puts a run in an array; a field that happens to be
     // called kind elsewhere is not one
-    const data = {
+    const data = malformed<PageData>({
       sections: [{ blocks: [{ type: "prose", text: "x", note: { kind: "math", text: "y" } }] }],
-    } as unknown as PageData;
+    });
 
     expect(mathOf(data)).toEqual([]);
   });

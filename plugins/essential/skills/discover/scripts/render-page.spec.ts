@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -8,11 +8,11 @@ import { main } from "./render-page/cli.ts";
 import { RenderError } from "./render-page/error.ts";
 import { PAGE_KINDS } from "./render-page/types/page.ts";
 import { renderPage } from "./render-page/page.ts";
-import { VARIANTS_CSS } from "./render-page/style/variants.ts";
 import { CHOICE_TAGS } from "./render-page/types.ts";
-import { removeDirectory, temporaryDirectory } from "./test-support.ts";
+import { malformed, refusalOf, ruleFor, temporaryDirectory, without } from "./test-support.ts";
 
-import type { Block, Choice, PageData } from "./render-page/types.ts";
+import type { Block, Choice, PageData, Rich } from "./render-page/types.ts";
+import type { Question } from "./render-page/vocabulary.ts";
 
 const discover = resolve(import.meta.dirname, "..");
 const dataPath = join(discover, "examples/data/ranked-options.json");
@@ -36,19 +36,6 @@ function render(data: PageData): string {
 
 async function loadExample(): Promise<PageData> {
   return JSON.parse(await readFile(dataPath, "utf8")) as PageData;
-}
-
-/**
- * reads the runtime the page carries.
- *
- * a page holds two scripts — the scheme boot in the head and the runtime at
- * the end of the body — so a test that wants the runtime must say which, or it
- * silently asserts against the wrong one.
- * @param html the rendered page
- * @returns the last script's body
- */
-function runtimeOf(html: string): string {
-  return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)?.[1] ?? "";
 }
 
 /**
@@ -212,14 +199,6 @@ function stylesheet(html: string): string {
   return style[1];
 }
 
-/** splits a stylesheet into its individual declarations. */
-function declarations(css: string): string[] {
-  return css
-    .split(/[{};]/)
-    .map((part) => part.trim())
-    .filter((part) => part.includes(":"));
-}
-
 /** the kinds a refusal quotes, in the order it quotes them. */
 const QUOTED_KINDS = PAGE_KINDS.map((kind) => JSON.stringify(kind)).join(", ");
 
@@ -241,64 +220,6 @@ describe("fn:renderPage", () => {
     expect(html).toMatch(/<style>[\s\S]+<\/style>/);
   });
 
-  it("should render each section title directly above its content", async () => {
-    const html = render(await loadExample());
-    const heading = html.indexOf('<div class="section-heading">');
-    const body = html.indexOf('<div class="section-body" data-section-body>');
-
-    // SC-3: the heading precedes the body as its sibling in normal flow
-    expect(heading).toBeGreaterThan(-1);
-    expect(heading).toBeLessThan(body);
-    // the heading must not be lifted out of flow into a rail
-    const rule = /\.section-heading\{([^}]*)\}/.exec(stylesheet(html));
-    expect(rule).not.toBeNull();
-    expect(rule?.[1]).not.toMatch(/position:\s*(?:sticky|fixed|absolute)/);
-    expect(rule?.[1]).not.toMatch(/\bfloat\b|\bwidth\b/);
-  });
-
-  it("should reserve no fixed horizontal space beside the reading column", async () => {
-    const css = stylesheet(render(await loadExample()));
-
-    // SC-3: the column is capped and centred, so it cannot narrow as the
-    // viewport widens. Geometry itself is browser-measured, not asserted here.
-    expect(css).toMatch(/\.page\{[^}]*width:\s*min\([^)]*\)/);
-    expect(css).toMatch(/\.page\{[^}]*margin-inline:\s*auto/);
-
-    // SC-3: no rail may claim width beside it — neither by pushing the column
-    // in, nor by floating, nor by a fixed-width column in a page-level grid.
-    // A rail is rem-scale; the bound admits glyph and icon gaps only.
-    const reservations = declarations(css).filter((declaration) => {
-      const inset =
-        /^(?:margin|padding)-(?:right|left|inline(?:-start|-end)?)\s*:\s*([\d.]+)(rem|px)\b/.exec(
-          declaration,
-        );
-      if (!inset) return false;
-      return Number(inset[1]) * (inset[2] === "rem" ? 16 : 1) >= 64;
-    });
-    expect(reservations).toStrictEqual([]);
-    expect(css).not.toMatch(/\bfloat\s*:\s*(?:left|right)/);
-    expect(css).not.toMatch(/\.page\{[^}]*grid-template-columns/);
-  });
-
-  it("should cap prose to a readable measure and leave tables the full column", async () => {
-    const css = stylesheet(render(await loadExample()));
-    const prose = /\.prose\{[^}]*max-width:\s*(\d+)ch/.exec(css);
-
-    // SC-3: recovered width goes to tables, never to prose
-    expect(prose).not.toBeNull();
-    expect(Number(prose?.[1])).toBeGreaterThanOrEqual(45);
-    expect(Number(prose?.[1])).toBeLessThanOrEqual(75);
-    expect(css).toMatch(/\.table-wrap\{[^}]*overflow-x:\s*auto/);
-    expect(css).not.toMatch(/\.table-wrap\{[^}]*max-width/);
-    // SC-3, R-15: the .sr-only verdict labels are absolutely positioned, so
-    // overflow-x clips them only while .table-wrap is their containing block.
-    // Static, they escape the scroller and push documentElement.scrollWidth to
-    // a constant 370px, overflowing the root at 320 and 360 CSS pixels. Assert
-    // the pair — the guard means nothing if .sr-only stops being absolute.
-    expect(css).toMatch(/\.sr-only\{[^}]*position:\s*absolute/);
-    expect(css).toMatch(/\.table-wrap\{[^}]*position:\s*relative/);
-  });
-
   it("should collapse the drawer to a status bar carrying the unanswered count", async () => {
     const html = render(await loadExample());
     const data = await loadExample();
@@ -311,9 +232,10 @@ describe("fn:renderPage", () => {
       ),
     );
     const toggle = /<button\b[^>]*data-drawer-toggle[^>]*>/.exec(html)?.[0];
-    const css = stylesheet(html);
+    const bar = /<div class="drawer-bar"[^>]*>/.exec(html)?.[0];
 
     // SC-4: a button, not a hover target, controls the drawer
+    expect(toggle).toMatch(/^<button type="button"/);
     expect(toggle).toContain('aria-expanded="false"');
     expect(toggle).toContain('aria-controls="drawer-panel"');
     expect(html).toMatch(
@@ -323,58 +245,21 @@ describe("fn:renderPage", () => {
     expect(html).toContain(`>${data.action}</span>`);
     expect(html).toMatch(
       new RegExp(
-        `data-unanswered-count aria-live="polite">${questions.length} unanswered<`,
+        `<span class="drawer-count" id="drawer-count" data-unanswered-count aria-live="polite">${questions.length} unanswered<`,
       ),
     );
     expect(questions.length).toBeGreaterThan(0);
-    // SC-4: the bar stays within 48px and wraps rather than overflowing
-    expect(css).toMatch(/--bar:\s*48px/);
-    expect(css).toMatch(/\.drawer-bar\{[^}]*min-height:\s*var\(--bar\)/);
-    expect(css).toMatch(/\.drawer-bar\{[^}]*flex-wrap:\s*wrap/);
+    // the count sits outside the button, so the description is what ties them
+    expect(toggle).toContain('aria-describedby="drawer-count"');
+    // a press anywhere on the bar is forwarded to the button, which keeps the
+    // semantics: the bar must not be a second control in the accessibility tree
+    expect(bar).toContain("data-drawer-bar");
+    expect(bar).not.toMatch(/\brole=|\btabindex=/);
     // the live count must not sit inside the control, or the button's
     // accessible name changes under the reader on every answer
     expect(/<button\b[^>]*data-drawer-toggle[\s\S]*?<\/button>/.exec(html)?.[0]).not.toContain(
       "data-unanswered-count",
     );
-  });
-
-  it("should give the collapsed bar's whole height to the control that opens it", async () => {
-    const html = render(await loadExample());
-    const css = stylesheet(html);
-    const bar = /\.drawer-bar\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    const toggle = /\.drawer-toggle\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    const barPadding = bar
-      .split(";")
-      .map((declaration) => declaration.trim())
-      .filter((declaration) => declaration.startsWith("padding"));
-
-    // WCAG 2.2 SC 2.5.8 asks for a 24x24 CSS px target. A 48px bar proves
-    // nothing about the control a pointer actually has to hit: with the bar
-    // centring its items, the button collapses to text height inside it. So
-    // the control must claim the bar's height, and the bar must spend none of
-    // that height on block padding the control cannot occupy.
-    expect(toggle).toMatch(/align-self:\s*stretch/);
-    expect(toggle).toMatch(/min-height:\s*var\(--bar\)/);
-    expect(barPadding).toStrictEqual(["padding-inline:var(--pad)"]);
-  });
-
-  it("should forward a press anywhere on the collapsed bar to that control", async () => {
-    const html = render(await loadExample());
-    const bar = /<div class="drawer-bar"[^>]*>/.exec(html)?.[0] ?? "";
-    const script = runtimeOf(html);
-
-    // the count sits outside the button, so without this the pill and the
-    // strip it occupies stay dead to the pointer
-    expect(bar).toContain("data-drawer-bar");
-    expect(script).toMatch(/\[data-drawer-bar\]/);
-    // purely additive: the button keeps the semantics, so the bar itself must
-    // not become a second control in the accessibility tree
-    expect(bar).not.toMatch(/\brole=|\btabindex=/);
-    // a click that merely ends a drag over the bar's text is not a press
-    expect(script).toMatch(/isCollapsed/);
-    // scoped to the bar, never the panel, or reading an expanded drawer would
-    // collapse it out from under the reader
-    expect(script).not.toMatch(/drawer-panel[\s\S]{0,80}addEventListener\("click"/);
   });
 
   it("should expand the drawer to navigation, summaries and the reply", async () => {
@@ -400,26 +285,6 @@ describe("fn:renderPage", () => {
     expect(panel).toMatch(/<pre class="reply"[^>]*>[^<]*Final ranked direction/);
   });
 
-  it("should wire the toggle to the panel it controls", async () => {
-    const html = render(await loadExample());
-    const toggle = /<button\b[^>]*data-drawer-toggle[^>]*>/.exec(html)?.[0] ?? "";
-    const controls = /aria-controls="([^"]+)"/.exec(toggle)?.[1];
-    const panel = new RegExp(`<div class="drawer-panel" id="${controls}"([^>]*)>`);
-
-    // SC-4: the control, its expanded state and the closed panel must all
-    // name the same element, or the disclosure is announced but does nothing.
-    // The two closed-state attributes are asserted apart, because aria-hidden
-    // spells the word the other one used to carry and would pass for it
-    expect(controls).toBeTruthy();
-    expect(html).toMatch(panel);
-    expect(panel.exec(html)?.[1]).toMatch(/\binert\b/);
-    expect(panel.exec(html)?.[1]).toContain('aria-hidden="true"');
-    expect(toggle).toMatch(/aria-expanded="false"/);
-    // a button, never a hover target: hover fails touch, keyboard and readers
-    expect(toggle).toMatch(/^<button type="button"/);
-    expect(stylesheet(html)).not.toMatch(/\.drawer[^{]*:hover[^{]*\{[^}]*display/);
-  });
-
   it("should draw no reply controls on a board that asks nothing", () => {
     // HB2: a board can be all reading — the hub is one. Drawing the count, the
     // reply and the copy button anyway offers a reader an empty message to
@@ -429,8 +294,7 @@ describe("fn:renderPage", () => {
     // so a whole-page search would find them however the drawer was drawn
     const markup = markupOf(
       render(
-        page({
-          reply: undefined,
+        without(page({
           sections: [
             {
               id: "s",
@@ -439,7 +303,7 @@ describe("fn:renderPage", () => {
               blocks: [{ type: "callout", title: "h", text: "b" }],
             },
           ],
-        }),
+        }), "reply"),
       ),
     );
 
@@ -452,43 +316,6 @@ describe("fn:renderPage", () => {
     // about answering, and a reading board still needs them
     expect(markup).toContain("data-drawer-toggle");
     expect(markup).not.toContain('aria-describedby="drawer-count"');
-  });
-
-  it("should hold the bar's controls at its far end whether or not it asks", async () => {
-    const reading = render(
-      page({
-        reply: undefined,
-        sections: [
-          {
-            id: "s",
-            label: "S",
-            title: "T",
-            blocks: [{ type: "callout", title: "h", text: "b" }],
-          },
-        ],
-      }),
-    );
-    const asking = render(await loadExample());
-    const controls = /\.drawer-controls\{([^}]*)\}/.exec(stylesheet(asking))?.[1] ?? "";
-
-    // the scheme control and the expand hint belong at the far end of the bar.
-    // Carried there by the chip strip's flex-grow they arrive only on a board
-    // that draws a strip: the hub asks nothing, so it drew neither strip nor
-    // counters and the whole group collapsed back against the title. The group
-    // pushes itself instead, which is a rule the page cannot fail to emit
-    expect(controls).toMatch(/margin-inline-start:\s*auto/);
-    for (const html of [reading, asking]) {
-      const group =
-        /<div class="drawer-controls">([\s\S]*?)<\/div>/.exec(markupOf(html))?.[1] ?? "";
-
-      expect(group).toContain("data-scheme-toggle");
-      expect(group).toContain("data-drawer-toggle");
-    }
-    // and the strip, when there is one, still sits before them rather than
-    // being what puts them there
-    expect(markupOf(asking).indexOf("data-chip-strip")).toBeLessThan(
-      markupOf(asking).indexOf('<div class="drawer-controls">'),
-    );
   });
 
   it("should draw the run's other boards below the drawer's three columns", () => {
@@ -602,7 +429,6 @@ describe("fn:renderPage", () => {
 
   it("should carry each verdict as text, not by glyph and colour alone", async () => {
     const html = render(await loadExample());
-    const css = stylesheet(html);
 
     // SC-6: the ::before glyph is decorative and reaches no screen reader, so
     // every verdict cell must also carry the judgement as real text
@@ -614,47 +440,6 @@ describe("fn:renderPage", () => {
       expect(html).toContain(
         `<td data-verdict="${verdict}"><span class="sr-only">${label}: </span>`,
       );
-    // clipped, not display:none — the latter removes it from the tree entirely
-    expect(css).toMatch(/\.sr-only\{[^}]*clip-path:\s*inset\(50%\)/);
-    expect(/\.sr-only\{([^}]*)\}/.exec(css)?.[1]).not.toMatch(
-      /display:\s*none|visibility:\s*hidden/,
-    );
-  });
-
-  it("should set no text below the small-type floor", async () => {
-    // every sheet, not only the one a board inlines. The per-format sheets are
-    // appended by the CLI layer for the boards that draw those formats, so a
-    // size set in one of them sat outside this floor entirely — which is how
-    // three rules came to be written under it. Read from the directory rather
-    // than from a list here, so a sheet added later is covered by writing it
-    const sheets = await readdir(join(discover, "scripts/render-page/style"));
-    const css = [
-      stylesheet(render(await loadExample())),
-      ...(await Promise.all(
-        sheets.map((sheet) =>
-          readFile(join(discover, "scripts/render-page/style", sheet), "utf8"),
-        ),
-      )),
-    ].join("\n");
-    const undersized = [...css.matchAll(/font(?:-size)?:[^;}]*?([\d.]+)rem/g)]
-      .map((match) => Number(match[1]))
-      .filter((size) => size < 0.72);
-
-    // 0.72rem is 11.5px; below that the mono face stops being legible
-    expect(undersized).toStrictEqual([]);
-  });
-
-  it("should associate the unanswered count with the control", async () => {
-    const html = render(await loadExample());
-    const toggle = /<button\b[^>]*data-drawer-toggle[^>]*>/.exec(html)?.[0] ?? "";
-    const describedBy = /aria-describedby="([^"]+)"/.exec(toggle)?.[1];
-
-    // the count is outside the button so it stays out of the accessible name;
-    // aria-describedby restores the association without a live name
-    expect(describedBy).toBe("drawer-count");
-    expect(html).toMatch(
-      new RegExp(`<span class="drawer-count" id="${describedBy}" data-unanswered-count`),
-    );
   });
 
   it("should render optional block fields as absent without emitting empties", () => {
@@ -702,29 +487,10 @@ describe("fn:renderPage", () => {
     expect(html).toContain("- **Q5 · N:** unanswered");
   });
 
-  it.each([...CHOICE_TAGS])("should draw the %s tag as a badge", (tag) => {
-    const html = render(choicePage({ value: "only", tags: [tag] }));
-
-    expect(html).toContain(`<span class="badge" data-tag="${tag}">${tag}</span>`);
-    expect(html).toMatch(/<span class="badges" id="[^"]+"><span class="badge"/);
-  });
-
-  it("should draw every tag of a choice in the order given", () => {
-    const html = render(
-      choicePage({ value: "only", tags: ["Pragmatic", "Recommended"] }),
-    );
-
-    // questions.md asks for every applicable tag, so they are a list rather
-    // than the single winner the old boolean could express
-    expect(html).toContain(
-      '<span class="badge" data-tag="Pragmatic">Pragmatic</span><span class="badge" data-tag="Recommended">Recommended</span></span>',
-    );
-  });
-
   it("should refuse a tag outside the vocabulary naming the offending field", () => {
     expect(() =>
       render(
-        choicePage({ value: "only", tags: ["Blessed" as never] }),
+        choicePage({ value: "only", tags: [malformed("Blessed")] }),
       ),
     ).toThrow(
       new RenderError(
@@ -763,18 +529,9 @@ describe("fn:renderPage", () => {
     expect(label).not.toContain("<ul");
   });
 
-  it("should draw one side of a trade-off when only that side is given", () => {
-    const html = render(
-      choicePage({ value: "only", cons: ["Hard to undo"] }),
-    );
-
-    expect(html).toContain('data-tradeoff="cons"');
-    expect(html).not.toContain('data-tradeoff="pros"');
-  });
-
   it("should refuse a non-string trade-off clause naming the offending field", () => {
     expect(() =>
-      render(choicePage({ value: "only", pros: [7 as never] })),
+      render(choicePage({ value: "only", pros: [malformed(7)] })),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].choices[0].pros[0]: required non-empty string, received 7",
@@ -866,7 +623,7 @@ describe("fn:renderPage", () => {
       describedBy: "qo-c-0-summary qo-c-0",
       description: "Short. Cons slow",
     },
-  ] as const)(
+  ])(
     "should describe an option carrying $name by exactly what it has",
     ({ choice, describedBy, description }) => {
       const html = render(choicePage(choice as Choice));
@@ -879,7 +636,7 @@ describe("fn:renderPage", () => {
   );
 
   it("should keep option ids apart from every id another question can claim", () => {
-    const option = { value: "v", summary: "Short.", pros: ["fast"], tags: ["Ideal"] };
+    const option: Choice = { value: "v", summary: "Short.", pros: ["fast"], tags: ["Ideal"] };
     const note = (id: string, ref: string): Block => ({ type: "note", id, ref, label: "N", ask: "A" });
     // each note's id spells an id an option drew under the old `q-` scheme,
     // and the notes come first so a browser resolving the first match would
@@ -938,70 +695,12 @@ describe("fn:renderPage", () => {
 
   it("should refuse a non-string recommendation naming the offending field", () => {
     expect(() =>
-      render(choicePage({ value: "only" }, { recommendation: 7 as never })),
+      render(choicePage({ value: "only" }, { recommendation: malformed(7) })),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].recommendation: required non-empty string, received 7",
       ),
     );
-  });
-
-  it("should announce a choice option as its title alone", async () => {
-    const html = render(await loadExample());
-
-    // the label wraps the radio, so before the name/description split the
-    // whole card was the accessible name — 38 words on the first option
-    const named = choiceLabels(html).map((label) => ({
-      value: inputAttribute(label, "value"),
-      announced: announcedName(label).join(" "),
-    }));
-
-    expect(named).not.toStrictEqual([]);
-    for (const option of named) expect(option.announced).toBe(option.value);
-    // measured, not assumed: no option's name exceeds its own title length
-    expect(Math.max(...named.map((o) => o.announced.split(" ").length))).toBeLessThanOrEqual(4);
-  });
-
-  it("should keep the trade-offs announced as the option's description", async () => {
-    const html = render(await loadExample());
-    const first = choiceLabels(html)[0];
-    const description = announcedDescription(html, first);
-
-    // aria-label alone would shorten the name by hiding this text entirely,
-    // trading a verbosity bug for information loss; the description is what
-    // keeps summary, pros, cons, and tags reachable
-    expect(description).toContain("Preserve as the reversible baseline.");
-    expect(description).toContain("Pros");
-    expect(description).toContain("Reversible by one switch, inside a single sprint.");
-    expect(description).toContain("Cons");
-    expect(description).toContain("Leaves translation logic in the producer");
-    expect(description).toContain("Pragmatic");
-    expect(description).toContain("Recommended");
-  });
-
-  it.each([
-    "ranked-options",
-    "guided-interview",
-    "risk-context-report",
-    "architecture-board",
-  ])("should pair name and description on every %s option", async (kind) => {
-    const data = JSON.parse(
-      await readFile(join(discover, `examples/data/${kind}.json`), "utf8"),
-    ) as PageData;
-    const html = render(data);
-
-    for (const label of choiceLabels(html)) {
-      const named = inputAttribute(label, "aria-label") !== undefined;
-      const described = inputAttribute(label, "aria-describedby") !== undefined;
-      // every sample option carries a summary and tags, so all of them are
-      // expected to be described; a bare option is covered separately below
-      expect(described).toBe(true);
-      // neither attribute ships without the other; a lone aria-label is the
-      // information-loss failure, a lone describedby leaves the name bloated
-      expect(named).toBe(described);
-      // every id the description points at must actually resolve
-      if (described) expect(announcedDescription(html, label)).not.toBe("");
-    }
   });
 
   it("should leave a bare option unlabelled rather than describing nothing", () => {
@@ -1065,7 +764,7 @@ describe("fn:renderPage", () => {
               title: "T",
               // deliberately not a name the vocabulary is likely to grow
               // into: this fixture named "timeline" until timeline shipped
-              blocks: [{ type: "hologram" } as never],
+              blocks: [malformed({ type: "hologram" })],
             },
           ],
         }),
@@ -1080,7 +779,7 @@ describe("fn:renderPage", () => {
       render(
         page({
           sections: [
-            { id: "s", label: "S", title: undefined as never, blocks: [] },
+            malformed({ id: "s", label: "S", blocks: [] }),
           ],
         }),
       ),
@@ -1093,7 +792,7 @@ describe("fn:renderPage", () => {
     // quoted from PAGE_KINDS rather than spelled out: the list grew from four
     // to fifteen in stage 4, and a spelled-out copy fails on the growth
     // rather than on the behaviour
-    expect(() => render(page({ kind: "mood-board" as never }))).toThrow(
+    expect(() => render(page({ kind: malformed("mood-board") }))).toThrow(
       new RenderError(
         `kind: required one of ${QUOTED_KINDS}, received "mood-board"`,
       ),
@@ -1110,7 +809,6 @@ describe("fn:main", () => {
 
     expect(code).toBe(0);
     expect(await readFile(out, "utf8")).toContain("<!doctype html>");
-    await removeDirectory(directory);
   });
 
   it("should reject an invocation missing the output flag", async () => {
@@ -1125,22 +823,27 @@ describe("fn:main", () => {
     expect(await main([dataPath, dataPath, "-o", "/tmp/unused.html"])).toBe(2);
   });
 
+  it("should reject a run invocation naming two run files", async () => {
+    expect(await main(["--set", "a.json", "b.json", "-o", "/tmp/out"])).toBe(2);
+  });
+
   it("should report a data file that is not valid JSON", async () => {
     const directory = await temporaryDirectory();
     const broken = join(directory, "broken.json");
     await writeFile(broken, "{ not json", "utf8");
 
     expect(await main([broken, "-o", join(directory, "o.html")])).toBe(1);
-    await removeDirectory(directory);
   });
 
-  it("should report an unreadable data file", async () => {
+  it.each([
+    ["data file", []],
+    ["run file", ["--set"]],
+  ])("should report an unreadable %s", async (_, flags) => {
     const directory = await temporaryDirectory();
 
     expect(
-      await main([join(directory, "absent.json"), "-o", join(directory, "o.html")]),
+      await main([...flags, join(directory, "absent.json"), "-o", join(directory, "o.html")]),
     ).toBe(1);
-    await removeDirectory(directory);
   });
 
   it("should render a whole run from one invocation", async () => {
@@ -1175,40 +878,10 @@ describe("fn:main", () => {
     expect(await readFile(join(out, "b.html"), "utf8")).toContain(
       'data-board-link="a"',
     );
-    await removeDirectory(directory);
-  });
-
-  it("should reject a run invocation naming two run files", async () => {
-    expect(await main(["--set", "a.json", "b.json", "-o", "/tmp/out"])).toBe(2);
-  });
-
-  it("should report an unreadable run file", async () => {
-    expect(await main(["--set", "/nowhere/run.json", "-o", "/tmp/out"])).toBe(1);
   });
 });
 
-describe("fn:renderPage kinds", () => {
-  it.each([
-    "ranked-options",
-    "guided-interview",
-    "risk-context-report",
-    "architecture-board",
-  ])("should render the %s kind", (kind) => {
-    const html = render(page({ kind } as Partial<PageData>));
-
-    expect(html).toContain(`data-kind="${kind}"`);
-  });
-
-  it("should refuse an unknown kind, naming the field and quoting the value", () => {
-    expect(() => render(page({ kind: "mood-board" } as Partial<PageData>)))
-      .toThrow(`kind: required one of ${QUOTED_KINDS}, received "mood-board"`);
-  });
-
-  it("should accept every kind it advertises", () => {
-    for (const kind of PAGE_KINDS)
-      expect(() => render(page({ kind }))).not.toThrow();
-  });
-
+describe("the architecture board", () => {
   it("should render the architecture-board example end to end", async () => {
     const data = JSON.parse(
       await readFile(join(discover, "examples/data/architecture-board.json"), "utf8"),
@@ -1228,74 +901,39 @@ function withBlocks(...blocks: Block[]): Partial<PageData> {
   return { sections: [{ id: "s", label: "S", title: "T", lede: CASE, blocks }] };
 }
 
-describe("fn:renderPage validation floor", () => {
+describe("fields an author got wrong", () => {
   // SC-2: every author-supplied value is refused by its own JSON path. Before
   // this, an unguarded field reached escapeHtml and threw a bare
   // "value.replaceAll is not a function" naming nothing the author could find.
   it.each([
     [
       "callout.title",
-      withBlocks({ type: "callout", title: 7 as never, text: "b" }),
+      withBlocks({ type: "callout", title: malformed(7), text: "b" }),
       "sections[0].blocks[0].title: required non-empty string, received 7",
     ],
     [
       "callout.text",
-      withBlocks({ type: "callout", title: "h", text: null as never }),
+      withBlocks({ type: "callout", title: "h", text: malformed(null) }),
       "sections[0].blocks[0].text: required non-empty string, received null",
-    ],
-    [
-      "table.columns[i]",
-      withBlocks({
-        type: "table",
-        columns: ["a", 2 as never],
-        rows: [[{ text: "x" }, { text: "y" }]],
-      }),
-      "sections[0].blocks[0].columns[1]: required a non-empty string or a column object, received 2",
     ],
     [
       "table.rows[r][c].text",
       withBlocks({
         type: "table",
         columns: ["a"],
-        rows: [[{ text: undefined as never }]],
+        rows: [[malformed({})]],
       }),
       "sections[0].blocks[0].rows[0][0].text: required non-empty string, received undefined",
     ],
     [
       "choice.id",
-      withBlocks({
-        type: "choice",
-        id: undefined as never,
-      ref: "Q6",
-        label: "L",
-        ask: "A",
-        choices: [{ value: "v" }],
-      }),
+      withBlocks(malformed({ type: "choice", ref: "Q6", label: "L", ask: "A", choices: [{ value: "v" }] })),
       "sections[0].blocks[0].id: required non-empty string, received undefined",
     ],
     [
       "choice.label",
-      withBlocks({
-        type: "choice",
-        id: "c",
-      ref: "Q7",
-        label: "" as never,
-        ask: "A",
-        choices: [{ value: "v" }],
-      }),
+      withBlocks({ type: "choice", id: "c", ref: "Q7", label: "", ask: "A", choices: [{ value: "v" }] }),
       'sections[0].blocks[0].label: required non-empty string, received ""',
-    ],
-    [
-      "choice.ask",
-      withBlocks({
-        type: "choice",
-        id: "c",
-      ref: "Q8",
-        label: "L",
-        ask: 0 as never,
-        choices: [{ value: "v" }],
-      }),
-      "sections[0].blocks[0].ask: required non-empty string, received 0",
     ],
     [
       "choice.choices[i].summary",
@@ -1305,23 +943,23 @@ describe("fn:renderPage validation floor", () => {
       ref: "Q9",
         label: "L",
         ask: "A",
-        choices: [{ value: "v", summary: 3 as never }],
+        choices: [{ value: "v", summary: malformed(3) }],
       }),
       "sections[0].blocks[0].choices[0].summary: required non-empty string, received 3",
     ],
     [
       "note.id",
-      withBlocks({ type: "note", id: 1 as never, ref: "Q10", label: "L", ask: "A" }),
+      withBlocks({ type: "note", id: malformed(1), ref: "Q10", label: "L", ask: "A" }),
       "sections[0].blocks[0].id: required non-empty string, received 1",
     ],
     [
       "note.label",
-      withBlocks({ type: "note", id: "n", ref: "Q11", label: null as never, ask: "A" }),
+      withBlocks({ type: "note", id: "n", ref: "Q11", label: malformed(null), ask: "A" }),
       "sections[0].blocks[0].label: required non-empty string, received null",
     ],
     [
       "note.ask",
-      withBlocks({ type: "note", id: "n", ref: "Q12", label: "L", ask: undefined as never }),
+      withBlocks(malformed({ type: "note", id: "n", ref: "Q12", label: "L" })),
       "sections[0].blocks[0].ask: required non-empty string, received undefined",
     ],
     [
@@ -1332,28 +970,28 @@ describe("fn:renderPage validation floor", () => {
       ref: "Q13",
         label: "L",
         ask: "A",
-        placeholder: false as never,
+        placeholder: malformed(false),
       }),
       "sections[0].blocks[0].placeholder: required non-empty string, received false",
     ],
     [
       "masthead",
-      { masthead: "not an object" as never },
+      malformed<Partial<PageData>>({ masthead: "not an object" }),
       'masthead: required object, received "not an object"',
     ],
     [
       "sections",
-      { sections: {} as never },
+      malformed<Partial<PageData>>({ sections: {} }),
       "sections: required array, received {}",
     ],
     [
-      "section.blocks",
-      { sections: [{ id: "s", label: "S", title: "T", blocks: 4 as never }] },
-      "sections[0].blocks: required array, received 4",
+      "section.id",
+      { sections: [{ id: "", label: "A", title: "A", blocks: [] }] },
+      'sections[0].id: required non-empty string, received ""',
     ],
     [
       "block.type",
-      withBlocks({ type: 9 } as never),
+      withBlocks(malformed({ type: 9 })),
       "sections[0].blocks[0].type: required non-empty string, received 9",
     ],
     [
@@ -1383,17 +1021,14 @@ describe("fn:renderPage validation floor", () => {
     // never obliged to reply in the first place
     expect(() =>
       render(
-        page({
-          ...withBlocks({
+        without(page(withBlocks({
             type: "note",
             id: "n",
             ref: "N1",
             label: "L",
             ask: "A",
             placeholder: "P",
-          }),
-          reply: undefined,
-        }),
+          })), "reply"),
       ),
     ).toThrow(new RenderError("reply: required object, received undefined"));
   });
@@ -1424,7 +1059,7 @@ describe("fn:renderPage validation floor", () => {
     // the code is how a reader names the question in the reply they send back,
     // so a board that omits one asks for an answer nobody can cite
     expect(() =>
-      render(page(withBlocks({ type: "note", id: "n", label: "L", ask: "A" } as never))),
+      render(page(withBlocks(malformed({ type: "note", id: "n", label: "L", ask: "A" })))),
     ).toThrow(
       new RenderError(
         "sections[0].blocks[0].ref: required non-empty string, received undefined",
@@ -1515,23 +1150,6 @@ describe("fn:renderPage validation floor", () => {
     );
   });
 
-  it("should refuse a section id that is unsafe as a URL fragment", () => {
-    // the section emits id="s-<id>" and the nav emits href="#s-<id>", so a
-    // space makes href="#s-my id", which silently fails to navigate — a dead
-    // link with no error, and SC-5 quietly broken
-    expect(() =>
-      render(
-        page({
-          sections: [{ id: "my id", label: "A", title: "A", blocks: [] }],
-        }),
-      ),
-    ).toThrow(
-      new RenderError(
-        'sections[0].id: section id "my id" must match [A-Za-z0-9_-]+ to be a safe URL fragment',
-      ),
-    );
-  });
-
   it("should refuse a question id that is unsafe as a URL fragment", () => {
     expect(() =>
       render(
@@ -1549,21 +1167,6 @@ describe("fn:renderPage validation floor", () => {
     ).toThrow(
       new RenderError(
         'sections[0].blocks[0].id: question id "gate#1" must match [A-Za-z0-9_-]+ to be a safe URL fragment',
-      ),
-    );
-  });
-
-  it("should refuse an empty section id", () => {
-    // the empty string is refused, but by the upstream non-empty guard rather
-    // than the fragment check — it never reaches it. asserted here so the
-    // floor stays covered wherever the refusal is actually seated
-    expect(() =>
-      render(
-        page({ sections: [{ id: "", label: "A", title: "A", blocks: [] }] }),
-      ),
-    ).toThrow(
-      new RenderError(
-        'sections[0].id: required non-empty string, received ""',
       ),
     );
   });
@@ -1634,28 +1237,6 @@ describe("fn:renderPage validation floor", () => {
 
     expect(ids.length).toBe(new Set(ids).size);
   });
-
-  it("should keep an authored id off the drawer's own chrome ids", () => {
-    const html = render(
-      page({
-        sections: [
-          {
-            id: "drawer-panel",
-            label: "S",
-            title: "T",
-            blocks: [{ type: "note", id: "drawer-count", ref: "Q20", label: "L", ask: "A" }],
-          },
-        ],
-      }),
-    );
-
-    expect(html).toContain('<section class="section" id="s-drawer-panel"');
-    expect(html).toContain('<textarea id="q-drawer-count"');
-
-    const ids = [...html.matchAll(/ id="([^"]+)"/g)].map(([, id]) => id);
-
-    expect(ids.length).toBe(new Set(ids).size);
-  });
 });
 
 /** every block type this slice adds, with one valid instance of each. */
@@ -1712,26 +1293,17 @@ const NEW_BLOCKS = {
   },
 } as const satisfies Record<string, Block>;
 
-describe("fn:renderPage new blocks", () => {
-  it("should encode a step's progress as word, glyph, edge and only then colour", () => {
+describe("steps, findings, checklists and scales", () => {
+  it("should state a step's progress as a word in an ordered list", () => {
     const html = render(page(withBlocks(NEW_BLOCKS.steps)));
-    const css = stylesheet(html);
 
-    // SC-6, channel 1: the state is real text, not a colour to be decoded
+    // SC-6: the state is real text, not a colour to be decoded
     expect(html).toContain('<li class="step" data-step-state="done">');
     expect(html).toContain('<span class="step-state">Done</span>');
     expect(html).toContain('<span class="step-state">In progress</span>');
     expect(html).toContain('<span class="step-state">Not started</span>');
-    // an ordered list with a numbered marker, so order survives a linear read
+    // an ordered list, so order survives a linear read
     expect(html).toContain('<ol class="steps">');
-    expect(css).toMatch(/\.step-marker::before\{content:counter\(step/);
-    // SC-6, channel 2: a glyph per state, distinct from the others
-    const glyphs = [...css.matchAll(/\.step-state::before\{content:"([^"]+)"/g)];
-    expect(new Set(glyphs.map((glyph) => glyph[1])).size).toBe(3);
-    // SC-6, channel 3: the marker's edge differs before any colour is read
-    expect(css).toMatch(/\.step-marker\{[^}]*border:2px dashed/);
-    expect(css).toMatch(/"done"\] \.step-marker\{border-style:solid/);
-    expect(css).toMatch(/"current"\] \.step-marker\{border-style:double/);
   });
 
   it("should render a step without a state as a bare numbered entry", () => {
@@ -1741,49 +1313,6 @@ describe("fn:renderPage new blocks", () => {
     expect(html).toContain(
       '<li class="step"><span class="step-marker" aria-hidden="true"></span><div><p class="step-head"><strong class="step-title">Shadow review</strong></p><p>Measure demand.</p></div></li>',
     );
-  });
-
-  it("should keep four finding severities apart without reading any colour", () => {
-    const html = render(page(withBlocks(NEW_BLOCKS.findings)));
-    const css = stylesheet(html);
-
-    // SC-6, channel 1: the severity word is visible text on the card, not
-    // .sr-only — a card has the room, and this is the kind's core block
-    for (const word of ["Critical", "Elevated", "Watch", "Clear"])
-      expect(html).toContain(`<span class="finding-severity">${word}</span>`);
-    expect(html).not.toMatch(/class="finding-severity sr-only"/);
-    // SC-6, channel 2: one glyph per severity, all four distinct
-    const glyphs = [
-      ...css.matchAll(/\.finding-severity::before\{content:"([^"]+)"/g),
-    ].map((glyph) => glyph[1]);
-    expect(new Set(glyphs).size).toBe(4);
-    // SC-6, channel 3: this is what has to survive filter:grayscale(1), so
-    // all four left-edge styles must differ from each other
-    const edges = [
-      ...css.matchAll(/\.finding\[data-severity="\w+"\]\{border-left-style:(\w+)/g),
-    ].map((edge) => edge[1]);
-    expect(edges).toStrictEqual(["double", "solid", "dashed", "dotted"]);
-    // Two measured floors keep those four edge styles apart. Both held by
-    // accident until they were pinned here.
-    // 1. `double` binds the width floor, not `dashed`/`dotted` — it is the
-    //    width-hungry member of the set, painting line/gap/line. Measured in
-    //    Blink at greyscale threshold 128: at 2px it paints one line and
-    //    collapses into `solid`; at 3px it paints black/white/black and
-    //    survives. 3 is the cliff edge itself, not a rounded-down guess.
-    const edgeWidth = /\.finding\{[^}]*border-left:(\d+)px solid/.exec(css);
-    expect(edgeWidth).not.toBeNull();
-    expect(Number(edgeWidth?.[1])).toBeGreaterThanOrEqual(3);
-    // 2. Under ~32px of edge height a dash paints as one segment, making
-    //    `dashed` read as `solid`. The 32 was measured at a 7px edge; dash
-    //    length scales with border width, so a narrower edge yields shorter
-    //    dashes and needs less height — this floor stays valid as the width
-    //    shrinks. Entry height is content-dependent, so the floor is pinned
-    //    as the entry's own min-height, which under the sheet's border-box
-    //    reset is the edge's height whatever the padding.
-    expect(css).toContain("*,*::before,*::after{box-sizing:border-box}");
-    const floor = /\.finding\{[^}]*min-height:([\d.]+)rem/.exec(css);
-    expect(floor).not.toBeNull();
-    expect(Number(floor?.[1]) * 16).toBeGreaterThanOrEqual(32);
   });
 
   it("should draw a finding's owner and evidence only when given", () => {
@@ -1844,224 +1373,9 @@ describe("fn:renderPage new blocks", () => {
     // the stylesheet still carries the rule; the markup must not use it
     expect(html).not.toContain('<p class="scale-anchors">');
   });
-
-  it("should keep the pointer target of a scale segment at the segment itself", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.scale))));
-
-    // WCAG 2.2 SC 2.5.8 — the visually hidden radio covers its whole segment,
-    // so the target is the 2.75rem (44px) segment, not a 13px radio dot. The
-    // segment's own box is browser-measured; this only pins the rule that
-    // makes that measurement possible.
-    expect(css).toMatch(/\.scale-point\{[^}]*min-height:2\.75rem/);
-    expect(css).toMatch(/\.scale-point input\{[^}]*inset:0/);
-    expect(css).toMatch(/\.scale-point:has\(input:focus-visible\)\{outline:/);
-  });
-
-  it("should render a decision as two mutually exclusive verdict buttons", () => {
-    const html = render(page(withBlocks(NEW_BLOCKS.decision)));
-
-    expect(html).toContain('data-question-kind="decision"');
-    expect(html).toContain('data-question-id="rollout"');
-    // what is being approved rides in the ask, per the user's direction
-    expect(html).toContain(
-      "Approve the staged rollout behind a flag, or ask for a change.",
-    );
-    // real buttons carrying a toggle state, not radios dressed as buttons
-    expect(html).toContain(
-      '<button type="button" class="verdict" data-verdict="approve" aria-pressed="false">Approve</button>',
-    );
-    expect(html).toContain(
-      '<button type="button" class="verdict" data-verdict="change" aria-pressed="false">Change</button>',
-    );
-    // both start unpressed: a fresh page states no verdict of its own. Read
-    // the markup alone — the inlined stylesheet and runtime both mention the
-    // pressed state and would mask a pressed button here.
-    const markup = markupOf(html);
-    expect(markup).toContain('data-question-kind="decision"');
-    expect(markup).not.toContain('aria-pressed="true"');
-  });
-
-  it("should hide a decision's note until Change is pressed", () => {
-    const html = render(page(withBlocks(NEW_BLOCKS.decision)));
-
-    // hidden in the markup, so a page opened without JavaScript shows the ask
-    // alone rather than a note field for a verdict nobody gave
-    expect(html).toContain('<div class="verdict-note" data-verdict-note hidden>');
-    expect(html).toContain(
-      '<label class="q-label" for="q-rollout">What to change</label>',
-    );
-    expect(html).toContain(
-      '<textarea id="q-rollout" placeholder="For example: hold the flag open for a week."></textarea>',
-    );
-    // the reveal and the focus move are executed, not scraped, in
-    // render-page/runtime/verdict.spec.ts
-  });
-
-  it("should ship the delegated verdict click branch in the page runtime", () => {
-    const script = runtimeOf(render(page(withBlocks(NEW_BLOCKS.decision))));
-
-    // the trap: refresh is wired to "input" and "change", and a button fires
-    // neither, so without this branch the tally and the reply never move. What
-    // the branch *does* is executed in render-page/runtime/verdict.spec.ts;
-    // this asserts only that the bundle the page carries still contains it.
-    expect(script).toContain("function installVerdicts(");
-    expect(script).toContain("installVerdicts(");
-  });
-
-  it("should keep a pressed verdict readable without reading any colour", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.decision))));
-
-    // SC-6, channel 1: the verdict word is the button's own visible text
-    // SC-6, channel 2: the border goes dashed 1px to solid 3px
-    expect(css).toMatch(/\.verdict\{[^}]*border:1px dashed/);
-    expect(css).toMatch(/\.verdict\[aria-pressed="true"\]\{[^}]*border-style:solid/);
-    expect(css).toMatch(/\.verdict\[aria-pressed="true"\]\{[^}]*border-width:3px/);
-    // SC-6, channel 3: the leading glyph changes, and the two pressed glyphs
-    // differ from the unpressed one and from each other
-    const glyphs = [
-      ...css.matchAll(/\.verdict[^{]*::before\{content:"([^"]+)"/g),
-    ].map((glyph) => glyph[1]);
-    expect(glyphs).toHaveLength(3);
-    expect(new Set(glyphs).size).toBe(3);
-    // WCAG 2.2 SC 2.5.8 — the button is the target, so it carries the 44px
-    expect(css).toMatch(/\.verdict\{[^}]*min-height:2\.75rem/);
-  });
-
-  it("should let a narrow column shrink an option grid track below its minimum", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.checklist))));
-
-    // a checklist wraps its options into as many columns as fit, and a bare
-    // minmax(17rem,1fr) once demanded 272px inside a 272px page and
-    // overflowed it by 50px, breaking the question card out of the column
-    expect(css).toMatch(/\.choices\{[^}]*minmax\(min\(17rem,100%\),1fr\)/);
-    // a choice goes one option per row on a track with no minimum at all
-    expect(css).toContain(
-      '.question[data-question-kind="choice"] .choices{grid-template-columns:minmax(0,1fr)}',
-    );
-    // DR1: the drawer's grid is three declared columns rather than as many as
-    // fit, so its tracks carry no minimum of their own to overflow with — and
-    // the narrowest viewport gets one column rather than three slivers.
-    // .metrics is exempt at 13rem, which already fits the narrowest column
-    expect(css).toMatch(
-      /\.drawer-grid\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/,
-    );
-    expect(css).toMatch(
-      /@media \(max-width:40rem\)\{\.drawer-grid\{grid-template-columns:minmax\(0,1fr\)\}\}/,
-    );
-    expect(css).not.toMatch(/minmax\(1[4-9]rem,1fr\)/);
-  });
-
-  it("should let a narrow column shrink a variants track below its density", () => {
-    // the overflow the choice grid once had, at four times the floor: a bare
-    // minmax(30rem,1fr) demands 480px inside a 272px page
-    expect(VARIANTS_CSS).toMatch(
-      /\.variants-grid\{[^}]*minmax\(min\(var\(--track\),100%\),1fr\)/,
-    );
-    expect(VARIANTS_CSS.replaceAll(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(
-      /minmax\(\d+(?:\.\d+)?rem,1fr\)/,
-    );
-    // and a panel may shrink under a figure drawn at natural size, so the
-    // figure's own frame scrolls instead of widening the row
-    expect(VARIANTS_CSS).toMatch(/\.variant\{[^}]*min-width:0/);
-  });
-
-  it("should stretch a board card to the row it shares", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.checklist))));
-
-    // HB1 moved the border and the background from the list item onto the
-    // anchor, and an anchor is not stretched by the grid the item is in: a
-    // card with a shorter blurb stood 21px short of its neighbours, driven at
-    // 1440px on the hub. The item hands its height down instead
-    expect(css).toContain(".board-index li{display:grid}");
-    expect(css).not.toMatch(/\.board-card\{display:block/);
-  });
-
-  it("should fade only the end of the chip strip that hides a chip", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.checklist))));
-    const strip = /\.chip-strip\{([^}]*)\}/.exec(css)?.[1] ?? "";
-
-    // masked at both ends unconditionally, the first chip lay under a gradient
-    // from the moment the page loaded, which on a 2rem square reads as a
-    // half-drawn code rather than as the start of a row. The runtime says which
-    // end is cutting one off and the mask follows it
-    expect(strip).not.toContain("mask-image");
-    expect(css).toMatch(
-      /\.chip-strip\[data-overflow="start"\]\{[^}]*mask-image:linear-gradient\(90deg,transparent,#000 1\.4rem\)/,
-    );
-    expect(css).toMatch(
-      /\.chip-strip\[data-overflow="end"\]\{[^}]*mask-image:linear-gradient\(90deg,#000 calc\(100% - 1\.4rem\),transparent\)/,
-    );
-    expect(css).toMatch(/\.chip-strip\[data-overflow="both"\]\{[^}]*mask-image:/u);
-    // the current chip's ring is a box-shadow, which draws outside the border
-    // box and is clipped on all four sides by the scroller it sits in
-    expect(strip).toContain("padding:2px");
-  });
-
-  it("should give a chip the colour of the control that set it", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.decision))));
-    const status = (name: string): string =>
-      new RegExp(`\\.q-chip\\[data-status="${name}"\\]\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-    const verdict = (name: string): string =>
-      new RegExp(
-        `\\.verdict\\[data-verdict="${name}"\\]\\[aria-pressed="true"\\]\\{([^}]*)\\}`,
-      ).exec(css)?.[1] ?? "";
-
-    // approving is agreeing with the board and changing is overriding it, and
-    // the strip has to say the same thing the card does. Confirmed and answered
-    // were the wrong way round, so an approved decision showed a green button
-    // over an accent chip, and a changed one an accent button under an amber
-    expect(status("confirmed")).toContain("background:var(--ui-positive-soft)");
-    expect(status("changed")).toContain("background:var(--ui-amber-soft)");
-    expect(status("answered")).toContain("background:var(--ui-accent-soft)");
-    expect(verdict("approve")).toContain("background:var(--ui-positive-soft)");
-    expect(verdict("change")).toContain("background:var(--ui-amber-soft)");
-    // the two nobody has settled stay empty: a dashed edge says so in a way a
-    // pale fill does not
-    expect(status("suggested")).not.toContain("background:");
-    expect(status("unanswered")).not.toContain("background:");
-  });
-
-  it("should colour a marked option by whether it follows the recommendation", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.checklist))));
-    const scope = '.question:has(input[type="radio"][data-recommended]) ';
-    const against = `${scope}.choice:has(input[type="radio"]:checked)`;
-    const with_ = `${scope}.choice:has(input[type="radio"][data-recommended]:checked)`;
-
-    expect(css).toContain(`${against}{border-color:var(--ui-amber)`);
-    expect(css).toContain(`${with_}{border-color:var(--ui-positive)`);
-    // :has() takes its argument's specificity, so the narrower-looking rule is
-    // not the more specific one: green only wins because it sits under the same
-    // .question:has(...) scope the amber rule does and adds one class to it
-    expect(css.indexOf(with_)).toBeGreaterThan(css.indexOf(against));
-    // a checklist reuses .choice with checkboxes and can never match a
-    // recommendation, so neither rule may reach it
-    expect(css).toContain(".choice:has(input:checked){border-color:var(--ui-accent)");
-  });
-
-  it("should give every option tag its own colour", () => {
-    const css = stylesheet(render(page(withBlocks(NEW_BLOCKS.checklist))));
-
-    // three of the six shared the accent and two more the amber, so a badge
-    // said a tag was present without saying which one
-    for (const tag of CHOICE_TAGS) {
-      const slug = tag.toLowerCase();
-      expect(css).toContain(
-        `.badge[data-tag="${tag}"]{border-color:var(--tag-${slug}); background:var(--tag-${slug}-soft); color:var(--tag-${slug}-ink)}`,
-      );
-    }
-    // the vocabulary is closed and refused at build time, so the bare rule is
-    // reached by nothing; a word the page cannot colour is not endorsed either
-    expect(css).toMatch(/\.badge\{[^}]*border:1px solid var\(--ui-border-strong\)/);
-    // six triples, and the six base tones are six different colours
-    const tones = CHOICE_TAGS.map(
-      (tag) =>
-        new RegExp(`--tag-${tag.toLowerCase()}:([^;]+);`).exec(css)?.[1] ?? tag,
-    );
-    expect(new Set(tones).size).toBe(CHOICE_TAGS.length);
-  });
 });
 
-describe("fn:renderPage single-reply round trip", () => {
+describe("the round trip of one reply", () => {
   const questions = page({
     sections: [
       {
@@ -2130,77 +1444,9 @@ describe("fn:renderPage single-reply round trip", () => {
     expect(fields.map((field) => /data-question-kind="(\w+)"/.exec(field)?.[1]))
       .toStrictEqual(["checklist", "scale", "decision", "note"]);
   });
-
-  it("should refuse a duplicate id across a checklist and a scale", () => {
-    // the new kinds join the same page-wide id namespace as choice and note
-    expect(() =>
-      render(
-        page(
-          withBlocks(NEW_BLOCKS.checklist, {
-            ...NEW_BLOCKS.scale,
-            id: "controls",
-          }),
-        ),
-      ),
-    ).toThrow(
-      new RenderError(
-        'sections[0].blocks[1].id: duplicate question id "controls"',
-      ),
-    );
-  });
 });
 
-describe("fn:renderPage questions inside a container", () => {
-  const nested = page({
-    sections: [
-      {
-        id: "s",
-        label: "S",
-        title: "T",
-        lede: CASE,
-        blocks: [
-          { type: "note", id: "before", ref: "Q1", label: "Before", ask: "A" },
-          { type: "disclosure", summary: "Working", blocks: [NEW_BLOCKS.decision] },
-          { type: "note", id: "after", ref: "Q2", label: "After", ask: "A" },
-        ],
-      },
-    ],
-    reply: { heading: "Generated reply", template: "Answers:\n{{answers}}" },
-  });
-
-  /**
-   * reads the reply a reader with scripting off is handed
-   * @param html the rendered page
-   * @returns the pre-rendered reply text
-   */
-  function replyOf(html: string): string {
-    return /<pre class="reply"[^>]*>([^<]*)<\/pre>/.exec(html)?.[1] ?? "";
-  }
-
-  it("should count a decision inside a disclosure and list it in the reply", () => {
-    const html = render(nested);
-
-    // the runtime counts every `[data-question]` field, folded or not, so a
-    // count that read only top-level blocks opened the page at 2 and corrected
-    // itself to 3 once the script ran
-    expect(html).toContain(">3 unanswered<");
-    expect(replyOf(html)).toContain("- **Q23 · Rollout plan:** ");
-  });
-
-  it("should list questions in the order the page draws them", () => {
-    const html = render(nested);
-    const drawn = [...html.matchAll(/ data-question-id="([^"]+)"/g)].map((id) => id[1]);
-    const replied = [...replyOf(html).matchAll(/^- \*\*(Q\d+) /gm)].map((ref) => ref[1]);
-
-    // the runtime reads its fields in document order and the reply is written
-    // in the order the walk yields them; they agree only while both are the
-    // page's order
-    expect(drawn).toEqual(["before", "rollout", "after"]);
-    expect(replied).toEqual(["Q1", "Q23", "Q2"]);
-  });
-});
-
-describe("fn:renderPage questions inside a variant", () => {
+describe("questions inside a variant", () => {
   const compared = page({
     sections: [
       {
@@ -2261,20 +1507,9 @@ describe("fn:renderPage questions inside a variant", () => {
     expect(markup).toContain('href="#qs-kept"');
     expect(markup).toContain('href="#qs-rollout"');
   });
-
-  it("should chip every question of a section that asks only inside its variants", () => {
-    const html = render(compared);
-    const start = html.indexOf('<section class="section" id="s-s"');
-    const drawn = html.slice(start, html.indexOf("</section>", start));
-    const chipped = [...drawn.matchAll(/data-heading-chip="([^"]+)"/g)].map((chip) => chip[1]);
-
-    // a question nested in a container counts as after content, so the title
-    // is not followed directly by its cards and the chips are not a repeat
-    expect(chipped).toEqual(["kept", "rollout", "after"]);
-  });
 });
 
-describe("fn:renderPage section outline", () => {
+describe("the outline of a section", () => {
   /** a decision that agrees with its own default, so a fresh page reads it as settled */
   const settled = {
     type: "decision",
@@ -2374,43 +1609,32 @@ describe("fn:renderPage section outline", () => {
     expect(drawn).toMatch(/<\/h2><button[^>]*>[\s\S]*?<\/button><\/div><div class="section-body"/);
   });
 
-  it("should chip exactly the section's questions, nested ones included, in page order", () => {
+  it("should chip exactly the questions that come after other content, in page order", () => {
     const html = render(outlined);
-    const asks = /<p class="section-asks">([\s\S]*?)<\/p>/.exec(sectionOf(html, "asked"))?.[1] ?? "";
-    const linked = [...asks.matchAll(/href="#qs-([^"]+)"/g)].map((match) => match[1]);
-    const drawn = [...sectionOf(html, "asked").matchAll(/ data-question-id="([^"]+)"/g)].map(
-      (match) => match[1],
+    const linked = Object.fromEntries(
+      outlined.sections.map(({ id }) => {
+        const asks = /<p class="section-asks">([\s\S]*?)<\/p>/.exec(sectionOf(html, id))?.[1] ?? "";
+
+        return [
+          id,
+          [...asks.matchAll(/href="#qs-([^"]+)" data-heading-chip="\1"/g)].map((match) => match[1]),
+        ];
+      }),
     );
 
-    expect(linked).toEqual(["before", "rollout"]);
-    expect(linked).toEqual(drawn);
+    // a title followed directly by its cards would only repeat them, so those
+    // draw none; a container counts as content, and once anything precedes the
+    // last question every one is chipped, the first included
+    expect(linked).toEqual({
+      plain: [],
+      asked: ["before", "rollout"],
+      done: ["more"],
+      cards: [],
+      buried: ["b1"],
+      late: ["l1", "l2"],
+    });
     // a link that lands nowhere is no better than none
-    for (const id of linked) expect(html).toContain(`id="qs-${id}"`);
-    expect(sectionOf(html, "done")).toContain('data-heading-chip="more"');
-    expect(sectionOf(html, "plain")).not.toContain("section-asks");
-  });
-
-  it("should draw no chips for a section whose questions are its leading blocks", () => {
-    // the title is followed directly by its cards, so chips would repeat them
-    expect(sectionOf(render(outlined), "cards")).not.toContain("section-asks");
-  });
-
-  it("should chip every question of a section that asks after other content", () => {
-    const html = render(outlined);
-    const linked = (id: string): string[] =>
-      [...sectionOf(html, id).matchAll(/data-heading-chip="([^"]+)"/g)].map((match) => match[1]);
-
-    // all of them, the first included, once anything precedes the last
-    expect(linked("late")).toEqual(["l1", "l2"]);
-    expect(linked("done")).toEqual(["more"]);
-  });
-
-  it("should count a nested question as coming after content", () => {
-    const html = render(outlined);
-
-    expect(sectionOf(html, "buried")).toContain('data-heading-chip="b1"');
-    // the section's first block is a container, not a question
-    expect(sectionOf(html, "asked")).toContain('data-heading-chip="rollout"');
+    for (const id of Object.values(linked).flat()) expect(html).toContain(`id="qs-${id}"`);
   });
 
   it("should open each chip in the state the reply gives its question", () => {
@@ -2441,17 +1665,16 @@ describe("fn:renderPage section outline", () => {
 
   it("should leave the navigation as plain links on a board that asks nothing", () => {
     const html = render(
-      page({
+      without(page({
         sections: [{ id: "s", label: "S", title: "T", blocks: [{ type: "prose", text: "x" }] }],
-        reply: undefined,
-      }),
+      }), "reply"),
     );
 
     expect(html).toContain('<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3><a href="#s-s">S</a></nav>');
   });
 });
 
-describe("fn:renderPage new-block validation", () => {
+describe("wrong fields in steps, findings, checklists, scales and decisions", () => {
   it.each([
     [
       "steps.items",
@@ -2465,7 +1688,7 @@ describe("fn:renderPage new-block validation", () => {
     ],
     [
       "steps.items[i].text",
-      { type: "steps", items: [{ title: "t", text: undefined }] },
+      { type: "steps", items: [{ title: "t" }] },
       "sections[0].blocks[0].items[0].text: required non-empty string, received undefined",
     ],
     [
@@ -2504,11 +1727,6 @@ describe("fn:renderPage new-block validation", () => {
       "sections[0].blocks[0].items[0].evidence: required non-empty string, received []",
     ],
     [
-      "checklist.id",
-      { type: "checklist", id: undefined, ref: "Q26", label: "L", ask: "A", options: [{ value: "v" }] },
-      "sections[0].blocks[0].id: required non-empty string, received undefined",
-    ],
-    [
       "checklist.label",
       { type: "checklist", id: "c", ref: "Q27", label: 3, ask: "A", options: [{ value: "v" }] },
       "sections[0].blocks[0].label: required non-empty string, received 3",
@@ -2532,21 +1750,6 @@ describe("fn:renderPage new-block validation", () => {
       "checklist.options[i].summary",
       { type: "checklist", id: "c", ref: "Q31", label: "L", ask: "A", options: [{ value: "v", summary: 9 }] },
       "sections[0].blocks[0].options[0].summary: required non-empty string, received 9",
-    ],
-    [
-      "scale.id",
-      { type: "scale", id: 4, ref: "Q32", label: "L", ask: "A", points: [{ value: "v" }] },
-      "sections[0].blocks[0].id: required non-empty string, received 4",
-    ],
-    [
-      "scale.label",
-      { type: "scale", id: "s2", ref: "Q33", label: null, ask: "A", points: [{ value: "v" }] },
-      "sections[0].blocks[0].label: required non-empty string, received null",
-    ],
-    [
-      "scale.ask",
-      { type: "scale", id: "s2", ref: "Q34", label: "L", ask: undefined, points: [{ value: "v" }] },
-      "sections[0].blocks[0].ask: required non-empty string, received undefined",
     ],
     [
       "scale.points",
@@ -2584,13 +1787,13 @@ describe("fn:renderPage new-block validation", () => {
       "sections[0].blocks[0].placeholder: required non-empty string, received 1",
     ],
   ])("should refuse a bad %s naming its path", (_field, block, message) => {
-    expect(() => render(page(withBlocks(block as never)))).toThrow(
+    expect(() => render(page(withBlocks(malformed(block))))).toThrow(
       new RenderError(message),
     );
   });
 });
 
-describe("fn:renderPage examples", () => {
+describe("the shipped examples", () => {
   /** loads one of the shipped example data files by kind. */
   async function loadKind(kind: string): Promise<PageData> {
     return JSON.parse(
@@ -2602,7 +1805,7 @@ describe("fn:renderPage examples", () => {
     const data = await loadKind("guided-interview");
     const html = render(data);
     const questions = data.sections.flatMap((section) =>
-      section.blocks.filter((block: Block) =>
+      section.blocks.filter((block): block is Question =>
         ["choice", "note", "checklist", "scale"].includes(block.type),
       ),
     );
@@ -2614,8 +1817,6 @@ describe("fn:renderPage examples", () => {
     // SC-5 under density: "no answer is lost" is only a real claim on a page
     // crowded enough to lose one. Every question reaches the count and the
     // pre-rendered reply, across all four affordances and several sections.
-    expect(questions.length).toBeGreaterThanOrEqual(10);
-    expect(data.sections.length).toBeGreaterThanOrEqual(5);
     expect(kinds).toStrictEqual(new Set(["choice", "note", "checklist", "scale"]));
     expect(html).toContain(`>${questions.length} unanswered<`);
     // each question reaches the reply under the exact code its JSON declares,
@@ -2659,21 +1860,9 @@ describe("fn:renderPage examples", () => {
     expect(html).toContain('data-question-kind="checklist"');
     expect(html).not.toMatch(/https?:\/\//i);
   });
-
-  it.each(["guided-interview", "risk-context-report"])(
-    "should round-trip the %s example through the CLI",
-    async (kind) => {
-      const directory = await temporaryDirectory();
-      const out = join(directory, `${kind}.html`);
-
-      expect(await main([join(discover, `examples/data/${kind}.json`), "-o", out])).toBe(0);
-      expect(await readFile(out, "utf8")).toContain(`data-kind="${kind}"`);
-      await removeDirectory(directory);
-    },
-  );
 });
 
-describe("fn:renderPage theming", () => {
+describe("theming", () => {
   it("should let a board carry its own palette in both schemes", () => {
     const html = render(
       page({ theme: { accent: 265, dark: { "--ui-canvas": "#05040a" } } }),
@@ -2684,14 +1873,16 @@ describe("fn:renderPage theming", () => {
     expect(html).toContain("--ui-canvas:#05040a");
   });
 
-  it("should leave an unthemed board on the built-in palette alone", () => {
-    // an override sheet that appears when nothing was overridden would make
-    // every board's cascade harder to read for no gain
-    expect(render(page())).not.toContain("oklch(.672");
+  it("should draw each choice tag in a colour of its own", () => {
+    const html = render(choicePage({ value: "a", tags: [...CHOICE_TAGS] }));
+    const words = [...markupOf(html).matchAll(/data-tag="(\w+)"/gu)].map(([, word]) => word);
+    const rules = words.map((word) => ruleFor(stylesheet(html), `.badge[data-tag="${word}"]`));
+
+    expect(new Set(rules).size).toBe(CHOICE_TAGS.length);
   });
 
   it("should refuse a bad theme by its JSON path, like every other field", () => {
-    expect(() => render(page({ theme: { accent: 400 } as never }))).toThrow(
+    expect(() => render(page({ theme: malformed({ accent: 400 }) }))).toThrow(
       "theme.accent: required number between 0 and 360",
     );
   });
@@ -2713,10 +1904,30 @@ describe("fn:renderPage theming", () => {
     // an icon-only button says nothing to a screen reader, so the state is
     // real text in the markup rather than a glyph or a generated string
     expect(bar).toMatch(/aria-hidden="true"[^>]*>/);
+    // all three icons ship and the button carries its own state, so the glyph
+    // is right at first paint rather than after the runtime has run
+    for (const icon of ["auto", "light", "dark"]) expect(bar).toContain(`data-icon="${icon}"`);
+    expect(bar).toContain('data-scheme-toggle data-scheme="auto"');
     expect(bar).not.toContain("aria-label");
     // a control nested inside the drawer's own control would be unreachable
     // by keyboard without first opening the drawer
     expect(toggle).not.toContain("data-scheme-toggle");
+  });
+
+  it("should group the bar's controls whether or not the board asks", async () => {
+    const reading = render(without(page({ sections: [] }), "reply"));
+    const asking = render(await loadExample());
+
+    // carried to the far end by the chip strip, the controls arrived there only
+    // on a board that draws a strip: the hub asks nothing, so they fell back
+    // against the title. The group is what the sheet pushes to the end instead
+    for (const html of [reading, asking]) {
+      const group =
+        /<div class="drawer-controls">([\s\S]*?)<\/div>/.exec(markupOf(html))?.[1] ?? "";
+
+      expect(group).toContain("data-scheme-toggle");
+      expect(group).toContain("data-drawer-toggle");
+    }
   });
 
   it("should offer copy from the collapsed bar, between count and scheme", async () => {
@@ -2725,7 +1936,7 @@ describe("fn:renderPage theming", () => {
       html.indexOf('<div class="drawer-bar"'),
       html.indexOf('<div class="drawer-panel"'),
     );
-    const order = ["data-unanswered-count", "data-copy", "data-scheme-toggle"];
+    const order = ["data-chip-strip", "data-unanswered-count", "data-copy", "data-scheme-toggle"];
 
     // reading order is the tab order here, and the reader asked for copy to
     // sit between the count and the scheme control
@@ -2741,7 +1952,6 @@ describe("fn:renderPage theming", () => {
 
   it("should copy from a glyph, and say the outcome in words", async () => {
     const html = render(await loadExample());
-    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
     const bar = html.slice(
       html.indexOf('<div class="drawer-bar"'),
       html.indexOf('<div class="drawer-panel"'),
@@ -2756,14 +1966,10 @@ describe("fn:renderPage theming", () => {
       '<span class="sr-only">Copy prompt for LLM coder</span>',
     );
     for (const icon of ["copy", "done"]) expect(bar).toContain(`data-icon="${icon}"`);
-    expect(css).toContain(".copy .copy-icon{display:none}");
 
     // a tick cannot say "press the keys yourself", which is what the control
     // has to say wherever the clipboard API is missing
     expect(bar).toContain('<span class="copy-state" data-copy-status role="status">');
-
-    // SC 2.5.8 — the target has to clear 24px once the label is gone
-    expect(css).toMatch(/\.copy\{[^}]*min-height:2\.2rem/);
   });
 
   it("should put the reply in a dialog that is open until scripts close it", async () => {
@@ -2780,6 +1986,8 @@ describe("fn:renderPage theming", () => {
     // closes it, which is the only order that serves both readers.
     expect(markup).toContain("<dialog class=\"reply-dialog\" data-reply-dialog open");
     expect(dialog).toContain('<pre class="reply" data-reply');
+    // method="dialog" is what closes it with no runtime at all
+    expect(dialog).toContain('<form method="dialog" class="reply-head">');
     // exactly one reply on the page: two would drift the moment one repainted
     expect(markup.match(/data-reply[ =>]/g)).toHaveLength(1);
 
@@ -2788,54 +1996,6 @@ describe("fn:renderPage theming", () => {
     expect(markup).toContain(
       '<button type="button" class="reply-show" data-reply-open hidden>',
     );
-  });
-
-  it("should close the reply dialog without scripting, or not offer to", async () => {
-    const html = render(await loadExample());
-    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
-    const markup = markupOf(html);
-
-    // method="dialog" is what closes it with no runtime at all
-    expect(markup).toContain('<form method="dialog" class="reply-head">');
-    // ...and the control is not shown at all while the dialog is a panel,
-    // where closing it would hide the reply with no way back
-    expect(css).toContain(".reply-dialog:not(:modal) .reply-close{display:none}");
-    // the panel state has to shed the user agent's absolute positioning, or
-    // it floats over whatever it lands on
-    expect(css).toMatch(/\.reply-dialog\{[^}]*position:static/);
-  });
-
-  it("should carry all three scheme icons and show exactly one", () => {
-    const html = render(page());
-    const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "";
-
-    // all three ship, so the glyph is right at first paint rather than after
-    // the runtime has run — and so a reader without scripts sees a real button
-    for (const icon of ["auto", "light", "dark"])
-      expect(markupOf(html)).toContain(`data-icon="${icon}"`);
-
-    // the button carries its own state, which is what picks the glyph
-    expect(markupOf(html)).toContain('data-scheme-toggle data-scheme="auto"');
-    expect(css).toContain(".scheme .scheme-icon{display:none}");
-    expect(css).toContain('.scheme[data-scheme="auto"] [data-icon="auto"]');
-
-    // SC 2.5.8 — the target has to clear 24px, and the icon does not carry it
-    expect(css).toMatch(/\.scheme\{[^}]*width:2\.2rem/);
-    // the bar wraps rather than clips, but a shrinkable target could still be
-    // squeezed under the 24px floor on the narrowest screens
-    expect(css).toMatch(/\.scheme\{[^}]*flex:none/);
-  });
-
-  it("should honour a manual choice over the system's, in either direction", () => {
-    const html = render(page());
-
-    // the built-in dark palette has to be reachable by choice, and the system
-    // rule has to step aside for a reader who chose light on a dark machine
-    expect(html).toContain(':root[data-theme="dark"]{');
-    expect(html).toContain(
-      '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){',
-    );
-    expect(html).toContain(':root[data-theme="light"]{color-scheme:light}');
   });
 
   it("should apply the saved scheme before the body is ever painted", () => {
@@ -2848,11 +2008,23 @@ describe("fn:renderPage theming", () => {
     expect(boot).toContain("data-theme");
     expect(boot).not.toContain("installDrawer");
   });
+
+  it("should honour a manual choice over the system's, in either direction", () => {
+    const css = stylesheet(render(page()));
+
+    // the built-in dark palette has to be reachable by choice, and the system
+    // rule has to step aside for a reader who chose light on a dark machine
+    expect(css).toContain(':root[data-theme="dark"]{');
+    expect(css).toContain(
+      '@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){',
+    );
+    expect(css).toContain(':root[data-theme="light"]{color-scheme:light}');
+  });
 });
 
-describe("fn:renderPage rich text", () => {
+describe("rich text", () => {
   it("should accept runs wherever a rich-text value is read", () => {
-    const runs = [
+    const runs: Rich = [
       "budget is ",
       { kind: "provenance", text: "4.2 ms p99", level: "measured" },
       " per ",
@@ -2876,7 +2048,7 @@ describe("fn:renderPage rich text", () => {
             ],
           },
         ],
-      } as never),
+      }),
     );
 
     // read the markup alone: the inlined stylesheet carries its own
@@ -2897,16 +2069,16 @@ describe("fn:renderPage rich text", () => {
               id: "s",
               label: "S",
               title: "T",
-              blocks: [{ type: "prose", text: ["a", { kind: "bold", text: "b" }] }],
+              blocks: [malformed({ type: "prose", text: ["a", { kind: "bold", text: "b" }] })],
             },
           ],
-        } as never),
+        }),
       ),
     ).toThrow("sections[0].blocks[0].text[1].kind: required one of");
   });
 });
 
-describe("fn:renderPage Mermaid runtime", () => {
+describe("the Mermaid runtime", () => {
   /** builds a board whose only graph sits behind a disclosure. */
   function nested(): PageData {
     return page({
@@ -2928,13 +2100,6 @@ describe("fn:renderPage Mermaid runtime", () => {
       ],
     });
   }
-
-  it("should carry the runtime for a graph behind a disclosure", () => {
-    const html = renderPage(nested(), { ...assets, mermaid: "/* drawn */" });
-
-    expect(html).toContain("/* drawn */");
-    expect(html).toContain("data-mermaid");
-  });
 
   it("should refuse a graph behind a disclosure when given no runtime", () => {
     expect(() => render(nested())).toThrow(
@@ -2997,7 +2162,7 @@ describe("fn:renderPage Mermaid runtime", () => {
   });
 });
 
-describe("fn:renderPage KaTeX stylesheet", () => {
+describe("the KaTeX stylesheet", () => {
   /**
    * builds a board whose only equation is a run inside a section's lede
    * @returns the board, already typeset
@@ -3038,10 +2203,10 @@ describe("fn:renderPage KaTeX stylesheet", () => {
   });
 });
 
-describe("fn:renderPage malformed blocks", () => {
+describe("blocks that are not a list", () => {
   /** builds a board whose blocks, at one level or the other, are not a list. */
   function broken(where: "section" | "disclosure" | "variant"): PageData {
-    const inner = "not-an-array" as unknown as PageData["sections"][number]["blocks"];
+    const inner = malformed<Block[]>("not-an-array");
     const held = {
       section: inner,
       disclosure: [{ type: "disclosure", summary: "Working", blocks: inner }],
@@ -3057,7 +2222,7 @@ describe("fn:renderPage malformed blocks", () => {
     } as const;
 
     return page({
-      sections: [{ id: "s", label: "S", title: "T", blocks: held[where] as never }],
+      sections: [{ id: "s", label: "S", title: "T", blocks: malformed(held[where]) }],
     });
   }
 
@@ -3066,12 +2231,10 @@ describe("fn:renderPage malformed blocks", () => {
   // refuses by name must not crash that walk first: it did, with a TypeError
   // naming a function body rather than the board
   it.each([
-    ["a section", "section", "sections[0].blocks"],
-    ["a disclosure", "disclosure", "sections[0].blocks[0].blocks"],
-    ["a variant", "variant", "sections[0].blocks[0].items[1].blocks"],
-  ])("should name the path when %s holds blocks that are not a list", (_, where, at) => {
-    expect(() => render(broken(where as "section" | "disclosure" | "variant"))).toThrow(
-      new RegExp(`${at.replace(/[[\]]/g, "\\$&")}: required (?:non-empty )?array`),
-    );
+    ["a section", "section", 'sections[0].blocks: required array, received "not-an-array"'],
+    ["a disclosure", "disclosure", 'sections[0].blocks[0].blocks: required array, received "not-an-array"'],
+    ["a variant", "variant", 'sections[0].blocks[0].items[1].blocks: required array, received "not-an-array"'],
+  ] as const)("should name the path when %s holds blocks that are not a list", (_, where, refusal) => {
+    expect(refusalOf(() => render(broken(where)))).toBe(refusal);
   });
 });

@@ -17,7 +17,7 @@ function html(block: unknown): string {
   return renderBlock(block as Block, "b", emptyContext());
 }
 
-describe("fn:renderBlock math", () => {
+describe("equations", () => {
   it("should draw the typeset equation in a box a keyboard can reach", () => {
     // the box scrolls sideways for an equation wider than the column, and a
     // box that scrolls has to take focus and carry a name to be scrolled by key

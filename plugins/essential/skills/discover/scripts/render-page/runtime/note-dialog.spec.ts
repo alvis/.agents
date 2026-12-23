@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { StubElement } from "../../dom-support.ts";
+import { presentAs, StubElement } from "../../dom-support.ts";
 import { installNoteDialog } from "./note-dialog.ts";
 
 import type { NoteRequest, NoteResult } from "./note-dialog.ts";
 
 /** the note field, with the caret surface the runtime moves. */
-class StubField extends StubElement {
+class NoteField extends StubElement {
   /** where the caret was last put, as `[start, end]` */
   caret: [number, number] | null = null;
 
@@ -34,7 +34,7 @@ interface Parts {
   /** the passage the note is about */
   quote: StubElement;
   /** the field the note is written in */
-  text: StubField;
+  text: NoteField;
   /** the control that removes the note */
   remove: StubElement;
   /** the control that abandons the edit */
@@ -50,7 +50,7 @@ interface Parts {
 function parts(): Parts {
   const title = new StubElement("h2", { "data-note-title": "" });
   const quote = new StubElement("q", { "data-note-quote": "" });
-  const text = new StubField();
+  const text = new NoteField();
   const remove = new StubElement("button", { "data-note-remove": "" });
   const cancel = new StubElement("button", { "data-note-cancel": "" });
   const form = new StubElement("form", { "data-note-form": "" }, [
@@ -92,7 +92,7 @@ function open(change: Partial<NoteRequest> = {}): Parts & {
   answer: Promise<NoteResult | null>;
 } {
   const held = parts();
-  const ask = installNoteDialog(held.dialog as unknown as HTMLDialogElement);
+  const ask = installNoteDialog(presentAs(held.dialog));
 
   return { ...held, answer: ask(request(change)) };
 }
@@ -110,24 +110,14 @@ function submit(form: StubElement): boolean {
 }
 
 describe("fn:installNoteDialog", () => {
-  it("should open modally, for the platform's own focus trap", () => {
+  it("should open modally on the passage the note is about", () => {
     // a native modal is what gives the trap, the backdrop and the Escape key
     // without any of them being reimplemented, and its trap is the one screen
     // readers already understand
-    const { dialog } = open();
+    const { dialog, title, quote } = open({ title: "Note on Risks", quote: "a passage" });
 
     expect(dialog.open).toBe(true);
-  });
-
-  it("should say what the note is on", () => {
-    const { title } = open({ title: "Note on Risks" });
-
     expect(title.textContent).toBe("Note on Risks");
-  });
-
-  it("should show the passage the note is about", () => {
-    const { quote } = open({ quote: "a passage" });
-
     expect(quote.textContent).toBe("a passage");
     expect(quote.hidden).toBe(false);
   });
@@ -139,17 +129,12 @@ describe("fn:installNoteDialog", () => {
     expect(quote.textContent).toBe("");
   });
 
-  it("should open on what the note already says", () => {
-    const { text } = open({ note: "worth watching" });
-
-    expect(text.value).toBe("worth watching");
-  });
-
-  it("should put the caret at the end of an existing note", () => {
+  it("should open on what the note already says, with the caret at its end", () => {
     // at the start, editing would continue backwards into the note rather
     // than carrying on from it
     const { text } = open({ note: "worth watching" });
 
+    expect(text.value).toBe("worth watching");
     expect(text.focused).toBe(true);
     expect(text.caret).toStrictEqual(["worth watching".length, "worth watching".length]);
   });
@@ -159,32 +144,19 @@ describe("fn:installNoteDialog", () => {
     expect(open({ removable: false }).remove.hidden).toBe(true);
   });
 
-  it("should resolve with what the reader wrote", async () => {
-    const { text, form, answer } = open();
+  it("should close on a save with what the reader wrote, and keep the submit from the browser", async () => {
+    // the form has nowhere to go, and letting it submit would navigate away
+    // from the board the note belongs to
+    const { dialog, text, form, answer } = open();
     text.value = "worth watching";
 
-    submit(form);
+    const prevented = submit(form);
 
     await expect(answer).resolves.toStrictEqual({
       note: "worth watching",
       removed: false,
     });
-  });
-
-  it("should take the submit back from the browser", () => {
-    // the form has nowhere to go, and letting it submit would navigate away
-    // from the board the note belongs to
-    const { form } = open();
-
-    expect(submit(form)).toBe(true);
-  });
-
-  it("should close on a save", async () => {
-    const { dialog, form, answer } = open();
-
-    submit(form);
-    await answer;
-
+    expect(prevented).toBe(true);
     expect(dialog.open).toBe(false);
   });
 
@@ -220,7 +192,7 @@ describe("fn:installNoteDialog", () => {
 
   it("should settle the previous request when opened again", async () => {
     const held = parts();
-    const ask = installNoteDialog(held.dialog as unknown as HTMLDialogElement);
+    const ask = installNoteDialog(presentAs(held.dialog));
     const first = ask(request());
 
     ask(request({ title: "Note on Intro" }));

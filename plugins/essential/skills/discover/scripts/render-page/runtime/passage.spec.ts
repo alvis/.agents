@@ -6,16 +6,6 @@ import { findPassage, markPieces, offsetBefore, offsetOf, piecesOf } from "./pas
 const CELLS = ["The service retries ", "three", " times.", "The service retries ", "five", " times."];
 
 describe("fn:findPassage", () => {
-  it("should trust where the passage was saved when its text still reads there", () => {
-    const text = CELLS.join("");
-    const start = text.lastIndexOf("retries");
-
-    expect(findPassage(text, "retries five", { start, end: start + 12 })).toStrictEqual({
-      start,
-      end: start + 12,
-    });
-  });
-
   it("should match across cells the selection read with a tab between them", () => {
     // the browser's selection text separates cells and lines with whitespace
     // the text nodes never held, so whitespace cannot decide a match
@@ -41,10 +31,7 @@ describe("fn:findPassage", () => {
   it("should find a passage saved with no span by its first occurrence", () => {
     const text = CELLS.join("");
 
-    expect(findPassage(text, "five")).toStrictEqual({
-      start: text.indexOf("five"),
-      end: text.indexOf("five") + 4,
-    });
+    expect(findPassage(text, "The service")).toStrictEqual({ start: 0, end: 11 });
   });
 
   it("should mark the kept start of a quote that was truncated", () => {
@@ -65,10 +52,11 @@ describe("fn:findPassage", () => {
 
 describe("fn:piecesOf", () => {
   it("should split a span across the text nodes it covers", () => {
-    const lengths = CELLS.map((piece) => piece.length);
     const start = CELLS.join("").indexOf("three");
 
-    expect(piecesOf(lengths, { start, end: start + 23 })).toStrictEqual([
+    expect(
+      piecesOf(CELLS.map(({ length }) => length), { start, end: start + 23 }),
+    ).toStrictEqual([
       { index: 1, from: 0, to: 5 },
       { index: 2, from: 0, to: 7 },
       { index: 3, from: 0, to: 11 },

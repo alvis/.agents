@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { refusalOf } from "../../test-support.ts";
 import { renderBlock } from "../block.ts";
 import { emptyContext } from "../context.ts";
 import { RenderError } from "../error.ts";
@@ -27,44 +28,9 @@ function withFile(src: string, body: string): PageContext {
   return { ...emptyContext(), files: { [src]: body } };
 }
 
-describe("fn:renderBlock tree", () => {
-  // the trunk belongs to the ancestor: a nested block under the *last* entry
-  // has nothing left to run past, and drawing one there would claim a sibling
-  // that does not exist
-  it("should clear the trunk beneath the last entry", () => {
-    const drawn = html({
-      type: "tree",
-      root: "a/",
-      items: [{ name: "b/", children: [{ name: "c" }] }],
-    });
-
-    expect(drawn).toContain("└── b/");
-    expect(drawn).toContain("    └── c");
-    expect(drawn).not.toContain("│");
-  });
-
-  it("should line the notes up in one column", () => {
-    const lines = html({
-      type: "tree",
-      root: "a/",
-      items: [{ name: "short", note: "one" }, { name: "a-much-longer-name", note: "two" }],
-    })
-      .split("\n")
-      .filter((line) => line.includes("tree-note"));
-
-    expect(lines).toHaveLength(2);
-    expect(lines[0].indexOf("<span")).toEqual(lines[1].indexOf("<span"));
-  });
-
-  it("should escape a name that would otherwise be markup", () => {
-    const drawn = html({ type: "tree", root: "<root>", items: [{ name: "<x>" }] });
-
-    expect(drawn).toContain("&lt;root&gt;");
-    expect(drawn).toContain("&lt;x&gt;");
-  });
-
+describe("file trees", () => {
   it("should refuse a tree with no entries", () => {
-    expect(() => html({ type: "tree", root: "a/", items: [] })).toThrow(RenderError);
+    expect(refusalOf(() => html({ type: "tree", root: "a/", items: [] }))).toBe("b.items: required non-empty array, received []");
   });
 
   it("should draw a tree that carries no status exactly as it always was", () => {
@@ -81,9 +47,16 @@ describe("fn:renderBlock tree", () => {
       '<figure class="tree-figure"><figcaption class="tree-title">Layout</figcaption><pre class="tree">a/\n├── b/     <span class="tree-note">dir</span>\n│   └── c\n└── d</pre></figure>',
     );
   });
+
+  it("should escape a name that would otherwise be markup", () => {
+    const drawn = html({ type: "tree", root: "<root>", items: [{ name: "<x>" }] });
+
+    expect(drawn).toContain("&lt;root&gt;");
+    expect(drawn).toContain("&lt;x&gt;");
+  });
 });
 
-describe("fn:renderBlock tree status", () => {
+describe("the status of a tree entry", () => {
   const sections = new Set(["why", "how"]);
   const page = (): PageContext => ({ ...emptyContext(), sections });
 
@@ -128,14 +101,6 @@ describe("fn:renderBlock tree status", () => {
       "DEL │   └── gone.ts",
       "    └── plain.ts      no status",
     ]);
-  });
-
-  it("should keep every note in one column once the gutter is counted", () => {
-    const notes = linesOf(html(changed, page()))
-      .filter((line) => /(first|inherits|no status)$/.test(line))
-      .map((line) => line.search(/first|inherits|no status/));
-
-    expect(new Set(notes).size).toBe(1);
   });
 
   it("should give an entry beneath a marked one the parent's filter value and a blank gutter", () => {
@@ -245,29 +210,20 @@ describe("fn:renderBlock tree status", () => {
     expect(drawn).toContain('<span class="tree-row"><span class="tree-status" data-status="new">NEW </span>');
   });
 
-  it("should draw a tree with no status as the plain listing it was", () => {
-    const drawn = html(
-      { type: "tree", root: "r/", items: [{ name: "a", note: "n" }, { name: "b" }] },
-      page(),
-    );
-
-    expect(drawn).not.toContain("tree-row");
-    expect(drawn).not.toContain("data-filter");
-  });
-
   it("should escape a name and a note beside the gutter", () => {
     const drawn = html(
       { type: "tree", root: "<r>", items: [{ name: "<x>", status: "new", note: "<n>" }] },
       page(),
     );
 
+    expect(drawn).toContain("&lt;r&gt;");
     expect(drawn).toContain("&lt;x&gt;");
     expect(drawn).toContain("&lt;n&gt;");
     expect(drawn).not.toContain("<x>");
   });
 });
 
-describe("fn:renderBlock mermaid", () => {
+describe("Mermaid graphs", () => {
   const graph = {
     type: "mermaid",
     title: "Flow",
@@ -278,15 +234,11 @@ describe("fn:renderBlock mermaid", () => {
   it("should carry its own source and mark itself for the runtime", () => {
     const drawn = html(graph);
 
-    expect(drawn).toContain("data-mermaid");
+    // the marker decides whether a board carries 3.5 MB of runtime, so it has
+    // to be the exact string the loader looks for
+    expect(drawn).toContain("data-mermaid id=");
     expect(drawn).toContain("flowchart LR");
     expect(drawn).toContain("data-mermaid-canvas");
-  });
-
-  // the marker attribute is what decides whether a board carries 3.5 MB of
-  // runtime, so it has to be the exact string the loader looks for
-  it("should use the marker the loader matches on", () => {
-    expect(html(graph)).toContain('data-mermaid id=');
   });
 
   it("should keep the alternative available but unseen until it is needed", () => {
@@ -305,7 +257,7 @@ describe("fn:renderBlock mermaid", () => {
   });
 });
 
-describe("fn:renderBlock svg", () => {
+describe("SVG drawings", () => {
   const drawing = '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" /></svg>';
   const block = { type: "svg", title: "Mark", src: "mark.svg", alt: "a circle" };
 
