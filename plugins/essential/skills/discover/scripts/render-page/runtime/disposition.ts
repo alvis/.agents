@@ -1,3 +1,5 @@
+import { NONE } from "./reply.ts";
+
 import type { ProbeOrder } from "./probe.ts";
 import type { AnswerLine } from "./reply.ts";
 
@@ -52,16 +54,17 @@ const FOLLOW_UP_HEADINGS = ["Requested", "Not requested", "Not yet requested"];
  * names the heading a follow-up is collected under.
  *
  * a follow-up with a default recommends needing nothing more, so agreeing with
- * it, or leaving it alone, requests nothing; any other recommendation agreed
- * with is still a request.
+ * it, or leaving it alone, requests nothing, and neither does answering None;
+ * any other recommendation agreed with is still a request.
  * @param line the follow-up
  * @param disposition where its answer stands
  * @returns the heading
  */
 function followUpHeading(line: AnswerLine, disposition: Disposition): string {
-  if (disposition === "changed" || disposition === "answered") return "Requested";
   if (disposition === "suggested" || disposition === "unanswered")
     return "Not yet requested";
+  if (NONE.test(line.value)) return "Not requested";
+  if (disposition === "changed" || disposition === "answered") return "Requested";
 
   return line.defaults ? "Not requested" : "Requested";
 }

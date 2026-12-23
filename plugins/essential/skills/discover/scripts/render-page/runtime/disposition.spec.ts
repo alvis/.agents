@@ -109,6 +109,15 @@ describe("fn:formatAnswers", () => {
     expect(out.split("## Follow-ups")[0]).not.toContain("Chase");
   });
 
+  it("should file a follow-up answered None as not requested", () => {
+    // under Requested, an answer refusing every item would read as asking for one
+    const out = formatAnswers([
+      line({ ref: "A1", label: "Extras", value: "None", response: "follow-up", touched: true }),
+    ]);
+
+    expect(out).toBe("## Follow-ups\n\n### Not requested\n- **A1 · Extras:** None");
+  });
+
   it("should file a follow-up left at its default as not requested", () => {
     // a newcomer who never presses anything, or presses "I'm good with it",
     // is asking for nothing; listing either under Requested would send the

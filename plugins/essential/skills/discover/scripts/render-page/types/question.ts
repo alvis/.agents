@@ -81,7 +81,10 @@ export type QuestionBlock =
       ask: string;
       placeholder?: string;
     }
-  /** a multi-select question; its answer is a set, joined by `", "` */
+  /**
+   * a multi-select question; its answer is a set, joined by `", "`. A None
+   * option is drawn after `options` unless they already hold one
+   */
   | {
       type: "checklist";
       response?: Response;

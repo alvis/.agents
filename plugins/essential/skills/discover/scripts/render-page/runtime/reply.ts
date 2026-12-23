@@ -119,6 +119,15 @@ export interface VerdictWords {
 export const VERDICT_WORDS: VerdictWords = { approve: "Approve", change: "Change" };
 
 /**
+ * the answers saying the reader wants none of what was offered
+ *
+ * held here for the reason the verdict words are: the renderer adds the option,
+ * and the runtime has to know it again both when a box is ticked and when the
+ * reply is filed
+ */
+export const NONE = /^none( of (these|them|the above))?$/i;
+
+/**
  * reads the answer a decision question carries.
  *
  * the note is prompted, not required, so a bare Change still counts as an

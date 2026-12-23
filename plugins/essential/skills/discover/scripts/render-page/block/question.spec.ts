@@ -26,6 +26,20 @@ const EXPLAIN = {
   note: "What would you like to know? (optional)",
 };
 
+/** the smallest checklist a board can ask, short of its options */
+const CHECKLIST = { type: "checklist", id: "c", ref: "Q1", label: "L", ask: "A?" };
+
+/**
+ * lists the answers a drawn checklist offers
+ * @param drawn the rendered HTML
+ * @returns each box's value, in the order they are drawn
+ */
+function listOffered(drawn: string): string[] {
+  return [...drawn.matchAll(/type="checkbox" name="c" value="([^"]*)"/g)].map(
+    ([, value]) => value!,
+  );
+}
+
 describe("fn:renderBlock decision", () => {
   it("should render an unlabelled decision exactly as before labels existed", () => {
     // every board already in circulation asks decisions without labels; one
@@ -112,5 +126,35 @@ describe("fn:renderBlock decision", () => {
     expect(() => html({ ...DECISION, response: "follow-up", default: "change" })).toThrow(
       new RenderError('b.default: required one of "approve", received "change"'),
     );
+  });
+});
+
+describe("fn:renderBlock checklist", () => {
+  it("should offer None last, so wanting none of them is an answer", () => {
+    const drawn = html({ ...CHECKLIST, options: [{ value: "a" }, { value: "b" }] });
+
+    expect(listOffered(drawn)).toEqual(["a", "b", "None"]);
+  });
+
+  it.each(["none", "None of these", "None of them", "None of the above"])(
+    "should keep an authored %s rather than offer a second",
+    (value) => {
+      const drawn = html({
+        ...CHECKLIST,
+        options: [{ value: "a" }, { value, summary: "The plan stays as cut." }],
+      });
+
+      expect(listOffered(drawn)).toEqual(["a", value]);
+      expect(drawn).toContain("<small>The plan stays as cut.</small>");
+    },
+  );
+
+  it("should still offer None beside an option that only starts with the word", () => {
+    const drawn = html({
+      ...CHECKLIST,
+      options: [{ value: "None of the callers retries" }],
+    });
+
+    expect(listOffered(drawn)).toEqual(["None of the callers retries", "None"]);
   });
 });
