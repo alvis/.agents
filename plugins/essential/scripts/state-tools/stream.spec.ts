@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { symlinkSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { symlinkSync, appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 
 import { daysAgo, StateRoot, stream } from "../../skills/doctor/scripts/test-support.ts";
 import { fullSave, pristineSandbox } from "../save-approved-plan-test-support.ts";
+import { bootstrapDocuments } from "../state-bootstrap.ts";
 import { decodeDocument } from "../state-codec.ts";
 import { createStateTree, example, WORK } from "../state-codec/test-support.ts";
 import { stateWriter } from "../state-transaction.ts";
@@ -333,6 +334,75 @@ describe("fn:stateStream open", { timeout: 30_000 }, () => {
     expect(session.open).toBe("fresh-stream");
     expect(stateStream(session, { action: "lease", op: "renew" }).status).toBe("ok");
     expect(leaseOf(tree.root, "fresh-stream")?.owner_session).toBe("session-a");
+  });
+
+  it("should create the state root's actors with the first stream of a repository", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "first-stream-")));
+
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+
+    const session = liveOn(root, "session-a");
+    const [header, ...lines] = stateStream(session, { action: "open", stream: "first-stream" }).text.split("\n");
+
+    expect(header).toMatch(/^ok · opened first-stream · lease held until /);
+    expect(lines).toEqual([
+      "wrote works/first-stream/",
+      "wrote actors.mdcx",
+      "wrote works/first-stream/state/journal.mdcx",
+      "wrote works/first-stream/state/working.mdcx",
+      "wrote works/first-stream/state.mdcx",
+    ]);
+    expect(stateStream(session, { action: "check" }).status).toBe("ok");
+  });
+
+  it("should keep the actors another session creates while it opens the first stream", () => {
+    const tree = createStateTree();
+    const theirs = bootstrapDocuments({ workId: "other-stream", writtenUnder: "00000000", timestamp: "2026-12-14T09:59:59Z" })[0].content;
+
+    rmSync(join(tree.root, "actors.mdcx"));
+
+    const result = stateStream(liveOn(tree.root, "session-a"), { action: "open", stream: "fresh-stream" }, {
+      writer: (work, token) => {
+        const write = stateWriter(work, token);
+
+        return (operation) => {
+          if (operation.path === "actors.mdcx") tree.write("actors.mdcx", theirs);
+
+          return write(operation);
+        };
+      },
+    });
+
+    expect(result.text).toMatch(/^ok · opened fresh-stream /);
+    expect(result.text).not.toContain("wrote actors.mdcx");
+    expect(tree.read("actors.mdcx")).toBe(theirs);
+  });
+
+  it.each([
+    ["nothing", "actors.mdcx", false],
+    ["only actors.mdcx", "works/fresh-stream/state.mdcx", true],
+  ])("should say the bootstrap wrote %s when %s cannot be written", (wrote, refused, kept) => {
+    const tree = createStateTree();
+    const session = liveOn(tree.root, "session-a");
+
+    rmSync(join(tree.root, "actors.mdcx"));
+
+    const result = stateStream(session, { action: "open", stream: "fresh-stream" }, {
+      writer: (work, token) => {
+        const write = stateWriter(work, token);
+
+        return (operation) => {
+          if (operation.path === refused) throw new Error("disk full");
+
+          return write(operation);
+        };
+      },
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.text).toContain(`bootstrap of fresh-stream wrote ${wrote}: `);
+    expect(existsSync(join(tree.root, "actors.mdcx"))).toBe(kept);
+    expect(session.open).toBeUndefined();
   });
 
   it("should select an existing stream without rewriting it", () => {

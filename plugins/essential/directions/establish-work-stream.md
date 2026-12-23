@@ -55,5 +55,5 @@ When choosing a location, never select a provider-specific path such as `.claude
 <bootstrap>
 Run the resolver with the selected ID. After it returns `resolved`, call `state_stream` `open` with that ID before creating another work artifact; it takes the main-agent lease and bootstraps the stream. The approved plan writes the settled goal and behavioral requirements into the charter.
 
-[state.md](../references/state.md) owns resolution and lifecycle semantics; [lease.md](./lease.md) owns the no-clobber mechanics, the initial content, and the extra step a repository's first stream needs.
+[state.md](../references/state.md) owns resolution and lifecycle semantics; [lease.md](./lease.md) owns the no-clobber mechanics and the initial content.
 </bootstrap>

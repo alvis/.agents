@@ -29,7 +29,7 @@ import type { StateIssue } from "./state-codec.ts";
 import type { LeaseTarget } from "./state-tools/lease-write.ts";
 
 /** the state root's actors, which every stream's approvals link */
-const ACTORS = "actors.mdcx";
+export const ACTORS = "actors.mdcx";
 
 /** one staged write of a state-root-relative document */
 export interface StagedWrite {
@@ -422,7 +422,7 @@ function holds(
  * @param operation write or removal
  * @returns the writer's result
  */
-function attempt(
+export function attempt(
   writer: StateWriter,
   operation: StagedWrite | StagedRemoval,
 ): WriteResult {
