@@ -3,22 +3,17 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symli
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { CALLER_BASE, callerDirectory, callerKey, takeCallerRecord, writeCallerRecord } from "./caller-record.ts";
 
 import type { CallerIdentity } from "./caller-record.ts";
 
-const bases: string[] = [];
 const args = { stream: "demo", ops: [{ set: "@phase", to: "working" }] };
 const at = new Date("2026-12-14T10:00:00.000Z");
 const clock = (offsetMs = 0) => () => new Date(at.getTime() + offsetMs);
 const main: CallerIdentity = { role: "main", session: "s-1" };
 const subagent: CallerIdentity = { role: "subagent", agent: "leo-engineer", session: "s-1" };
-
-afterEach(() => {
-  for (const base of bases.splice(0)) rmSync(base, { recursive: true, force: true });
-});
 
 /**
  * a scratch base directory
@@ -27,7 +22,7 @@ afterEach(() => {
 function scratch(): string {
   const base = mkdtempSync(join(tmpdir(), "caller-record-"));
 
-  bases.push(base);
+  onTestFinished(() => rmSync(base, { recursive: true, force: true }));
 
   return base;
 }
@@ -59,23 +54,15 @@ function drain(base: string): readonly string[] {
 
 describe("fn:callerDirectory", () => {
   it("should name the same directory whatever TMPDIR the guard's or the server's environment holds", () => {
-    const saved = process.env.TMPDIR;
-    const seen: string[] = [];
+    const expected = callerDirectory(CALLER_BASE);
 
-    try {
-      for (const tmp of ["/var/folders/aa/T/", "/private/tmp/other/", undefined]) {
-        if (tmp === undefined) delete process.env.TMPDIR;
-        else process.env.TMPDIR = tmp;
+    const seen = ["/var/folders/aa/T/", "/private/tmp/other/", undefined].map((tmp) => {
+      vi.stubEnv("TMPDIR", tmp);
 
-        seen.push(callerDirectory());
-      }
-    } finally {
-      // assigning undefined stores the string "undefined", which later files in this worker would read as their temporary directory
-      if (saved === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = saved;
-    }
+      return callerDirectory();
+    });
 
-    expect(new Set(seen)).toEqual(new Set([callerDirectory(CALLER_BASE)]));
+    expect(seen).toEqual([expected, expected, expected]);
   });
 });
 
@@ -231,14 +218,9 @@ describe("fn:takeCallerRecord", () => {
     const [live] = readdirSync(directory);
 
     chmodSync(join(directory, String(live)), 0o000);
+    takeCallerRecord("state_update", args, { base, now: clock(10) });
 
-    try {
-      takeCallerRecord("state_update", args, { base, now: clock(10) });
-
-      expect(readdirSync(directory)).toEqual([live]);
-    } finally {
-      chmodSync(join(directory, String(live)), 0o600);
-    }
+    expect(readdirSync(directory)).toEqual([live]);
   });
 
   it.each([

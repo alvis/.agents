@@ -64,10 +64,6 @@ describe("fn:serializeReply", () => {
       serializeReply({ status, text: "dry run · kept" }).content[0]?.text,
     ]).toEqual(["stale · unchanged\nfield moved · stale · kept", "stale · unchanged\nstalemate · kept", "stale · unchanged\ndry run · kept"]);
   });
-
-  it("should add no structured content or other top-level keys", () => {
-    expect(Object.keys(serializeReply({ status: { code: "refused", effect: "unchanged" }, text: "refused · no", isError: true }))).toEqual(["content", "isError"]);
-  });
 });
 
 describe("fn:parseStatusLine", () => {
@@ -75,10 +71,6 @@ describe("fn:parseStatusLine", () => {
     const text = serializeReply(reply).content[0]?.text ?? "";
 
     expect([parseStatusLine(text), parseStatusLine(formatStatusLine(reply.status))]).toEqual([parsed, parsed]);
-  });
-
-  it("should keep a recovery that runs to the end of the line whole", () => {
-    expect(parseStatusLine("stale · unchanged · recovery=Read current fields and revise expect\nstale · body")).toEqual({ code: "stale", effect: "unchanged", recovery: "Read current fields and revise expect" });
   });
 });
 

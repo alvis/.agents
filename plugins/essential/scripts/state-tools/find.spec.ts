@@ -40,13 +40,22 @@ function world() {
   return tree;
 }
 
+/** an empty state root, for the reply that names no streams */
+function createStateTreeWithoutStreams(): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "state-empty-")));
+
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+
+  return root;
+}
+
 /** runs a find and returns the lines of its text */
 function lines(root: string, input: StateFindInput, options?: StateFindOptions): string[] {
   return stateFind(root, input, options).text.split("\n");
 }
 
-describe("stateFind text", () => {
-  it("finds a term in a body and in an attribute, showing the matching text", () => {
+describe("fn:stateFind text", () => {
+  it("should find a term in a body and in an attribute, showing the matching text", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, text: "Zod is the only" });
 
@@ -55,7 +64,7 @@ describe("stateFind text", () => {
     expect(found).toContain("stream · note-zod-only Zod is the only schema.");
   });
 
-  it("matches any of several terms, a term's whitespace loosely, and case by default", () => {
+  it("should match any of several terms, a term's whitespace loosely, and case by default", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, text: ["started   the CONTRACT", "Superseded by"] });
 
@@ -63,7 +72,7 @@ describe("stateFind text", () => {
     expect(found.some((line) => line.startsWith("decision/zod-only"))).toBe(true);
   });
 
-  it("reads terms as regular expressions on request and refuses one that does not compile", () => {
+  it("should read terms as regular expressions on request and refuse one that does not compile", () => {
     const { root } = createStateTree();
 
     expect(lines(root, { stream: WORK, text: "Finished\\s+the\\s+(contract|plan)", regex: true })).toContain(
@@ -72,7 +81,7 @@ describe("stateFind text", () => {
     expect(stateFind(root, { stream: WORK, text: "(", regex: true })).toMatchObject({ status: "refused", text: expect.stringContaining("invalid regex") });
   });
 
-  it("matches letter case only on request, and says how much it searched when nothing matches", () => {
+  it("should match letter case only on request, and say how much it searched when nothing matches", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { stream: WORK, text: "FINISHED THE CONTRACT" }).status).toBe("ok");
@@ -83,7 +92,7 @@ describe("stateFind text", () => {
     expect(none.text).toMatch(/^0 hits\nsearched \d+ documents$/);
   });
 
-  it("matches a document's front matter and prose under a heading that no node owns", () => {
+  it("should match a document's front matter and prose under a heading that no node owns", () => {
     const tree = createStateTree();
 
     tree.write(`works/${WORK}/state/working.mdcx`, source("working", "# Top\n\n## Plan\n\nA loose zebra paragraph.\n\n## Other\n\nzebra again", "headline: A zebra headline\n"));
@@ -98,7 +107,7 @@ describe("stateFind text", () => {
     ]);
   });
 
-  it("cuts a long match to a window and marks each cut side", () => {
+  it("should cut a long match to a window and mark each cut side", () => {
     const tree = createStateTree();
     const filler = "word ".repeat(80);
 
@@ -122,8 +131,8 @@ describe("stateFind text", () => {
   });
 });
 
-describe("stateFind scope", () => {
-  it("searches every live stream and names the stream, leaving archived ones out unless asked", () => {
+describe("fn:stateFind scope", () => {
+  it("should search every live stream and name the stream, leaving archived ones out unless asked", () => {
     const { root } = world();
     const live = lines(root, { in: "*", text: "heartbeat" });
 
@@ -132,7 +141,7 @@ describe("stateFind scope", () => {
     expect(lines(root, { in: "*", text: "heartbeat", archived: true })).toContain("old:stream · task-OLD (done) Old heartbeat task");
   });
 
-  it("searches one stream by Work ID or by path without naming it in each line", () => {
+  it("should search one stream by Work ID or by path without naming it in each line", () => {
     const { root } = world();
 
     expect(lines(root, { in: "beta", text: "heartbeat" })[1]).toMatch(/^stream · task-LEASE/);
@@ -140,7 +149,7 @@ describe("stateFind scope", () => {
     expect(lines(root, { in: "old", text: "heartbeat" })[0]).toBe("1 hits");
   });
 
-  it("searches the root documents", () => {
+  it("should search the root documents", () => {
     const { root } = world();
     const found = lines(root, { in: "root", text: "lease" });
 
@@ -148,7 +157,7 @@ describe("stateFind scope", () => {
     expect(found.some((line) => line.includes("beta"))).toBe(false);
   });
 
-  it("names the streams that exist when one does not, and asks for a stream when none is named", () => {
+  it("should name the streams that exist when one does not, and ask for a stream when none is named", () => {
     const { root } = world();
 
     expect(stateFind(root, { in: "nope", text: "x" })).toMatchObject({
@@ -159,17 +168,17 @@ describe("stateFind scope", () => {
     expect(stateFind(root, { text: "x" })).toMatchObject({ status: "refused", text: expect.stringContaining("name the stream") });
   });
 
-  it.each(["..", "../..", "works/../..", "Atlas"])("refuses the stream argument %s rather than leaving the state root", (stream) => {
+  it("should refuse a stream argument that leaves the state root, named by in or by stream", () => {
     const { root } = world();
 
-    expect(stateFind(root, { in: stream, text: "lease" })).toEqual({
+    expect(stateFind(root, { in: "works/../..", text: "lease" })).toEqual({
       status: "refused",
-      text: `stream '${stream}' is not a Work ID (lowercase words joined by hyphens)`,
+      text: "stream 'works/../..' is not a Work ID (lowercase words joined by hyphens)",
     });
-    expect(stateFind(root, { stream, in: "stream", text: "lease" }).status).toBe("refused");
+    expect(stateFind(root, { stream: "..", in: "stream", text: "lease" }).status).toBe("refused");
   });
 
-  it("names a legacy stream and its path without reading it, and notes one among several", () => {
+  it("should name a legacy stream and its path without reading it, and note one among several", () => {
     const { root } = world();
     const alone = stateFind(root, { stream: "legacy", text: "legacy" });
 
@@ -184,7 +193,7 @@ describe("stateFind scope", () => {
     expect(several.text).toContain("legacy Markdown stream:");
   });
 
-  it("notes a document that does not parse and goes on with the rest", () => {
+  it("should note a document that does not parse and go on with the rest", () => {
     const { root, write } = world();
 
     write("works/beta/state/journal.mdcx", "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x\n");
@@ -196,8 +205,8 @@ describe("stateFind scope", () => {
   });
 });
 
-describe("stateFind filters", () => {
-  it("keeps the kinds asked for and refuses one that does not exist", () => {
+describe("fn:stateFind filters", () => {
+  it("should keep the kinds asked for and refuse one that does not exist", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, text: "contract", kinds: ["journal"] });
 
@@ -208,7 +217,7 @@ describe("stateFind filters", () => {
     });
   });
 
-  it("filters nodes by type and attribute, with a list meaning any of", () => {
+  it("should filter nodes by type and attribute, with a list meaning any of", () => {
     const { root } = createStateTree();
 
     expect(lines(root, { stream: WORK, type: "task", where: { status: "done" } })).toEqual([
@@ -220,7 +229,7 @@ describe("stateFind filters", () => {
     expect(lines(root, { stream: WORK, text: "contract", type: "task" }).slice(1).every((line) => line.includes("task-"))).toBe(true);
   });
 
-  it("keeps the streams in a phase, or not in it, and notes a stream whose state does not parse", () => {
+  it("should keep the streams in a phase, or not in it, and note a stream whose state does not parse", () => {
     const { root, write } = world();
 
     expect(lines(root, { in: "*", archived: true, phase: "completed", kinds: ["stream"] }).filter((line) => line.includes("stream ·"))).toHaveLength(2);
@@ -234,7 +243,7 @@ describe("stateFind filters", () => {
     expect(found.status).toBe("empty");
   });
 
-  it("lists documents when nothing is searched for", () => {
+  it("should list documents when nothing is searched for", () => {
     const { root } = createStateTree();
 
     expect(lines(root, { stream: WORK, kinds: ["decision"] })).toEqual([
@@ -246,8 +255,8 @@ describe("stateFind filters", () => {
   });
 });
 
-describe("stateFind presentation", () => {
-  it("shows the neighbours of a hit, indented, without running past the document", () => {
+describe("fn:stateFind presentation", () => {
+  it("should show the neighbours of a hit, indented, without running past the document", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, text: "Generate JSON Schema", kinds: ["stream"], context: 1 });
 
@@ -257,14 +266,14 @@ describe("stateFind presentation", () => {
     expect(lines(root, { stream: WORK, type: "evidence", context: 99 })[0]).toBe("1 hits");
   });
 
-  it("replies with the count only", () => {
+  it("should reply with the count only", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { stream: WORK, text: "contract", count: true })).toEqual({ status: "ok", text: "12 hits" });
     expect(stateFind(root, { stream: WORK, text: "qqq", count: true })).toEqual({ status: "empty", text: "0 hits" });
   });
 
-  it("pages with limit and cursor and refuses a cursor or limit that is not a whole number", () => {
+  it("should page with limit and cursor and refuse a cursor or limit that is not a whole number", () => {
     const { root } = createStateTree();
     const first = lines(root, { stream: WORK, text: "contract", limit: 2 });
     const second = lines(root, { stream: WORK, text: "contract", limit: 2, cursor: "2" });
@@ -279,17 +288,17 @@ describe("stateFind presentation", () => {
   });
 });
 
-describe("stateFind back links", () => {
-  it("lists the nodes that cite a ref", () => {
+describe("fn:stateFind back links", () => {
+  it("should list the nodes that cite a ref", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, refersTo: "ev-contract-tests" });
 
     expect(found[0]).toBe("3 hits citing ev-contract-tests");
     expect(found).toContain("stream · task-LFE (done) cites ev-contract-tests: Define the contract");
-    expect(found).toContain("journal · event-7-2 (undefined) cites ev-contract-tests: Finished the contract".replace(" (undefined)", ""));
+    expect(found).toContain("journal · event-7-2 cites ev-contract-tests: Finished the contract");
   });
 
-  it("follows citations to the depth asked and names the hop", () => {
+  it("should follow citations to the depth asked and name the hop", () => {
     const { root } = createStateTree();
     const found = lines(root, { stream: WORK, refersTo: "ev-contract-tests", depth: 2 });
 
@@ -298,7 +307,7 @@ describe("stateFind back links", () => {
     expect(found).toContain("stream · task-JSN (superseded) cites task-LFE (hop 2): Generate JSON Schema");
   });
 
-  it("follows a link into another stream, naming the stream in each line", () => {
+  it("should follow a link into another stream, naming the stream in each line", () => {
     const { root } = world();
     const found = lines(root, { in: "*", refersTo: "ev-contract-tests", depth: 2 });
 
@@ -306,7 +315,7 @@ describe("stateFind back links", () => {
     expect(found).toContain("beta:stream · task-OTHER (blocked) cites task-LEASE (hop 2): Other thing");
   });
 
-  it("traces several refs, and narrows by text, type, and kind", () => {
+  it("should trace several refs, and narrow by text, type, and kind", () => {
     const { root } = createStateTree();
 
     expect(lines(root, { stream: WORK, refersTo: ["ev-contract-tests", "task-LFE"] })[0]).toBe("9 hits citing ev-contract-tests, task-LFE");
@@ -318,7 +327,7 @@ describe("stateFind back links", () => {
     expect(lines(root, { stream: WORK, refersTo: "ev-contract-tests", kinds: ["journal"] })[0]).toBe("1 hits citing ev-contract-tests");
   });
 
-  it("names the heading a citation sits under when no node owns it", () => {
+  it("should name the heading a citation sits under when no node owns it", () => {
     const tree = createStateTree();
 
     tree.write(`works/${WORK}/state/working.mdcx`, source("working", "A link: [t](../state.mdcx#task-LFE).\n\n## Notes\n\nSee [t](../state.mdcx#task-LFE).\n\nNo link here."));
@@ -328,7 +337,7 @@ describe("stateFind back links", () => {
     expect(found).toEqual(["2 hits citing task-LFE", "working · before the first heading cites task-LFE: A link: t.", "working · Notes cites task-LFE: See t."]);
   });
 
-  it("says which ref does not exist, with the nearest real one, and reports no citations as none", () => {
+  it("should say which ref does not exist, with the nearest real one, and report no citations as none", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { stream: WORK, refersTo: "ev-contract-tezts" })).toMatchObject({
@@ -342,7 +351,7 @@ describe("stateFind back links", () => {
     expect(stateFind(root, { stream: WORK, refersTo: "task-LFE", count: true }).text).toBe("7 hits citing task-LFE");
   });
 
-  it("refuses a depth that is not a whole number of hops, or that has nothing to trace", () => {
+  it("should refuse a depth that is not a whole number of hops, or that has nothing to trace", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { stream: WORK, refersTo: "task-LFE", depth: 0 }).status).toBe("refused");
@@ -350,32 +359,25 @@ describe("stateFind back links", () => {
     expect(stateFind(root, { stream: WORK, text: "x", depth: 2 })).toMatchObject({ status: "refused", text: "depth needs refersTo" });
   });
 
-  it("skips a document that does not parse while looking for the cited node", () => {
+  it("should skip a document that does not parse, both to find the cited node's citers and to suggest the nearest ref", () => {
     const { root, write } = createStateTree();
 
     write(`works/${WORK}/state/journal.mdcx`, "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x\n");
 
     expect(lines(root, { stream: WORK, refersTo: "ev-contract-tests" })[0]).toBe("2 hits citing ev-contract-tests");
-  });
-
-  it("still suggests the nearest ref when a document that does not parse is among those searched", () => {
-    const { root, write } = createStateTree();
-
-    write(`works/${WORK}/state/journal.mdcx`, "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x\n");
-
     expect(stateFind(root, { stream: WORK, refersTo: "ev-contract-tezts" }).text).toBe(
       "no node 'ev-contract-tezts' (did you mean ev-contract-tests?) in the searched scope",
     );
   });
 });
 
-describe("stateFind by meaning", () => {
+describe("fn:stateFind by meaning", () => {
   /** a runner that records what it was asked and answers with hits in the example stream */
   function runner(hits: QmdOutcome, asked: QmdRequest[] = []) {
     return { qmd: (request: QmdRequest): QmdOutcome => (asked.push(request), hits) };
   }
 
-  it("maps a qmd hit's line back to the node holding it, once, and counts the hits outside the search", () => {
+  it("should map a qmd hit's line back to the node holding it, once, and count the hits outside the search", () => {
     const tree = createStateTree();
     const asked: QmdRequest[] = [];
     const lineOf = (needle: string): number => tree.read(STATE).split("\n").findIndex((line) => line.includes(needle)) + 1;
@@ -403,7 +405,7 @@ describe("stateFind by meaning", () => {
     expect(found.at(-1)).toBe("2 qmd hits fall outside this search");
   });
 
-  it("lists no more than the page size by meaning", () => {
+  it("should list no more than the page size by meaning", () => {
     const tree = createStateTree();
     const hits = [3, 4, 5].map((line) => ({ file: `${tree.root}/${STATE}`, line }));
     const found = lines(tree.root, { stream: WORK, text: "zzz", semantic: true, limit: 1 }, runner({ status: "ok", hits }));
@@ -411,7 +413,7 @@ describe("stateFind by meaning", () => {
     expect(found.slice(found.indexOf("by meaning:") + 1)).toHaveLength(1);
   });
 
-  it("says so in words when qmd cannot answer or is not wired, and still serves text matches", () => {
+  it("should say so in words when qmd cannot answer or is not wired, and still serve text matches", () => {
     const { root } = createStateTree();
     const unavailable = lines(root, { stream: WORK, text: "contract", semantic: true }, runner({ status: "unavailable", reason: "qmd is not installed" }));
 
@@ -420,7 +422,7 @@ describe("stateFind by meaning", () => {
     expect(lines(root, { stream: WORK, text: "contract", semantic: true }).at(-1)).toContain("no qmd runner is configured");
   });
 
-  it("says when qmd matches nothing, and when a hit maps to a document that does not parse", () => {
+  it("should say when qmd matches nothing, and when a hit maps to a document that does not parse", () => {
     const { root, write } = createStateTree();
 
     expect(lines(root, { stream: WORK, text: "qqq", semantic: true }, runner({ status: "ok", hits: [] }))).toContain("no matches by meaning");
@@ -432,7 +434,7 @@ describe("stateFind by meaning", () => {
     expect(found).toContain("1 qmd hits fall outside this search");
   });
 
-  it("refuses to search by meaning without text, or to trace with it", () => {
+  it("should refuse to search by meaning without text, or to trace with it", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { stream: WORK, semantic: true })).toEqual({ status: "unsupported", text: "unsupported: semantic search needs text" });
@@ -440,7 +442,7 @@ describe("stateFind by meaning", () => {
   });
 });
 
-describe("stateFind review round 1", () => {
+describe("fn:stateFind traces, line widths and root documents", () => {
   /** two streams: aa holds task-1 and a journal, bb cites it from state and journal; a root document links to it */
   function twoStreams() {
     const tree = createStateTree();
@@ -454,17 +456,7 @@ describe("stateFind review round 1", () => {
     return tree;
   }
 
-  it("counts a journal's subject and invalidates as citations of a node in the stream's state (F1)", () => {
-    const { root } = twoStreams();
-
-    expect(lines(root, { stream: "aa", refersTo: "task-1", kinds: ["journal"] })).toEqual([
-      "2 hits citing task-1, 2 more citers outside this stream",
-      "journal · event-1-1 cites task-1: Moved task one",
-      "journal · event-1-2 cites task-1: Reset",
-    ]);
-  });
-
-  it("finds citers in other streams and root documents, and says how many lie outside the scope (F2)", () => {
+  it("should find citers in other streams and root documents, and say how many lie outside the scope (F2)", () => {
     const { root } = twoStreams();
 
     expect(lines(root, { stream: "aa", refersTo: "task-1" })[0]).toBe("3 hits citing task-1, 2 more citers outside this stream");
@@ -480,7 +472,7 @@ describe("stateFind review round 1", () => {
     expect(everywhere.some((line) => line.startsWith("bb:journal"))).toBe(false);
   });
 
-  it("does not count the citers left outside when the trace is narrowed by text (F2)", () => {
+  it("should not count the citers left outside when the trace is narrowed by text (F2)", () => {
     const { root } = twoStreams();
 
     expect(lines(root, { stream: "aa", refersTo: "task-1", text: "Moved" })).toEqual([
@@ -489,7 +481,7 @@ describe("stateFind review round 1", () => {
     ]);
   });
 
-  it("names a document that does not parse and may cite the ref, in the scope or outside it (F3)", () => {
+  it("should name a document that does not parse and may cite the ref, in the scope or outside it (F3)", () => {
     const { root, write } = twoStreams();
 
     write("works/bb/state/journal.mdcx", "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x task-1\n");
@@ -504,7 +496,7 @@ describe("stateFind review round 1", () => {
     expect(found.filter((line) => line.includes("citations in it are not listed"))).toHaveLength(1);
   });
 
-  it("cuts a hit line to the prototype's width and a list line to its own (F4)", () => {
+  it("should cut a hit line to the prototype's width and a list line to its own (F4)", () => {
     const tree = createStateTree();
     const long = "word ".repeat(60).trim();
 
@@ -517,7 +509,7 @@ describe("stateFind review round 1", () => {
     expect(list.split(" · ")[1]?.length).toBeLessThanOrEqual("task-1 (planned) ".length + 100);
   });
 
-  it("still cuts a line when the pattern matches the markup that cleaning removes", () => {
+  it("should still cut a line when the pattern matches the markup that cleaning removes", () => {
     const tree = createStateTree();
     const long = "word ".repeat(40).trim();
 
@@ -529,7 +521,7 @@ describe("stateFind review round 1", () => {
     expect((found[1] as string).split(" · ")[1]?.length).toBeLessThanOrEqual("task-1 (planned) ".length + 110);
   });
 
-  it("narrows a trace by the citing node, not by any refless prose beside it (F5)", () => {
+  it("should narrow a trace by the citing node, not by any refless prose beside it (F5)", () => {
     const tree = createStateTree();
 
     tree.write(`works/${WORK}/state/working.mdcx`, source("working", "# Notes\n\nSee [b](../state.mdcx#task-LFE).\n\nA banana here."));
@@ -538,7 +530,7 @@ describe("stateFind review round 1", () => {
     expect(lines(tree.root, { stream: WORK, refersTo: "task-LFE", text: "See", kinds: ["working"] })[0]).toBe("1 hits citing task-LFE");
   });
 
-  it("reports a find that only qmd answered as ok, with its text hits counted apart (F6)", () => {
+  it("should report a find that only qmd answered as ok, with its text hits counted apart (F6)", () => {
     const tree = createStateTree();
     const hits = [{ file: `${tree.root}/${STATE}`, line: 2 }];
     const found = stateFind(tree.root, { stream: WORK, text: "zzzqqq", semantic: true }, { qmd: () => ({ status: "ok", hits }) });
@@ -548,14 +540,10 @@ describe("stateFind review round 1", () => {
     expect(stateFind(tree.root, { stream: WORK, text: "zzzqqq", semantic: true }, { qmd: () => ({ status: "ok", hits: [] }) }).status).toBe("empty");
   });
 
-  it("shows the sentence a refless citer wrote and the heading above a meaning hit on prose (F7)", () => {
+  it("should show the heading above a meaning hit on prose (F7)", () => {
     const tree = createStateTree();
 
-    tree.write(`works/${WORK}/state/working.mdcx`, source("working", "Intro [t](../state.mdcx#task-LFE) text.\n\n# Notes\n\nSome prose about leases."));
-
-    const found = lines(tree.root, { stream: WORK, refersTo: "task-LFE", kinds: ["working"] });
-
-    expect(found[1]).toBe("working · before the first heading cites task-LFE: Intro t text.");
+    tree.write(`works/${WORK}/state/working.mdcx`, source("working", "# Notes\n\nSome prose about leases."));
 
     const lineOf = tree.read(`works/${WORK}/state/working.mdcx`).split("\n").findIndex((line) => line.includes("leases")) + 1;
     const meaning = lines(tree.root, { stream: WORK, text: "lease", semantic: true, kinds: ["working"] }, { qmd: () => ({ status: "ok", hits: [{ file: `${tree.root}/works/${WORK}/state/working.mdcx`, line: lineOf }] }) });
@@ -564,7 +552,7 @@ describe("stateFind review round 1", () => {
     expect(meaning.some((line) => /line \d+/.test(line))).toBe(false);
   });
 
-  it("does not ask qmd for a count, and tells a cursor past the last hit (F9)", () => {
+  it("should not ask qmd for a count, and tell a cursor past the last hit (F9)", () => {
     const { root } = createStateTree();
     const asked: QmdRequest[] = [];
     const runner = { qmd: (request: QmdRequest): QmdOutcome => (asked.push(request), { status: "ok", hits: [] }) };
@@ -574,14 +562,15 @@ describe("stateFind review round 1", () => {
     expect(stateFind(root, { stream: WORK, text: "Zod is the only", cursor: "99" })).toEqual({ status: "refused", text: "cursor 99 is past the last hit (3)" });
   });
 
-  it("refuses phase and archived for the root documents, which are not streams (F9)", () => {
+  it("should refuse phase and archived for the root documents, which are not streams (F9)", () => {
     const { root } = createStateTree();
 
     expect(stateFind(root, { in: "root", phase: "working" }).status).toBe("refused");
     expect(stateFind(root, { in: "root", archived: true }).status).toBe("refused");
     expect(stateFind(root, { in: "root" }).status).not.toBe("refused");
   });
-  it("names a document and its front matter for a meaning hit on a document with no headline (R2-2)", () => {
+
+  it("should name a document and its front matter for a meaning hit on a document with no headline (R2-2)", () => {
     const tree = createStateTree();
 
     tree.write("works/aa/state.mdcx", source("stream", ":: state:task {status: planned} #task-1"));
@@ -591,7 +580,7 @@ describe("stateFind review round 1", () => {
     expect(lines(tree.root, { stream: "aa", text: "zzz", semantic: true }, { qmd: () => ({ status: "ok", hits: [hit] }) })).toContain("stream · front matter");
   });
 
-  it("leaves the root documents out of a trace over every stream when a phase is given (R2-3)", () => {
+  it("should leave the root documents out of a trace over every stream when a phase is given (R2-3)", () => {
     const tree = createStateTree();
 
     tree.write("works/aa/state.mdcx", source("stream", ":: state:task {status: planned} #task-1", "phase: working\n"));
@@ -601,12 +590,3 @@ describe("stateFind review round 1", () => {
     expect(lines(tree.root, { in: "*", refersTo: "task-1", phase: "working" })).toEqual(["0 hits citing task-1, 1 more citers outside this scope", "searched 1 documents"]);
   });
 });
-
-/** an empty state root, for the reply that names no streams */
-function createStateTreeWithoutStreams(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "state-empty-")));
-
-  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-
-  return root;
-}

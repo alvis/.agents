@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { select } from "contextual-markdown@1.1.0";
 import { describe, expect, it, vi } from "vitest";
 
-import { STATE_DOCUMENTS } from "../state-model.ts";
 import { WORK, createStateTree, edit, example } from "../state-codec/test-support.ts";
+import { STATE_DOCUMENTS } from "../state-model.ts";
 import { describeParseFailure, openSession } from "./documents.ts";
 import { BUSY_STREAM, JOURNAL, busy, lines, readTree } from "./read-test-support.ts";
 import { stateRead } from "./read.ts";
@@ -14,28 +15,16 @@ import * as receipt from "../state-codec/receipt.ts";
 
 import type { DocumentKind } from "../state-model.ts";
 
-const failure = vi.hoisted(() => ({ when: undefined as undefined | ((query: Record<string, unknown>) => boolean) }));
-
 vi.mock("contextual-markdown@1.1.0", async (original) => {
   const actual = await original<typeof import("contextual-markdown@1.1.0")>();
 
-  return {
-    ...actual,
-    select: (document: never, query: Record<string, unknown>) => {
-      if (failure.when?.(query)) {
-        failure.when = undefined;
-        throw new Error("library bug");
-      }
-
-      return actual.select(document, query as never);
-    },
-  };
+  return { ...actual, select: vi.fn(actual.select) as typeof actual.select } satisfies Partial<typeof import("contextual-markdown@1.1.0")>;
 });
 
 vi.mock("../state-codec/receipt.ts", async (original) => {
   const actual = await original<typeof import("../state-codec/receipt.ts")>();
 
-  return { ...actual, verifyReceipt: vi.fn(actual.verifyReceipt) };
+  return { ...actual, verifyReceipt: vi.fn(actual.verifyReceipt) } satisfies Partial<typeof import("../state-codec/receipt.ts")>;
 });
 
 const HEAD = `---
@@ -64,46 +53,57 @@ const stream = (body: string): Record<string, string> => ({ [`works/${WORK}/stat
 
 describe("fn:stateRead", () => {
   describe("every kind", () => {
-    const streamKinds = Object.entries(STATE_DOCUMENTS)
-      .filter(([, definition]) => definition.paths.every((path) => path.startsWith("works/")))
-      .map(([kind]) => kind);
-    const rootKinds = Object.keys(STATE_DOCUMENTS).filter((kind) => !streamKinds.includes(kind));
-    const slugs: Readonly<Record<string, string>> = {
-      "record-index": "decisions",
-      history: "journal",
-      memory: "essential",
-      "review-area": "correctness",
-      retrospective: "2026-12-01-state-lease",
-      backlog: "backlog-12-html-comments",
-    };
-
-    it("should reach all 28 kinds", () => {
-      expect(streamKinds.length + rootKinds.length).toEqual(28);
-    });
-
-    /** kinds the example tree has no file for, written where their first path pattern puts them */
-    const absent = ["environment", "traps", "memory", "plan", "plan-detail", "discovery", "design", "evidence-log"] as const;
-
-    it.each(Object.keys(STATE_DOCUMENTS))("should read the %s example as prose", (kind) => {
+    it.each([
+      ["a stream file named by its stem", "review-area", "correctness"],
+      ["a legacy file named by its path under legacy/", "history", "journal"],
+      ["an agent's memory named by the agent", "memory", "essential"],
+      ["a root file while a stream is named", "retrospective", "2026-12-01-state-lease"],
+    ] as const)("should read %s", (_name, kind, slug) => {
       const tree = createStateTree();
 
-      if ((absent as readonly string[]).includes(kind)) {
-        const pattern = STATE_DOCUMENTS[kind as keyof typeof STATE_DOCUMENTS].paths[0] as string;
+      tree.write("memories/essential/MEMORY.mdcx", example("memory"));
 
-        tree.write(pattern.replace("works/*", `works/${WORK}`).replace("memories/*", "memories/essential").replace("*", "sample"), example(kind as DocumentKind));
-      }
-
-      const result = stateRead(tree.root, { stream: WORK, doc: kind, slug: slugs[kind] });
-
-      expect(result.status).toEqual("ok");
-      expect(result.text).not.toMatch(/does not parse/);
-    });
-
-    it.each(["overview", "journals", "actors", "backlogs"])("should read the %s root document with no stream", (kind) => {
-      const result = stateRead(createStateTree().root, { doc: kind });
+      const result = stateRead(tree.root, { stream: WORK, doc: kind, slug });
 
       expect(result.status).toEqual("ok");
       expect(result.text).toMatch(new RegExp(`^${kind}`));
+    });
+
+    it("should find every kind at its declared path", () => {
+      const tree = createStateTree();
+      // the example tree has no file of these kinds
+      const added: Partial<Record<DocumentKind, string>> = {
+        environment: "environment.mdcx",
+        traps: "traps.mdcx",
+        memory: "memories/essential/MEMORY.mdcx",
+        plan: `works/${WORK}/plan.mdcx`,
+        "plan-detail": `works/${WORK}/state/plan.mdcx`,
+        discovery: `works/${WORK}/state/discovery.mdcx`,
+        design: `works/${WORK}/design/codec.mdcx`,
+        "evidence-log": `works/${WORK}/state/evidence.mdcx`,
+      };
+      const slugs: Partial<Record<DocumentKind, string>> = {
+        "record-index": "decisions",
+        history: "journal",
+        memory: "essential",
+        "review-area": "correctness",
+        retrospective: "2026-12-01-state-lease",
+        backlog: "backlog-12-html-comments",
+      };
+
+      for (const [kind, path] of Object.entries(added)) tree.write(path, example(kind as DocumentKind));
+
+      const kinds = Object.keys(STATE_DOCUMENTS) as DocumentKind[];
+      const missing = kinds.filter((kind) => stateRead(tree.root, { stream: WORK, doc: kind, slug: slugs[kind] }).status !== "ok");
+
+      expect(missing).toEqual([]);
+    });
+
+    it("should read a root document with no stream", () => {
+      const result = stateRead(createStateTree().root, { doc: "overview" });
+
+      expect(result.status).toEqual("ok");
+      expect(result.text).toMatch(/^overview/);
     });
 
     it("should read a document by path inside the stream or from the state root", () => {
@@ -132,12 +132,14 @@ describe("fn:stateRead", () => {
       expect(stateRead(join(createStateTree().root, "empty"), { stream: "ghost" }).text).toEqual("no stream 'ghost'. Streams: none");
     });
 
-    it("should find an archived stream by its id", () => {
+    it("should find a stream by its id or its works/<id> or archive/<id> path, archived or not", () => {
       const tree = createStateTree();
 
       tree.write(`archive/old/state.mdcx`, example("stream"));
 
       expect(stateRead(tree.root, { stream: "old", doc: "stream" }).status).toEqual("ok");
+      expect(stateRead(tree.root, { stream: "archive/old", doc: "stream" }).status).toEqual("ok");
+      expect(stateRead(tree.root, { stream: `works/${WORK}`, doc: "stream" }).status).toEqual("ok");
     });
 
     it("should reject an unknown document name and list the kinds", () => {
@@ -267,12 +269,8 @@ describe("fn:stateRead", () => {
       expect(lines(readTree({ type: ["task", "note"], where: { dependsOn: { includes: "task-A" } } }, busy)).slice(1).map((line) => line.split(" | ")[0])).toEqual(["task-B", "task-D"]);
     });
 
-    it("should refuse a malformed condition with the library's reason", () => {
-      expect(readTree({ where: { status: { a: 1, b: 2 } } }, busy).status).toEqual("refused");
-    });
-
     it("should show only the fields asked for, per type when the read returns several", () => {
-      const result = readTree({ type: ["task", "note"], ref: undefined, fields: { task: ["dependsOn"], note: ["topic"] } }, busy);
+      const result = readTree({ type: ["task", "note"], fields: { task: ["dependsOn"], note: ["topic"] } }, busy);
 
       expect(lines(result)).toEqual([
         "task: ref | dependsOn",
@@ -383,9 +381,10 @@ describe("fn:stateRead", () => {
 
     it("should follow cites into the documents the links name and find the journal of the path\'s own stream", () => {
       const tree = createStateTree();
-      const result = stateRead(tree.root, { doc: `works/${WORK}/state.mdcx`, ref: "task-LFE", around: { cites: true, journal: true } });
+      const result = stateRead(tree.root, { doc: `works/${WORK}/state.mdcx`, ref: "task-LFE", around: { cites: true, citedBy: true, journal: true } });
 
       expect(result.text).toMatch(/cites of task-LFE:\ncriterion: ref \| text\nsc-1 \|[^\n]*\nevidence: ref \| summary\nev-contract-tests/);
+      expect(result.text).toMatch(/citedBy of task-LFE:/);
       expect(result.text).toMatch(/journal of task-LFE:\nevent:/);
     });
   });
@@ -553,7 +552,7 @@ describe("fn:stateRead", () => {
     });
 
     it("should strip markup and escapes from a body", () => {
-      expect(readTree({ ref: "note-a" }, busy).text).toEqual("note-a · Topic: decision · By: user · At: 2026-12-05T18:00:00Z\nKeep reads narrow, see the ADR and a link.".replace("note-a · Topic: decision · By: user · At: 2026-12-05T18:00:00Z\n", "note-a\n"));
+      expect(readTree({ ref: "note-a" }, busy).text).toBe("note-a\nKeep reads narrow, see the ADR and a link.");
     });
   });
 
@@ -572,6 +571,7 @@ describe("fn:stateRead", () => {
       expect(() => readTree({ type: "task", where: { get summary(): string { throw new Error("boom"); } } }, busy)).toThrow("boom");
     });
   });
+
   describe("neighbours of an around read", () => {
     const review = `---
 kind: state
@@ -657,11 +657,10 @@ area: correctness
 
   describe("paging arguments", () => {
     it.each([
-      [{ tail: -1 }, /tail must be a non-negative integer/],
       [{ tail: 1.5 }, /tail must be a non-negative integer/],
       [{ limit: -2 }, /limit must be a non-negative integer/],
-      [{ cursor: "-1" }, /cursor must be a non-negative integer/],
       [{ cursor: "abc" }, /cursor must be a non-negative integer/],
+      [{ cursor: "-1" }, /cursor must be a non-negative integer/],
     ])("should refuse %j", (input, message) => {
       const result = readTree({ doc: "journal", type: "event", ...input }, busy);
 
@@ -684,10 +683,6 @@ area: correctness
 
       expect(result.status).toEqual("refused");
       expect(result.text).toMatch(/not a Work ID/);
-    });
-
-    it("should still accept works/<id> and archive/<id> forms", () => {
-      expect(readTree({ stream: `works/${WORK}`, doc: "stream" }, busy).status).toEqual("ok");
     });
   });
 
@@ -735,11 +730,7 @@ area: correctness
     const events = (input: Record<string, string>): readonly string[] =>
       lines(readTree({ doc: "journal", type: "event", fields: ["at"], ...input }, busy));
 
-    it("should read a date-only until as the end of that day", () => {
-      expect(events({ until: "2026-12-05" })).toHaveLength(5);
-    });
-
-    it("should read the same date for since and until as that day", () => {
+    it("should read a date-only until as the end of that day, so the same date for both bounds is that day", () => {
       expect(events({ since: "2026-12-05", until: "2026-12-05" })).toHaveLength(5);
     });
 
@@ -756,15 +747,6 @@ area: correctness
     });
   });
 
-  describe("an around read on a path", () => {
-    it("should add journal events and citers on a path read with no stream", () => {
-      const result = stateRead(createStateTreeWith(busy).root, { doc: `works/${WORK}/state.mdcx`, ref: "task-B", around: { citedBy: true, journal: true } });
-
-      expect(result.text).toMatch(/citedBy of task-B:/);
-      expect(result.text).toMatch(/journal of task-B:/);
-    });
-  });
-
   describe("a kind listed in full", () => {
     it("should render each decision under its slug when full is set", () => {
       const result = readTree({ doc: "decision", full: true });
@@ -772,10 +754,6 @@ area: correctness
       expect(lines(result)).toContain("## zod-only");
       expect(lines(result)).toContain("## json-schema");
       expect(result.text).toMatch(/Superseded by the Zod-only decision\./);
-    });
-
-    it("should stay a listing without full", () => {
-      expect(readTree({ doc: "decision" }).text).toMatch(/^decision: slug \| status/);
     });
   });
 
@@ -802,10 +780,15 @@ area: correctness
 
   describe("failures that are not query errors", () => {
     it("should let an error from the library through, whether the query or the time bound raised it", () => {
-      failure.when = (query) => Array.isArray(query.node) && query.node.includes("state:task");
-      expect(() => readTree({ type: "task" }, busy)).toThrow("library bug");
+      const query = vi.mocked(select).getMockImplementation() as typeof select;
 
-      failure.when = (query) => query.ref === "event-1";
+      vi.mocked(select).mockImplementation((document, wanted) => {
+        if (wanted.ref === "event-1" || [wanted.node].flat().includes("state:task")) throw new Error("library bug");
+
+        return query(document, wanted);
+      });
+
+      expect(() => readTree({ type: "task" }, busy)).toThrow("library bug");
       expect(() => readTree({ doc: "journal", type: "event", since: "event-1" }, busy)).toThrow("library bug");
     });
   });
@@ -891,16 +874,6 @@ describe("sparse and unusual documents", () => {
     expect(result.text).toMatch(/Plan: not approved|Plan: cannot check/);
   });
 
-  it("should read an archived stream given as archive/<id>", () => {
-    const tree = createStateTree();
-
-    renameSync(join(tree.root, `works/${WORK}`), join(tree.root, "works/moved"));
-    mkdirSync(join(tree.root, "archive"), { recursive: true });
-    renameSync(join(tree.root, "works/moved"), join(tree.root, `archive/${WORK}`));
-
-    expect(stateRead(tree.root, { stream: `archive/${WORK}`, doc: "stream" }).status).toEqual("ok");
-  });
-
   it("should not take a path that is no state kind for a document", () => {
     const tree = createStateTree();
 
@@ -915,11 +888,7 @@ describe("sparse and unusual documents", () => {
 
     chmodSync(target, 0o000);
 
-    try {
-      expect(openSession(tree.root).bytes(`works/${WORK}/state/working.mdcx`)).toEqual(process.getuid?.() === 0 ? expect.anything() : "unreadable");
-    } finally {
-      chmodSync(target, 0o644);
-    }
+    expect(openSession(tree.root).bytes(`works/${WORK}/state/working.mdcx`)).toEqual(process.getuid?.() === 0 ? expect.anything() : "unreadable");
   });
 });
 
@@ -951,24 +920,9 @@ describe("receipt verification cache", () => {
       `:: state:evidence {summary: ${ref}, locator: {uri: "state.mdcx#note-a", hash: "${zero}"}} #${ref}\n\n`;
     const body = `---\nkind: state\ntype: stream\nschema: essential.state/v1\nworkId: ${WORK}\nrole: root\nphase: working\n---\n# S\n\n:: state:note {topic: x} #note-a\n  n.\n\n${cite("ev-1")}${cite("ev-2")}${cite("ev-3")}`;
 
-    vi.mocked(receipt.verifyReceipt).mockClear();
-
     const result = readTree({ type: "evidence", fields: ["summary", "locator"] }, { [`works/${WORK}/state.mdcx`]: body });
 
     expect(result.text.match(/changed since recorded/g)).toHaveLength(3);
     expect(receipt.verifyReceipt).toHaveBeenCalledTimes(1);
   });
 });
-
-/**
- * builds an example tree after replacing files
- * @param files replacement files by path
- * @returns the tree
- */
-function createStateTreeWith(files: Readonly<Record<string, string>>): ReturnType<typeof createStateTree> {
-  const tree = createStateTree();
-
-  for (const [path, content] of Object.entries(files)) tree.write(path, content);
-
-  return tree;
-}

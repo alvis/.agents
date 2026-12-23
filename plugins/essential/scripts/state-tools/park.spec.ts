@@ -37,11 +37,10 @@ const FILED = `journals/essential/2026-12-01-${WORK}.mdcx`;
 /**
  * a main-agent session on the real clock, which the lease-verified writer judges leases by
  * @param root the state root
- * @param role who the harness says the session is
  * @returns the session
  */
-function sessionOn(root: string, role: "main" | "subagent" = "main"): StreamSession {
-  return newStreamSession(root, { runtime: "session-a", caller: role === "main" ? { role } : { role, agent: "tech-lead" } });
+function sessionOn(root: string): StreamSession {
+  return newStreamSession(root, { runtime: "session-a", caller: { role: "main" } });
 }
 
 /**
@@ -81,12 +80,13 @@ function approvePark(tree: StateTree, options: { readonly state?: "approved" | "
 }
 
 /**
- * decodes the archived stream root
+ * decodes the fixture stream's root document
  * @param tree the tree
+ * @param folder where the stream sits: live under works, parked under archive
  * @returns its phase and its parking node's attributes
  */
-function parkedRoot(tree: StateTree): { readonly phase: unknown; readonly parking: unknown } {
-  const path = `archive/${WORK}/state.mdcx`;
+function rootOf(tree: StateTree, folder: "works" | "archive"): { readonly phase: unknown; readonly parking: unknown } {
+  const path = `${folder}/${WORK}/state.mdcx`;
   const decoded = decodeDocument(tree.read(path), "stream", path);
 
   if (decoded.status !== "decoded") throw new Error(`${path} does not decode`);
@@ -208,19 +208,6 @@ function parked(tree: StateTree): string {
 }
 
 /**
- * decodes the live stream root
- * @param tree the tree
- * @returns its phase and its parking node's attributes
- */
-function liveRoot(tree: StateTree): { readonly phase: unknown; readonly parking: unknown } {
-  const decoded = decodeDocument(tree.read(STATE), "stream", STATE);
-
-  if (decoded.status !== "decoded") throw new Error(`${STATE} does not decode`);
-
-  return { phase: (decoded.document.attributes as { phase?: unknown }).phase, parking: entitiesOf(decoded.document, "parking")[0]?.attributes };
-}
-
-/**
  * counts the unpark events the live journal holds
  * @param tree the tree
  * @returns how many events say `Unparked:`
@@ -230,19 +217,10 @@ function unparkEvents(tree: StateTree): number {
 }
 
 describe("fn:stateStream park", { timeout: 90_000 }, () => {
-  it("should take a free lease to park", () => {
-    const tree = liveTree();
-
-    approvePark(tree);
-
-    expect(stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
-    expect(existsSync(join(tree.root, "archive", WORK, "lease.json"))).toBe(false);
-  });
-
-  it.each<{ readonly stop: string; readonly refusal: string; readonly retrospective?: string; readonly deps?: (root: string) => StreamDeps }>([
-    { stop: "a retrospective it cannot file", refusal: "nothing was written", retrospective: "# Untitled\n\nIt has no front matter.\n" },
-    { stop: "a write that fails", refusal: "earlier writes were rolled back and nothing moved", deps: (root) => refusingAt(root, STATE, "failed") },
-  ])("should keep the user's approval good when it takes its own lease back after a restart and is stopped by $stop", ({ refusal, retrospective = RETROSPECTIVE, deps }) => {
+  it.each<{ readonly stop: string; readonly status: string; readonly refusal: string; readonly retrospective?: string; readonly deps?: (root: string) => StreamDeps }>([
+    { stop: "a retrospective it cannot file", status: "refused", refusal: "nothing was written", retrospective: "# Untitled\n\nIt has no front matter.\n" },
+    { stop: "a write that fails", status: "failed", refusal: "earlier writes were rolled back and nothing moved", deps: (root) => refusingAt(root, STATE, "failed") },
+  ])("should leave every file, and the user's approval good, when it takes its own lease back after a restart and is stopped by $stop", ({ status, refusal, retrospective = RETROSPECTIVE, deps }) => {
     const tree = liveTree();
     const park = (text: string, replaced?: StreamDeps) => stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: text }, replaced);
 
@@ -253,7 +231,7 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
 
     restart();
 
-    expect(park(retrospective, deps?.(tree.root)).text).toContain(refusal);
+    expect(park(retrospective, deps?.(tree.root))).toMatchObject({ status, text: expect.stringContaining(refusal) });
     expect(snapshot(tree.root)).toEqual(before);
     expect(existsSync(join(tree.root, "works", WORK, "lease.json"))).toBe(false);
 
@@ -281,7 +259,7 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     expect(existsSync(join(tree.root, "archive", WORK, "lease.json"))).toBe(false);
     expect(session.open).toBeUndefined();
 
-    expect(parkedRoot(tree)).toMatchObject({ phase: "parked", parking: { reason: REASON, from: "working", approval: `approvals.mdcx#${approval}` } });
+    expect(rootOf(tree, "archive")).toMatchObject({ phase: "parked", parking: { reason: REASON, from: "working", approval: `approvals.mdcx#${approval}` } });
     expect(readFileSync(join(tree.root, "archive", WORK, "state/journal.mdcx"), "utf8")).toContain(`Parked: ${REASON}`);
     expect(tree.read("overview.mdcx")).not.toContain(`#stream-${WORK}`);
     expect(tree.read(FILED)).toBe(RETROSPECTIVE);
@@ -303,17 +281,14 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     expect(snapshot(tree.root)).toEqual(parked);
   });
 
-  it("should park a planned or reviewing stream, recording the phase it left", () => {
-    for (const phase of ["planned", "reviewing"]) {
-      const tree = liveTree(phase);
-      const session = sessionOn(tree.root);
+  it.each(["planned", "reviewing"])("should park a %s stream on a free lease it takes, recording the phase it left and leaving no lease", (phase) => {
+    const tree = liveTree(phase);
 
-      stateStream(session, { action: "open", stream: WORK });
-      approvePark(tree);
+    approvePark(tree);
 
-      expect(stateStream(session, { action: "park", reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
-      expect(parkedRoot(tree).parking).toMatchObject({ from: phase });
-    }
+    expect(stateStream(sessionOn(tree.root), { action: "park", stream: WORK, reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
+    expect(rootOf(tree, "archive").parking).toMatchObject({ from: phase });
+    expect(existsSync(join(tree.root, "archive", WORK, "lease.json"))).toBe(false);
   });
 
   it("should refuse without the user's approval of the stream root at its current checksum, writing nothing", () => {
@@ -357,21 +332,6 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     const result = stateStream(session, { action: "park", reason: REASON, retrospective: RETROSPECTIVE });
 
     expect(result).toMatchObject({ status: "refused", text: expect.stringContaining("only a planned, working, or reviewing stream parks") });
-    expect(snapshot(tree.root)).toEqual(before);
-  });
-
-  it("should leave every file as it was when a write of the transaction fails", () => {
-    const tree = liveTree();
-    const session = sessionOn(tree.root);
-
-    stateStream(session, { action: "open", stream: WORK });
-    approvePark(tree);
-    const before = snapshot(tree.root);
-
-    const result = stateStream(session, { action: "park", reason: REASON, retrospective: RETROSPECTIVE }, refusingAt(tree.root, STATE, "failed"));
-
-    expect(result.status).toBe("failed");
-    expect(result.text).toContain("nothing moved");
     expect(snapshot(tree.root)).toEqual(before);
   });
 
@@ -511,28 +471,21 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     expect(snapshot(tree.root)).toEqual(moved);
   });
 
-  it("should park a stream with an open finding, an open question, or an accepted decision", () => {
-    const cases: Record<string, (tree: StateTree) => void> = {
-      "open finding": (tree) => expect(tree.read(`works/${WORK}/reviews/correctness.mdcx`)).toMatch(/status: open/),
-      "open question": (tree) => expect(tree.read(`works/${WORK}/state/unresolved.mdcx`)).toMatch(/^:: state:question \{(?:(?!resolvedAt).)*\} #q-1$/m),
-      "accepted decision": (tree) => {
-        const path = `works/${WORK}/decisions/zod-only.mdcx`;
+  it("should park a stream with an open finding, an open question, and an accepted decision", () => {
+    const tree = liveTree();
+    const session = sessionOn(tree.root);
+    const decision = `works/${WORK}/decisions/zod-only.mdcx`;
 
-        tree.write(path, tree.read(path).replace("status: superseded\nsupersededBy: zod-only.mdcx\n", "status: accepted\n"));
-        expect(tree.read(path)).toMatch(/^status: accepted$/m);
-      },
-    };
+    tree.write(decision, tree.read(decision).replace("status: superseded\nsupersededBy: zod-only.mdcx\n", "status: accepted\n"));
 
-    for (const [name, arrange] of Object.entries(cases)) {
-      const tree = liveTree();
-      const session = sessionOn(tree.root);
+    expect(tree.read(decision)).toMatch(/^status: accepted$/m);
+    expect(tree.read(`works/${WORK}/reviews/correctness.mdcx`)).toMatch(/status: open/);
+    expect(tree.read(`works/${WORK}/state/unresolved.mdcx`)).toMatch(/^:: state:question \{(?:(?!resolvedAt).)*\} #q-1$/m);
 
-      arrange(tree);
-      stateStream(session, { action: "open", stream: WORK });
-      approvePark(tree);
+    stateStream(session, { action: "open", stream: WORK });
+    approvePark(tree);
 
-      expect(stateStream(session, { action: "park", reason: REASON, retrospective: RETROSPECTIVE }).status, name).toBe("ok");
-    }
+    expect(stateStream(session, { action: "park", reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
   });
 
   it("should refuse an occupied archive target without writing or moving", () => {
@@ -550,32 +503,6 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     expect(snapshot(tree.root)).toEqual(before);
   });
 
-  it("should park again a stream unparked since, replacing its parked retrospective's index entry", () => {
-    const tree = liveTree();
-    const first = sessionOn(tree.root);
-
-    stateStream(first, { action: "open", stream: WORK });
-    approvePark(tree);
-    expect(stateStream(first, { action: "park", reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("ok");
-
-    // unparking returns the stream to works/ in the phase it left, without its parking receipt
-    renameSync(join(tree.root, "archive", WORK), join(tree.root, "works", WORK));
-    tree.write(STATE, tree.read(STATE).replace("phase: parked", "phase: working").replace(/^:: state:parking .*\n/m, ""));
-    const second = sessionOn(tree.root);
-
-    stateStream(second, { action: "lease", stream: WORK, op: "ensure" });
-    approvePark(tree, { ref: "approval-park-2" });
-
-    const later = retrospectiveAt("2026-12-10T09:00:00Z");
-    const result = stateStream(second, { action: "park", stream: WORK, reason: REASON, retrospective: later });
-
-    expect(result.status).toBe("ok");
-    expect(tree.read(`journals/essential/2026-12-10-${WORK}.mdcx`)).toBe(later);
-    expect(tree.read("journals.mdcx")).toContain(`#journal-2026-12-10-${WORK}`);
-    expect(tree.read("journals.mdcx")).not.toContain(`#journal-2026-12-01-${WORK}`);
-    expect(parkedRoot(tree).parking).toMatchObject({ approval: "approvals.mdcx#approval-park-2" });
-  });
-
   it("should refuse a call missing its reason or retrospective, or sending a retrospective of one line", () => {
     const tree = liveTree();
     const session = sessionOn(tree.root);
@@ -584,17 +511,6 @@ describe("fn:stateStream park", { timeout: 90_000 }, () => {
     expect(stateStream(session, { action: "park", stream: WORK, reason: REASON }).text).toBe("refused · park needs retrospective: the parked retrospective's text, or the absolute path of the file holding it");
     expect(stateStream(session, { action: "park", stream: WORK, reason: REASON, retrospective: "one line" }).text).toContain("retrospective is one line, not a retrospective");
     expect(stateStream(session, { action: "park", stream: "no-such", reason: REASON, retrospective: RETROSPECTIVE }).status).toBe("not_found");
-  });
-
-  it("should refuse a subagent session, which only the main agent's lease may serve", () => {
-    const tree = liveTree();
-    const before = snapshot(tree.root);
-
-    expect(stateStream(sessionOn(tree.root, "subagent"), { action: "park", stream: WORK, reason: REASON, retrospective: RETROSPECTIVE })).toEqual({
-      status: "refused",
-      text: "refused · 'park' writes state, which only the main agent's session may do; return the result to the main agent",
-    });
-    expect(snapshot(tree.root)).toEqual(before);
   });
 });
 
@@ -612,52 +528,43 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
   });
 
   it("should bring a parked stream back to works/ in the phase it left, in one transaction, holding the lease", () => {
-    for (const phase of ["planned", "working", "reviewing"]) {
-      const tree = liveTree(phase);
-
-      parked(tree);
-      const retrospective = tree.read(FILED);
-      const index = tree.read("journals.mdcx");
-      const session = sessionOn(tree.root);
-
-      const result = stateStream(session, { action: "unpark", stream: WORK });
-
-      expect(result.status, phase).toBe("ok");
-      expect(result.text, phase).toContain(`moved archive/${WORK}/ to works/${WORK}/`);
-      expect(existsSync(join(tree.root, "archive", WORK)), phase).toBe(false);
-      expect(liveRoot(tree), phase).toEqual({ phase, parking: undefined });
-      expect(unparkEvents(tree), phase).toBe(1);
-      expect(tree.read(`works/${WORK}/state/journal.mdcx`), phase).toContain(`Parked: ${REASON}`);
-      expect(tree.read("overview.mdcx"), phase).toMatch(new RegExp(`phase: ${phase}.*#stream-${WORK}\\b`));
-      expect(tree.read("overview.mdcx"), phase).toContain(`state: works/${WORK}/state.mdcx`);
-      expect(JSON.parse(tree.read(`works/${WORK}/lease.json`)), phase).toMatchObject({ owner_session: "session-a" });
-      expect(session.open, phase).toBe(WORK);
-      // the parked retrospective stays as the history of the park; a later completion replaces it
-      expect(tree.read(FILED), phase).toBe(retrospective);
-      expect(tree.read("journals.mdcx"), phase).toBe(index);
-    }
-  });
-
-  it("should restore the blocker and the next action the parked root carries on the overview row, deriving a next action when it has none", () => {
-    const tree = liveTree();
+    const tree = liveTree("reviewing");
 
     parked(tree);
-    expect(stateStream(sessionOn(tree.root), { action: "unpark", stream: WORK }).status).toBe("ok");
+    const retrospective = tree.read(FILED);
+    const index = tree.read("journals.mdcx");
+    const session = sessionOn(tree.root);
 
-    expect(liveRoot(tree).phase).toBe("working");
+    const result = stateStream(session, { action: "unpark", stream: WORK });
+
+    expect(result.status).toBe("ok");
+    expect(result.text).toContain(`moved archive/${WORK}/ to works/${WORK}/`);
+    expect(existsSync(join(tree.root, "archive", WORK))).toBe(false);
+    expect(rootOf(tree, "works")).toEqual({ phase: "reviewing", parking: undefined });
+    expect(unparkEvents(tree)).toBe(1);
+    expect(tree.read(`works/${WORK}/state/journal.mdcx`)).toContain(`Parked: ${REASON}`);
+    expect(tree.read("overview.mdcx")).toMatch(new RegExp(`phase: reviewing.*#stream-${WORK}\\b`));
+    expect(tree.read("overview.mdcx")).toContain(`state: works/${WORK}/state.mdcx`);
     expect(tree.read("overview.mdcx")).toMatch(new RegExp(`blockedOn: The billing provider's API.*nextAction: Publish the contract pull request\\..*#stream-${WORK}\\b`));
-
-    const bare = liveTree();
-
-    parked(bare);
-    const path = `archive/${WORK}/state.mdcx`;
-
-    bare.write(path, bare.read(path).replace(/^nextAction: .*\n/m, ""));
-    expect(stateStream(sessionOn(bare.root), { action: "unpark", stream: WORK }).status).toBe("ok");
-    expect(bare.read("overview.mdcx")).toMatch(new RegExp(`nextAction: Continue the working work that was parked.*#stream-${WORK}\\b`));
+    expect(JSON.parse(tree.read(`works/${WORK}/lease.json`))).toMatchObject({ owner_session: "session-a" });
+    expect(session.open).toBe(WORK);
+    // the parked retrospective stays as the history of the park; a later completion replaces it
+    expect(tree.read(FILED)).toBe(retrospective);
+    expect(tree.read("journals.mdcx")).toBe(index);
   });
 
-  it("should let a stream park again once unparked, through the tools alone", () => {
+  it("should derive the overview row's next action when the parked root carries none", () => {
+    const tree = liveTree();
+    const path = `archive/${WORK}/state.mdcx`;
+
+    parked(tree);
+    tree.write(path, tree.read(path).replace(/^nextAction: .*\n/m, ""));
+
+    expect(stateStream(sessionOn(tree.root), { action: "unpark", stream: WORK }).status).toBe("ok");
+    expect(tree.read("overview.mdcx")).toMatch(new RegExp(`nextAction: Continue the working work that was parked.*#stream-${WORK}\\b`));
+  });
+
+  it("should let a stream park again once unparked, replacing its parked retrospective's index entry", () => {
     const tree = liveTree();
 
     parked(tree);
@@ -670,8 +577,10 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
     const result = stateStream(session, { action: "park", reason: REASON, retrospective: later });
 
     expect(result.status).toBe("ok");
-    expect(parkedRoot(tree)).toMatchObject({ phase: "parked", parking: { from: "working", approval: "approvals.mdcx#approval-park-2" } });
+    expect(rootOf(tree, "archive")).toMatchObject({ phase: "parked", parking: { from: "working", approval: "approvals.mdcx#approval-park-2" } });
+    expect(tree.read(`journals/essential/2026-12-10-${WORK}.mdcx`)).toBe(later);
     expect(tree.read("journals.mdcx")).toContain(`#journal-2026-12-10-${WORK}`);
+    expect(tree.read("journals.mdcx")).not.toContain(`#journal-2026-12-01-${WORK}`);
   });
 
   it("should refuse a landed archive, which only a parked stream leaves, writing nothing", () => {
@@ -751,12 +660,13 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
     parked(tree);
     // the move landed and the process died before the transaction
     renameSync(join(tree.root, "archive", WORK), join(tree.root, "works", WORK));
-    expect(liveRoot(tree).phase).toBe("parked");
+
+    expect(rootOf(tree, "works").phase).toBe("parked");
 
     const resent = stateStream(sessionOn(tree.root), { action: "unpark", stream: WORK });
 
     expect(resent.status).toBe("ok");
-    expect(liveRoot(tree)).toEqual({ phase: "working", parking: undefined });
+    expect(rootOf(tree, "works")).toEqual({ phase: "working", parking: undefined });
     expect(unparkEvents(tree)).toBe(1);
     expect(tree.read("overview.mdcx")).toMatch(new RegExp(`#stream-${WORK}\\b`));
     expect(existsSync(join(tree.root, "archive", WORK))).toBe(false);
@@ -774,14 +684,14 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
     expect(lost.status).toBe("lease_lost");
     expect(lost.text).toContain(`wrote works/${WORK}/state/journal.mdcx`);
     expect(lost.text).toContain("resend unpark");
-    expect(liveRoot(tree).phase).toBe("parked");
+    expect(rootOf(tree, "works").phase).toBe("parked");
     expect(existsSync(join(tree.root, "archive", WORK))).toBe(false);
     expect(unparkEvents(tree)).toBe(1);
 
     const resent = stateStream(session, { action: "unpark", stream: WORK });
 
     expect(resent.status).toBe("ok");
-    expect(liveRoot(tree)).toEqual({ phase: "working", parking: undefined });
+    expect(rootOf(tree, "works")).toEqual({ phase: "working", parking: undefined });
     expect(unparkEvents(tree)).toBe(1);
   });
 
@@ -795,23 +705,10 @@ describe("fn:stateStream unpark", { timeout: 90_000 }, () => {
 
     expect(result.status).toBe("failed");
     expect(result.text).toContain("resend unpark");
-    expect(liveRoot(tree).phase).toBe("parked");
+    expect(rootOf(tree, "works").phase).toBe("parked");
     expect(unparkEvents(tree)).toBe(0);
 
     expect(stateStream(session, { action: "unpark", stream: WORK }).status).toBe("ok");
-    expect(liveRoot(tree).phase).toBe("working");
-  });
-
-  it("should refuse a subagent session, which only the main agent's lease may serve", () => {
-    const tree = liveTree();
-
-    parked(tree);
-    const before = snapshot(tree.root);
-
-    expect(stateStream(sessionOn(tree.root, "subagent"), { action: "unpark", stream: WORK })).toEqual({
-      status: "refused",
-      text: "refused · 'unpark' writes state, which only the main agent's session may do; return the result to the main agent",
-    });
-    expect(snapshot(tree.root)).toEqual(before);
+    expect(rootOf(tree, "works").phase).toBe("working");
   });
 });

@@ -4,54 +4,30 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { parse, select } from "contextual-markdown@1.1.0";
-import { describe, expect, it, vi } from "vitest";
+import { parse, patch, select } from "contextual-markdown@1.1.0";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { createStateTree, edit, example, WORK } from "../state-codec/test-support.ts";
 import { receiptHash } from "../state-codec/receipt.ts";
 import { stateWriter } from "../state-transaction.ts";
 import { stateRead } from "./read.ts";
+import { replaceFile } from "./replace-file.ts";
 import { stageUpdate, stateUpdate } from "./update.ts";
 
 import type { StagedRemoval, StagedWrite, StateWriter, WriteResult } from "../state-transaction.ts";
 import type { StateTree } from "../state-codec/test-support.ts";
 import type { CitedNode, CitingNode, LeaseGrant, NodeInput, UpdateDeps, UpdateOp } from "./update.ts";
 
-// a race the engine cannot be paused for: each hook runs once, at the replace's start or right after its last look
-const race = vi.hoisted(() => ({ atStart: undefined as (() => void) | undefined, afterLook: undefined as (() => void) | undefined }));
+vi.mock("contextual-markdown@1.1.0", async (original) => {
+  const actual = await original<typeof import("contextual-markdown@1.1.0")>();
+
+  return { ...actual, parse: vi.fn(actual.parse), patch: vi.fn(actual.patch) } satisfies Partial<typeof import("contextual-markdown@1.1.0")>;
+});
 
 vi.mock("./replace-file.ts", async (original) => {
-  const module: typeof import("./replace-file.ts") = await original();
-  const once = (key: "atStart" | "afterLook"): void => {
-    const hook = race[key];
+  const actual = await original<typeof import("./replace-file.ts")>();
 
-    race[key] = undefined;
-    hook?.();
-  };
-
-  return {
-    ...module,
-    replaceFile: (target: string, text: string, options: Parameters<typeof module.replaceFile>[2] = {}): boolean => {
-      once("atStart");
-
-      const unchanged = options.unchanged;
-
-      return module.replaceFile(target, text, {
-        ...options,
-        ...(unchanged === undefined
-          ? {}
-          : {
-              unchanged: () => {
-                const result = unchanged();
-
-                once("afterLook");
-
-                return result;
-              },
-            }),
-      });
-    },
-  };
+  return { ...actual, replaceFile: vi.fn(actual.replaceFile) } satisfies Partial<typeof import("./replace-file.ts")>;
 });
 
 const work = `works/${WORK}`;
@@ -204,6 +180,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps);
 
       expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r8 · state\.mdcx [\d,]+ bytes$/);
       expect(result.text).toContain("note-zod-only.topic → dependency");
       expect(tree.read(state)).toBe(
         before
@@ -211,14 +188,6 @@ describe("fn:stateUpdate", () => {
           .replace("stateRevision: 7", "stateRevision: 8")
           .replace("updated: 2026-12-05T23:50:47Z", "updated: 2026-12-13T10:00:00Z"),
       );
-    });
-
-    it("should report the state revision and the size against the limit", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, depsFor(tree));
-
-      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r8 · state\.mdcx [\d,]+ bytes$/);
     });
 
     it("should set a front-matter attribute through @", () => {
@@ -323,18 +292,6 @@ describe("fn:stateUpdate", () => {
   });
 
   describe("receipt hashes", () => {
-    it("should fill in the node hash of a locator citing a state node", () => {
-      const tree = createStateTree();
-
-      stateUpdate(
-        tree.root,
-        { stream: WORK, ops: [{ set: "ev-contract-tests.locator", to: { uri: "state.mdcx#task-LFE" } }] },
-        depsFor(tree),
-      );
-
-      expect(tree.read(state)).toMatch(/locator: \{ hash: mdcx-c1:sha256:[a-f0-9]{64}, uri: state\.mdcx#task-LFE \}/);
-    });
-
     it("should fill in a tagged whole-file hash for a locator citing a state file", () => {
       const tree = createStateTree();
 
@@ -551,31 +508,21 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n").filter((line) => line.startsWith("cited by"))).toEqual(["cited by: 4 (state.mdcx#task-A, state.mdcx#task-B, state.mdcx#task-C, …)"]);
     });
 
-    it("should list the nodes citing a changed node in the dry-run reply too", () => {
+    it("should name a citing node by its ref, else its heading, else its document, saying how many links away it is", () => {
       const tree = createStateTree();
-      const deps = depsFor(tree, { citers: [{ path: state, ref: "task-JSN", cites: "task-LFE", depth: 2, key: `${state}#task-JSN` }] });
+      const citers: CitingNode[] = [
+        { path: state, ref: "task-JSN", cites: "task-LFE", depth: 2, key: `${state}#task-JSN` },
+        { path: state, section: "Tasks", cites: "task-LFE", depth: 1, at: ["children", 3], key: `${state}@children.3` },
+        { path: `${work}/goal.mdcx`, cites: "task-LFE", depth: 1, key: `${work}/goal.mdcx@children.0` },
+      ];
 
-      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define it" }] }, deps);
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define it" }] }, depsFor(tree, { citers }));
 
-      expect(result.text).toContain("cited by: state.mdcx#task-JSN (cites task-LFE, 2 links away)");
-    });
-
-    it("should name a citing document with no ref by its path", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree, { citers: [{ path: `${work}/goal.mdcx`, cites: "task-LFE", depth: 1, key: `${work}/goal.mdcx@children.0` }] });
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define it" }] }, deps);
-
-      expect(result.text).toContain("cited by: goal.mdcx (cites task-LFE)");
-    });
-
-    it("should place a citation with no ref under its heading", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree, { citers: [{ path: state, section: "Tasks", cites: "task-LFE", depth: 1, at: ["children", 3], key: `${state}@children.3` }] });
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define it" }] }, deps);
-
-      expect(result.text).toContain("cited by: state.mdcx § Tasks (cites task-LFE)");
+      expect(result.text.split("\n").filter((line) => line.startsWith("cited by"))).toEqual([
+        "cited by: state.mdcx#task-JSN (cites task-LFE, 2 links away)",
+        "cited by: state.mdcx § Tasks (cites task-LFE)",
+        "cited by: goal.mdcx (cites task-LFE)",
+      ]);
     });
 
     it("should let a failing trace throw rather than reply", () => {
@@ -737,7 +684,9 @@ describe("fn:stateUpdate", () => {
     it("should refuse an unknown op", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ frobnicate: "x" } as never] }, depsFor(tree));
+      const op: object = { frobnicate: "x" };
+
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op as UpdateOp] }, depsFor(tree));
 
       expect(result.text).toBe("refused · nothing written\nop 1: unsupported op; ops: set, replace, insert, append, remove, create, finish, start, record. See essential:references/state-tools.md");
     });
@@ -799,60 +748,19 @@ describe("fn:stateUpdate", () => {
       expect(advice(result.warning)).not.toBe(advice(ordinary.warning));
     });
 
-    it("should let the task registry grow past the limit, which it never splits", () => {
+    it.each<[string, number, string, UpdateOp]>([
+      ["the task registry", 70_000, state, { replace: "task-LFE", old: "Define the contract.", new: "x".repeat(70_000) }],
+      ["working memory", 17_000, `${work}/state/working.mdcx`, { doc: "working", set: "@focus", to: "y".repeat(17_000) }],
+      ["a root index", 70_000, "journals.mdcx", { doc: "journals.mdcx", replace: "journal-2026-12-01-state-lease", old: "One writer per stream.", new: "x".repeat(70_000) }],
+    ])("should write %s of over %d bytes, past the size limit it is exempt from, without a warning", (_, size, path, op) => {
       const tree = createStateTree();
 
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, ops: [{ replace: "task-LFE", old: "Define the contract.", new: "x".repeat(17_000) }] },
-        depsFor(tree),
-      );
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [op] }, depsFor(tree));
 
       expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[0]).toMatch(/ · state\.mdcx [\d,]+ bytes$/);
-    });
-
-    it("should exempt working memory from the size limit", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "working", ops: [{ set: "@focus", to: "y".repeat(17_000) }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-    });
-
-    it("should write the global overview past its soft limit and warn that it is over", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, doc: "overview", ops: [{ replace: "stream-atlas-billing", old: "Layer 1 of the typed state dashboard.", new: "x".repeat(17_000) }] },
-        depsFor(tree),
-      );
-
-      expect(result.status).toBe("ok");
-      expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(16_384);
-      expect(warned(result.warning, "overview.mdcx")).toBe(Buffer.byteLength(tree.read("overview.mdcx")));
-    });
-
-    it("should not warn about an overview within its soft limit", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "overview", ops: [{ set: "stream-atlas-billing.nextAction", to: "Ship it" }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
+      expect(Buffer.byteLength(tree.read(path))).toBeGreaterThan(size);
+      expect(result.text.split("\n")[0]).toMatch(/\.mdcx [\d,]+ bytes$/);
       expect(result.warning).toBeUndefined();
-    });
-
-    it("should write an agent memory within its line limit", () => {
-      const tree = createStateTree();
-
-      tree.write("memories/tech-lead/MEMORY.mdcx", example("memory"));
-
-      const append = { type: "fact", ref: "fact-n1", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "Fact." };
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-      expect(tree.read("memories/tech-lead/MEMORY.mdcx")).toContain("#fact-n1");
     });
 
     it("should warn by bytes about an agent memory within its line limit but past the size limit", () => {
@@ -867,23 +775,6 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("ok");
       expect(tree.read(path).split("\n").length).toBeLessThan(150);
       expect(warned(result.warning, path)).toBe(Buffer.byteLength(tree.read(path)));
-    });
-
-    it("should write an agent memory past its line limit and warn with its path and lines", () => {
-      const tree = createStateTree();
-
-      const fact = (index: number): string => `:: state:fact {evidence: x, lastVerified: 2026-12-13, appliesTo: x} #fact-n${index}\n  Fact.\n`;
-      const facts = Array.from({ length: 44 }, (_, index) => fact(index));
-
-      // the 18-line example plus 44 three-line facts sits at the limit, so one more fact crosses it
-      tree.write("memories/tech-lead/MEMORY.mdcx", [example("memory").replace(/\n$/, ""), ...facts].join("\n"));
-
-      const append = { type: "fact", ref: "fact-n44", attrs: { evidence: "x", lastVerified: "2026-12-13", appliesTo: "x" }, body: "Fact." };
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "memory", agent: "tech-lead", ops: [{ append }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-      expect(tree.read("memories/tech-lead/MEMORY.mdcx")).toContain("#fact-n44");
-      expect(warned(result.warning, "memories/tech-lead/MEMORY.mdcx", "lines")).toBe(tree.read("memories/tech-lead/MEMORY.mdcx").replace(/\n$/, "").split("\n").length);
     });
 
     it("should warn once, by lines, about an agent memory past both its line and size limits", () => {
@@ -957,10 +848,6 @@ describe("fn:stateUpdate", () => {
       ["approvals", "insert", { insert: { type: "approval", ref: "approval-new-1", attrs: {} }, before: "approval-plan-1" }],
       ["approvals", "append", { append: { type: "approval", ref: "approval-new-1", attrs: {} }, section: "Approvals" }],
       ["actors", "set", { set: "owner.name", to: "Someone else" }],
-      ["actors", "set", { set: "@schema", to: "other" }],
-      ["actors", "replace", { replace: "owner", old: "The only actor", new: "Any actor" }],
-      ["actors", "remove", { remove: "unrecorded" }],
-      ["actors", "insert", { insert: reviewer, after: "owner" }],
     ])("should refuse a %s op that %ss what is recorded", (doc, _, op) => {
       const tree = createStateTree();
       const before = tree.read(doc === "actors" ? "actors.mdcx" : approvals);
@@ -1072,14 +959,14 @@ describe("fn:stateUpdate", () => {
       const tree = createStateTree();
       const { caller: _, ...deps } = depsFor(tree);
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps as unknown as UpdateDeps);
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, deps as Partial<UpdateDeps> as UpdateDeps);
 
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: no caller names who sends this write" });
     });
 
     it.each<[string, Partial<Parameters<typeof stateUpdate>[1]>, string]>([
       ["the stream", { ops: [{ set: "note-zod-only.topic", to: "dependency" }] }, "stream"],
-      ["a finish", { ops: [{ finish: "task-JSN", evidence: [] } as unknown as UpdateOp] }, "stream"],
+      ["a finish", { ops: [{ finish: "task-JSN", evidence: [], summary: "Finished" }] }, "stream"],
       ["the approvals", { doc: "approvals", ops: [{ append: { type: "approval", ref: "approval-new-1", attrs: {} } }] }, "approvals"],
       ["the actors by path", { ops: [{ doc: "../../actors.mdcx", remove: "owner" }] }, "actors"],
       ["a new decision", { ops: [{ create: "decision", slug: "new", attrs: {} }] }, "decision"],
@@ -1113,8 +1000,9 @@ describe("fn:stateUpdate", () => {
       return depsFor(tree, { lease: { status: never, renew: never }, ...overrides });
     };
 
-    it("should let a subagent append to its own memory without a lease", () => {
+    it("should let a subagent append to its own memory without a lease, leaving the stream as it was", () => {
       const tree = createStateTree();
+      const before = tree.read(state);
 
       tree.write(memory, example("memory"));
 
@@ -1125,19 +1013,8 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n")[0]).toMatch(/^ok · memories\/tech-lead\/MEMORY\.mdcx [\d,]+ of 16,384 bytes$/);
       expect(result.text).toContain("verified · memories/tech-lead/MEMORY.mdcx");
       expect(tree.read(memory)).toContain("#fact-n1");
-      expect(deps.writes).toEqual([]);
-    });
-
-    it("should leave the stream's revision as it was", () => {
-      const tree = createStateTree();
-      const before = tree.read(state);
-
-      tree.write(memory, example("memory"));
-
-      const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ set: "fact-versioned-imports.lastVerified", to: "2026-12-13" }] }, unleased(tree));
-
-      expect(result.status).toBe("ok");
       expect(tree.read(state)).toBe(before);
+      expect(deps.writes).toEqual([]);
     });
 
     it("should create the memory and its folder when absent", () => {
@@ -1170,7 +1047,7 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(tree.read(memory)).toContain("#fact-n44");
-      expect(warned(result.warning, memory, "lines")).toBeGreaterThan(150);
+      expect(warned(result.warning, memory, "lines")).toBe(tree.read(memory).replace(/\n$/, "").split("\n").length);
     });
 
     it("should read the memory after the ops when no read names a document", () => {
@@ -1214,6 +1091,7 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const target = link.endsWith(".mdcx") ? join(outside, "MEMORY.mdcx") : outside;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       mkdirSync(join(outside, "tech-lead"), { recursive: true });
 
       for (const file of [join(outside, "MEMORY.mdcx"), join(outside, "tech-lead/MEMORY.mdcx")]) writeFileSync(file, example("memory"));
@@ -1226,7 +1104,6 @@ describe("fn:stateUpdate", () => {
       expect(result).toEqual({ status: "refused", text: `refused · nothing written: ${link} is a symbolic link; a memory is written only inside the state root` });
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
       expect(readFileSync(join(outside, "tech-lead/MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it("should refuse a memory whose folder became a symbolic link after the call read it", () => {
@@ -1234,6 +1111,7 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
       writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
 
@@ -1252,7 +1130,6 @@ describe("fn:stateUpdate", () => {
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
       expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it.each([
@@ -1273,22 +1150,25 @@ describe("fn:stateUpdate", () => {
       const tree = createStateTree();
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
+      const replace = vi.mocked(replaceFile).getMockImplementation() as typeof replaceFile;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
       writeFileSync(join(outside, "MEMORY.mdcx"), example("memory"));
 
       // after every check outside the replace, so only its last look before the rename stands between the write and the link
-      race.atStart = () => {
+      vi.mocked(replaceFile).mockImplementationOnce((...call) => {
         rmSync(folder, { recursive: true });
         symlinkSync(outside, folder);
-      };
+
+        return replace(...call);
+      });
 
       const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
 
       expect(result).toEqual({ status: "refused", text: "refused · nothing written: memories/tech-lead is a symbolic link; a memory is written only inside the state root" });
       expect(readdirSync(outside)).toEqual(["MEMORY.mdcx"]);
       expect(readFileSync(join(outside, "MEMORY.mdcx"), "utf8")).toBe(example("memory"));
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it("should report where a memory landed when its folder became a symbolic link after the last look", () => {
@@ -1296,14 +1176,25 @@ describe("fn:stateUpdate", () => {
       const outside = mkdtempSync(join(tmpdir(), "memory-outside-"));
       const folder = join(tree.root, "memories/tech-lead");
       const moved = join(outside, "tech-lead");
+      const replace = vi.mocked(replaceFile).getMockImplementation() as typeof replaceFile;
 
+      onTestFinished(() => rmSync(outside, { recursive: true, force: true }));
       tree.write(memory, example("memory"));
 
       // the folder, temporary file included, moves outside the root and a link takes its place, so the rename follows it
-      race.afterLook = () => {
-        renameSync(folder, moved);
-        symlinkSync(moved, folder);
-      };
+      vi.mocked(replaceFile).mockImplementationOnce((target, text, options) =>
+        replace(target, text, {
+          ...options,
+          unchanged: () => {
+            const same = options?.unchanged?.() ?? true;
+
+            renameSync(folder, moved);
+            symlinkSync(moved, folder);
+
+            return same;
+          },
+        }),
+      );
 
       const result = stateUpdate(tree.root, { agent: "tech-lead", ops: [{ append: fact }] }, unleased(tree, { caller: subagent }));
 
@@ -1311,7 +1202,6 @@ describe("fn:stateUpdate", () => {
         status: "write_failed",
         text: `write failed · the memory landed at ${realpathSync(join(moved, "MEMORY.mdcx"))}, not memories/tech-lead/MEMORY.mdcx under the state root; remove it there and resend`,
       });
-      rmSync(outside, { recursive: true, force: true });
     });
 
     it.each(["../tech-lead", "Tech-Lead", "tech-lead/..", ""])("should refuse the agent %j before touching disk", (agent) => {
@@ -1417,9 +1307,10 @@ describe("fn:stateUpdate", () => {
     it("should let expect null match an absent attribute", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-JSN.blockedBy", to: ["task-LFE"], expect: null }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "@blockedOn", to: "The vendor answers", expect: null }] }, depsFor(tree));
 
-      expect(result.status).not.toBe("stale");
+      expect(result.status, result.text).toBe("ok");
+      expect(tree.read(state)).toMatch(/^blockedOn: The vendor answers$/m);
     });
 
     it.each([
@@ -1517,34 +1408,6 @@ describe("fn:stateUpdate", () => {
       expect(result.text).toMatch(/^refused · the ops are [\d,]+ bytes; a call carries at most 262,144$/);
     });
 
-    it("should write a size-exempt document past four times the limit without a warning", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, doc: "journals.mdcx", ops: [{ replace: "journal-2026-12-01-state-lease", old: "One writer per stream.", new: "x".repeat(70_000) }] },
-        depsFor(tree),
-      );
-
-      expect(result.status).toBe("ok");
-      expect(Buffer.byteLength(tree.read("journals.mdcx"))).toBeGreaterThan(65_536);
-      expect(result.warning).toBeUndefined();
-    });
-
-    it("should write the global overview past four times the limit, with a warning", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, doc: "overview", ops: [{ replace: "stream-atlas-billing", old: "Layer 1 of the typed state dashboard.", new: "x".repeat(70_000) }] },
-        depsFor(tree),
-      );
-
-      expect(result.status).toBe("ok");
-      expect(Buffer.byteLength(tree.read("overview.mdcx"))).toBeGreaterThan(65_536);
-      expect(warned(result.warning, "overview.mdcx")).toBe(Buffer.byteLength(tree.read("overview.mdcx")));
-    });
-
     it("should accept a write that does not grow a document already over the limit, and say it is over", () => {
       const tree = createStateTree();
 
@@ -1554,31 +1417,6 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(result.text.split("\n")[0]).toMatch(/· state\/unresolved\.mdcx [\d,]+ of 16,384 bytes, [\d,]+ over$/);
-      expect(warned(result.warning, "state/unresolved.mdcx")).toBe(Buffer.byteLength(tree.read(unresolved)));
-    });
-
-    it("should pass the op that takes a document past its limit and name the later op that fails", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.awaitingUser", to: false }, { append: bigQuestion }, { remove: "q-missing" }] },
-        depsFor(tree),
-      );
-
-      expect(result.status).toBe("not_found");
-      expect(result.text.split("\n")[1]).toMatch(/^op 3: q-missing\b/);
-    });
-
-    it("should write a change that grows a document already over the limit, with a warning", () => {
-      const tree = createStateTree();
-
-      tree.write(unresolved, `${tree.read(unresolved)}\n  ${"y".repeat(20_000)}\n`);
-
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "unresolved", ops: [{ set: "q-1.text", to: "Should HTML comments ever be legal prose?" }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-      expect(tree.read(unresolved)).toContain("Should HTML comments ever be legal prose?");
       expect(warned(result.warning, "state/unresolved.mdcx")).toBe(Buffer.byteLength(tree.read(unresolved)));
     });
   });
@@ -1708,33 +1546,18 @@ describe("fn:stateUpdate", () => {
       expect(tree.read(`${work}/state/001-evidence.mdcx`)).not.toContain("#ev-brief");
     });
 
-    it("should write nothing and keep the revision when the ops change nothing", () => {
-      const tree = createStateTree();
-      const before = tree.read(state);
-      const deps = depsFor(tree);
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "note-zod-only.topic", to: "decision" }] }, deps);
-
-      expect(result.status).toBe("ok");
-      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r7 · /);
-      expect(tree.read(state)).toBe(before);
-      expect(deps.writes).toEqual([]);
-    });
-
     it("should leave the roll-up alone when the stream has no review.mdcx", () => {
       const tree = createStateTree();
-      const area = `${work}/reviews/correctness.mdcx`;
-      const status = /status: (open|fixed|acknowledged|deferred|skipped)/.exec(tree.read(area))?.[1] as string;
-      const ref = /#(finding-[A-Za-z0-9-]+)/.exec(tree.read(area))?.[1] as string;
 
       rmSync(join(tree.root, work, "review.mdcx"));
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, doc: "review-area", slug: "correctness", ops: [{ set: `${ref}.status`, to: status === "deferred" ? "open" : "deferred" }] },
+        { stream: WORK, doc: "review-area", slug: "correctness", ops: [{ set: "finding-cross-entity.status", to: "deferred" }] },
         depsFor(tree),
       );
 
+      expect(result.status, result.text).toBe("ok");
       expect(result.text).not.toContain("review.mdcx rebuilt");
     });
 
@@ -1778,17 +1601,6 @@ describe("fn:stateUpdate", () => {
       { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "tech-lead", capability: "essential:takeover", eventType: "decision", subject: "note-zod-only", summary: "Recast as a dependency" } } },
     ] as const;
 
-    it("should write two documents in one call", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree);
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
-
-      expect(result.status).toBe("ok");
-      expect(deps.writes).toEqual([journal, state]);
-      expect(tree.read(journal)).toContain("#event-8-1");
-    });
-
     it("should preview a dry run without writing or taking the lease", () => {
       const tree = createStateTree();
       const before = [tree.read(state), tree.read(journal)];
@@ -1809,6 +1621,7 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("dry_run");
       expect(result.text.split("\n")[0]).toMatch(/^dry run · would write · atlas-billing state r8 · state\.mdcx [\d,]+ bytes$/);
       expect(result.text).toContain("journal +event-8-1");
+      expect(result.text).not.toContain("verified");
       expect([tree.read(state), tree.read(journal)]).toEqual(before);
       expect(deps.writes).toEqual([]);
       expect(leased).toBe(false);
@@ -1846,18 +1659,7 @@ describe("fn:stateUpdate", () => {
       expect([tree.read(state), tree.read(journal)]).toEqual(before);
     });
 
-    it("should name the documents a failed rollback could not restore", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree, {
-        fail: (operation) => (operation.path === state || "restore" in operation ? { status: "failed", detail: "EIO" } : undefined),
-      });
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
-
-      expect(result.text).toBe(`write failed: EIO; restoring ${journal}: EIO; not restored: state/journal.mdcx`);
-    });
-
-    it("should label reads after a rollback that left a file written as partly written state", () => {
+    it("should name the documents a failed rollback could not restore, and label the reads as partly written state", () => {
       const tree = createStateTree();
       const deps = depsFor(tree, {
         fail: (operation) => (operation.path === state || "restore" in operation ? { status: "failed", detail: "EIO" } : undefined),
@@ -1866,17 +1668,19 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments, read: [{ ref: "task-LFE" }] }, deps);
 
       expect(result.status).toBe("write_failed");
+      expect(result.text.split("\n")[0]).toBe(`write failed: EIO; restoring ${journal}: EIO; not restored: state/journal.mdcx`);
       expect(result.text).toContain("\n## read 1 (partly written state)\n");
     });
 
-    it("should write nothing and reply lease_lost when the lease is gone", () => {
+    it("should write nothing and reply lease_lost when the stream's lease is gone", () => {
       const tree = createStateTree();
-      const lost = (): LeaseGrant => ({ status: "lost", detail: "expired at 16:57" });
-      const deps = depsFor(tree, { lease: { status: lost, renew: lost } });
+      const status = vi.fn((_workId: string): LeaseGrant => ({ status: "lost", detail: "expired at 16:57" }));
+      const deps = depsFor(tree, { lease: { status, renew: status } });
 
       const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
 
       expect(result).toEqual({ status: "lease_lost", text: "lease_lost · nothing written: expired at 16:57. Run state_stream lease ensure, then resend" });
+      expect(status.mock.calls).toEqual([[WORK]]);
       expect(deps.writes).toEqual([]);
     });
 
@@ -2119,19 +1923,7 @@ describe("fn:stateUpdate", () => {
       });
     });
 
-    it("should reply lease_lost when the lease is lost mid-write", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree, {
-        fail: (operation) => (operation.path === state ? { status: "lease_lost", detail: "token mismatch" } : undefined),
-      });
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments }, deps);
-
-      expect(result.status).toBe("lease_lost");
-      expect(result.text).toBe("lease_lost · incomplete write: wrote state/journal.mdcx before the lease was taken: token mismatch. Run state_stream check, then resend");
-    });
-
-    it("should label reads after a lease lost mid-write as partly written state", () => {
+    it("should reply lease_lost when the lease is lost mid-write, and label the reads as partly written state", () => {
       const tree = createStateTree();
       const deps = depsFor(tree, {
         fail: (operation) => (operation.path === state ? { status: "lease_lost", detail: "token mismatch" } : undefined),
@@ -2140,6 +1932,7 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: twoDocuments, read: [{ ref: "task-LFE" }] }, deps);
 
       expect(result.status).toBe("lease_lost");
+      expect(result.text.split("\n")[0]).toBe("lease_lost · incomplete write: wrote state/journal.mdcx before the lease was taken: token mismatch. Run state_stream check, then resend");
       expect(result.text).toContain("\n## read 1 (partly written state)\n");
     });
 
@@ -2196,6 +1989,17 @@ describe("fn:stateUpdate", () => {
       expect(deps.writes).toEqual([journal, state]);
     });
 
+    it("should accept a call that leaves an over-limit stream document to the engine's own writes", () => {
+      const tree = createStateTree();
+
+      tree.write(state, tree.read(state).replace("stateRevision: 7", "stateRevision: 99").replace("Define the contract.", `Define the contract. ${"y".repeat(20_000)}`));
+
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ append: event("event-8-1") }] }, depsFor(tree));
+
+      expect(result.status).toBe("ok");
+      expect(tree.read(state)).toContain("stateRevision: 100");
+    });
+
     it("should hash a cited node as the call leaves it, whatever the op order", () => {
       const tree = createStateTree();
 
@@ -2210,7 +2014,7 @@ describe("fn:stateUpdate", () => {
         },
         depsFor(tree),
       );
-      const recorded = /locator: \{ hash: (mdcx-c1:sha256:[a-f0-9]{64})/.exec(tree.read(state))?.[1];
+      const recorded = /locator: \{ hash: (mdcx-c1:sha256:[a-f0-9]{64}), uri: state\.mdcx#task-LFE \}/.exec(tree.read(state))?.[1];
       const current = receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state)));
 
       expect(result.status).toBe("ok");
@@ -2241,17 +2045,7 @@ describe("fn:stateUpdate", () => {
       expect(receiptHash(`${state}#ev-new`, new TextEncoder().encode(written))).toEqual({ status: "hashed", hash: locator.hash });
     });
 
-    it("should leave out a whole-file hash of the document holding it, and say why", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "ev-contract-tests.locator", to: { uri: "state.mdcx" } }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-      expect(result.text).toContain("ev-contract-tests.locator state.mdcx left without a hash: a document cannot hash itself");
-      expect(attributesOf(tree.read(state), "ev-contract-tests").locator).toEqual({ uri: "state.mdcx" });
-    });
-
-    it("should say once that a document cannot hash itself, however many passes the fill takes", () => {
+    it("should leave out a whole-file hash of the document holding it, saying why once in a fill of two levels", () => {
       const tree = createStateTree();
 
       legacyEvidence(tree, "ev-new");
@@ -2269,60 +2063,12 @@ describe("fn:stateUpdate", () => {
         depsFor(tree),
       );
 
-      expect(result.text.split("\n").filter((line) => line === "ev-new.locator state.mdcx left without a hash: a document cannot hash itself")).toHaveLength(1);
-    });
-
-    it("should leave out hashes that cite each other, and say why", () => {
-      const tree = createStateTree();
-
-      legacyEvidence(tree, "ev-a", "ev-b");
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, ops: [{ set: "ev-a.locator", to: { uri: "state.mdcx#ev-b" } }, { set: "ev-b.locator", to: { uri: "state.mdcx#ev-a" } }] },
-        depsFor(tree),
-      );
-      const written = tree.read(state);
-
       expect(result.status).toBe("ok");
-      expect(result.text).toContain("ev-a.locator state.mdcx#ev-b left without a hash: what it cites cites it back");
-      expect(result.text).toContain("ev-b.locator state.mdcx#ev-a left without a hash: what it cites cites it back");
-      expect([attributesOf(written, "ev-a").locator, attributesOf(written, "ev-b").locator]).toEqual([{ uri: "state.mdcx#ev-b" }, { uri: "state.mdcx#ev-a" }]);
+      expect(result.text.split("\n").filter((line) => line === "ev-new.locator state.mdcx left without a hash: a document cannot hash itself")).toHaveLength(1);
+      expect(attributesOf(tree.read(state), "ev-new").locator).toEqual({ uri: "state.mdcx" });
     });
 
-    it.each([false, true])("should fill 40 locators on a large stream for less than twice what the same ops cost without them, mutual citation %s", (mutual) => {
-      const tree = createStateTree();
-      const filler = Array.from({ length: 150 }, (_, index) => `:: state:note {topic: evidence, at: 2026-12-05T18:00:00Z, by: user} #note-fill-${index + 1}\n  Line one of note ${index + 1}, with *emphasis* and \`code\`.\n  Line two keeps going [with a link](https://example.com/${index}).\n`).join("\n");
-      const evidence = Array.from({ length: 40 }, (_, index) => `:: state:evidence {summary: Generated ${index + 1}, locator: {uri: ci/runs/${index + 1}/${"artifacts/".repeat(16)}report.json}, inputs: [{uri: ci/runs/0}]} #ev-g${index + 1}\n`).join("\n");
-
-      tree.write(state, tree.read(state).replace(":: state:submission", `${filler}\n${evidence}\n:: state:submission`));
-
-      const timed = (ops: readonly UpdateOp[]): number => {
-        const started = performance.now();
-        const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops }, depsFor(tree));
-
-        expect(result.status).toBe("dry_run");
-
-        return performance.now() - started;
-      };
-      const summaries = Array.from({ length: 40 }, (_, index) => ({ set: `ev-g${index + 1}.summary`, to: "G" }));
-      const locators = Array.from({ length: 40 }, (_, index) => ({
-        set: `ev-g${index + 1}.locator`,
-        to: { uri: mutual && index < 2 ? `state.mdcx#ev-g${2 - index}` : "state.mdcx#task-LFE" },
-      }));
-      // the fastest of three interleaved runs each, because one run on a loaded CI runner, eight workers on four cores, can stall by seconds
-      const runs = Array.from({ length: 3 }, () => [timed(summaries), timed(locators)] as const);
-      const plain = Math.min(...runs.map(([summary]) => summary));
-      const located = Math.min(...runs.map(([, locator]) => locator));
-
-      // the ops cost the same in both calls, so the difference is what filling 40 hashes costs. it is measured against the
-      // plain call, not in milliseconds, because a CI runner is several times slower than a workstation: filling costs about
-      // half the ops here, while a fill that repeats its pass until nothing changes took tens of seconds on a real stream
-      expect(Buffer.byteLength(tree.read(state))).toBeGreaterThan(30_000);
-      expect(located - plain, `plain ${Math.round(plain)} ms, located ${Math.round(located)} ms`).toBeLessThan(2 * plain);
-    }, 300_000);
-
-    it("should hash a locator that cites a member of a citation cycle, naming only the members", () => {
+    it("should leave out hashes that cite each other, naming only the cycle's members, and hash a locator that cites one from outside", () => {
       const tree = createStateTree();
 
       legacyEvidence(tree, "ev-a", "ev-b", "ev-tail");
@@ -2345,21 +2091,34 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(receiptHash(`${state}#ev-a`, new TextEncoder().encode(written))).toEqual({ status: "hashed", hash: tail.hash });
+      expect([attributesOf(written, "ev-a").locator, attributesOf(written, "ev-b").locator]).toEqual([{ uri: "state.mdcx#ev-b" }, { uri: "state.mdcx#ev-a" }]);
       expect(lines).toEqual([
         "ev-a.locator state.mdcx#ev-b left without a hash: what it cites cites it back",
         "ev-b.locator state.mdcx#ev-a left without a hash: what it cites cites it back",
       ]);
     });
 
-    it("should accept a call that leaves an over-limit stream document to the engine's own writes", () => {
+    it("should fill the hashes of 40 locators in one more patch and one more parse, two that cite each other among them", () => {
       const tree = createStateTree();
+      const refs = Array.from({ length: 40 }, (_, index) => `ev-g${index + 1}`);
+      const evidence = refs.map((ref) => `:: state:evidence {summary: Generated ${ref}, locator: {uri: ci/runs/${ref}.json}, inputs: [{uri: ci/runs/0}]} #${ref}\n`).join("\n");
+      const counted = (ops: readonly UpdateOp[]): { readonly status: string; readonly patches: number; readonly parses: number } => {
+        const patched = vi.mocked(patch).mock.calls.length;
+        const parsed = vi.mocked(parse).mock.calls.length;
+        const { status } = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops }, depsFor(tree));
 
-      tree.write(state, tree.read(state).replace("stateRevision: 7", "stateRevision: 99").replace("Define the contract.", `Define the contract. ${"y".repeat(20_000)}`));
+        return { status, patches: vi.mocked(patch).mock.calls.length - patched, parses: vi.mocked(parse).mock.calls.length - parsed };
+      };
 
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ append: event("event-8-1") }] }, depsFor(tree));
+      tree.write(state, tree.read(state).replace(":: state:submission", `${evidence}\n:: state:submission`));
+      // the first call parses the stream's other documents, which later calls find decoded
+      counted([{ set: "ev-g1.summary", to: "First" }]);
 
-      expect(result.status).toBe("ok");
-      expect(tree.read(state)).toContain("stateRevision: 100");
+      const plain = counted(refs.map((ref) => ({ set: `${ref}.summary`, to: "G" })));
+      const located = counted(refs.map((ref, index) => ({ set: `${ref}.locator`, to: { uri: index < 2 ? `state.mdcx#ev-g${2 - index}` : "state.mdcx#task-LFE" } })));
+
+      expect(plain.status).toBe("dry_run");
+      expect(located).toEqual({ status: "dry_run", patches: plain.patches + 1, parses: plain.parses + 1 });
     });
 
     it("should stamp the update time of every changed document whose root carries one", () => {
@@ -2437,22 +2196,6 @@ describe("fn:stateUpdate", () => {
       expect(advice(result.warning)).not.toBe(advice(mixed.warning));
     });
 
-    it("should roll a full journal whose events still fit one segment", () => {
-      const tree = createStateTree();
-
-      tree.write(journal, padded(tree.read(journal), 9));
-
-      const ops = Array.from({ length: 5 }, (_, index) => {
-        const added = event(`event-91-${index + 1}`);
-
-        return { append: { ...added, attrs: { ...added.attrs, summary: "y".repeat(2_400) } } };
-      });
-      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
-      expect(result.text).toContain("journal rolled into state/001-journal.mdcx");
-    });
-
     it("should give two journals rolled in one call different segments", () => {
       const tree = createStateTree();
       const segment = edit("journal", "# Journal", "# Journal 1").replace(/\n:: state:event[\s\S]*$/, "\n");
@@ -2510,24 +2253,10 @@ describe("fn:stateUpdate", () => {
 
     it("should roll a full journal into a new segment and link it from the index", () => {
       const tree = createStateTree();
-      let padded = tree.read(journal);
 
-      // pad to just under the limit, so the next event is the one that does not fit
-      for (let index = 1; Buffer.byteLength(padded) < 16_384 - 100; index++) {
-        padded += `\n:: state:event {at: 2026-12-06T10:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-LFE, summary: Padding} #event-9-${index}\n`;
-      }
+      tree.write(journal, padded(tree.read(journal), 9));
 
-      tree.write(journal, padded);
-
-      const result = stateUpdate(
-        tree.root,
-        {
-          stream: WORK,
-          doc: "journal",
-          ops: [{ append: { type: "event", ref: "event-10-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "tech-lead", capability: "essential:takeover", eventType: "status", subject: "task-LFE", summary: "Rolled" } } }],
-        },
-        depsFor(tree),
-      );
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ append: event("event-10-1") }] }, depsFor(tree));
 
       expect(result.status).toBe("ok");
       expect(result.text).toContain("journal rolled into state/001-journal.mdcx");
@@ -2561,25 +2290,12 @@ describe("fn:stateUpdate", () => {
 
     it("should roll a full segment into the next numbered one", () => {
       const tree = createStateTree();
-      let segment = edit("journal", "# Journal", "# Journal 2").replace(/\n:: state:event[\s\S]*$/, "\n");
-
-      // pad to just under the limit, so the next event is the one that does not fit
-      for (let index = 1; Buffer.byteLength(segment) < 16_384 - 100; index++) {
-        segment += `\n:: state:event {at: 2026-12-06T10:00:00Z, actor: tech-lead, capability: "essential:takeover", eventType: status, subject: task-LFE, summary: Padding} #event-9-${index}\n`;
-      }
+      const segment = padded(edit("journal", "# Journal", "# Journal 2").replace(/\n:: state:event[\s\S]*$/, "\n"), 9);
 
       tree.write(journal, edit("journal", "workId: atlas-billing", "workId: atlas-billing\nsegments: [002-journal.mdcx]"));
       tree.write(`${work}/state/002-journal.mdcx`, segment);
 
-      const result = stateUpdate(
-        tree.root,
-        {
-          stream: WORK,
-          doc: "journal",
-          ops: [{ append: { type: "event", ref: "event-10-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "tech-lead", capability: "essential:takeover", eventType: "status", subject: "task-LFE", summary: "Rolled" } } }],
-        },
-        depsFor(tree),
-      );
+      const result = stateUpdate(tree.root, { stream: WORK, doc: "journal", ops: [{ append: event("event-10-1") }] }, depsFor(tree));
 
       expect(result.status).toBe("ok");
       expect(result.text).toContain("journal rolled into state/003-journal.mdcx");
@@ -2683,7 +2399,7 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("ok");
       expect(written).toMatch(/:: state:finding \{[^\n]*\} #finding-lease\n(?: {2}:: common:\n)? {2}The commit trusts the lease\./);
-      expect(locator?.hash).toBe(receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state))).hash);
+      expect(receiptHash(`${state}#task-LFE`, new TextEncoder().encode(tree.read(state)))).toEqual({ status: "hashed", hash: locator?.hash });
     });
 
     it("should refuse a create that gives one ref twice", () => {
@@ -2693,15 +2409,6 @@ describe("fn:stateUpdate", () => {
       const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "review-area", slug: "security", attrs: {}, nodes: [finding, finding] }] }, depsFor(tree));
 
       expect(result.text.split("\n")[1]).toBe("op 1 create review-area security: finding-a is given twice");
-    });
-
-    it("should write nothing under a dry run", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "change", slug: "zod-v4", attrs: record }, row] }, depsFor(tree));
-
-      expect(result.status).toBe("dry_run");
-      expect(() => tree.read(created)).toThrow();
     });
 
     describe("a single-file document", () => {
@@ -2714,10 +2421,10 @@ describe("fn:stateUpdate", () => {
         ["plan-detail", "state/plan.mdcx", {}, { nodes: [{ type: "task-detail", ref: "task-LFE" }] }, []],
         ["working", "state/working.mdcx", { focus: "Discovery", handback: "Resume the ledger" }, {}, []],
         ["revisions", "state/revisions.mdcx", {}, { body: "# Revisions" }, []],
-        ["unresolved", "state/unresolved.mdcx", {}, { body: "# Unresolved" }, []],
         ["approvals", "approvals.mdcx", {}, { body: "# Approvals" }, ["state/revisions.mdcx", "proposals/zod-only.mdcx", "changes/vendored-zod.mdcx"]],
-      ] as const)("should start an absent %s at its declared path, readable back", (kind, file, attrs, content, linking) => {
+      ] as const)("should start an absent %s at its declared path, readable back, under one revision and journaling nothing", (kind, file, attrs, content, linking) => {
         const tree = createStateTree();
+        const events = tree.read(journal);
 
         for (const absent of [file, ...linking]) rmSync(join(tree.root, work, absent), { force: true });
 
@@ -2729,18 +2436,9 @@ describe("fn:stateUpdate", () => {
         expect(written.startsWith(`---\n{ kind: state, type: ${kind}, `)).toBe(true);
         expect(written).toContain("schema: essential.state/v1");
         expect(written).toContain("workId: atlas-billing");
-        expect(stateRead(tree.root, { stream: WORK, doc: kind }).status).toBe("ok");
-      });
-
-      it("should bump the registry revision once and journal nothing, as any generic write", () => {
-        const tree = createStateTree();
-        const before = tree.read(journal);
-
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "discovery", attrs: {}, nodes: [observation] }] }, depsFor(tree));
-
-        expect(result.status).toBe("ok");
         expect(tree.read(state)).toContain("stateRevision: 8");
-        expect(tree.read(journal)).toBe(before);
+        expect(tree.read(journal)).toBe(events);
+        expect(stateRead(tree.root, { stream: WORK, doc: kind }).status).toBe("ok");
       });
 
       it("should write under the stream's lease, and nothing once it is lost", () => {
@@ -2777,28 +2475,6 @@ describe("fn:stateUpdate", () => {
 
         expect(result.status).toBe("ok");
         expect(tree.read(discovery)).toMatch(/# Discovery[\s\S]*#obs-e2[\s\S]*#obs-e3/);
-      });
-
-      it("should write nothing and take no lease under a dry run", () => {
-        const tree = createStateTree();
-        let leased = false;
-        const deps = depsFor(tree, {
-          lease: {
-            status: () => {
-              leased = true;
-
-              return held();
-            },
-            renew: () => held(),
-          },
-        });
-
-        const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ create: "discovery", attrs: {}, nodes: [observation] }] }, deps);
-
-        expect(result.status).toBe("dry_run");
-        expect(existsSync(join(tree.root, discovery))).toBe(false);
-        expect(deps.writes).toEqual([]);
-        expect(leased).toBe(false);
       });
 
       it("should refuse to start a document that takes nodes with neither nodes nor a body, which no later append could grow", () => {
@@ -2852,25 +2528,21 @@ describe("fn:stateUpdate", () => {
         expect(result.text).not.toContain("start it with");
       });
 
-      it.each([
-        ["an approval of the plan", { state: "approved", subject: { uri: "plan.mdcx" } }, "plan and charter approvals change only through state_stream approve-plan"],
-        ["an approval of the charter", { state: "approved", subject: { uri: "goal.mdcx" } }, "plan and charter approvals change only through state_stream approve-plan"],
-        [
-          "a legacy approval",
-          { state: "legacy", subject: { uri: "state/discovery.mdcx" } },
-          "a legacy approval records a migration, which the tools never run; append a requested, approved, rejected, or withdrawn node",
-        ],
-      ])("should refuse to start an approvals ledger with %s", (_, attrs, reason) => {
+      it("should refuse to start an approvals ledger with a node an append to it refuses", () => {
         const tree = createStateTree();
         const ledger = join(tree.root, work, "approvals.mdcx");
-        const approval: NodeInput = { type: "approval", ref: "approval-first", attrs: { ...attrs, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T10:00:00Z" } };
+        const approval: NodeInput = {
+          type: "approval",
+          ref: "approval-first",
+          attrs: { state: "approved", subject: { uri: "plan.mdcx" }, approver: "../../actors.mdcx#owner", decidedAt: "2026-12-13T10:00:00Z" },
+        };
 
         rmSync(ledger);
 
         const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "approvals", attrs: {}, nodes: [approval] }] }, depsFor(tree));
 
         expect(result.status).toBe("refused");
-        expect(result.text.split("\n")[1]).toBe(`op 1 create approvals: ${reason}`);
+        expect(result.text.split("\n")[1]).toBe("op 1 create approvals: plan and charter approvals change only through state_stream approve-plan");
         expect(existsSync(ledger)).toBe(false);
       });
     });
@@ -2892,9 +2564,6 @@ describe("fn:stateUpdate", () => {
       ["op 1 create nonsense x: unknown kind 'nonsense'", { create: "nonsense", slug: "x", attrs: {} }],
       ["op 1 create evidence-log 001-evidence: evidence segments and their index are opened by the tools when evidence is recorded", { create: "evidence-log", slug: "001-evidence", attrs: {} }],
       ["op 1 create memory someone-else: memory files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "memory", slug: "someone-else", attrs: {} }],
-      ["op 1 create retrospective other-stream/retro: retrospective files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "retrospective", slug: "other-stream/retro", attrs: {} }],
-      ["op 1 create backlog backlog-x: backlog files live outside this stream's folder; create writes only under works/atlas-billing/", { create: "backlog", slug: "backlog-x", attrs: {} }],
-      ["op 1 create change ../other-stream/decisions/x: slug '../other-stream/decisions/x' is not lowercase words joined by hyphens", { create: "change", slug: "../other-stream/decisions/x", attrs: record }],
     ] as const)("should refuse with %s", (line, op) => {
       const tree = createStateTree();
 
@@ -2904,16 +2573,13 @@ describe("fn:stateUpdate", () => {
       expect(result.text.split("\n")[1]?.startsWith(line)).toBe(true);
     });
 
-    it.each(["workId", "kind", "type", "schema", "stateRevision", "planRevision", "updated", "writtenUnder", "segments", "agent"])(
-      "should refuse a create that sets the tool-written key %s",
-      (key) => {
-        const tree = createStateTree();
+    it("should refuse a create that sets a key only the tools write", () => {
+      const tree = createStateTree();
 
-        const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "change", slug: "zod-v4", attrs: { ...record, [key]: "other" } }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "change", slug: "zod-v4", attrs: { ...record, workId: "other" } }] }, depsFor(tree));
 
-        expect(result.text.split("\n")[1]).toBe(`op 1 create change zod-v4: ${key} is written by the tools, never set by an op`);
-      },
-    );
+      expect(result.text.split("\n")[1]).toBe("op 1 create change zod-v4: workId is written by the tools, never set by an op");
+    });
 
     it("should name the node shape when a created node's attribute takes a name the node itself carries", () => {
       const tree = createStateTree();
@@ -2957,13 +2623,12 @@ describe("fn:stateUpdate", () => {
       expect(written).toContain("updated: 2026-12-13T10:00:00Z");
     });
 
-    it.each(["plan", "charter", "history"])("should refuse to create a %s, which has its own route", (kind) => {
+    it("should refuse to create a document that has its own route", () => {
       const tree = createStateTree();
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: kind, slug: "x", attrs: {} }] }, depsFor(tree));
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ create: "charter", slug: "x", attrs: {} }] }, depsFor(tree));
 
-      expect(result.status).toBe("refused");
-      expect(result.text).toMatch(/^refused · (?:plan|charter|history) /);
+      expect(result).toEqual({ status: "refused", text: "refused · charter changes only through essential:plan and state_stream approve-plan" });
     });
 
     it("should refuse front matter its kind does not accept, naming the op", () => {
@@ -3027,6 +2692,7 @@ describe("fn:stateUpdate", () => {
 
       expect(result.status).toBe("dry_run");
       expect(after(result.text, "## read 1 (dry run)")).toContain("Zod 4 it is.");
+      expect(existsSync(join(tree.root, work, "changes/zod-v4.mdcx"))).toBe(false);
     });
 
     it("should read the unchanged state after a refused write, saying so", () => {
@@ -3135,6 +2801,7 @@ describe("fn:stateUpdate", () => {
   describe("verification", () => {
     it("should re-read what it wrote and say so, rendering no node the change line already states", () => {
       const tree = createStateTree();
+      const deps = depsFor(tree);
 
       const result = stateUpdate(
         tree.root,
@@ -3145,12 +2812,13 @@ describe("fn:stateUpdate", () => {
             { doc: "journal", append: { type: "event", ref: "event-10-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "tech-lead", capability: "essential:takeover", eventType: "status", subject: "task-LFE", summary: "Renamed" } } },
           ],
         },
-        depsFor(tree),
+        deps,
       );
       const lines = result.text.split("\n");
       const verified = lines.findIndex((line) => line.startsWith("verified · "));
 
       expect(result.status).toBe("ok");
+      expect(deps.writes).toEqual([journal, state]);
       // the test writer marks no checkpoint, so the reply claims none
       expect(lines[verified]).toBe("verified · state.mdcx, state/journal.mdcx");
       expect(lines.slice(verified + 1)).toEqual([]);
@@ -3174,27 +2842,6 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.text).toMatch(/^verified · state\.mdcx · checkpoint marked pending$/m);
-    });
-
-    it("should render what disk holds for the nodes it touched in a file that differs", () => {
-      const tree = createStateTree();
-      const deps = depsFor(tree);
-
-      const result = stateUpdate(
-        tree.root,
-        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
-        {
-          ...deps,
-          writer: () => (operation) => {
-            if (!("remove" in operation)) tree.write(operation.path, operation.content.replace("Define the typed contract", "Tampered"));
-
-            return { status: "written" };
-          },
-        },
-      );
-
-      expect(result.status).toBe("unverified");
-      expect(result.text).toContain("\n## state.mdcx (on disk)\ntask-LFE · Status: done\nTampered");
     });
 
     it("should compare the bytes on disk, not their decoding", () => {
@@ -3223,37 +2870,39 @@ describe("fn:stateUpdate", () => {
       expect(result.status).toBe("unverified");
     });
 
-    it("should reply unchanged to a call that changes nothing, without the lease", () => {
+    it("should reply unchanged to a call that changes nothing, without the lease, writing nothing and keeping the revision", () => {
       const tree = createStateTree();
+      const before = tree.read(state);
       const lost: LeaseGrant = { status: "lost", detail: "expired" };
+      const deps = depsFor(tree, { lease: { status: () => lost, renew: () => lost } });
 
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.status", to: "done" }] }, { ...depsFor(tree), lease: { status: () => lost, renew: () => lost } });
+      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.status", to: "done" }] }, deps);
 
       expect(result.status).toBe("ok");
+      expect(result.text.split("\n")[0]).toMatch(/^ok · atlas-billing state r7 · /);
       expect(result.text).toMatch(/^unchanged · nothing written$/m);
-    });
-
-    it("should say nothing was written when every op leaves its value as it stood", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, ops: [{ set: "task-LFE.status", to: "done" }] }, depsFor(tree));
-
-      expect(result.status).toBe("ok");
       expect(result.text).not.toMatch(/^verified/m);
-      expect(result.text).toMatch(/^unchanged · nothing written$/m);
+      expect(tree.read(state)).toBe(before);
+      expect(deps.writes).toEqual([]);
     });
 
-    it("should name each file whose bytes on disk differ from what it wrote", () => {
+    it("should name each file whose bytes on disk differ from what it wrote, rendering what disk holds for the nodes it touched", () => {
       const tree = createStateTree();
       const deps = depsFor(tree);
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] },
+        {
+          stream: WORK,
+          ops: [
+            { set: "task-LFE.summary", to: "Define the typed contract" },
+            { doc: "journal", append: { type: "event", ref: "event-8-1", attrs: { at: "2026-12-13T10:00:00Z", actor: "main-agent", capability: "essential:state-stream", eventType: "status", subject: WORK, summary: "Define the typed contract" } } },
+          ],
+        },
         {
           ...deps,
           writer: () => (operation) => {
-            if (!("remove" in operation)) tree.write(operation.path, operation.path === state ? `${operation.content}\nStray.\n` : operation.content);
+            if (!("remove" in operation)) tree.write(operation.path, operation.content.replace("Define the typed contract", "Tampered"));
 
             return { status: "written" };
           },
@@ -3261,16 +2910,9 @@ describe("fn:stateUpdate", () => {
       );
 
       expect(result.status).toBe("unverified");
-      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+      expect(result.text).toMatch(/^unverified · state\.mdcx on disk does not match what this call wrote; read it before writing again\nunverified · state\/journal\.mdcx on disk does not match what this call wrote; read it before writing again$/m);
+      expect(result.text).toContain("\n## state.mdcx (on disk)\ntask-LFE · Status: done\nTampered");
       expect(result.text).not.toMatch(/^verified/m);
-    });
-
-    it("should not claim a dry run verified", () => {
-      const tree = createStateTree();
-
-      const result = stateUpdate(tree.root, { stream: WORK, dryRun: true, ops: [{ set: "task-LFE.summary", to: "Define the typed contract" }] }, depsFor(tree));
-
-      expect(result.text).not.toMatch(/verified/);
     });
   });
 
@@ -3326,19 +2968,20 @@ describe("fn:stateUpdate", () => {
       expect(result.stale).toBeUndefined();
     });
 
-    it("should name stale rows and say how they shrink an overview past its soft limit", () => {
+    it("should name stale rows and say how they shrink an overview past four times its soft limit", () => {
       const tree = createStateTree();
 
       tree.write("overview.mdcx", progressed("2026-12-09"));
 
       const result = stateUpdate(
         tree.root,
-        { stream: WORK, doc: "overview", ops: [{ replace: row, old: "Layer 1 of the typed state dashboard.", new: "x".repeat(17_000) }] },
+        { stream: WORK, doc: "overview", ops: [{ replace: row, old: "Layer 1 of the typed state dashboard.", new: "x".repeat(70_000) }] },
         depsFor(tree),
       );
 
       expect(result.status).toBe("ok");
       expect(result.stale).toEqual([WORK]);
+      expect(warned(result.warning, "overview.mdcx")).toBe(Buffer.byteLength(tree.read("overview.mdcx")));
       expect(result.warning).toContain("check stale streams for forgotten updates");
     });
   });

@@ -4,18 +4,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { claimGuard, GUARD_SECONDS, HEARTBEAT_SECONDS, SessionLeases, TTL_SECONDS } from "./stream-lease.ts";
 
 import type { LeaseRecord } from "./stream-lease.ts";
 
-const roots: string[] = [];
-const script = resolve(import.meta.dirname, "..", "state-lease");
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
 
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) } satisfies Partial<typeof import("node:fs")>;
 });
+
+const script = resolve(import.meta.dirname, "..", "state-lease");
+const NOW = new Date("2026-12-14T10:00:00Z");
+const EPOCH = NOW.getTime() / 1000;
 
 /**
  * a work directory in a scratch root
@@ -24,7 +27,7 @@ afterEach(() => {
 function workDirectory(): string {
   const root = mkdtempSync(join(tmpdir(), "stream-lease-"));
 
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "demo"));
 
   return join(root, "demo");
@@ -37,10 +40,10 @@ function workDirectory(): string {
  * @param args further arguments
  * @returns the exit code and the parsed reply
  */
-function cli(work: string, verb: string, ...args: string[]): { readonly code: number; readonly reply: Record<string, any> } {
+function cli(work: string, verb: string, ...args: string[]): { readonly code: number; readonly reply: { readonly status: string; readonly token?: string } } {
   const done = spawnSync("/bin/bash", [script, verb, "--work-dir", work, ...args], { encoding: "utf8", env: { ...process.env, ESSENTIAL_LEASE_TOKEN: "" } });
 
-  return { code: done.status ?? 1, reply: JSON.parse(done.stdout) as Record<string, any> };
+  return { code: done.status ?? 1, reply: JSON.parse(done.stdout) as { status: string; token?: string } };
 }
 
 /**
@@ -48,8 +51,8 @@ function cli(work: string, verb: string, ...args: string[]): { readonly code: nu
  * @param work the work directory
  * @returns the parsed record
  */
-function record(work: string): Record<string, any> {
-  return JSON.parse(readFileSync(join(work, "lease.json"), "utf8")) as Record<string, any>;
+function record(work: string): LeaseRecord {
+  return JSON.parse(readFileSync(join(work, "lease.json"), "utf8")) as LeaseRecord;
 }
 
 /**
@@ -69,10 +72,7 @@ function deadPid(): number {
   return Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
 }
 
-const NOW = new Date("2026-12-14T10:00:00Z");
-const EPOCH = NOW.getTime() / 1000;
-
-describe("class:SessionLeases one implementation", () => {
+describe("cl:SessionLeases one implementation", () => {
   it("should keep every field on renew, state_revision and fields it does not know included", () => {
     const work = workDirectory();
     const leases = new SessionLeases("s1", "pm", () => NOW);
@@ -94,11 +94,11 @@ describe("class:SessionLeases one implementation", () => {
 
     const tool = new SessionLeases("s1", "pm");
 
-    tool.adopt("demo", made.reply.token);
+    tool.adopt("demo", made.reply.token as string);
 
     expect(tool.renew(work, "demo").status).toBe("held");
     expect(record(work)).toMatchObject({ state_revision: 4, owner_session: "s1" });
-    expect(cli(work, "heartbeat", "--token", made.reply.token).reply.status).toBe("renewed");
+    expect(cli(work, "heartbeat", "--token", made.reply.token as string).reply.status).toBe("renewed");
 
     const other = workDirectory();
     const fresh = new SessionLeases("s2", "pm");
@@ -129,7 +129,7 @@ describe("class:SessionLeases one implementation", () => {
 
     writer.adopt("demo", owner.reveal("demo") as string);
 
-    const kept = writer.keep(work, "demo", record(work) as LeaseRecord);
+    const kept = writer.keep(work, "demo", record(work));
 
     expect(kept).toMatchObject({ status: "held", acquired: false, record: { heartbeat_epoch: renews ? at : EPOCH } });
     expect(record(work)).toMatchObject({ heartbeat_epoch: renews ? at : EPOCH, expires_at_epoch: renews ? at + ttl : EPOCH + granted });
@@ -199,7 +199,7 @@ describe("class:SessionLeases one implementation", () => {
   });
 });
 
-describe("class:SessionLeases corrupt lease.json", () => {
+describe("cl:SessionLeases corrupt lease.json", () => {
   const corrupt = (work: string, ageSeconds: number): void => {
     writeFileSync(join(work, "lease.json"), "{ not json");
     utimesSync(join(work, "lease.json"), EPOCH - ageSeconds, EPOCH - ageSeconds);
@@ -245,7 +245,7 @@ describe("class:SessionLeases corrupt lease.json", () => {
   });
 });
 
-describe("class:SessionLeases restart reclaim", () => {
+describe("cl:SessionLeases restart reclaim", () => {
   /**
    * a live lease of session s1 that its holder's restart has orphaned
    * @param changes fields to set on the file
@@ -348,8 +348,8 @@ describe("class:SessionLeases restart reclaim", () => {
   });
 });
 
-describe("class:SessionLeases guard discipline", () => {
-  it("should report busy at once from the tool and leave the lease untouched", () => {
+describe("cl:SessionLeases guard discipline", () => {
+  it("should report busy from the tool after one try at the guard, and leave the lease untouched", () => {
     const work = workDirectory();
     const leases = new SessionLeases("s1", "pm", undefined, TTL_SECONDS, true);
 
@@ -357,11 +357,11 @@ describe("class:SessionLeases guard discipline", () => {
 
     const before = readFileSync(join(work, "lease.json"), "utf8");
     const guard = claimGuard(join(work, ".lease.takeover"));
-    const started = Date.now();
+    const written = vi.mocked(writeFileSync).mock.calls.length;
 
     expect(leases.renew(work, "demo").status).toBe("busy");
     expect(leases.release(work, "demo").status).toBe("busy");
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(vi.mocked(writeFileSync).mock.calls.slice(written).map(([path]) => path)).toEqual(Array(2).fill(join(work, ".lease.takeover")));
     expect(readFileSync(join(work, "lease.json"), "utf8")).toBe(before);
 
     guard?.release();
@@ -421,7 +421,7 @@ describe("class:SessionLeases guard discipline", () => {
     expect(cli(work, "heartbeat", "--token", token, "--session", "s1").code).toBe(0);
   });
 
-  it("should exit 4 for a heartbeat or release on a lease that lapsed or is gone, and 5 for a lease it does not hold", () => {
+  it("should exit 5 for a heartbeat or release of a lease it does not hold, and 4 for a heartbeat on one that lapsed", () => {
     const work = workDirectory();
     const token = cli(work, "acquire", "--capability", "pm", "--session", "s1").reply.token as string;
 

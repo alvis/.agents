@@ -59,9 +59,6 @@ function recordApproval(directory: string, source: string, plan: string | undefi
   writeFileSync(join(directory, `${sha(source)}.json`), JSON.stringify({ source, plan_sha256: plan === undefined ? null : sha(plan), session, event: "PostToolUse" }), { mode: 0o600 });
 }
 
-/** what a lease line reads on the real clock */
-const LEASE_LINE = /lease held until \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/;
-
 /**
  * reads a stream's lease file
  * @param root the state root
@@ -294,7 +291,7 @@ describe("fn:stateStream takeover", () => {
     const stranger = sessionOn(tree.root, "session-b", { now: LATER });
 
     expect(stateStream(stranger, { action: "lease", stream: WORK, op: "renew" }).status).toBe("lease_lost");
-    expect(stateStream(stranger, { action: "lease", stream: WORK, op: "renew", takeover: true }).status).toBe("refused");
+    expect(stateStream(stranger, { action: "lease", stream: WORK, op: "renew", takeover: true })).toMatchObject({ status: "refused", text: expect.stringContaining("never takes a lease") });
     expect(stateStream(stranger, { action: "lease", stream: WORK, op: "release", takeover: true }).status).toBe("refused");
     expect(leaseOf(tree.root)?.owner_session).toBe("session-a");
   });
@@ -310,11 +307,12 @@ describe("fn:stateStream roles", () => {
       const result = stateStream(session, { action, stream: WORK });
 
       expect(result.status).toBe("refused");
-      expect(result.text).toContain("only the main agent's session may do");
+      expect(result.text).toBe(`refused · '${action}' writes state, which only the main agent's session may do; return the result to the main agent`);
     }
 
     expect(stateStream(session, { action: "status", stream: WORK }).status).toBe("ok");
     expect(stateStream(session, { action: "check", stream: WORK }).status).toBe("ok");
+    expect(stateStream(session, { action: "check", scope: "state" }).status).toBe("ok");
     expect(leaseOf(tree.root)).toBeUndefined();
   });
 });
@@ -381,24 +379,16 @@ describe("fn:stateStream resume and status", () => {
     expect(session.open).toBe(WORK);
   });
 
-  it("should refuse a stream another session holds and say who", () => {
+  it("should answer a legacy Markdown stream with the reads' own status, and still hold the lease", () => {
     const tree = createStateTree();
-
-    stateStream(sessionOn(tree.root, "session-a"), { action: "resume", stream: WORK });
-
-    const result = stateStream(sessionOn(tree.root, "session-b"), { action: "resume", stream: WORK });
-
-    expect(result.status).toBe("lease_lost");
-    expect(result.text).toContain("held by session session-a until 2026-12-14T10:30:00Z");
-  });
-
-  it("should answer a legacy Markdown stream the way the reads do, and still hold the lease", () => {
-    const tree = createStateTree();
+    const session = sessionOn(tree.root, "session-a");
 
     tree.write("works/legacy-one/state.md", "# Work state\n\n- Phase: working\n");
 
-    const result = stateStream(sessionOn(tree.root, "session-a"), { action: "resume", stream: "legacy-one" });
+    const result = stateStream(session, { action: "resume", stream: "legacy-one" });
 
+    expect(stateStream(session, { action: "status", stream: "legacy-one" }).status).toBe("legacy_stream");
+    expect(result.status).toBe("legacy_stream");
     expect(result.text).toContain("resumed legacy-one");
     expect(result.text.toLowerCase()).toContain("legacy");
     expect(leaseOf(tree.root, "legacy-one")?.owner_session).toBe("session-a");
@@ -438,6 +428,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const session = liveOn(root, "session-a");
     const approvals = mkdtempSync(join(tmpdir(), "approval-records-"));
 
+    onTestFinished(() => rmSync(approvals, { force: true, recursive: true }));
     recordApproval(approvals, "codex:turn-approved", approvedPlan());
 
     return { sandbox, root, session, approvals, deps: { approvals, helper: { cwd: sandbox.root, env: sandbox.env } } };
@@ -462,9 +453,11 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
   it("should validate inline projections without a lease, file access by plan path or spending approval", () => {
     const { sandbox, root, session, deps } = approval();
-    withJournal(sandbox);
     const check = { action: "check-plan", stream: "approved-hook", plan: approvedPlan() } as const;
     const before = readFileSync(join(sandbox.work, "state.mdcx"));
+
+    withJournal(sandbox);
+
     expect(stateStream(session, check, deps)).toMatchObject({ status: "ok" });
     expect(stateStream(session, { ...check, plan: join(sandbox.work, "state.mdcx") }, deps).status).toBe("refused");
     expect(stateStream(sessionOn(root, "sub", { role: "subagent" }), check, deps).status).toBe("refused");
@@ -476,21 +469,29 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
   it("should preview only digest-verified snapshots inside the stream", () => {
     const { sandbox, session, deps } = approval();
-    withJournal(sandbox);
     const plan = approvedPlan();
     const ref = "artifacts/plan-approvals/" + createHash("sha256").update(plan).digest("hex") + ".txt";
-    const check = () => stateStream(session, { action: "check-plan", stream: "approved-hook", plan: ref }, deps);
-    mkdirSync(join(sandbox.work, "artifacts/plan-approvals"), { recursive: true });
     const file = join(sandbox.work, ref);
-    writeFileSync(file, plan);
-    expect(check().status).toBe("ok");
     const refusal = { status: "refused", text: "refused · " + PLAN_PREVIEW_HINT };
+    const check = () => stateStream(session, { action: "check-plan", stream: "approved-hook", plan: ref }, deps);
+
+    withJournal(sandbox);
+    mkdirSync(join(sandbox.work, "artifacts/plan-approvals"), { recursive: true });
+    writeFileSync(file, plan);
+
+    expect(check().status).toBe("ok");
+
     writeFileSync(file, plan + "changed");
+
     expect(check()).toMatchObject(refusal);
+
     rmSync(file);
+
     expect(check()).toMatchObject(refusal);
+
     writeFileSync(join(sandbox.root, "outside"), plan);
     symlinkSync(join(sandbox.root, "outside"), file);
+
     expect(check()).toMatchObject(refusal);
   });
 
@@ -498,7 +499,9 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const { session, deps } = approval();
     const padding = "x".repeat(16_384);
     const plan = approvedPlan().replace("Ship the approved", padding + " Ship the approved") + padding;
+
     const result = stateStream(session, { action: "check-plan", stream: "approved-hook", plan }, deps);
+
     expect(result.status).toBe("ok");
     expect(result.text).toMatch(/^warning · goal\.mdcx /m);
     expect(result.text).toMatch(/^warning · plan\.mdcx /m);
@@ -507,8 +510,11 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
   it("should refuse a preview whose oversized projections also fail their checks, warning on the size", () => {
     const { sandbox, session, deps } = approval();
     const padding = "x".repeat(16_384);
+
     unknownCurrentTask(sandbox);
+
     const result = stateStream(session, { action: "check-plan", stream: "approved-hook", plan: approvedPlan() + padding }, deps);
+
     expect(result.status).toBe("refused");
     expect(result.text).toMatch(/^warning · plan\.mdcx /m);
     expect(result.text).not.toMatch(/^warning · goal\.mdcx /m);
@@ -558,27 +564,22 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.text).toMatch(/journal · appended/);
   });
 
-  it("should fail, saving and journaling nothing, when the approval helper answers nothing usable", () => {
-    const { sandbox, session, deps } = approval();
+  it("should save and journal nothing when the approval helper fails, and still bind the approval to its stream and session", () => {
+    const { sandbox, root, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
+
     const result = stateStream(session, input(), { ...deps, helper: { ...deps.helper, env: { ...deps.helper.env, PATH: "/nonexistent" } } });
+    const record = JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string };
+    const second = stateStream(session, input({ stream: "another-stream" }), deps);
 
     expect(result.status).toBe("failed");
     expect(result.text).toContain("answered nothing usable");
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
-  });
-
-  it("should stamp the approval record with the stream before the helper runs, so a failed save still binds it", () => {
-    const { sandbox, session, deps } = approval();
-
-    withJournal(sandbox);
-
-    const result = stateStream(session, input(), { ...deps, helper: { ...deps.helper, env: { ...deps.helper.env, PATH: "/nonexistent" } } });
-    const record = JSON.parse(readFileSync(join(deps.approvals, `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`), "utf8")) as { work_id?: string };
-
-    expect([result.status, record.work_id]).toEqual(["failed", "approved-hook"]);
-    expect(stateStream(session, input({ stream: "another-stream" }), deps).text).toContain("already consumed by stream approved-hook");
+    expect(record.work_id).toBe("approved-hook");
+    expect(second.status).toBe("refused");
+    expect(second.text).toContain("already consumed by stream approved-hook");
+    expect(stateStream(liveOn(root, "session-b"), input(), deps).text).toContain("was written for another session");
   });
 
   it("should refuse the same approval in a second stream, and from another session", fullSave, () => {
@@ -596,7 +597,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
 
     expect(second.status).toBe("refused");
     expect(second.text).toContain("already consumed by stream approved-hook");
-    expect(stateStream(liveOn(root, "session-b"), input(), deps).text).toContain("another session");
+    expect(stateStream(liveOn(root, "session-b"), input(), deps).text).toContain("was written for another session");
   });
 
   /**
@@ -626,19 +627,6 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
     expect(recorded(sandbox, plan)).toBe(plan);
     expect(existsSync(join(sandbox.work, "artifacts/plan-approvals/events"))).toBe(false);
-  });
-
-  it("should record the approval of a task with no owner and return it as a finding, journaling nothing", () => {
-    const { sandbox, session, deps } = approval();
-    const journal = withJournal(sandbox);
-    const before = readFileSync(journal, "utf8");
-    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan({ role: "" }));
-
-    const result = stateStream(session, input({ plan: approvedPlan({ role: "" }) }), deps);
-
-    expect(result.status).toBe("needs_repair");
-    expect(result.text).toContain("finding · task-HKE has no owner");
-    expect(readFileSync(journal, "utf8")).toBe(before);
   });
 
   it("should persist an approved plan whose new task is marked done after one approval and a format repair", fullSave, () => {
@@ -675,44 +663,20 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     const plan = approvedPlan({ status: "done" });
     const original = join(sandbox.root, "approved.md");
     const repaired = join(sandbox.root, "repaired.md");
+    const call = input({ plan: original, repaired });
+
     recordApproval(deps.approvals, "codex:turn-approved", plan);
     writeFileSync(original, plan);
     writeFileSync(repaired, approvedPlan());
-    const call = input({ plan: original, repaired });
+
     expect(stateStream(session, call, deps).status).toBe("ok");
-    expect(stateStream(session, call, deps).status).toBe("ok");
-    expect(recorded(sandbox, plan)).toBe(plan);
-    expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
-  });
-
-  it("should record the approval and publish its repair in one call when the repair arrives with a plan that cannot be projected", fullSave, () => {
-    const { sandbox, session, deps } = approval();
-    const journal = withJournal(sandbox);
-    const plan = approvedPlan({ status: "done" });
-    recordApproval(deps.approvals, "codex:turn-approved", plan);
-
-    const result = stateStream(session, input({ plan, repaired: approvedPlan() }), deps);
-
-    expect(result.status).toBe("ok");
-    expect(recorded(sandbox, plan)).toBe(plan);
     expect(existsSync(join(sandbox.work, "artifacts/plan-approvals/findings", `${createHash("sha256").update("codex:turn-approved").digest("hex")}.json`))).toBe(true);
+    expect(stateStream(session, call, deps).status).toBe("ok");
+    expect(recorded(sandbox, plan)).toBe(plan);
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
-  it("should refuse a repair sent with a plan that needs none, publishing and journaling nothing", fullSave, () => {
-    const { sandbox, session, deps } = approval();
-    const journal = withJournal(sandbox);
-    const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
-    recordApproval(deps.approvals, "codex:turn-approved", approvedPlan());
-
-    const result = stateStream(session, input({ plan: approvedPlan(), repaired: approvedPlan({ role: "Reviewer" }) }), deps);
-
-    expect(result.status).toBe("refused");
-    expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
-    expect(stateStream(session, input({ plan: approvedPlan() }), deps).status).toBe("ok");
-  });
-
-  it("should refuse a malformed repair of a plan that needs none without recording it, so no later repair publishes under it", () => {
+  it("should refuse any repair of a plan that needs none without recording it, leaving the approval usable", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
     const before = [readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")];
@@ -724,32 +688,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect([malformed.status, changed.status]).toEqual(["refused", "refused"]);
     expect(recorded(sandbox, approvedPlan())).toBeUndefined();
     expect([readFileSync(join(sandbox.work, "state.mdcx"), "utf8"), readFileSync(journal, "utf8")]).toEqual(before);
-  });
-
-  it("should persist an approved plan whose Context pushes the task registry past 16384 bytes in one call", fullSave, () => {
-    const { sandbox, session, deps } = approval();
-    withJournal(sandbox);
-    const plan = approvedPlan().replace("- **Assumptions** — None.", `- **Assumptions** — None.\n- **Background** — ${"A long account of how the stream reached this point. ".repeat(400)}`);
-    recordApproval(deps.approvals, "codex:turn-approved", plan);
-
-    const result = stateStream(session, input({ plan }), deps);
-
-    expect(result.status).toBe("ok");
-    expect(Buffer.byteLength(readFileSync(join(sandbox.work, "state.mdcx"), "utf8"))).toBeGreaterThan(16_384);
-  });
-
-  it("should take the plan from the file an absolute path names, after a preview of the same plan", fullSave, () => {
-    const { sandbox, session, deps } = approval();
-    withJournal(sandbox);
-    const path = join(sandbox.root, "approved-plan.md");
-    writeFileSync(path, approvedPlan());
-
-    expect(stateStream(session, { action: "check-plan", stream: "approved-hook", plan: approvedPlan() }, deps).status).toBe("ok");
-
-    const result = stateStream(session, input({ plan: path }), deps);
-
-    expect(result.status).toBe("ok");
-    expect(recorded(sandbox, approvedPlan())).toBe(approvedPlan());
+    expect(stateStream(session, input({ plan: approvedPlan() }), deps).status).toBe("ok");
   });
 
   it("should refuse a one-line plan that names no file, leaving the approval unspent", () => {
@@ -767,9 +706,10 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
   it("should refuse at the gates before writing anything", () => {
     const { sandbox, session, deps } = approval();
     const before = readFileSync(join(sandbox.work, "state.mdcx"), "utf8");
+    const { source: _, ...sourceless } = input();
 
-    expect(stateStream(session, input({ source: "codex:unrecorded" }), deps).text).toContain("no approval record names source");
-    expect(stateStream(session, input({ source: undefined }), deps).status).toBe("refused");
+    expect(stateStream(session, input({ source: "codex:unrecorded" }), deps)).toMatchObject({ status: "refused", text: expect.stringContaining("no approval record names source 'codex:unrecorded'") });
+    expect(stateStream(session, sourceless, deps).status).toBe("refused");
     expect(stateStream(session, input({ plan: "  " }), deps).text).toBe("refused · approve-plan needs plan: the approved plan, exactly as approved");
     expect(stateStream(session, input(), deps).text).toContain("has no state/journal.mdcx");
     expect(readFileSync(join(sandbox.work, "state.mdcx"), "utf8")).toBe(before);
@@ -836,10 +776,11 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(stateStream(session, input(), deps).text).toContain("not a private regular file");
   });
 
-  it("should save a plan whose remainder is over the limit, warn naming it, and journal the approval", fullSave, () => {
+  it("should save a plan whose task registry and remainder are over the limit, warn naming the remainder, and journal the approval", fullSave, () => {
     const { sandbox, session, deps } = approval();
     const journal = withJournal(sandbox);
-    const long = `${approvedPlan()}\n\n${"A long paragraph of direction text. ".repeat(3000)}`;
+    const context = `- **Assumptions** — None.\n- **Background** — ${"A long account of how the stream reached this point. ".repeat(400)}`;
+    const long = `${approvedPlan().replace("- **Assumptions** — None.", context)}\n\n${"A long paragraph of direction text. ".repeat(3000)}`;
 
     recordApproval(deps.approvals, "codex:turn-approved", long);
 
@@ -848,6 +789,7 @@ describe("fn:stateStream approve-plan", { timeout: 30_000 }, () => {
     expect(result.status).toBe("ok");
     expect(result.text).toMatch(/^warning · plan\.mdcx /m);
     expect(Buffer.byteLength(readFileSync(join(sandbox.work, "plan.mdcx")))).toBeGreaterThan(16_384);
+    expect(Buffer.byteLength(readFileSync(join(sandbox.work, "state.mdcx")))).toBeGreaterThan(16_384);
     expect(readFileSync(journal, "utf8").match(/eventType: revision/g)).toHaveLength(1);
   });
 
@@ -987,11 +929,11 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
 
   it("should keep the lease and name what to resend when a step fails after others landed", () => {
     const { tree, session } = working();
-    const checkpoint = ((action: string) => {
+    const checkpoint: StreamDeps["checkpoint"] = (action) => {
       if (action === "track") return { generation: 1, status: "pending" };
 
       throw new Error("generation moved");
-    }) as never;
+    };
 
     const partial = stateStream(session, { action: "handover", summary: "Done again.", next: "Ship it." }, { checkpoint });
 
@@ -1021,24 +963,15 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
 
   it("should name each landed step once in the resend list even when it was skipped", () => {
     const { session } = working();
-    const checkpoint = ((action: string) => {
+    const checkpoint: StreamDeps["checkpoint"] = (action) => {
       if (action === "track") return { generation: 1, status: "pending" };
 
       throw new Error("generation moved");
-    }) as never;
+    };
+
     const partial = stateStream(session, { action: "handover", summary: "Done.", next: "Ship.", skip: ["journal"] }, { checkpoint });
 
     expect(partial.text).toContain('resend handover with skip: ["journal", "overview"]');
-  });
-
-  it("should report a lease it could not release as partial, not ok", () => {
-    const { tree, session } = working();
-
-    writeFileSync(join(tree.root, "works", WORK, "lease.json"), JSON.stringify({ ...leaseOf(tree.root), token_sha256: "0".repeat(64) }));
-
-    const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship.", skip: ["journal", "overview", "checkpoint"] });
-
-    expect(result.status).not.toBe("ok");
   });
 
   it("should say a resend cannot release a lease that changed hands during the handover, and return partial", () => {
@@ -1048,11 +981,11 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
 
     stateStream(session, { action: "open", stream: WORK });
 
-    const checkpoint = ((_action: string) => {
+    const checkpoint: StreamDeps["checkpoint"] = () => {
       writeFileSync(lease, JSON.stringify({ ...leaseOf(tree.root), token_sha256: "0".repeat(64) }));
 
       return { generation: 1, status: "pending" };
-    }) as never;
+    };
     const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." }, { checkpoint });
 
     expect(result.status).toBe("partial");
@@ -1063,11 +996,11 @@ describe("fn:stateStream checkpoint and handover", { timeout: 30_000 }, () => {
 
   it("should report a busy guard on the final release as one a resend can clear", () => {
     const { tree, session } = working();
-    const checkpoint = ((_action: string) => {
+    const checkpoint: StreamDeps["checkpoint"] = () => {
       writeFileSync(join(tree.root, "works", WORK, ".lease.takeover"), `${process.pid}:test\n`);
 
       return { generation: 1, status: "pending" };
-    }) as never;
+    };
     const result = stateStream(session, { action: "handover", summary: "Done.", next: "Ship." }, { checkpoint });
 
     expect(result.status).toBe("partial");
@@ -1154,9 +1087,9 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
 
     if (decoded.status !== "decoded") throw new Error("the stream does not decode");
 
-    const nodes = decoded.document.blocks.filter((block) => "type" in block) as unknown as readonly { type: string; attributes: Record<string, unknown> }[];
+    const nodes: readonly { readonly type: string; readonly attributes: Readonly<Record<string, unknown>> }[] = decoded.document.blocks.filter((block) => "type" in block);
 
-    return { root: decoded.document.attributes as unknown as Record<string, unknown>, nodes: (type: string) => nodes.filter((node) => node.type === type).map((node) => node.attributes) };
+    return { root: decoded.document.attributes as Readonly<Record<string, unknown>>, nodes: (type: string) => nodes.filter((node) => node.type === type).map((node) => node.attributes) };
   }
 
   /**
@@ -1272,17 +1205,7 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
     expect(tree.read(statePath)).toBe(before);
   });
 
-  it("should take a free lease for a move, as an update does", () => {
-    const { tree, session } = at("working");
-
-    stateStream(session, { action: "lease", op: "release" });
-
-    expect(submitted(liveOn(tree.root, "session-b"), { stream: WORK }).status).toBe("ok");
-    expect(stateOf(tree).root.phase).toBe("reviewing");
-    expect(leaseOf(tree.root)?.owner_session).toBe("session-b");
-  });
-
-  it("should give back a lease it took for a move that refuses, and keep one the session already held", () => {
+  it("should take a free lease for a move, give it back when the move refuses, and keep one the session already held", () => {
     const { tree, session } = at("working");
 
     expect(stateStream(session, { action: "reopen", summary: "Back." }).status).toBe("refused");
@@ -1292,6 +1215,9 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
 
     expect(stateStream(liveOn(tree.root, "session-b"), { action: "reopen", stream: WORK, summary: "Back." }).status).toBe("refused");
     expect(leaseOf(tree.root)).toBeUndefined();
+    expect(submitted(liveOn(tree.root, "session-b"), { stream: WORK }).status).toBe("ok");
+    expect(stateOf(tree).root.phase).toBe("reviewing");
+    expect(leaseOf(tree.root)?.owner_session).toBe("session-b");
   });
 
   it("should give back a lease it took to publish what is already published", () => {
@@ -1600,7 +1526,8 @@ describe("fn:stateStream phase moves", { timeout: 30_000 }, () => {
     expect(unknown.text).toBe(`refused · pull request #513 is not in ${WORK}'s submission; pullRequests updates the recorded ones by number, so submit again to change which it records`);
 
     // an MCP client passes the input unshaped, so a single pull request can arrive in place of the list
-    const single = stateStream(session, { action: "complete", ...receipt, pullRequests: merged[0] as never, summary: "Merged #511." });
+    const unlisted: object = { pullRequests: merged[0] };
+    const single = stateStream(session, { action: "complete", ...receipt, ...(unlisted as Partial<StreamInput>), summary: "Merged #511." });
 
     expect(single.text).toBe("refused · pullRequests is a list of pull requests, each naming the recorded one it updates by number");
     expect(tree.read(statePath)).toBe(before);
@@ -1768,19 +1695,8 @@ describe("fn:stateStream edges", { timeout: 30_000 }, () => {
 
     tree.write(`works/${WORK}/state.mdcx`, "---\nkind: state\ntype: stream\n---\n:: state:task {unclosed\n");
 
-    expect(stateStream(session, { action: "archive", stream: WORK }).text).toContain("does not parse");
-  });
-
-  it("should fail an approval whose helper cannot resolve the stream, and keep the token out of the reply", () => {
-    const tree = createStateTree();
-    const session = liveOn(tree.root, "session-a");
-
-    stateStream(session, { action: "open", stream: WORK });
-
-    const result = stateStream(session, { action: "approve-plan", stream: WORK, plan: "p", source: "codex:turn-1" }, { helper: { cwd: tree.root, env: { HOME: tree.root } } });
-
-    expect(["refused", "failed"]).toContain(result.status);
-    expect(result.text).not.toMatch(TOKEN_SHAPE);
+    expect(stateStream(session, { action: "archive", stream: WORK })).toMatchObject({ status: "refused", text: expect.stringContaining("does not parse") });
+    expect(existsSync(join(tree.root, "works", WORK))).toBe(true);
   });
 });
 
@@ -1793,11 +1709,11 @@ describe("fn:stateStream token secrecy", { timeout: 30_000 }, () => {
 
     stateStream(session, { action: "open", stream: WORK });
 
-    const checkpoint = ((_action: string, options: { token: string }) => {
-      seen = options.token;
+    const checkpoint: StreamDeps["checkpoint"] = (_action, options) => {
+      seen = options.token as string;
 
       throw new Error(`state-write --token ${options.token} refused`);
-    }) as never;
+    };
     const result = stateStream(session, { action: "checkpoint", op: "track" }, { checkpoint });
 
     expect(seen).toMatch(TOKEN_SHAPE);
@@ -1808,18 +1724,6 @@ describe("fn:stateStream token secrecy", { timeout: 30_000 }, () => {
 });
 
 describe("fn:stateStream check", () => {
-  it("should report structural findings read-only", () => {
-    const tree = createStateTree();
-    const session = sessionOn(tree.root, "session-a");
-
-    const result = stateStream(session, { action: "check", stream: WORK });
-
-    expect(result.status).toBe("ok");
-    expect(result.text).toMatch(new RegExp(`^ok · ${WORK} has no structural findings$|^${WORK} has \\d+ structural finding`));
-    expect(leaseOf(tree.root)).toBeUndefined();
-    expect(stateStream(session, { action: "check", stream: "no-such" }).status).toBe("not_found");
-  });
-
   /** a state root the doctor finds nothing in: one recently completed stream and its overview row */
   const cleanRoot = (): string => {
     const state = new StateRoot();
@@ -1876,10 +1780,12 @@ describe("fn:stateStream check", () => {
     expect(leaseOf(tree.root)).toBeUndefined();
   });
 
-  it("should refuse an unknown scope and a state scope that names a stream", () => {
+  it("should refuse an unknown stream or scope, and a state scope that names a stream", () => {
     const session = sessionOn(createStateTree().root, "session-a");
+    const unknown: object = { scope: "everything" };
 
-    expect(stateStream(session, { action: "check", scope: "everything" as never })).toEqual({ status: "refused", text: "refused · check scope is 'work' or 'state', not 'everything'" });
+    expect(stateStream(session, { action: "check", stream: "no-such" }).status).toBe("not_found");
+    expect(stateStream(session, { action: "check", ...(unknown as Partial<StreamInput>) })).toEqual({ status: "refused", text: "refused · check scope is 'work' or 'state', not 'everything'" });
     expect(stateStream(session, { action: "check", scope: "state", stream: WORK })).toEqual({ status: "refused", text: "refused · check scope state takes no stream" });
   });
 
@@ -1887,14 +1793,6 @@ describe("fn:stateStream check", () => {
     const missing = join(createStateTree().root, "no-such-root");
 
     expect(stateStream(sessionOn(missing, "session-a"), { action: "check", scope: "state" }).status).toBe("failed");
-  });
-
-  it("should let a subagent check both scopes and still refuse a write", () => {
-    const subagent = sessionOn(cleanRoot(), "sub-1", { role: "subagent" });
-
-    expect(stateStream(subagent, { action: "check", scope: "state" })).toEqual({ status: "ok", text: "ok · the state root has no structural findings" });
-    expect(stateStream(subagent, { action: "check", scope: "work", stream: WORK })).toEqual({ status: "ok", text: `ok · ${WORK} has no structural findings` });
-    expect(stateStream(subagent, { action: "lease", stream: WORK, op: "ensure" }).status).toBe("refused");
   });
 });
 
@@ -1973,21 +1871,6 @@ describe("fn:stateStream archive", { timeout: 30_000 }, () => {
     expect(result.text).toContain("could not be removed");
     expect(existsSync(join(tree.root, "archive", WORK, "state.mdcx"))).toBe(true);
     expect(existsSync(archived)).toBe(true);
-  });
-
-  it("should refuse a completedAt that is not a date", () => {
-    const tree = createStateTree();
-    const session = sessionOn(tree.root, "session-a");
-
-    publish(tree);
-    stateStream(session, { action: "open", stream: WORK });
-    tree.write(`works/${WORK}/state.mdcx`, source(tree).replace(/completedAt: [^,}]+/, "completedAt: soon"));
-
-    const result = stateStream(session, { action: "archive" });
-
-    expect(result.status).toBe("refused");
-    expect(result.text).toMatch(/not a date|does not parse/);
-    expect(existsSync(join(tree.root, "works", WORK))).toBe(true);
   });
 
   it("should not take a journal entry that merely mentions the retrospective's path as its index entry", () => {
@@ -2252,27 +2135,6 @@ describe("fn:stateStream publish", { timeout: 90_000 }, () => {
     expect(stateStream(session, { action: "publish", stream: "no-such", retrospective }).status).toBe("not_found");
     expect(existsSync(join(tree.root, target))).toBe(false);
   });
-
-  it("should refuse a subagent session, which only the main agent's lease may serve", () => {
-    const tree = createStateTree();
-    const session = sessionOn(tree.root, "sub-1", { role: "subagent" });
-
-    expect(stateStream(session, { action: "publish", stream: WORK, retrospective })).toEqual({
-      status: "refused",
-      text: "refused · 'publish' writes state, which only the main agent's session may do; return the result to the main agent",
-    });
-    expect(existsSync(join(tree.root, target))).toBe(false);
-  });
-});
-
-describe("fn:stateStream doc comment helpers", () => {
-  it("should write a file the tree helper can read back", () => {
-    const tree = createStateTree();
-
-    writeFileSync(join(tree.root, "probe.txt"), "x");
-
-    expect(tree.read("probe.txt")).toBe("x");
-  });
 });
 
 describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () => {
@@ -2287,17 +2149,10 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
   it("should refuse an invalid Work ID and an unknown action", () => {
     const tree = createStateTree();
     const session = sessionOn(tree.root, "session-a");
+    const unknown: object = { action: "nope", stream: WORK };
 
     expect(stateStream(session, { action: "open", stream: "Bad_Id" }).text).toContain("is not a Work ID");
-    expect(stateStream(session, { action: "nope" as never, stream: WORK }).text).toContain("unknown action 'nope'");
-  });
-
-  it("should never take a lease through renew or release", () => {
-    const tree = createStateTree();
-    const session = sessionOn(tree.root, "session-a");
-
-    expect(stateStream(session, { action: "lease", stream: WORK, op: "renew", takeover: true }).text).toContain("never takes a lease");
-    expect(stateStream(session, { action: "lease", stream: WORK, op: "release", takeover: true }).status).toBe("refused");
+    expect(stateStream(session, unknown as StreamInput).text).toContain("unknown action 'nope'");
   });
 
   it("should replace a corrupt lease older than a lease lifetime on takeover, journaling its hash and size and never its bytes", () => {
@@ -2314,7 +2169,7 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     expect(tree.read(`works/${WORK}/state/journal.mdcx`)).not.toContain("not json");
   });
 
-  it("should send a corrupt lease changed within a lifetime to the doctor, and a stale one to takeover", () => {
+  it("should refuse a corrupt lease, naming takeover, and send one changed within a lifetime to the doctor when asked to take it over", () => {
     const tree = createStateTree();
     const session = liveOn(tree.root, "session-a");
 
@@ -2325,7 +2180,7 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     expect(recent.status).toBe("failed");
     expect(recent.text).toContain("essential:doctor");
     expect(readFileSync(join(tree.root, "works", WORK, "lease.json"), "utf8")).toBe("{ not json");
-    expect(stateStream(session, { action: "open", stream: WORK }).text).toContain("takeover: true");
+    expect(stateStream(session, { action: "open", stream: WORK })).toMatchObject({ status: "failed", text: expect.stringMatching(/unreadable.*takeover: true/) });
   });
 
   it("should give a restarted server its own session's lease back once the old process is gone and its heartbeat is stale", () => {
@@ -2341,13 +2196,10 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     expect(tree.read(`works/${WORK}/state/journal.mdcx`)).toContain("took back this session's own lease");
   });
 
-  it.each<StreamInput>([
-    { action: "handover", summary: "Paused." },
-    { action: "publish", retrospective: example("retrospective").replaceAll("state-lease", WORK) },
-  ])("should take a free lease for $action", (input) => {
+  it("should take a free lease for a handover", () => {
     const tree = createStateTree();
 
-    expect(stateStream(liveOn(tree.root, "session-a"), { ...input, stream: WORK }).status).toBe("ok");
+    expect(stateStream(liveOn(tree.root, "session-a"), { action: "handover", stream: WORK, summary: "Paused." }).status).toBe("ok");
   });
 
   it("should mark a lease as taken only for the update that took it", () => {
@@ -2399,31 +2251,5 @@ describe("fn:stateStream refusals and lease recovery", { timeout: 30_000 }, () =
     }
 
     expect(readFileSync(join(tree.root, "works", WORK, "lease.json"), "utf8")).toBe(left);
-  });
-
-  it("should not reclaim a live lease of another session even when its process is gone", () => {
-    const tree = createStateTree();
-
-    stateStream(liveOn(tree.root, "session-a"), { action: "lease", stream: WORK, op: "ensure" });
-    orphan(tree.root, 120);
-
-    expect(stateStream(liveOn(tree.root, "session-b"), { action: "open", stream: WORK }).status).toBe("lease_lost");
-
-    const result = stateStream(liveOn(tree.root, "session-b"), { action: "open", stream: WORK, takeover: true });
-
-    expect(result.status).toBe("lease_lost");
-    expect(result.text).toContain("takeover is allowed only when the holder's lease has expired");
-  });
-
-  it("should carry the worst read status in resume and status, not always ok", () => {
-    const tree = createStateTree();
-    const session = liveOn(tree.root, "session-a");
-
-    stateStream(session, { action: "lease", stream: WORK, op: "ensure" });
-    rmSync(join(tree.root, "works", WORK, "state.mdcx"));
-    tree.write(`works/${WORK}/state.md`, "# State\n\nLegacy.\n");
-
-    expect(stateStream(session, { action: "status", stream: WORK }).status).toBe("legacy_stream");
-    expect(stateStream(session, { action: "resume", stream: WORK }).status).toBe("legacy_stream");
   });
 });

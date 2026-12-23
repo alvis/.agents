@@ -3,17 +3,12 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { LOCK_STALE_MS, consumeApproval, stillStale } from "./approval-record.ts";
 
-const directories: string[] = [];
 const source = "codex:turn-approved";
 const name = `${createHash("sha256").update(source).digest("hex")}.json`;
-
-afterEach(() => {
-  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
-});
 
 /**
  * a records directory holding one unconsumed approval record
@@ -22,7 +17,7 @@ afterEach(() => {
 function records(): string {
   const directory = mkdtempSync(join(tmpdir(), "approval-record-"));
 
-  directories.push(directory);
+  onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(join(directory, name), JSON.stringify({ source, plan_sha256: null }), { mode: 0o600 });
 
   return directory;

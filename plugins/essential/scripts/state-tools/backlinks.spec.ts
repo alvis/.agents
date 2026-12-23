@@ -16,8 +16,8 @@ function source(type: string, body: string, front = ""): string {
   return `---\nkind: state\ntype: ${type}\n${front}---\n${body}\n`;
 }
 
-describe("citingNodes", () => {
-  it("lists the nodes that cite a node directly, across documents", () => {
+describe("fn:citingNodes", () => {
+  it("should list the nodes that cite a node directly, across documents", () => {
     const tree = createStateTree();
     const found = citingNodes(openSession(tree.root), [EVIDENCE], 1).nodes;
 
@@ -29,7 +29,7 @@ describe("citingNodes", () => {
     expect(found.every((node) => node.type !== undefined)).toBe(true);
   });
 
-  it("follows citations transitively up to depth, naming a front-matter citation by its document type", () => {
+  it("should follow citations transitively up to depth, naming a front-matter citation by its document type", () => {
     const tree = createStateTree();
     const found = citingNodes(openSession(tree.root), [EVIDENCE], 2).nodes;
     const second = found.filter((node) => node.depth === 2);
@@ -40,7 +40,7 @@ describe("citingNodes", () => {
     expect(citingNodes(openSession(tree.root), [EVIDENCE], 1).nodes.length).toBeLessThan(found.length);
   });
 
-  it("stops at a cycle and never reports a traced node", () => {
+  it("should stop at a cycle and never report a traced node", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -59,7 +59,7 @@ describe("citingNodes", () => {
     ]);
   });
 
-  it("reports a node once for each node it cites", () => {
+  it("should report a node once for each node it cites", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -82,7 +82,7 @@ describe("citingNodes", () => {
     expect(found.map(({ ref, cites }) => `${ref}>${cites}`)).toEqual(["task-C>task-A", "task-C>task-B"]);
   });
 
-  it("separates a ref of the same name in another stream from the traced one", () => {
+  it("should separate a ref of the same name in another stream from the traced one", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -103,7 +103,7 @@ describe("citingNodes", () => {
     expect(own.map((node) => node.ref)).toEqual(["task-own"]);
   });
 
-  it("finds an inline annotation ref and a link in prose that has no ref", () => {
+  it("should find an inline annotation ref and a link in prose that has no ref", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -124,7 +124,7 @@ describe("citingNodes", () => {
     ]);
   });
 
-  it("skips a document that does not parse, names it, and ignores a ref no document writes", () => {
+  it("should skip a document that does not parse, name it, and ignore a ref no document writes", () => {
     const tree = createStateTree();
 
     tree.write(`works/${WORK}/state/journal.mdcx`, "---\nkind: state\ntype: journal\n---\n:: state:event {oops #x ev-contract-tests\n");
@@ -138,7 +138,7 @@ describe("citingNodes", () => {
     expect(citingNodes(session, [EVIDENCE], 0)).toEqual({ nodes: [], unreadable: [] });
   });
 
-  it("counts a bare attribute value such as a journal subject as a citation of a node in the stream's state", () => {
+  it("should count a bare attribute value such as a journal subject as a citation of a node in the stream's state", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -166,7 +166,7 @@ describe("citingNodes", () => {
     ]);
   });
 
-  it("does not count a bare value in an archived or another stream's document as naming this stream", () => {
+  it("should not count a bare value in an archived or another stream's document as naming this stream", () => {
     const tree = createStateTree();
 
     tree.write("works/aa/state.mdcx", source("stream", ":: state:task {status: planned} #task-1"));
@@ -178,7 +178,7 @@ describe("citingNodes", () => {
     ).toEqual(["event-1-1"]);
   });
 
-  it("gives refless citations a key per node, so two paragraphs under one heading stay apart", () => {
+  it("should give refless citations a key per node, so two paragraphs under one heading stay apart", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -191,7 +191,7 @@ describe("citingNodes", () => {
     expect(new Set(found.map((node) => node.key)).size).toBe(2);
   });
 
-  it("ignores a link that leaves the state root", () => {
+  it("should ignore a link that leaves the state root", () => {
     const tree = createStateTree();
 
     tree.write(
@@ -202,7 +202,7 @@ describe("citingNodes", () => {
     expect(citingNodes(openSession(tree.root), [TASK], 1, [`works/${WORK}/state/working.mdcx`]).nodes).toEqual([]);
   });
 
-  it("reads a bare value as the citing document's own node when it holds one, and as the stream's state only otherwise (R2-1)", () => {
+  it("should read a bare value as the citing document's own node when it holds one, and as the stream's state only otherwise (R2-1)", () => {
     const tree = createStateTree();
 
     tree.write("works/aa/state.mdcx", source("stream", ":: state:task {status: planned} #task-1"));
@@ -219,7 +219,7 @@ describe("citingNodes", () => {
     expect(keys("works/aa/legacy/state.mdcx")).toEqual(["works/aa/legacy/state.mdcx#task-2"]);
   });
 
-  it("searches only the documents it is given", () => {
+  it("should search only the documents it is given", () => {
     const tree = createStateTree();
 
     expect(citingNodes(openSession(tree.root), [EVIDENCE], 1, [STATE]).nodes.map((node) => node.ref)).toEqual([
@@ -230,7 +230,7 @@ describe("citingNodes", () => {
 });
 
 describe("document listing", () => {
-  it("lists live and archived streams and every state document of the root", () => {
+  it("should list live and archived streams and every state document of the root", () => {
     const tree = createStateTree();
 
     tree.write("archive/old/state.mdcx", source("stream", ""));

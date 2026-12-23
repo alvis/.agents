@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { defaultQmdRunner } from "./qmd.ts";
 
@@ -56,8 +56,8 @@ function printing(dir: string, name: string, text: string): string {
   return `cat ${path}`;
 }
 
-describe("defaultQmdRunner", () => {
-  it("reads real qmd output and maps a hit to the file it indexes", () => {
+describe("fn:defaultQmdRunner", () => {
+  it("should read real qmd output and map a hit to the file it indexes", () => {
     const { dir, script } = workshop();
     const args = join(dir, "args.txt");
     const runner = defaultQmdRunner({
@@ -80,7 +80,7 @@ describe("defaultQmdRunner", () => {
     expect(asked.join("\n")).toContain('lex: "heartbeat" "lease timing"\nvec: heartbeat lease timing');
   });
 
-  it("reads a quote inside a term as a space, so the lex query stays well formed (F9)", () => {
+  it("should read a quote inside a term as a space, so the lex query stays well formed (F9)", () => {
     const { dir, script } = workshop();
     const args = join(dir, "args.txt");
     const runner = defaultQmdRunner({
@@ -94,7 +94,7 @@ describe("defaultQmdRunner", () => {
     expect(readFileSync(args, "utf8")).toContain('lex: "say  hello  now"\nvec: say "hello" now');
   });
 
-  it("searches lexically while no vectors exist", () => {
+  it("should search lexically while no vectors exist", () => {
     const { dir, script } = workshop();
     const args = join(dir, "args.txt");
     const runner = defaultQmdRunner({
@@ -106,7 +106,7 @@ describe("defaultQmdRunner", () => {
     expect(readFileSync(args, "utf8").split("\n")).toEqual(expect.arrayContaining(["search", "a b"]));
   });
 
-  it("drops a hit outside the state collections, an unreadable address, and keeps a hit without a line", () => {
+  it("should drop a hit outside the state collections, an unreadable address, and keep a hit without a line", () => {
     const { dir, script } = workshop();
     const hits = JSON.stringify([
       { file: "qmd://demo-docs/docs/a.md", line: 1 },
@@ -124,7 +124,7 @@ describe("defaultQmdRunner", () => {
     });
   });
 
-  it("reads a sentence for no results as no hits", () => {
+  it("should read a sentence for no results as no hits", () => {
     const { dir, script } = workshop();
     const runner = defaultQmdRunner({
       qmdIndex: script("qmd-index", printing(dir, "ensure.json", ensured(dir))),
@@ -140,7 +140,7 @@ describe("defaultQmdRunner", () => {
     ["no state collection exists", () => JSON.stringify({ status: "ready", mode: "hybrid", collections: [{ name: "demo-docs", root: "/x" }] }), "qmd has no state collections"],
     ["ensure lists no collections", () => JSON.stringify({ status: "ready", mode: "hybrid" }), "qmd has no state collections"],
     ["ensure prints no JSON", () => "not json", "printed no JSON"],
-  ])("answers unavailable in words when %s", (_name, report, reason) => {
+  ])("should answer unavailable in words when %s", (_name, report, reason) => {
     const { dir, script } = workshop();
     const runner = defaultQmdRunner({
       qmdIndex: script("qmd-index", printing(dir, "ensure.json", report(dir))),
@@ -152,7 +152,7 @@ describe("defaultQmdRunner", () => {
     expect(outcome).toMatchObject({ reason: expect.stringContaining(reason) });
   });
 
-  it("answers unavailable when a command fails, is missing, or prints something else", () => {
+  it("should answer unavailable when a command fails, is missing, or prints something else", () => {
     const { dir, script } = workshop();
     const ready = script("qmd-index", printing(dir, "ensure.json", ensured(dir)));
 
@@ -170,7 +170,17 @@ describe("defaultQmdRunner", () => {
     });
   });
 
-  it("builds with its defaults without running anything", () => {
-    expect(typeof defaultQmdRunner()).toBe("function");
+  it("should by default run the qmd-index beside these scripts and the qmd on PATH", () => {
+    const { dir, script } = workshop();
+    const indexed = join(dir, "indexed.txt");
+    // qmd-index starts through `env bash`, so this stands in for its interpreter and the real script never runs
+    script("bash", `printf '%s\\n' "$@" > ${indexed}\n${printing(dir, "ensure.json", ensured(dir))}`);
+    script("qmd", printing(dir, "hits.json", REAL_QMD_JSON));
+    vi.stubEnv("PATH", `${dir}:${process.env.PATH}`);
+
+    const outcome = defaultQmdRunner()({ terms: ["heartbeat"], limit: 1 });
+
+    expect(outcome).toEqual({ status: "ok", hits: [{ file: join(dir, "state", "works", "demo", "state.mdcx"), line: 12 }] });
+    expect(readFileSync(indexed, "utf8")).toMatch(/\/scripts\/qmd-index\nensure\n$/);
   });
 });

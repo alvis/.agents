@@ -3,39 +3,19 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { LeaseWriter } from "./lease-write.ts";
 import { HEARTBEAT_SECONDS, SessionLeases } from "./stream-lease.ts";
 
-// runs while a new file is staged beside its target, between the writer's check of the old bytes and its replace
-const staging = vi.hoisted(() => ({ hook: undefined as (() => void) | undefined }));
-
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
 
-  return {
-    ...fs,
-    writeFileSync: (...args: Parameters<typeof fs.writeFileSync>): void => {
-      fs.writeFileSync(...args);
-
-      const { hook } = staging;
-
-      if (hook !== undefined && /\/\.notes\.txt\.[0-9a-f]{12}$/.test(String(args[0]))) {
-        staging.hook = undefined;
-        hook();
-      }
-    },
-  };
+  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) } satisfies Partial<typeof import("node:fs")>;
 });
 
-const roots: string[] = [];
-
-afterEach(() => {
-  staging.hook = undefined;
-
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+/** a plain file under the work directory, which no document kind binds */
+const NOTES = { scope: "work", path: "notes.txt" } as const;
 
 /**
  * a stream under a lease this test holds
@@ -47,7 +27,7 @@ function stream(): { readonly work: string; readonly token: string; readonly hea
   const lease = join(work, "lease.json");
   const leases = new SessionLeases("s1", "main");
 
-  roots.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(work, { recursive: true });
   leases.ensure(work, "demo");
 
@@ -63,9 +43,6 @@ function stream(): { readonly work: string; readonly token: string; readonly hea
     },
   };
 }
-
-/** a plain file under the work directory, which no document kind binds */
-const NOTES = { scope: "work", path: "notes.txt" } as const;
 
 /**
  * names bytes as `expected` does
@@ -105,12 +82,14 @@ describe("cl:LeaseWriter", () => {
 
     heartbeat(now - HEARTBEAT_SECONDS);
     writer.write(NOTES, "one");
+
     expect(heartbeat()).toBeGreaterThanOrEqual(now);
 
     // a heartbeat no clock reading of this test can produce shows whether a later write rewrote it
     const fresh = heartbeat(now - 5);
 
     writer.write(NOTES, "two");
+
     expect(heartbeat()).toBe(fresh);
   });
 
@@ -130,9 +109,15 @@ describe("cl:LeaseWriter", () => {
   it("should keep the bytes another writer left between its check and its replace", () => {
     const { work, token } = stream();
     const file = join(work, "notes.txt");
+    const write = vi.mocked(writeFileSync).getMockImplementation() as typeof writeFileSync;
 
     writeFileSync(file, "read");
-    staging.hook = () => writeFileSync(file, "theirs");
+    // the other writer lands once ours is staged beside its target, between the check of the old bytes and the replace
+    vi.mocked(writeFileSync).mockImplementation((path, ...rest) => {
+      write(path, ...rest);
+
+      if (/\/\.notes\.txt\.[0-9a-f]{12}$/.test(String(path))) write(file, "theirs");
+    });
 
     expect(new LeaseWriter({ workDirectory: work, token }).write(NOTES, "ours", { expected: digest("read") })).toEqual({ status: "stale", target: "notes.txt", expected: digest("read"), actual: digest("theirs") });
     expect(readFileSync(file, "utf8")).toBe("theirs");
