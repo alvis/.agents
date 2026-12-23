@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { _collect_page_findings } from "./cli";
 
 describe("page finding collection", () => {
-  it("includes findings from triggered interaction reports", () => {
+  it("should include findings from triggered interaction reports", () => {
     const result = {
       url: "https://example.com",
       viewport_reports: {
@@ -36,13 +36,13 @@ describe("page finding collection", () => {
     };
 
     const findings = _collect_page_findings(result);
-    expect(findings.size).toBe(1);
-    expect(
-      findings.has("contrast\u0000a.mobile-nav-link.mobile-nav-link-active"),
-    ).toBe(true);
+
+    expect([...findings.keys()]).toEqual([
+      "contrast\u0000a.mobile-nav-link.mobile-nav-link-active",
+    ]);
   });
 
-  it("ignores malformed report and issue containers while retaining valid findings", () => {
+  it("should ignore malformed report and issue containers while retaining valid findings", () => {
     const findings = _collect_page_findings({
       viewport_reports: {
         valid: {
@@ -66,7 +66,6 @@ describe("page finding collection", () => {
       triggered_reports: [["bad-shape"], ["valid", null]],
     });
 
-    expect(findings.size).toBe(1);
-    expect(findings.has("valid\u0000.target")).toBe(true);
+    expect([...findings.keys()]).toEqual(["valid\u0000.target"]);
   });
 });

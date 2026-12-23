@@ -1,27 +1,9 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, readFile, stat, writeFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BunFile } from "bun";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const sharpHarness = vi.hoisted(() => {
-  const chain = {
-    resize: vi.fn(),
-    flatten: vi.fn(),
-    toFormat: vi.fn(),
-    toBuffer: vi.fn(),
-  };
-  return { entry: vi.fn(), chain };
-});
-
-vi.mock("sharp@0.34", () => ({ default: sharpHarness.entry }), {
-  virtual: true,
-});
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ImagineError } from "./providers/base";
-import type { Args, ImageProvider } from "./providers/base";
 import {
   _build_output_paths,
   _derive_downscale_path,
@@ -42,39 +24,29 @@ import {
   _slugify,
   _temp_download_context,
 } from "./helpers";
+import { createRoot } from "./test-support";
 
-const roots: string[] = [];
+import type { ImageProvider } from "./providers/base";
 
-function makeRoot(prefix: string): Promise<string> {
-  return mkdtemp(join(tmpdir(), prefix)).then((root) => {
-    roots.push(root);
-    return root;
-  });
-}
-
-afterEach(async () => {
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
+const { chain, sharp } = vi.hoisted(() => {
+  function returnChain(this: unknown) {
+    return this;
+  }
+  const chain = {
+    resize: vi.fn(returnChain),
+    flatten: vi.fn(returnChain),
+    toFormat: vi.fn(returnChain),
+    toBuffer: vi.fn(async () => Uint8Array.from([9, 8])),
+  };
+  return { chain, sharp: vi.fn(() => chain) };
 });
 
-/** stands in for `Bun.file`, whose real reader is a Bun runtime handle. */
-function fakeFile(path: string): BunFile {
-  return new Blob([readFileSync(path)]) as Partial<BunFile> as BunFile;
-}
-
-beforeEach(() => {
-  vi.spyOn(Bun, "sleep").mockResolvedValue(undefined);
-  vi.spyOn(Bun, "file").mockImplementation((path) => fakeFile(String(path)));
-  sharpHarness.chain.resize.mockReturnValue(sharpHarness.chain);
-  sharpHarness.chain.flatten.mockReturnValue(sharpHarness.chain);
-  sharpHarness.chain.toFormat.mockReturnValue(sharpHarness.chain);
-  sharpHarness.chain.toBuffer.mockResolvedValue(Uint8Array.from([9, 8]));
-  sharpHarness.entry.mockReturnValue(sharpHarness.chain);
-});
+vi.mock("sharp@0.34", () => ({ default: sharp }));
 
 describe("output path derivation", () => {
-  it("normalizes formats, slugs, and output paths", async () => {
-    const root = await makeRoot("imagine-helper-");
+  it("should normalize formats, slugs, and output paths", async () => {
+    const root = await createRoot();
+
     expect(_normalize_output_format()).toBe("png");
     expect(_normalize_output_format("JPG")).toBe("jpeg");
     expect(() => _normalize_output_format("bmp")).toThrow(ImagineError);
@@ -90,8 +62,9 @@ describe("output path derivation", () => {
     ]);
   });
 
-  it("builds indexed job outputs and merges only non-null overrides", async () => {
-    const root = await makeRoot("imagine-output-");
+  it("should build indexed job outputs and merge only non-null overrides", async () => {
+    const root = await createRoot();
+
     expect(
       _job_output_paths({
         out_dir: root,
@@ -117,8 +90,8 @@ describe("output path derivation", () => {
 });
 
 describe("JSONL batch job intake", () => {
-  it("normalizes batch job names and JSONL comments", async () => {
-    const root = await makeRoot("imagine-jobs-");
+  it("should normalize batch job names and JSONL comments", async () => {
+    const root = await createRoot();
     const path = join(root, "jobs.jsonl");
     await writeFile(
       path,
@@ -152,7 +125,7 @@ describe("JSONL batch job intake", () => {
     [{ prompt: "ok", images: ["ok", 3] }, "Invalid images for job 8"],
     [{ prompt: "ok", n: 1.5 }, "Invalid n for job 8"],
     [{ prompt: "ok", strength: "0.5" }, "Invalid strength for job 8"],
-  ] as const)("rejects malformed job fields: %j", (job, message) => {
+  ] as const)("should reject malformed job fields: %j", (job, message) => {
     expect(() => _normalize_job(job, 8)).toThrow(message);
   });
 
@@ -166,8 +139,8 @@ describe("JSONL batch job intake", () => {
     },
   );
 
-  it("rejects malformed or empty JSONL input", async () => {
-    const root = await makeRoot("imagine-jsonl-");
+  it("should reject malformed or empty JSONL input", async () => {
+    const root = await createRoot();
     const malformed = join(root, "malformed.jsonl");
     const empty = join(root, "empty.jsonl");
     await writeFile(malformed, '{"prompt":\n');
@@ -180,8 +153,8 @@ describe("JSONL batch job intake", () => {
     expect(() => _read_jobs_jsonl(empty)).toThrow("No jobs found");
   });
 
-  it("rejects invalid object shapes read from JSONL", async () => {
-    const root = await makeRoot("imagine-jsonl-shape-");
+  it("should reject invalid object shapes read from JSONL", async () => {
+    const root = await createRoot();
     const path = join(root, "invalid-shape.jsonl");
     await writeFile(path, '{"prompt":"ok","images":["good",4]}\n');
 
@@ -190,8 +163,8 @@ describe("JSONL batch job intake", () => {
 });
 
 describe("external image acquisition", () => {
-  it("resolves local paths and dry-run URLs without network access", async () => {
-    const root = await makeRoot("imagine-paths-");
+  it("should resolve local paths and dry-run URLs without network access", async () => {
+    const root = await createRoot();
     const image = join(root, "opaque.bin");
     await writeFile(image, Buffer.from([1, 2, 3]));
 
@@ -202,7 +175,7 @@ describe("external image acquisition", () => {
       await _resolve_paths(["https://example.test/image.png"], root, {
         dry_run: true,
       }),
-      // Python's legacy Path(f"<image:{url}>") renders the second slash away.
+      // the legacy Python tool's Path(f"<image:{url}>") renders the second slash away.
     ).toEqual(["<image:https:/example.test/image.png>"]);
     expect(await _resolve_single_path(null, root)).toBeNull();
     await expect(_resolve_paths([join(root, "missing")], root)).rejects.toThrow(
@@ -210,8 +183,8 @@ describe("external image acquisition", () => {
     );
   });
 
-  it("downloads opaque bytes with collision-safe names and cleans temp contexts", async () => {
-    const root = await makeRoot("imagine-download-");
+  it("should download opaque bytes with collision-safe names and clean temp contexts", async () => {
+    const root = await createRoot();
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(
@@ -225,6 +198,7 @@ describe("external image acquisition", () => {
       "https://example.test/photo.png",
       root,
     );
+
     expect(await readFile(first)).toEqual(Buffer.from([7, 8]));
     expect(second).toBe(join(root, "photo_1.png"));
     expect(fetchMock).toHaveBeenCalledWith(
@@ -242,7 +216,7 @@ describe("external image acquisition", () => {
 });
 
 describe("transient failure handling", () => {
-  it("classifies retry metadata and transient failures", () => {
+  it("should classify retry metadata and transient failures", () => {
     expect(_extract_retry_after_seconds({ retry_after: 2.5 })).toBe(2.5);
     expect(_extract_retry_after_seconds({ retry_after_seconds: 0 })).toBe(0);
     expect(_extract_retry_after_seconds(new Error("Retry-After: 4.5"))).toBe(
@@ -256,59 +230,53 @@ describe("transient failure handling", () => {
     expect(_is_transient_error(new Error("invalid prompt"))).toBe(false);
   });
 
-  it("retries transient provider failures in order and stops on permanent errors", async () => {
-    const calls: string[] = [];
+  it("should retry a transient provider failure until the provider succeeds", async () => {
     const provider = {
       async_generate: vi
         .fn<ImageProvider["async_generate"]>()
-        .mockImplementationOnce(async () => {
-          calls.push("first");
-          throw Object.assign(new Error("rate limit"), { retry_after: 0 });
-        })
-        .mockImplementationOnce(async () => {
-          calls.push("second");
-          return ["opaque-result"];
-        }),
-    } as Pick<ImageProvider, "async_generate">;
+        .mockRejectedValueOnce(
+          Object.assign(new Error("rate limit"), { retry_after: 0 }),
+        )
+        .mockResolvedValueOnce(["opaque-result"]),
+    } satisfies Partial<ImageProvider>;
 
     await expect(
       _generate_one_with_retries(
-        provider as ImageProvider,
+        provider as Partial<ImageProvider> as ImageProvider,
         "prompt",
-        {} as Args,
+        {},
         {
           attempts: 3,
           job_label: "[job 1/1]",
         },
       ),
     ).resolves.toEqual(["opaque-result"]);
-    expect(calls).toEqual(["first", "second"]);
+    expect(provider.async_generate).toHaveBeenCalledTimes(2);
   });
 });
 
 describe("sharp-backed image downscaling", () => {
-  it("downscales through the sharp chain with normalized JPEG options", async () => {
+  it("should downscale through the sharp chain with normalized JPEG options", async () => {
     const output = await _downscale_image_bytes(Uint8Array.from([1]), {
       max_dim: 32,
       output_format: "jpg",
     });
 
-    expect(output).toBeInstanceOf(Uint8Array);
-    expect(output.byteLength).toBe(2);
-    expect(sharpHarness.entry).toHaveBeenCalledWith(expect.any(Uint8Array));
-    expect(sharpHarness.chain.resize).toHaveBeenCalledWith({
+    expect(output).toEqual(Uint8Array.from([9, 8]));
+    expect(sharp).toHaveBeenCalledWith(expect.any(Uint8Array));
+    expect(chain.resize).toHaveBeenCalledWith({
       width: 32,
       height: 32,
       fit: "inside",
       withoutEnlargement: true,
     });
-    expect(sharpHarness.chain.flatten).toHaveBeenCalledWith({
+    expect(chain.flatten).toHaveBeenCalledWith({
       background: "#fff",
     });
-    expect(sharpHarness.chain.toFormat).toHaveBeenCalledWith("jpeg");
+    expect(chain.toFormat).toHaveBeenCalledWith("jpeg");
   });
 
-  it("classifies invalid downscale dimensions before invoking sharp", async () => {
+  it("should classify invalid downscale dimensions before invoking sharp", async () => {
     await expect(
       _downscale_image_bytes(Uint8Array.from([1]), {
         max_dim: 0,
@@ -318,12 +286,12 @@ describe("sharp-backed image downscaling", () => {
       name: "ImagineError",
       message: "--downscale-max-dim must be >= 1",
     });
-    expect(sharpHarness.entry).not.toHaveBeenCalled();
+    expect(sharp).not.toHaveBeenCalled();
   });
 
-  it("wraps sharp pipeline failures with the original cause", async () => {
+  it("should wrap sharp pipeline failures with the original cause", async () => {
     const cause = new Error("decoder rejected opaque bytes");
-    sharpHarness.chain.toBuffer.mockRejectedValueOnce(cause);
+    chain.toBuffer.mockRejectedValueOnce(cause);
 
     await expect(
       _downscale_image_bytes(Uint8Array.from([1]), {
@@ -337,9 +305,9 @@ describe("sharp-backed image downscaling", () => {
     });
   });
 
-  it("wraps unexpected sharp constructor failures with their cause", async () => {
+  it("should wrap unexpected sharp constructor failures with their cause", async () => {
     const cause = new TypeError("unexpected sharp failure");
-    sharpHarness.entry.mockImplementationOnce(() => {
+    sharp.mockImplementationOnce(() => {
       throw cause;
     });
 
@@ -357,28 +325,27 @@ describe("sharp-backed image downscaling", () => {
 
   // vi.doMock stays runtime-scoped: a hoisted vi.mock("./sharp-image") would
   // replace the real module for every sibling case in this file.
-  it("surfaces a failed sharp-image acquisition as a controlled ImagineError naming sharp@0.34", async () => {
+  it("should surface a failed sharp-image acquisition as a controlled ImagineError naming sharp@0.34", async () => {
     vi.doMock("./sharp-image", () => {
       throw new Error("Cannot find package 'sharp@0.34'");
     });
-    const pending = _downscale_image_bytes(Uint8Array.from([1]), {
-      max_dim: 32,
-      output_format: "png",
-    });
-    try {
-      await expect(pending).rejects.toBeInstanceOf(ImagineError);
-      // The loader's own failure rides along as `cause`; the runner replaces
-      // factory-thrown errors, so only its presence and type are contractual.
-      await expect(pending).rejects.toMatchObject({
-        name: "ImagineError",
-        exit_code: 1,
-        cause: expect.any(Error),
-      });
-      await expect(pending).rejects.toThrow(/sharp@0\.34/);
-      expect(sharpHarness.entry).not.toHaveBeenCalled();
-    } finally {
+    onTestFinished(() => {
       vi.doUnmock("./sharp-image");
-    }
-  });
+    });
 
+    // the loader's own failure rides along as `cause`; the runner replaces
+    // factory-thrown errors, so only its presence and type are contractual
+    await expect(
+      _downscale_image_bytes(Uint8Array.from([1]), {
+        max_dim: 32,
+        output_format: "png",
+      }),
+    ).rejects.toMatchObject({
+      name: "ImagineError",
+      message: expect.stringContaining("sharp@0.34"),
+      exit_code: 1,
+      cause: expect.any(Error),
+    });
+    expect(sharp).not.toHaveBeenCalled();
+  });
 });

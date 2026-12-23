@@ -1,37 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CliExit, checkAgentBrowser } from "./cli";
+import { checkAgentBrowser } from "./cli";
 
-describe("audit CLI CDP URL plumbing", () => {
-  it("reports a missing agent-browser binary with exit code 2", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let failure: unknown;
-    try {
-      checkAgentBrowser("definitely-not-an-installed-binary");
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(CliExit);
-    expect(failure).toMatchObject({ exitCode: 2 });
+describe("agent-browser preflight", () => {
+  it.each([
+    ["a missing agent-browser binary", "definitely-not-an-installed-binary"],
+    ["a non-zero agent-browser version check", "false"],
+  ])("should report %s with exit code 2", (_case, binary) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(() => checkAgentBrowser(binary)).toThrow(
+      expect.objectContaining({ name: "CliExit", exitCode: 2 }),
+    );
   });
 
-  it("reports a non-zero agent-browser version check with exit code 2", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let failure: unknown;
-    try {
-      checkAgentBrowser("false");
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure).toBeInstanceOf(CliExit);
-    expect(failure).toMatchObject({ exitCode: 2 });
-  });
+  it("should pass a successful agent-browser version check", () => {
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
 
-  it("passes a successful agent-browser version check", () => {
-    const stderr = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-    expect(() => checkAgentBrowser("true")).not.toThrow();
+    checkAgentBrowser("true");
+
     expect(stderr).not.toHaveBeenCalled();
   });
 });

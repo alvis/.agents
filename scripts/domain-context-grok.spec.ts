@@ -14,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { GROK_DELIVERY } from "../plugins/essential/scripts/domain-context.ts";
 import { nativeDeliveryCommand } from "./harness_contract.ts";
@@ -39,13 +39,7 @@ interface Reply {
   };
 }
 
-const sandboxes: string[] = [];
 const contextPath = /(\/\S+\.md)/;
-
-afterEach(() => {
-  for (const root of sandboxes.splice(0))
-    rmSync(root, { recursive: true, force: true });
-});
 
 const INLINE_REASON =
   "Your installed plugins' instructions for this session arrive with your next tool call; retry this call.";
@@ -303,7 +297,7 @@ describe("Grok context delivery through a file when the context is over the cap"
 
 function createSandbox(discovery: Discovery = "registry", overCap = false): Sandbox {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "grok-delivery-")));
-  sandboxes.push(root);
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const grokHome = join(root, "grok-home");
   const installed = join(grokHome, "installed-plugins");
   const essentialRoot =
@@ -419,7 +413,7 @@ function pointedFile(reply: Reply | undefined): string {
 function deliver(sandbox: Sandbox, session: string): void {
   const call = { ...shellCall(sandbox), session_id: session };
   expect(runDelivery(sandbox, call)?.decision).toBe("deny");
-  expect(runDelivery(sandbox, call)?.hookSpecificOutput?.additionalContext).toBeTruthy();
+  expect(runDelivery(sandbox, call)?.hookSpecificOutput?.additionalContext).toContain("essential-");
   runDelivery(sandbox, call, { event: "PostToolUse" });
 }
 

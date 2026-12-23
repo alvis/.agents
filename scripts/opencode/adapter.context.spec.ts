@@ -282,6 +282,7 @@ describe("opencode adapter context and prompt", () => {
         host.emit({ type: "session.deleted", data: { sessionID: "root" } });
 
         await vi.waitFor(async () => expect([noted, (await requestContext(host, "root")).includes("note for this turn")]).toEqual([true, false]));
+
         expect(host.log().filter((line) => line.level === "error")).toEqual([]);
       });
     });
@@ -300,6 +301,7 @@ describe("opencode adapter context and prompt", () => {
       it("should store the held evidence once the folder is usable again", async () => {
         const { folder, unblock } = blockReceiptFolder();
         const { host } = await domainAdapter(["root"]);
+
         await expect(host.invoke("tool", "execute.before", operation)).rejects.toThrow(marker);
         unblock();
 

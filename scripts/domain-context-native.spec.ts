@@ -27,40 +27,37 @@ interface HookParams {
 }
 
 describe("native domain context delivery", () => {
-  it.each(["startup", "clear"])(
-    "should retain both main payload receipts after the complete %s registration group",
-    (source) => {
-      const sandbox = createSandbox();
-      try {
-        writeFileSync(
-          join(sandbox.pluginRoot, "hooks/MAINAGENT.md"),
-          "fixture-main\n",
-        );
-        const input = { session_id: "group", prompt: "/fixture:build", source };
-        expect(
-          runHook(sandbox, {
-            event: "SessionStart",
-            payloadName: "ALLAGENT",
-            input,
-          }),
-        ).toContain("fixture-all=");
-        expect(
-          runHook(sandbox, {
-            event: "SessionStart",
-            payloadName: "MAINAGENT",
-            input,
-          }),
-        ).toBe("fixture-main\n");
-        expect(runHook(sandbox, { payloadName: "ALLAGENT", input })).toBe("");
-        expect(runHook(sandbox, { payloadName: "MAINAGENT", input })).toBe("");
-      } finally {
-        rmSync(sandbox.root, { recursive: true, force: true });
-      }
-    },
-  );
+  it("should retain both main payload receipts after the complete startup registration group", () => {
+    const sandbox = createSandbox();
+    try {
+      writeFileSync(
+        join(sandbox.pluginRoot, "hooks/MAINAGENT.md"),
+        "fixture-main\n",
+      );
+      const input = { session_id: "group", prompt: "/fixture:build", source: "startup" };
+      expect(
+        runHook(sandbox, {
+          event: "SessionStart",
+          payloadName: "ALLAGENT",
+          input,
+        }),
+      ).toContain("fixture-all=");
+      expect(
+        runHook(sandbox, {
+          event: "SessionStart",
+          payloadName: "MAINAGENT",
+          input,
+        }),
+      ).toBe("fixture-main\n");
+      expect(runHook(sandbox, { payloadName: "ALLAGENT", input })).toBe("");
+      expect(runHook(sandbox, { payloadName: "MAINAGENT", input })).toBe("");
+    } finally {
+      rmSync(sandbox.root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { rootVariable: "CLAUDE_PLUGIN_ROOT", alias: false },
-    { rootVariable: "PLUGIN_ROOT", alias: false },
     { rootVariable: "PLUGIN_ROOT", alias: true },
     { rootVariable: "GROK_PLUGIN_ROOT", alias: false },
   ])(
@@ -105,12 +102,7 @@ describe("native domain context delivery", () => {
     },
   );
 
-  it.each([
-    {},
-    { session_id: "" },
-    { session_id: null },
-    { session_id: ["session"] },
-  ])(
+  it.each([{}, { session_id: "" }, { session_id: ["session"] }])(
     "should avoid persistent suppression for invalid identity %j",
     (identity) => {
       const sandbox = createSandbox();

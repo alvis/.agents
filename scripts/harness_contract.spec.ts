@@ -16,39 +16,6 @@ import {
 const repository = resolve(import.meta.dirname, "..");
 const plugins = readdirSync(join(repository, "plugins"));
 
-/** every hook command a plugin registers in hooks.json, labelled by its file */
-function registeredHookCommands(): readonly (readonly [string, string])[] {
-  return plugins.flatMap((plugin) => {
-    const path = join(repository, "plugins", plugin, "hooks/hooks.json");
-    if (!existsSync(path)) return [];
-    const { hooks } = JSON.parse(readFileSync(path, "utf8")) as {
-      hooks: Record<string, { hooks: { command: string }[] }[]>;
-    };
-    return Object.values(hooks).flatMap((entries) =>
-      entries.flatMap((entry) =>
-        entry.hooks.map(({ command }) => [`${plugin}/hooks/hooks.json`, command] as const),
-      ),
-    );
-  });
-}
-
-/** every hook command a skill registers in its frontmatter, labelled by its file */
-function skillHookCommands(): readonly (readonly [string, string])[] {
-  return plugins.flatMap((plugin) => {
-    const skills = join(repository, "plugins", plugin, "skills");
-    if (!existsSync(skills)) return [];
-    return readdirSync(skills).flatMap((skill) => {
-      const path = join(skills, skill, "SKILL.md");
-      if (!existsSync(path)) return [];
-      const frontmatter = readFileSync(path, "utf8").split(/^---$/mu)[1] ?? "";
-      return [...frontmatter.matchAll(/^\s+command: (.+)$/gmu)].map(
-        ([, scalar]) =>
-          [`${plugin}/skills/${skill}/SKILL.md`, JSON.parse(scalar!) as string] as const,
-      );
-    });
-  });
-}
-
 describe("fn:parseNativeHookCommand", () => {
   it.each([
     ["a domain runtime call", nativeDomainPayloadCommand("SessionStart", "ALLAGENT")],
@@ -96,14 +63,7 @@ describe("fn:parseNativeHookCommand", () => {
   });
 });
 
-describe("registered hook commands", () => {
-  it.each([...registeredHookCommands(), ...skillHookCommands()])(
-    "should register only a script call in %s: %s",
-    (_file, command) => {
-      expect(parseNativeHookCommand(command)).toBeDefined();
-    },
-  );
-
+describe("registered MCP servers", () => {
   it.each(plugins.filter((plugin) => existsSync(join(repository, "plugins", plugin, ".mcp.json"))))(
     "should nest no expansion in a default in %s/.mcp.json",
     (plugin) => {

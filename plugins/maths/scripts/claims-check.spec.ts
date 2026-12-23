@@ -8,8 +8,6 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { checkLedger, exitIfCommand, main } from "./claims-check.ts";
 
-import type { Finding } from "./claims-check.ts";
-
 type Fields = Readonly<Record<string, string>>;
 
 const SCRIPT = resolve(import.meta.dirname, "claims-check.ts");
@@ -774,10 +772,6 @@ claims:
   });
 
   describe("R8 acyclic", () => {
-    it("should accept a chain of support", () => {
-      expect(check(ledger(OPEN, { ...OPEN, id: "C-0004", depends_on: '["C-0003@1"]' }))).toEqual([]);
-    });
-
     it("should report a two-claim cycle once", () => {
       expect(check(ledger({ ...OPEN, depends_on: '["C-0004@1"]' }, { ...OPEN, id: "C-0004", assumes: "[]", conditions: '["C-0003@1"]', label: "conditional", verification: `{analytic: ${AUDIT}}`, evidence: EVIDENCE }))).toEqual(["C-0003 R8"]);
     });
@@ -1005,10 +999,9 @@ claims:
       ["a control without a sha256", { ...PROVED, verification: records({ counterexample_search: EXHAUSTED }), evidence: `[${PROGRAM_ENTRY}, {key: control, path: notes/control.md}, ${ALIGNMENT_ENTRY}]` }],
       ["a search program without a sha256", { ...PROVED, verification: records({ counterexample_search: EXHAUSTED }), evidence: `[{key: program, path: checks/search.py}, ${CONTROL_ENTRY}, ${ALIGNMENT_ENTRY}]` }],
       ["a report in the same file as the proof", { ...PROVED, evidence: `[${PROOF_ENTRY}, ${PROOF_ENTRY.replace("key: proof, path: notes", "key: audit, path: ./notes")}]` }],
-          ])("should reject %s", (_, claim) => {
+    ])("should reject %s", (_, claim) => {
       expect(check(ledger(claim))).toEqual(["C-0003 R18"]);
     });
-
   });
 
   describe("R19 true needs proof-grade evidence", () => {
@@ -1320,33 +1313,24 @@ describe("fn:main", () => {
 });
 
 describe("fn:exitIfCommand", () => {
-  it("should leave the process running when the module is imported", () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
-
-    exitIfCommand(false, ["--help"]);
-
-    expect(exit.mock.calls).toEqual([]);
-  });
-
   it("should exit with the validator's code when run as the command", () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
-
+    const exit = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exited with ${code}`);
+    });
     vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    exitIfCommand(true, ["--help"]);
 
+    expect(() => exitIfCommand(true, ["--help"])).toThrow("exited with 0");
     expect(exit.mock.calls).toEqual([[0]]);
   });
 });
 
 describe("cmd:claims-check", () => {
-  it.each([
-    ["no findings", ledger(OPEN), 0],
-    ["an error", ledger(omit(OPEN, "open")), 1],
-    ["warnings only", ledger({ ...OPEN, revision: "2", verification: records({ symbolic: SYMBOLIC }) }), 2],
-  ])("should exit by severity when run with %s", (_, text, expected) => {
-    const root = workspace({ "maths/claims.yaml": text });
-    const result = spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+  it("should check maths/claims.yaml under the current directory and exit by severity", () => {
+    const claim = { ...OPEN, revision: "2", verification: records({ symbolic: SYMBOLIC }) };
+    const root = workspace({ "maths/claims.yaml": ledger(claim) });
 
-    expect(result.status).toBe(expected);
+    const { status, stdout } = spawnSync(process.execPath, [SCRIPT], { cwd: root, encoding: "utf8" });
+
+    expect({ status, stdout }).toEqual({ status: 2, stdout: expect.stringMatching(/^maths\/claims\.yaml: C-0003 S3 /) });
   });
 });

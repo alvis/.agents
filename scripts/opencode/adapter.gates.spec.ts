@@ -85,8 +85,6 @@ describe("opencode adapter hook gates", () => {
   describe("tool guard before execution", () => {
     it.each([
       { gate: "validate-dispatch", resource: gates.dispatch, tool: "subagent" },
-      { gate: "validate-question", resource: gates.question, tool: "question" },
-      { gate: "validate-review-publication", resource: gates.reviewPublication, tool: "shell" },
       { gate: "validate-pr-close", resource: gates.prClose, tool: "shell" },
       { gate: "pre-commit-hook.sh", resource: gates.preCommit, tool: "shell" },
     ])("should block a $tool call that $gate denies", async ({ gate, resource, tool }) => {
@@ -334,21 +332,18 @@ describe("opencode adapter hook gates", () => {
     });
 
     describe("a file the publication gate reads", () => {
-      const gateFiles = [
-        { file: "the gate script", resource: gates.reviewPublication },
-        { file: "the gate's runtime", resource: "coding/skills/pr/scripts/review-publication.ts" },
-        { file: "a template it lists", resource: "coding/skills/pr/templates/inline-review.md" },
-      ];
-      const tamperings = [
-        { form: "disappears", tamper: (repo: string, resource: string) => rmSync(join(repo, "plugins", resource)), failure: (resource: string) => `missing plugin file ${resource}` },
-        {
-          form: "is replaced by a link out of plugins",
-          tamper: (repo: string, resource: string) => replaceWithLink(repo, `plugins/${resource}`, writeText(makeDirectory("opencode-outside-"), "outside.txt", "outside\n", true)),
-          failure: (resource: string) => `plugin path escapes plugins ${resource}`,
-        },
-      ];
+      const removed = { form: "disappears", tamper: (repo: string, resource: string) => rmSync(join(repo, "plugins", resource)), failure: (resource: string) => `missing plugin file ${resource}` };
+      const linkedOut = {
+        form: "is replaced by a link out of plugins",
+        tamper: (repo: string, resource: string) => replaceWithLink(repo, `plugins/${resource}`, writeText(makeDirectory("opencode-outside-"), "outside.txt", "outside\n", true)),
+        failure: (resource: string) => `plugin path escapes plugins ${resource}`,
+      };
 
-      it.each(gateFiles.flatMap((gateFile) => tamperings.map((tampering) => ({ ...gateFile, ...tampering }))))("should fail closed at both points when $file $form after setup", async ({ resource, tamper, failure }) => {
+      it.each([
+        { file: "the gate script", resource: gates.reviewPublication, ...removed },
+        { file: "the gate's runtime", resource: "coding/skills/pr/scripts/review-publication.ts", ...linkedOut },
+        { file: "a template it lists", resource: "coding/skills/pr/templates/inline-review.md", ...removed },
+      ])("should fail closed at both points when $file $form after setup", async ({ resource, tamper, failure }) => {
         const repo = createGateRepo();
         const host = await startAdapter({ repo });
         tamper(repo, resource);

@@ -1,60 +1,28 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BunFile } from "bun";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-let mockedOpenAIClient: unknown;
-vi.mock(
-  "openai@6",
-  () => ({
-    default: class {
-      constructor() {
-        return mockedOpenAIClient;
-      }
-    },
-  }),
-  { virtual: true },
-);
-
+import { captureStderr, createRoot } from "../../test-support";
+import { ImagineError } from "../base";
 import {
   GPTImageProvider,
   _normalize_output_format,
   _validate_transparency,
 } from "./gpt-image";
-import { ImagineError } from "../base";
 
-const roots: string[] = [];
+const images = vi.hoisted(() => ({ generate: vi.fn(), edit: vi.fn() }));
 
-function capture_stderr() {
-  return vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-}
-
-function stderr_lines(spy: ReturnType<typeof capture_stderr>): string[] {
-  return spy.mock.calls.map(([chunk]) => String(chunk));
-}
-
-/** stands in for `Bun.file`, whose real reader is a Bun runtime handle. */
-function fakeFile(path: string): BunFile {
-  return new Blob([readFileSync(path)], {
-    type: "image/png",
-  }) as Partial<BunFile> as BunFile;
-}
-
-beforeEach(() => {
-  vi.spyOn(Bun, "file").mockImplementation((path) => fakeFile(String(path)));
-});
-
-afterEach(async () => {
-  for (const root of roots.splice(0))
-    await rm(root, { recursive: true, force: true });
-});
+vi.mock("openai@6", () => ({
+  default: class {
+    images = images;
+  },
+}));
 
 describe("OpenAI image generation", () => {
-  it("normalizes formats and enforces transparent-background compatibility", () => {
+  it("should normalize formats and enforce transparent-background compatibility", () => {
     const provider = new GPTImageProvider();
+
     expect(_normalize_output_format("JPG")).toBe("jpeg");
     expect(() => _normalize_output_format("bmp")).toThrow(
       "output-format must be png, jpeg, jpg, or webp",
@@ -67,8 +35,9 @@ describe("OpenAI image generation", () => {
     );
   });
 
-  it("filters generation payload parameters and selects generation dry-run endpoint", () => {
+  it("should filter generation payload parameters and select generation dry-run endpoint", () => {
     const provider = new GPTImageProvider();
+
     expect(
       provider._build_payload("opaque prompt", {
         model: null,
@@ -93,33 +62,24 @@ describe("OpenAI image generation", () => {
     });
   });
 
-  it("uses mocked generate and edit clients with image, reference, and mask file parts", async () => {
-    const root = await mkdtemp(join(tmpdir(), "openai-provider-"));
-    roots.push(root);
+  it("should send a prompt to generate and image, reference, and mask file parts to edit", async () => {
+    const root = await createRoot();
     const image = join(root, "image.bin");
     const reference = join(root, "reference.bin");
     const mask = join(root, "mask.bin");
     await writeFile(image, Uint8Array.from([1]));
     await writeFile(reference, Uint8Array.from([2, 3]));
     await writeFile(mask, Uint8Array.from([4]));
-
-    const client = {
-      images: {
-        generate: vi
-          .fn()
-          .mockResolvedValue({ data: [{ b64_json: "opaque-generated" }] }),
-        edit: vi
-          .fn()
-          .mockResolvedValue({ data: [{ b64_json: "opaque-edited" }] }),
-      },
-    };
-    mockedOpenAIClient = client;
+    images.generate.mockResolvedValue({
+      data: [{ b64_json: "opaque-generated" }],
+    });
+    images.edit.mockResolvedValue({ data: [{ b64_json: "opaque-edited" }] });
     const provider = new GPTImageProvider();
 
     await expect(provider.generate("generate", {})).resolves.toEqual([
       "opaque-generated",
     ]);
-    expect(client.images.generate).toHaveBeenCalledWith(
+    expect(images.generate).toHaveBeenCalledWith(
       expect.objectContaining({ model: "gpt-image-1.5", prompt: "generate" }),
     );
 
@@ -134,22 +94,19 @@ describe("OpenAI image generation", () => {
         },
       ),
     ).resolves.toEqual(["opaque-edited"]);
-    const request = client.images.edit.mock.calls[0]?.[0] as Record<
-      string,
-      unknown
-    >;
-    expect(request).toMatchObject({
-      input_fidelity: "high",
-      mask: expect.any(File),
-    });
-    expect(request.image).toEqual(expect.arrayContaining([expect.any(File)]));
-    expect((request.image as File[]).map((part) => part.name)).toEqual([
-      "image.bin",
-      "reference.bin",
-    ]);
+    expect(images.edit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input_fidelity: "high",
+        image: [
+          expect.objectContaining({ name: "image.bin" }),
+          expect.objectContaining({ name: "reference.bin" }),
+        ],
+        mask: expect.objectContaining({ name: "mask.bin" }),
+      }),
+    );
   });
 
-  it("routes references to edit and preserves structural dry-run paths", async () => {
+  it("should route references to edit and preserve structural dry-run paths", async () => {
     const provider = new GPTImageProvider();
     const payload = provider.dry_run_payload(
       "opaque prompt",
@@ -159,6 +116,7 @@ describe("OpenAI image generation", () => {
         mask: "mask.bin",
       },
     );
+
     expect(payload).toMatchObject({
       provider: "openai",
       endpoint: "/v1/images/edits",
@@ -169,20 +127,11 @@ describe("OpenAI image generation", () => {
   });
 
   it("should announce the edit call on stderr with a references-only hint and timed completion", async () => {
-    const root = await mkdtemp(join(tmpdir(), "openai-provider-edit-"));
-    roots.push(root);
+    const root = await createRoot();
     const reference = join(root, "reference.bin");
     await writeFile(reference, Uint8Array.from([1, 2]));
-    const client = {
-      images: {
-        generate: vi.fn(),
-        edit: vi
-          .fn()
-          .mockResolvedValue({ data: [{ b64_json: "opaque-edited" }] }),
-      },
-    };
-    mockedOpenAIClient = client;
-    const stderr = capture_stderr();
+    images.edit.mockResolvedValue({ data: [{ b64_json: "opaque-edited" }] });
+    const readStderr = captureStderr();
 
     await expect(
       new GPTImageProvider().generate(
@@ -194,29 +143,22 @@ describe("OpenAI image generation", () => {
       ),
     ).resolves.toEqual(["opaque-edited"]);
 
-    expect(stderr_lines(stderr)).toEqual([
+    expect(readStderr()).toEqual([
       expect.stringMatching(/reference/i),
       expect.stringMatching(/\bedit\b\D*\b1\b/i),
       expect.stringMatching(/\d+\.\d+s/),
     ]);
-    expect(client.images.generate).not.toHaveBeenCalled();
+    expect(images.generate).not.toHaveBeenCalled();
   });
 
   it("should count images plus references in the edit announcement without the references-only hint", async () => {
-    const root = await mkdtemp(join(tmpdir(), "openai-provider-count-"));
-    roots.push(root);
+    const root = await createRoot();
     const image = join(root, "image.bin");
     const reference = join(root, "reference.bin");
     await writeFile(image, Uint8Array.from([1]));
     await writeFile(reference, Uint8Array.from([2]));
-    const client = {
-      images: {
-        generate: vi.fn(),
-        edit: vi.fn().mockResolvedValue({ data: [{ b64_json: "edited" }] }),
-      },
-    };
-    mockedOpenAIClient = client;
-    const stderr = capture_stderr();
+    images.edit.mockResolvedValue({ data: [{ b64_json: "edited" }] });
+    const readStderr = captureStderr();
 
     await expect(
       new GPTImageProvider().generate(
@@ -229,32 +171,26 @@ describe("OpenAI image generation", () => {
       ),
     ).resolves.toEqual(["edited"]);
 
-    expect(stderr_lines(stderr)).toEqual([
+    expect(readStderr()).toEqual([
       expect.stringMatching(/\bedit\b\D*\b2\b/i),
       expect.stringMatching(/\d+\.\d+s/),
     ]);
   });
 
   it("should announce the generation call on stderr with a timed completion", async () => {
-    const client = {
-      images: {
-        generate: vi
-          .fn()
-          .mockResolvedValue({ data: [{ b64_json: "opaque-generated" }] }),
-        edit: vi.fn(),
-      },
-    };
-    mockedOpenAIClient = client;
-    const stderr = capture_stderr();
+    images.generate.mockResolvedValue({
+      data: [{ b64_json: "opaque-generated" }],
+    });
+    const readStderr = captureStderr();
 
     await expect(
       new GPTImageProvider().generate("opaque prompt", {}),
     ).resolves.toEqual(["opaque-generated"]);
 
-    expect(stderr_lines(stderr)).toEqual([
+    expect(readStderr()).toEqual([
       expect.stringMatching(/generation/i),
       expect.stringMatching(/\d+\.\d+s/),
     ]);
-    expect(client.images.edit).not.toHaveBeenCalled();
+    expect(images.edit).not.toHaveBeenCalled();
   });
 });

@@ -27,16 +27,17 @@ function finding(rule_id = "DES-GENERIC-00"): Finding {
 }
 
 describe("AI flag routing", () => {
-  it("flags every AI-grounded rule and populates prompt and hypothesis", () => {
+  it("should flag every AI-grounded rule and populate prompt and hypothesis", () => {
     for (const rule_id of AI_GROUNDED_RULES) {
-      const flagged = flagFinding(finding(rule_id), {});
-      expect(flagged).toMatchObject({ needs_ai_review: true });
-      expect(flagged.ai_prompt).toEqual(expect.any(String));
-      expect(flagged.hypothesis).toEqual(expect.any(String));
+      expect(flagFinding(finding(rule_id), {})).toMatchObject({
+        needs_ai_review: true,
+        ai_prompt: expect.any(String),
+        hypothesis: expect.any(String),
+      });
     }
   });
 
-  it("flags confidence below threshold but not confidence above it", () => {
+  it("should flag confidence below threshold but not confidence above it", () => {
     expect(
       flagFinding(finding(), { confidence: CONFIDENCE_THRESHOLD - 0.01 })
         .needs_ai_review,
@@ -47,7 +48,7 @@ describe("AI flag routing", () => {
     });
   });
 
-  it("normalizes browser issue fields and severity aliases", () => {
+  it("should normalize browser issue fields and severity aliases", () => {
     expect(
       buildFindingFromIssue({
         ruleId: "DES-NAVI-01",
@@ -78,7 +79,7 @@ describe("AI flag routing", () => {
     });
   });
 
-  it("attaches a normalized AI verdict without mutating the finding", () => {
+  it("should attach a normalized AI verdict without mutating the finding", () => {
     const original = finding();
     const reviewed = mergeAiVerdict(original, {
       passed: true,
@@ -94,17 +95,20 @@ describe("AI flag routing", () => {
     });
   });
 
-  it.each([
+  it.each<[number | null, boolean, boolean]>([
     [null, false, false],
     [0.71, false, false],
     [0.69, false, true],
     [null, true, true],
-  ])("matches the combined flag matrix", (confidence, heuristic, expected) => {
-    expect(
-      shouldFlagForAi(finding(), {
-        confidence: confidence as number | null,
-        has_text_over_background_image: heuristic as boolean,
-      }),
-    ).toBe(expected);
-  });
+  ])(
+    "should decide confidence %s with text over an image %s as %s",
+    (confidence, has_text_over_background_image, expected) => {
+      expect(
+        shouldFlagForAi(finding(), {
+          confidence,
+          has_text_over_background_image,
+        }),
+      ).toBe(expected);
+    },
+  );
 });

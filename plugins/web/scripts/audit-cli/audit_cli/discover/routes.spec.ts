@@ -20,6 +20,7 @@ const fixture = join(
 describe("source route discovery", () => {
   it("should map an app-router tree and warn only on dynamic segments", () => {
     const routes = discoverSourceRoutes(fixture);
+
     expect(
       routes.map((route) => [route.path, route.warning]),
     ).toEqual([
@@ -29,11 +30,11 @@ describe("source route discovery", () => {
     ]);
   });
 
-  it("returns no routes for a missing project", () => {
+  it("should return no routes for a missing project", () => {
     expect(discoverSourceRoutes(join(fixture, "does-not-exist"))).toEqual([]);
   });
 
-  it("discovers routes from a Next.js src/app tree", () => {
+  it("should discover routes from a Next.js src/app tree", () => {
     const project = mkdtempSync(join(tmpdir(), "audit-routes-"));
     try {
       writeFileSync(join(project, "next.config.ts"), "export default {};\n");
@@ -54,19 +55,20 @@ describe("source route discovery", () => {
       );
 
       const routes = discoverSourceRoutes(project);
-      const paths = routes.map((route) => route.path).sort();
-      expect(paths).toEqual(["/", "/blog/sample-slug", "/pricing"]);
-      const dynamic = routes.filter(
-        (route) => route.path === "/blog/sample-slug",
+
+      expect(routes.map((route) => [route.path, route.warning]).sort()).toEqual(
+        [
+          ["/", null],
+          ["/blog/sample-slug", DYNAMIC_WARNING],
+          ["/pricing", null],
+        ],
       );
-      expect(dynamic).toHaveLength(1);
-      expect(dynamic[0]?.warning).toBe(DYNAMIC_WARNING);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
   });
 
-  it("discovers Next pages routes while skipping API and private files", () => {
+  it("should discover Next pages routes while skipping API and private files", () => {
     const project = mkdtempSync(join(tmpdir(), "audit-pages-"));
     try {
       writeFileSync(join(project, "next.config.js"), "opaque config marker");
@@ -90,18 +92,20 @@ describe("source route discovery", () => {
 
       const routes = discoverSourceRoutes(project);
 
-      expect(routes.map((route) => route.path)).toEqual([
-        "/",
-        "/products/sample-slug",
+      expect(routes).toEqual([
+        expect.objectContaining({ path: "/" }),
+        expect.objectContaining({
+          path: "/products/sample-slug",
+          framework: "nextjs-pages",
+          warning: DYNAMIC_WARNING,
+        }),
       ]);
-      expect(routes[1]?.framework).toBe("nextjs-pages");
-      expect(routes[1]?.warning).toBe(DYNAMIC_WARNING);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
   });
 
-  it("discovers React Router declarations and normalizes dynamic and splat paths", () => {
+  it("should discover React Router declarations and normalize dynamic and splat paths", () => {
     const project = mkdtempSync(join(tmpdir(), "audit-vite-"));
     try {
       writeFileSync(join(project, "vite.config.ts"), "opaque config marker");
@@ -117,21 +121,25 @@ describe("source route discovery", () => {
 
       const routes = discoverSourceRoutes(project);
 
-      expect(routes.map((route) => route.path)).toEqual([
-        "/products/sample-slug",
-        "/docs/sample-slug",
-        "/about",
+      expect(routes).toEqual([
+        expect.objectContaining({
+          path: "/products/sample-slug",
+          framework: "vite-rr",
+          warning: DYNAMIC_WARNING,
+        }),
+        expect.objectContaining({
+          path: "/docs/sample-slug",
+          framework: "vite-rr",
+          warning: DYNAMIC_WARNING,
+        }),
+        expect.objectContaining({ path: "/about", framework: "vite-rr" }),
       ]);
-      expect(routes.every((route) => route.framework === "vite-rr")).toBe(true);
-      expect(
-        routes.slice(0, 2).every((route) => route.warning === DYNAMIC_WARNING),
-      ).toBe(true);
     } finally {
       rmSync(project, { recursive: true, force: true });
     }
   });
 
-  it("terminates deterministically when a source tree contains a symlink cycle", () => {
+  it("should terminate deterministically when a source tree contains a symlink cycle", () => {
     const project = mkdtempSync(join(tmpdir(), "audit-routes-cycle-"));
     try {
       writeFileSync(join(project, "next.config.js"), "opaque config marker");

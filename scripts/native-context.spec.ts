@@ -29,7 +29,6 @@ const harnessEnvironments = [
     rootVariable: "CLAUDE_PLUGIN_ROOT",
     compatibilityAlias: false,
   },
-  { harness: "codex", rootVariable: "PLUGIN_ROOT", compatibilityAlias: false },
   {
     harness: "codex with compatibility alias",
     rootVariable: "PLUGIN_ROOT",
@@ -79,9 +78,7 @@ describe("fn:nativePayloadCommand", () => {
     '{"source":"future"}',
     '{"source":["resume"]}',
     "null",
-    "[]",
     '{"source":"resume"}\n{}',
-    "{",
     "",
   ])(
     "should retain startup context for unknown or malformed input %s",

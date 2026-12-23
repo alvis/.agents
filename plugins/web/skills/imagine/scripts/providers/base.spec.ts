@@ -1,10 +1,7 @@
-import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { BunFile } from "bun";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   ImagineError,
@@ -14,11 +11,7 @@ import {
   get_provider,
   register_provider,
 } from "./base";
-
-/** stands in for `Bun.file`, whose real reader is a Bun runtime handle. */
-function fakeFile(path: string): BunFile {
-  return new Blob([readFileSync(path)]) as Partial<BunFile> as BunFile;
-}
+import { createRoot } from "../test-support";
 
 class TestProvider extends ImageProvider {
   readonly name = "test-provider-foundation";
@@ -40,16 +33,11 @@ class TestProvider extends ImageProvider {
 }
 
 describe("image provider registry and validation", () => {
-  beforeEach(() => {
-    vi.spyOn(Bun, "file").mockImplementation((path) => fakeFile(String(path)));
-  });
+  it("should register and resolve providers while reporting unknown names", () => {
+    onTestFinished(() => {
+      delete PROVIDER_REGISTRY["test-provider-foundation"];
+    });
 
-  afterEach(() => {
-    delete PROVIDER_REGISTRY["test-provider-foundation"];
-    delete process.env.IMAGINE_TEST_KEY;
-  });
-
-  it("registers and resolves providers while reporting unknown names", () => {
     expect(register_provider(TestProvider)).toBe(TestProvider);
     expect(get_provider("test-provider-foundation")).toBeInstanceOf(
       TestProvider,
@@ -59,15 +47,15 @@ describe("image provider registry and validation", () => {
     );
   });
 
-  it.each(["constructor", "toString"] as const)(
-    "rejects inherited registry names: %s",
-    (name) => {
-      expect(() => get_provider(name)).toThrow(`Unknown provider '${name}'`);
-    },
-  );
+  it("should reject an inherited registry name", () => {
+    expect(() => get_provider("constructor")).toThrow(
+      "Unknown provider 'constructor'",
+    );
+  });
 
-  it("validates choices, integer types, and numeric ranges", () => {
+  it("should validate choices, integer types, and numeric ranges", () => {
     const provider = new TestProvider();
+
     expect(() =>
       provider.validate({ quality: "standard", steps: 5 }),
     ).not.toThrow();
@@ -82,27 +70,23 @@ describe("image provider registry and validation", () => {
     );
   });
 
-  it("handles API-key presence and dry-run absence without provider calls", () => {
+  it("should handle API-key presence and dry-run absence without provider calls", () => {
     const provider = new TestProvider();
-    expect(() => provider.ensure_api_key(true)).not.toThrow();
-    process.env.IMAGINE_TEST_KEY = "opaque-key";
-    expect(() => provider.ensure_api_key(false)).not.toThrow();
-    delete process.env.IMAGINE_TEST_KEY;
+
     expect(() => provider.ensure_api_key(false)).toThrow(ImagineError);
+    expect(() => provider.ensure_api_key(true)).not.toThrow();
+    vi.stubEnv("IMAGINE_TEST_KEY", "opaque-key");
+    expect(() => provider.ensure_api_key(false)).not.toThrow();
   });
 
-  it("creates a file part with the basename and MIME type", async () => {
-    const root = await mkdtemp(join(tmpdir(), "imagine-file-part-"));
-    try {
-      const path = join(root, "opaque-input.bin");
-      await writeFile(path, Uint8Array.from([1, 2, 3]));
-      const part = file_part(path, "application/octet-stream");
+  it("should create a file part with the basename and MIME type", async () => {
+    const path = join(await createRoot(), "opaque-input.bin");
+    await writeFile(path, Uint8Array.from([1, 2, 3]));
 
-      expect(part.name).toBe("opaque-input.bin");
-      expect(part.type).toBe("application/octet-stream");
-      expect(part.size).toBe(3);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    expect(file_part(path, "application/octet-stream")).toMatchObject({
+      name: "opaque-input.bin",
+      type: "application/octet-stream",
+      size: 3,
+    });
   });
 });

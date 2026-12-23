@@ -12,19 +12,21 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import type { SpawnSyncReturns } from "node:child_process";
+
 const cli = join(import.meta.dirname, "cli.ts");
 
 function runCli(
   args: readonly string[],
   environment: NodeJS.ProcessEnv,
-): ReturnType<typeof spawnSync> {
-  return spawnSync("bun", [cli, ...args], {
+): SpawnSyncReturns<string> {
+  return spawnSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
     env: environment,
   });
 }
 
-function fakeBrowserEnvironment(root: string): NodeJS.ProcessEnv {
+function createBrowserEnvironment(root: string): NodeJS.ProcessEnv {
   const bin = join(root, "bin");
   const executable = join(bin, "agent-browser");
   mkdirSync(bin, { recursive: true });
@@ -34,7 +36,7 @@ function fakeBrowserEnvironment(root: string): NodeJS.ProcessEnv {
 }
 
 describe("audit CLI Bun subprocess contract", () => {
-  it("runs a dry-run in isolation and emits report/action-log artifacts", () => {
+  it("should run a dry-run in isolation and emit report/action-log artifacts", () => {
     const root = mkdtempSync(join(tmpdir(), "audit-cli-subprocess-"));
     const out = join(root, "out");
 
@@ -49,26 +51,23 @@ describe("audit CLI Bun subprocess contract", () => {
           "/pricing",
           "--max-pages=1",
         ],
-        fakeBrowserEnvironment(root),
+        createBrowserEnvironment(root),
       );
 
-      expect(result.status).toBe(0);
-      expect(result.stderr ?? "").toBe("");
       const reportPath = resolve(out, "report.json");
-      expect((result.stdout ?? "").trim()).toBe(reportPath);
-      const report = JSON.parse(readFileSync(reportPath, "utf8")) as {
-        contract_version: string;
-        target: string;
-        pages: Array<{ url: string }>;
-      };
-      expect(report).toMatchObject({
+      expect(result).toMatchObject({
+        status: 0,
+        stdout: `${reportPath}\n`,
+        stderr: "",
+      });
+      expect(JSON.parse(readFileSync(reportPath, "utf8"))).toMatchObject({
         contract_version: "3.0",
         target: "http://127.0.0.1:1/start",
+        pages: [
+          { url: "http://127.0.0.1:1/start" },
+          { url: "http://127.0.0.1:1/pricing" },
+        ],
       });
-      expect(report.pages.map((page) => page.url)).toEqual([
-        "http://127.0.0.1:1/start",
-        "http://127.0.0.1:1/pricing",
-      ]);
       expect(readFileSync(resolve(out, "action-log.jsonl"), "utf8")).not.toBe(
         "",
       );
@@ -79,18 +78,18 @@ describe("audit CLI Bun subprocess contract", () => {
 
   it("should return nonzero for an invalid invocation", () => {
     const root = mkdtempSync(join(tmpdir(), "audit-cli-subprocess-invalid-"));
-    const environment = fakeBrowserEnvironment(root);
+    const environment = createBrowserEnvironment(root);
 
     try {
       const invalidInvocation = runCli([], environment);
-      expect(invalidInvocation.status).not.toBe(0);
+      expect(invalidInvocation.status).toBe(2);
       expect(invalidInvocation.stdout).toBe("");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("fails preflight deterministically when agent-browser is unavailable", () => {
+  it("should fail preflight when agent-browser is unavailable", () => {
     const root = mkdtempSync(join(tmpdir(), "audit-cli-subprocess-preflight-"));
 
     try {
@@ -103,8 +102,11 @@ describe("audit CLI Bun subprocess contract", () => {
         environment,
       );
 
-      expect(result.status).not.toBe(0);
-      expect(result.stdout ?? "").toBe("");
+      expect(result).toMatchObject({
+        status: 2,
+        stdout: "",
+        stderr: expect.stringContaining("agent-browser"),
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -1,24 +1,37 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ActionLogger } from "./action_log";
 import { BrowserDriver } from "./drive/browser";
 
-const spawnSyncMock = vi.mocked(spawnSync);
-
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 
+type SpawnResult = ReturnType<typeof spawnSync>;
+
+const spawn = vi.mocked(spawnSync);
+
+/** builds a logger on a temporary file, with a reader for the entries it wrote */
+function createLog(): { logger: ActionLogger; readEntries: () => unknown[] } {
+  const root = mkdtempSync(join(tmpdir(), "action-log-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "events.jsonl");
+  return {
+    logger: new ActionLogger(path),
+    readEntries: (): unknown[] =>
+      readFileSync(path, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+  };
+}
+
 describe("structured action logging", () => {
-  it("writes JSONL entries with optional fields", () => {
-    const path = join(
-      mkdtempSync(join(tmpdir(), "action-log-")),
-      "events.jsonl",
-    );
-    const logger = new ActionLogger(path);
+  it("should write JSONL entries with optional fields", () => {
+    const { logger, readEntries } = createLog();
 
     logger.log("page_start", {
       page: "https://example.com",
@@ -26,50 +39,39 @@ describe("structured action logging", () => {
     });
     logger.log("page_finish", { page: "https://example.com", issues: 2 });
 
-    const entries = readFileSync(path, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
-    expect(
-      entries.map((entry) => [entry.event, entry.page, entry.issues]),
-    ).toEqual([
-      ["page_start", "https://example.com", undefined],
-      ["page_finish", "https://example.com", 2],
+    expect(readEntries()).toEqual([
+      {
+        timestamp: expect.any(String),
+        event: "page_start",
+        page: "https://example.com",
+        viewport: "desktop",
+      },
+      {
+        timestamp: expect.any(String),
+        event: "page_finish",
+        page: "https://example.com",
+        issues: 2,
+      },
     ]);
-    expect(entries.every((entry) => typeof entry.timestamp === "string")).toBe(
-      true,
-    );
-    expect(entries[0]).not.toHaveProperty("issues");
   });
 
-  it("logs a successful browser action", () => {
-    const path = join(
-      mkdtempSync(join(tmpdir(), "action-log-")),
-      "events.jsonl",
-    );
-    spawnSyncMock.mockReturnValue({
+  it("should log a successful browser action", () => {
+    const { logger, readEntries } = createLog();
+    const finished: Partial<SpawnResult> = {
       status: 0,
       stdout: '[{"result":{"url":"https://example.com"},"success":true}]',
       stderr: "",
-    } as ReturnType<typeof spawnSync>);
+    };
+    spawn.mockReturnValue(finished as SpawnResult);
 
-    const driver = new BrowserDriver({ logger: new ActionLogger(path) });
-    driver.navigate("https://example.com");
+    new BrowserDriver({ logger }).navigate("https://example.com");
 
-    const entries = readFileSync(path, "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line) as Record<string, unknown>);
-    const lastEntry = entries.at(-1);
-    expect(lastEntry).toBeDefined();
-    expect({
-      event: lastEntry?.event,
-      action: lastEntry?.action,
-      success: lastEntry?.success,
-    }).toEqual({
-      event: "browser_action",
-      action: "open",
-      success: true,
-    });
+    expect(readEntries()).toEqual([
+      expect.objectContaining({
+        event: "browser_action",
+        action: "open",
+        success: true,
+      }),
+    ]);
   });
 });

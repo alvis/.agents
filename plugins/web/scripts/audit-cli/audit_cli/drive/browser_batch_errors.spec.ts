@@ -3,72 +3,68 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ActionLogger } from "../action_log";
-import { BrowserDriver, BrowserDriverError } from "./browser";
-
-const spawnSyncMock = vi.mocked(spawnSync);
+import { BrowserDriver } from "./browser";
 
 vi.mock("node:child_process", () => ({ spawnSync: vi.fn() }));
 
+type SpawnResult = ReturnType<typeof spawnSync>;
+
+const spawn = vi.mocked(spawnSync);
+
+/** makes every agent-browser process end with the given result */
+function finishWith(result: Partial<SpawnResult>): void {
+  const finished: Partial<SpawnResult> = {
+    status: null,
+    stdout: "",
+    stderr: "",
+    ...result,
+  };
+  spawn.mockReturnValue(finished as SpawnResult);
+}
+
 describe("browser driver batch error reporting", () => {
-  it("uses structured stdout errors when stderr is empty", () => {
-    spawnSyncMock.mockReturnValue({
+  it("should use structured stdout errors when stderr is empty", () => {
+    finishWith({
       status: 1,
       stdout:
         '[{"command":["connect","ws://127.0.0.1:9222"],"error":"CDP WebSocket connect failed: IO error: Connection refused (os error 61)","result":null,"success":false}]',
-      stderr: "",
-    } as ReturnType<typeof spawnSync>);
-
+    });
     const commands = [["connect", "ws://127.0.0.1:9222"]];
-    const driver = new BrowserDriver();
-    let thrown: unknown;
-    const runBatch = () => {
-      try {
-        driver._run_batch(commands);
-      } catch (error) {
-        thrown = error;
-        throw error;
-      }
-    };
 
-    expect(runBatch).toThrow(BrowserDriverError);
-    expect(String(thrown)).toContain("CDP WebSocket connect failed");
-    expect(String(thrown)).not.toContain("<no error details>");
-    expect(spawnSyncMock).toHaveBeenCalledTimes(1);
-    expect(spawnSyncMock.mock.calls[0]?.[0]).toBe("agent-browser");
-    expect(spawnSyncMock.mock.calls[0]?.[1]).toContain("batch");
-    expect(spawnSyncMock.mock.calls[0]?.[2]).toMatchObject({
-      input: expect.stringContaining("connect"),
-    });
-    expect(spawnSyncMock.mock.calls[0]?.[2]).toMatchObject({
-      input: expect.stringContaining("ws://127.0.0.1:9222"),
-    });
+    expect(() => new BrowserDriver()._run_batch(commands)).toThrow(
+      expect.objectContaining({
+        name: "BrowserDriverError",
+        message: expect.stringMatching(
+          /exited 1: CDP WebSocket connect failed/,
+        ),
+      }),
+    );
+    expect(spawn.mock.calls).toEqual([
+      [
+        "agent-browser",
+        expect.arrayContaining(["batch"]),
+        expect.objectContaining({ input: JSON.stringify(commands) }),
+      ],
+    ]);
   });
 
-  it("includes stderr when structured output has no error detail", () => {
-    spawnSyncMock.mockReturnValue({
-      status: 1,
-      stdout: "not-json",
-      stderr: "transport failed",
-    } as ReturnType<typeof spawnSync>);
+  it("should include stderr when structured output has no error detail", () => {
+    finishWith({ status: 1, stdout: "not-json", stderr: "transport failed" });
 
     expect(() => new BrowserDriver()._run_batch([["eval", "true"]])).toThrow(
       /transport failed/,
     );
   });
 
-  it("passes batch argv, JSON input, encoding, and timeout to the subprocess", () => {
-    spawnSyncMock.mockReturnValue({
-      status: 0,
-      stdout: "{}",
-      stderr: "",
-    } as ReturnType<typeof spawnSync>);
+  it("should pass batch argv, JSON input, encoding, and timeout to the subprocess", () => {
+    finishWith({ status: 0, stdout: "{}" });
 
     new BrowserDriver({ binary: "browser-bin", timeout: 4 }).evaluate("true");
 
-    expect(spawnSyncMock).toHaveBeenCalledWith(
+    expect(spawn).toHaveBeenCalledWith(
       "browser-bin",
       ["batch", "--bail", "--json"],
       expect.objectContaining({
@@ -79,59 +75,35 @@ describe("browser driver batch error reporting", () => {
     );
   });
 
-  it("reports missing binaries and subprocess timeouts as driver errors", () => {
-    const missing = Object.assign(new Error("missing"), { code: "ENOENT" });
-    spawnSyncMock.mockReturnValue({
-      status: null,
-      stdout: "",
-      stderr: "",
-      error: missing,
-    } as ReturnType<typeof spawnSync>);
-    expect(() =>
-      new BrowserDriver({ binary: "missing-bin" }).evaluate("true"),
-    ).toThrow(/binary not found: missing-bin/);
+  it.each([
+    ["a missing binary", "ENOENT", /binary not found: browser-bin/],
+    ["a subprocess timeout", "ETIMEDOUT", /timed out after 2s/],
+  ])("should report %s as a driver error", (_case, code, message) => {
+    finishWith({ error: Object.assign(new Error("not started"), { code }) });
 
-    spawnSyncMock.mockReturnValue({
-      status: null,
-      stdout: "",
-      stderr: "",
-      error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }),
-    } as ReturnType<typeof spawnSync>);
-    expect(() => new BrowserDriver({ timeout: 2 }).evaluate("true")).toThrow(
-      /timed out after 2s/,
-    );
+    expect(() =>
+      new BrowserDriver({ binary: "browser-bin", timeout: 2 }).evaluate("true"),
+    ).toThrow(message);
   });
 
-  it("retains non-timeout spawn diagnostics and logs the accurate failure", () => {
-    const permissionDenied = Object.assign(new Error("permission denied"), {
-      code: "EACCES",
+  it("should retain non-timeout spawn diagnostics and log the accurate failure", () => {
+    finishWith({
+      error: Object.assign(new Error("permission denied"), { code: "EACCES" }),
     });
-    spawnSyncMock.mockReturnValue({
-      status: null,
-      stdout: "",
-      stderr: "",
-      error: permissionDenied,
-    } as ReturnType<typeof spawnSync>);
     const root = mkdtempSync(join(tmpdir(), "browser-error-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const logPath = join(root, "events.jsonl");
-    try {
-      expect(() =>
-        new BrowserDriver({
-          binary: "protected-bin",
-          logger: new ActionLogger(logPath),
-        }).evaluate("true"),
-      ).toThrow(/permission denied/);
-      const entry = JSON.parse(readFileSync(logPath, "utf8").trim()) as {
-        event: string;
-        error: string;
-      };
-      expect(entry).toMatchObject({
-        event: "browser_action",
-        error: expect.stringContaining("permission denied"),
-      });
-      expect(entry.error).not.toContain("timed out");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+
+    expect(() =>
+      new BrowserDriver({
+        binary: "protected-bin",
+        logger: new ActionLogger(logPath),
+      }).evaluate("true"),
+    ).toThrow(/permission denied/);
+
+    expect(JSON.parse(readFileSync(logPath, "utf8").trim())).toMatchObject({
+      event: "browser_action",
+      error: expect.stringMatching(/^EACCES: permission denied/),
+    });
   });
 });

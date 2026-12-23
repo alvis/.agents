@@ -1,127 +1,96 @@
 import { createServer } from "node:http";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { fetchSitemapUrls } from "./sitemap";
 
+const URLSET =
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>';
+const URLSET_END = "</loc></url></urlset>";
+
+/** serves the body returned for each path until the test ends and returns the server's origin */
+async function serveSite(
+  respond: (path: string, origin: string) => string,
+): Promise<string> {
+  const server = createServer((request, response) =>
+    response.end(respond(request.url ?? "/", `http://${request.headers.host}`)),
+  );
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(
+    () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((error) => (error ? reject(error) : resolve())),
+      ),
+  );
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw new Error("server did not bind");
+  return `http://127.0.0.1:${address.port}`;
+}
+
 describe("sitemap and robots discovery", () => {
-  it("returns an explicit error for an invalid base URL", async () => {
-    await expect(
-      Promise.resolve(fetchSitemapUrls("not-a-url")),
-    ).resolves.toEqual({
+  it("should return an explicit error for an invalid base URL", async () => {
+    await expect(fetchSitemapUrls("not-a-url")).resolves.toEqual({
       urls: [],
       sitemaps_tried: [],
       errors: ["invalid base URL"],
     });
   });
 
-  it("collects same-host URLs from robots, nested sitemaps, and the default sitemap", async () => {
-    const server = createServer((request, response) => {
-      response.setHeader("content-type", "application/xml");
-      if (request.url === "/robots.txt") {
-        response.setHeader("content-type", "text/plain");
-        response.end(
-          `Sitemap: http://127.0.0.1:${server.address()?.port}/custom.xml\n`,
-        );
-      } else if (request.url === "/custom.xml") {
-        response.end(
-          `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>http://127.0.0.1:${server.address()?.port}/nested.xml</loc></sitemap></sitemapindex>`,
-        );
-      } else if (request.url === "/nested.xml") {
-        response.end(
-          `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://127.0.0.1:${server.address()?.port}/nested/</loc></url><url><loc>https://foreign.example/nope</loc></url></urlset>`,
-        );
-      } else {
-        response.end(
-          `<sm:urlset xmlns:sm="http://www.sitemaps.org/schemas/sitemap/0.9"><sm:url><sm:loc>http://127.0.0.1:${server.address()?.port}/home</sm:loc></sm:url><sm:url><sm:loc>http://127.0.0.1:${server.address()?.port}/home</sm:loc></sm:url></sm:urlset>`,
-        );
-      }
+  it("should collect same-host URLs from robots, nested sitemaps, and the default sitemap", async () => {
+    const origin = await serveSite((path, self) => {
+      if (path === "/robots.txt") return `Sitemap: ${self}/custom.xml\n`;
+      if (path === "/custom.xml")
+        return `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${self}/nested.xml</loc></sitemap></sitemapindex>`;
+      if (path === "/nested.xml")
+        return `${URLSET}${self}/nested/</loc></url><url><loc>https://foreign.example/nope${URLSET_END}`;
+      return `<sm:urlset xmlns:sm="http://www.sitemaps.org/schemas/sitemap/0.9"><sm:url><sm:loc>${self}/home</sm:loc></sm:url><sm:url><sm:loc>${self}/home</sm:loc></sm:url></sm:urlset>`;
     });
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("server did not bind");
 
-    try {
-      const result = await fetchSitemapUrls(
-        `http://127.0.0.1:${address.port}/`,
-      );
-      expect(result.urls).toEqual([
-        `http://127.0.0.1:${address.port}/home`,
-        `http://127.0.0.1:${address.port}/nested/`,
-      ]);
-      expect(result.urls).not.toContain("https://foreign.example/nope");
-      expect(result.sitemaps_tried).toEqual(
-        expect.arrayContaining([
-          `http://127.0.0.1:${address.port}/sitemap.xml`,
-          `http://127.0.0.1:${address.port}/custom.xml`,
-        ]),
-      );
-      expect(result.errors).toEqual([]);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+    const result = await fetchSitemapUrls(`${origin}/`);
+
+    expect(result).toEqual({
+      urls: [`${origin}/home`, `${origin}/nested/`],
+      sitemaps_tried: expect.arrayContaining([
+        `${origin}/sitemap.xml`,
+        `${origin}/custom.xml`,
+      ]),
+      errors: [],
+    });
   });
 
-  it("swallows unreachable sitemap and robots endpoints", async () => {
+  it("should swallow unreachable sitemap and robots endpoints", async () => {
     const result = await fetchSitemapUrls("http://127.0.0.1:1/");
 
-    expect(result.urls).toEqual([]);
-    expect(result.errors).toEqual([]);
-    expect(result.sitemaps_tried).toEqual(["http://127.0.0.1:1/sitemap.xml"]);
+    expect(result).toEqual({
+      urls: [],
+      sitemaps_tried: ["http://127.0.0.1:1/sitemap.xml"],
+      errors: [],
+    });
   });
 
-  it("reports malformed XML while continuing discovery", async () => {
-    const server = createServer((_request, response) =>
-      response.end("<not-xml"),
-    );
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("server did not bind");
+  it("should report malformed XML while continuing discovery", async () => {
+    const origin = await serveSite(() => "<not-xml");
 
-    try {
-      const result = await fetchSitemapUrls(`http://127.0.0.1:${address.port}`);
-      expect(result.urls).toEqual([]);
-      expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]).toContain("parse error at");
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+    const result = await fetchSitemapUrls(origin);
+
+    expect(result).toMatchObject({
+      urls: [],
+      errors: [expect.stringContaining("parse error at")],
+    });
   });
 
-  it("rejects malformed inner XML under an otherwise valid sitemap root", async () => {
-    const server = createServer((_request, response) =>
-      response.end(
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://127.0.0.1/one</url></urlset>',
-      ),
+  it("should reject malformed inner XML under an otherwise valid sitemap root", async () => {
+    const origin = await serveSite(
+      () => `${URLSET}http://127.0.0.1/one</url></urlset>`,
     );
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("server did not bind");
 
-    try {
-      const result = await fetchSitemapUrls(
-        `http://127.0.0.1:${address.port}/`,
-      );
-      expect(result.urls).toEqual([]);
-      expect(result.errors).toEqual([expect.stringContaining("malformed XML")]);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+    const result = await fetchSitemapUrls(`${origin}/`);
+
+    expect(result).toMatchObject({
+      urls: [],
+      errors: [expect.stringContaining("malformed XML")],
+    });
   });
 
   it.each([
@@ -132,122 +101,60 @@ describe("sitemap and robots discovery", () => {
     ["hex zero", "&#x0;"],
     ["invalid numeric syntax", "&#xZZ;"],
   ])(
-    "returns a controlled malformed result for %s XML references",
+    "should return a controlled malformed result for %s XML references",
     async (_label, reference) => {
-      const server = createServer((_request, response) =>
-        response.end(
-          `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://example.com/item?ref=${reference}</loc></url></urlset>`,
-        ),
+      const origin = await serveSite(
+        () => `${URLSET}https://example.com/item?ref=${reference}${URLSET_END}`,
       );
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("server did not bind");
 
-      try {
-        const resultPromise = fetchSitemapUrls(
-          `http://127.0.0.1:${address.port}/`,
-        );
-        await expect(resultPromise).resolves.not.toBeNull();
-        const result = await resultPromise;
-        expect(result.urls).toEqual([]);
-        expect(result.errors).toHaveLength(1);
-      } finally {
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      }
+      const result = await fetchSitemapUrls(`${origin}/`);
+
+      expect(result).toMatchObject({ urls: [], errors: [expect.any(String)] });
     },
   );
 
-  it("rejects a raw less-than character in ordinary loc text", async () => {
-    const server = createServer((_request, response) =>
-      response.end(
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://127.0.0.1/a?x=<&amp;</loc></url></urlset>',
-      ),
+  it("should reject a raw less-than character in ordinary loc text", async () => {
+    const origin = await serveSite(
+      () => `${URLSET}http://127.0.0.1/a?x=<&amp;${URLSET_END}`,
     );
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("server did not bind");
 
-    try {
-      const result = await fetchSitemapUrls(
-        `http://127.0.0.1:${address.port}/`,
-      );
-      expect(result.urls).toEqual([]);
-      expect(result.errors).toHaveLength(1);
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-    }
+    const result = await fetchSitemapUrls(`${origin}/`);
+
+    expect(result).toMatchObject({ urls: [], errors: [expect.any(String)] });
   });
 
   it.each([
     ["&amp;#1114112;", "&#1114112;"],
     ["&amp;lt;", "&lt;"],
   ])(
-    "decodes escaped XML entities exactly once (%s)",
+    "should decode escaped XML entities exactly once (%s)",
     async (encoded, decoded) => {
-      const server = createServer((_request, response) =>
-        response.end(
-          `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>http://127.0.0.1:${server.address()?.port}/item?ref=${encoded}</loc></url></urlset>`,
-        ),
+      const origin = await serveSite(
+        (_path, self) => `${URLSET}${self}/item?ref=${encoded}${URLSET_END}`,
       );
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("server did not bind");
 
-      try {
-        const result = await fetchSitemapUrls(
-          `http://127.0.0.1:${address.port}/`,
-        );
-        expect(result).toMatchObject({
-          urls: [`http://127.0.0.1:${address.port}/item?ref=${decoded}`],
-          errors: [],
-        });
-      } finally {
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      }
+      const result = await fetchSitemapUrls(`${origin}/`);
+
+      expect(result).toMatchObject({
+        urls: [`${origin}/item?ref=${decoded}`],
+        errors: [],
+      });
     },
   );
 
-  it.each(["a?x=&lt;", "a?x=&#1114112;", "a?x=<"])(
-    "preserves literal entity-looking CDATA text (%s)",
+  it.each(["a?x=&lt;", "a?x=1&y=2", "a?x=<"])(
+    "should keep CDATA text as it is written (%s)",
     async (suffix) => {
-      const server = createServer((_request, response) =>
-        response.end(
-          `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc><![CDATA[http://127.0.0.1:${server.address()?.port}/${suffix}]]></loc></url></urlset>`,
-        ),
+      const origin = await serveSite(
+        (_path, self) => `${URLSET}<![CDATA[${self}/${suffix}]]>${URLSET_END}`,
       );
-      await new Promise<void>((resolve) =>
-        server.listen(0, "127.0.0.1", resolve),
-      );
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("server did not bind");
 
-      try {
-        const location = `http://127.0.0.1:${address.port}/${suffix}`;
-        const result = await fetchSitemapUrls(
-          `http://127.0.0.1:${address.port}/`,
-        );
-        expect(result).toMatchObject({ urls: [location], errors: [] });
-      } finally {
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      }
+      const result = await fetchSitemapUrls(`${origin}/`);
+
+      expect(result).toMatchObject({
+        urls: [`${origin}/${suffix}`],
+        errors: [],
+      });
     },
   );
 });

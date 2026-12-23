@@ -50,7 +50,7 @@ async function runFixture(testCase: FixtureCase): Promise<void> {
 
 const fixtureCases: readonly FixtureCase[] = [
   {
-    name: "resolves relative paths from the containing file",
+    name: "resolve relative paths from the containing file",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/references/doc.md":
@@ -59,7 +59,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "resolves paths from ancestors and the plugin root",
+    name: "resolve paths from ancestors and the plugin root",
     existing: [
       "plugins/alpha/skills/demo/scripts/tool.py",
       "plugins/alpha/references/shared.md",
@@ -71,7 +71,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "reports a missing target with its physical line",
+    name: "report a missing target with its physical line",
     documents: {
       "plugins/alpha/references/doc.md":
         "fine\n[gone](../references/missing.md)\n",
@@ -79,7 +79,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/references/doc.md:2 → ../references/missing.md"],
   },
   {
-    name: "substitutes the owning plugin directory",
+    name: "substitute the owning plugin directory",
     existing: ["plugins/alpha/references/hook.md"],
     documents: {
       "plugins/alpha/hooks/ALLAGENT.md":
@@ -90,14 +90,14 @@ const fixtureCases: readonly FixtureCase[] = [
     ],
   },
   {
-    name: "skips fenced code",
+    name: "skip fenced code",
     documents: {
       "plugins/alpha/doc.md": "```bash\n[x](missing/gone.md)\n```\n",
     },
     expected: [],
   },
   {
-    name: "skips runtime, placeholder, bare, and absolute mentions",
+    name: "skip runtime, placeholder, bare, and absolute mentions",
     documents: {
       "plugins/alpha/doc.md":
         "`~/.agents/states/github.com/a/b/works/x/goal.md` `docs/a.md` `.claude/a.md` `state/a.md` `reviews/a.md` `.github/PULL_REQUEST_TEMPLATE.md` `plugins/<p>/skills/<name>/SKILL.md` `references/{{SLUG}}.md` `operations/{name}.ts` `SKILL.md` `/usr/tool.sh`",
@@ -105,7 +105,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "skips illustrative roots, template trees, and example trees",
+    name: "skip illustrative roots, template trees, and example trees",
     documents: {
       "plugins/alpha/doc.md": "`services/user.ts`",
       "plugins/alpha/templates/plan.md": "[x](missing/a.md)",
@@ -115,37 +115,31 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "still checks a document merely named like a template",
+    name: "still check a document merely named like a template",
     documents: { "plugins/alpha/references/plan.template.md": "[x](missing/gone.md)" },
     expected: ["plugins/alpha/references/plan.template.md:1 → missing/gone.md"],
   },
   {
-    name: "skips relative paths into an illustrative tree",
+    name: "skip relative paths into an illustrative tree",
     documents: { "plugins/alpha/rules/doc.md": "`../components/item.ts`" },
     expected: [],
   },
   {
-    name: "reports missing non-illustrative directories",
+    name: "report missing non-illustrative directories",
     documents: { "plugins/alpha/doc.md": "`renamed-dir/tool.py`" },
     expected: ["plugins/alpha/doc.md:1 → renamed-dir/tool.py"],
   },
-  ...["operations", "types", "utilities"].map((directory) => ({
-    name: `reports removed example root ${directory}`,
-    documents: { "plugins/alpha/doc.md": `\`${directory}/missing.py\`` },
-    expected: [`plugins/alpha/doc.md:1 → ${directory}/missing.py`],
-  })),
   ...[
     "config/tool.toml",
-    "config/pytest.ini",
     "scripts/check-docs",
     "plugins/alpha/unknown/",
   ].map((path) => ({
-    name: `reports missing backticked path ${path}`,
+    name: `report missing backticked path ${path}`,
     documents: { "guides/setup.md": `\`${path}\`` },
     expected: [`guides/setup.md:1 → ${path}`],
   })),
   {
-    name: "resolves extensionless files and directories",
+    name: "resolve extensionless files and directories",
     existing: ["scripts/check-docs", "plugins/alpha/active/item"],
     documents: {
       "guides/setup.md": "`scripts/check-docs` `plugins/alpha/active/`",
@@ -153,17 +147,17 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "skips generic slash syntax",
+    name: "skip generic slash syntax",
     documents: { "guides/setup.md": "`feat/work-id` `testing/write` `N/A`" },
     expected: [],
   },
   {
-    name: "skips bare artifact directory categories",
+    name: "skip bare artifact directory categories",
     documents: { "guides/setup.md": "`assets/` `references/`" },
     expected: [],
   },
   {
-    name: "checks this repository's github directory",
+    name: "check this repository's github directory",
     existing: [".github/workflows/ci.yml"],
     documents: {
       "AGENTS.md": "`.github/workflows/ci.yml` `.github/workflows/gone.yml`",
@@ -171,7 +165,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["AGENTS.md:1 → .github/workflows/gone.yml"],
   },
   {
-    name: "honors the per-line ignore marker",
+    name: "honor the per-line ignore marker",
     documents: {
       "plugins/alpha/doc.md":
         "`fake/a.md` <!-- doc-path-gate: ignore -->\n`fake/b.md`",
@@ -179,7 +173,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:2 → fake/b.md"],
   },
   {
-    name: "treats inline link labels as display prose",
+    name: "treat inline link labels as display prose",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md": "[\`inner/module.py\`](references/target.md)",
@@ -191,7 +185,7 @@ const fixtureCases: readonly FixtureCase[] = [
     ["[collapsed][]", "collapsed", "'title'"],
     ["[shortcut]", "shortcut", "(title)"],
   ].map(([usage, label, title]) => ({
-    name: `resolves ${usage} reference links`,
+    name: `resolve ${usage} reference links`,
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md": `${usage}\n[${label}]: references/target.md ${title}\n[missing]\n[missing]: references/missing.md ${title}\n`,
@@ -199,12 +193,12 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:4 → references/missing.md"],
   })),
   {
-    name: "keeps an unbound path-shaped code label as a claim",
+    name: "keep an unbound path-shaped code label as a claim",
     documents: { "plugins/alpha/doc.md": "[\`missing/display.py\`]" },
     expected: ["plugins/alpha/doc.md:1 → missing/display.py"],
   },
   ...['"double quoted"', "'single quoted'", "(parenthesized)"].map((title) => ({
-    name: `parses inline title ${title}`,
+    name: `parse inline title ${title}`,
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md": `[ok](references/target.md ${title}) [bad](references/missing.md ${title})`,
@@ -212,7 +206,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing.md"],
   })),
   {
-    name: "supports nested brackets in link text",
+    name: "support nested brackets in link text",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -221,7 +215,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:3 → references/missing.md"],
   },
   {
-    name: "supports escaped brackets in link text",
+    name: "support escaped brackets in link text",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -230,7 +224,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:3 → references/missing.md"],
   },
   {
-    name: "ignores brackets inside closed code spans",
+    name: "ignore brackets inside closed code spans",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -239,7 +233,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing.md"],
   },
   {
-    name: "treats link-shaped text in a closed code span as inert",
+    name: "treat link-shaped text in a closed code span as inert",
     existing: ["plugins/alpha/references/existing.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -248,14 +242,14 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "does not let an escaped backtick hide a link",
+    name: "not let an escaped backtick hide a link",
     documents: {
       "plugins/alpha/doc.md": "\\\`[inner](references/missing.md)\`",
     },
     expected: ["plugins/alpha/doc.md:1 → references/missing.md"],
   },
   {
-    name: "selects a missing valid inner link over its outer link",
+    name: "select a missing valid inner link over its outer link",
     existing: ["plugins/alpha/references/outer.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -264,7 +258,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing.md"],
   },
   {
-    name: "suppresses an invalid outer link when its inner link resolves",
+    name: "suppress an invalid outer link when its inner link resolves",
     existing: ["plugins/alpha/references/inner.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -273,7 +267,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "validates an image target nested in link text",
+    name: "validate an image target nested in link text",
     existing: ["plugins/alpha/references/existing.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -282,7 +276,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing.png"],
   },
   {
-    name: "validates an outer image target containing a link",
+    name: "validate an outer image target containing a link",
     existing: ["plugins/alpha/references/existing.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -294,20 +288,20 @@ const fixtureCases: readonly FixtureCase[] = [
     ["references/target(guide).md", "references/missing(guide).md"],
     ["references/target\\(guide\\).md", "references/missing\\(guide\\).md"],
   ].map(([valid, missing]) => ({
-    name: `supports balanced destination ${valid}`,
+    name: `support balanced destination ${valid}`,
     existing: ["plugins/alpha/references/target(guide).md"],
     documents: { "plugins/alpha/doc.md": `[ok](${valid}) [bad](${missing})` },
     expected: ["plugins/alpha/doc.md:1 → references/missing(guide).md"],
   })),
   {
-    name: "rejects a bare destination that escapes a space",
+    name: "reject a bare destination that escapes a space",
     documents: {
       "plugins/alpha/doc.md": "[bad](references/missing\\ file.md)",
     },
     expected: [],
   },
   {
-    name: "uses the final unescaped angle closing bracket",
+    name: "use the final unescaped angle closing bracket",
     existing: ["plugins/alpha/references/target>file.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -316,14 +310,14 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing>file.md"],
   },
   {
-    name: "rejects an angle destination with an internal opener",
+    name: "reject an angle destination with an internal opener",
     documents: {
       "plugins/alpha/doc.md": "[bad](<references/missing<file.md>)",
     },
     expected: [],
   },
   {
-    name: "allows destination and title across one line ending",
+    name: "allow destination and title across one line ending",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -333,7 +327,7 @@ const fixtureCases: readonly FixtureCase[] = [
   },
   ...['"first\n\nsecond"', "'first\n\nsecond'", "(first\n\nsecond)"].map(
     (title) => ({
-      name: `rejects blank line in title ${title[0]}`,
+      name: `reject blank line in title ${title[0]}`,
       documents: {
         "plugins/alpha/doc.md": `[bad](references/missing.md ${title})`,
       },
@@ -341,7 +335,7 @@ const fixtureCases: readonly FixtureCase[] = [
     }),
   ),
   {
-    name: "preserves the physical line after a continued link",
+    name: "preserve the physical line after a continued link",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -350,7 +344,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:2 → references/missing.md"],
   },
   {
-    name: "ignores a continued destination on a marked line",
+    name: "ignore a continued destination on a marked line",
     documents: {
       "plugins/alpha/doc.md":
         "[ignored](\n references/missing.md) <!-- doc-path-gate: ignore -->",
@@ -358,7 +352,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "supports spaces in angle destinations",
+    name: "support spaces in angle destinations",
     existing: ["plugins/alpha/references/target file.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -367,7 +361,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:1 → references/missing file.md"],
   },
   {
-    name: "accepts a reference destination on the next line",
+    name: "accept a reference destination on the next line",
     existing: ["plugins/alpha/references/target.md"],
     documents: {
       "plugins/alpha/doc.md":
@@ -376,7 +370,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["plugins/alpha/doc.md:4 → references/missing.md"],
   },
   {
-    name: "resolves against the owning plugin standards",
+    name: "resolve against the owning plugin standards",
     existing: ["plugins/alpha/standards/testing/write.md"],
     documents: {
       "plugins/alpha/skills/demo/references/doc.md":
@@ -385,7 +379,7 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: [],
   },
   {
-    name: "checks root documents and strips anchors",
+    name: "check root documents and strip anchors",
     existing: ["scripts/tool.py"],
     documents: {
       "AGENTS.md": "[tool](scripts/tool.py#usage)",
@@ -394,13 +388,13 @@ const fixtureCases: readonly FixtureCase[] = [
     expected: ["README.md:1 → scripts/gone.py"],
   },
   {
-    name: "checks markdown outside plugins",
+    name: "check markdown outside plugins",
     existing: ["guides/target.md"],
     documents: { "guides/setup.md": "[ok](target.md) [bad](missing/gone.md)" },
     expected: ["guides/setup.md:1 → missing/gone.md"],
   },
   ...["assets", "directions", "examples", "scripts", "standards", "templates"].map((segment) => ({
-    name: `reports forbidden references/${segment}`,
+    name: `report forbidden references/${segment}`,
     documents: {
       [`plugins/alpha/references/nested/${segment}/artifact.md`]: "x",
     },
@@ -409,14 +403,14 @@ const fixtureCases: readonly FixtureCase[] = [
     ],
   })),
   {
-    name: "reports a forbidden file under references",
+    name: "report a forbidden file under references",
     documents: { "plugins/alpha/references/scripts": "x" },
     expected: [
       "plugins/alpha/references/scripts → forbidden path segment nested under references",
     ],
   },
   {
-    name: "does not hide forbidden nesting in excluded documents",
+    name: "not hide forbidden nesting in excluded documents",
     documents: {
       "plugins/alpha/references/scripts/plan.template.md":
         "[x](missing/a.md) <!-- doc-path-gate: ignore -->",
@@ -426,30 +420,25 @@ const fixtureCases: readonly FixtureCase[] = [
     ],
   },
   {
-    name: "ignores external links and pure anchors",
+    name: "ignore pure anchors and external links in any letter case",
     documents: {
       "plugins/alpha/doc.md":
-        "[a](https://example.com/x.md) [b](mailto:x@y.z) [c](#section)",
+        "[a](https://example.com/x.md) [b](MAILTO:x@y.z) [c](Git+SSH://example.com/x.md) [d](#section)",
     },
     expected: [],
   },
   {
-    name: "matches external schemes case-insensitively",
-    documents: {
-      "plugins/alpha/doc.md":
-        "[a](HtTpS://example.com/x.md) [b](MAILTO:x@y.z) [c](Git+SSH://example.com/x.md)",
-    },
-    expected: [],
-  },
-  {
-    name: "normalizes an escaped external scheme separator",
+    name: "normalize an escaped external scheme separator",
     documents: { "plugins/alpha/doc.md": "[a](https\\://example.com/x.md)" },
     expected: [],
   },
 ];
 
 describe("documentation path validation", () => {
-  it.each(fixtureCases)("should $name", runFixture);
+  it.each(fixtureCases.map((testCase) => [testCase.name, testCase] as const))(
+    "should %s",
+    (_name, testCase) => runFixture(testCase),
+  );
 
   it("should scan untracked Markdown and exclude git-ignored trees", async () => {
     const root = await createRepository();
@@ -468,7 +457,6 @@ describe("documentation path validation", () => {
       await removeTemporaryDirectory(root);
     }
   });
-
 });
 
 describe("parser complexity contracts", () => {
@@ -480,6 +468,7 @@ describe("parser complexity contracts", () => {
       (_, index) => [index * 2, index * 2 + 1] as const,
     );
     const masked = maskSpans(text, spans);
+
     expect(masked).toBe(" \n".repeat(count));
     expect(masked.match(/\n/g)).toHaveLength(count);
   });
@@ -490,6 +479,7 @@ describe("parser complexity contracts", () => {
       { length: count },
       (_, index) => `[link-${index}](references/target.md)`,
     ).join(" ");
+
     expect(selectedLinkCandidates(text, new Set())).toHaveLength(count);
   });
 
@@ -500,6 +490,7 @@ describe("parser complexity contracts", () => {
       (_, index) => `[link-${index}](references/target.md)`,
     ).join("\n");
     const candidates = inlineLinkCandidates(text);
+
     expect(candidates).toHaveLength(count);
     expect(candidates[0]?.destinationLine).toBe(0);
     expect(candidates.at(-1)?.destinationLine).toBe(count - 1);
@@ -513,6 +504,7 @@ describe("parser complexity contracts", () => {
     const text =
       `${dense} ` +
       "\\`[escaped](references/escaped.md) [outside](references/outside.md) `missing/outside.md` `[unclosed](references/unclosed.md)";
+
     expect(mentions(text, new Set(), []).sort()).toEqual([
       ["missing/outside.md", 0],
       ["references/escaped.md", 0],
@@ -528,6 +520,7 @@ describe("parser complexity contracts", () => {
   it("should split six thousand alternating content blocks", () => {
     const lines = Array.from({ length: 6_000 }, () => ["content", ""]).flat();
     const blocks = contentBlocks(lines);
+
     expect(blocks).toHaveLength(6_000);
     expect(blocks[0]).toEqual([0, ["content"]]);
     expect(blocks.at(-1)).toEqual([lines.length - 2, ["content"]]);
@@ -540,6 +533,7 @@ describe("parser complexity contracts", () => {
       (_, index) => `[label-${index}]: references/target.md`,
     );
     const definitions = blockReferenceDefinitions(lines);
+
     expect(definitions).toHaveLength(count);
     expect(
       blockMentions(

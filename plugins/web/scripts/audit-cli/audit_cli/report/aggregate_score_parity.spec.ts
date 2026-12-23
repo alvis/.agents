@@ -82,7 +82,7 @@ process.stdout.write(JSON.stringify(report));
 }
 
 describe("aggregate scoring parity", () => {
-  it("handles empty, unknown, repeated, and missing-severity categories", () => {
+  it("should handle empty, unknown, repeated, and missing-severity categories", () => {
     expect(computeCategoryScore([])).toBe(100);
     expect(normalizeSeverity("not-a-severity")).toBe("medium");
     expect(normalizeSeverity(undefined)).toBe("medium");
@@ -96,7 +96,7 @@ describe("aggregate scoring parity", () => {
     expect(penaltyForOccurrences("critical", 20)).toBe(24);
   });
 
-  it("rounds overall scores with the Python-compatible boundary rule", () => {
+  it("should round overall scores with the Python-compatible boundary rule", () => {
     expect(computeOverallScore({})).toBe(100);
     expect(computeOverallScore({ first: 80, second: 81 })).toBe(80);
     expect(computeOverallScore({ first: 80, second: 82 })).toBe(81);
@@ -110,7 +110,7 @@ describe("aggregate scoring parity", () => {
     [{ high: 1 }, "HIGH"],
     [{ high: 4 }, "CRITICAL"],
     [{ critical: 1 }, "CRITICAL"],
-  ] as const)("applies risk threshold %j", (counts, expected) => {
+  ] as const)("should apply risk threshold %j", (counts, expected) => {
     expect(determineRisk(counts)).toBe(expected);
   });
 
@@ -126,6 +126,7 @@ describe("aggregate scoring parity", () => {
     );
 
     const jsByCategory = jsReport.summary.byCategory;
+
     expect(Object.keys(jsByCategory).sort()).toEqual(
       Object.keys(categories).sort(),
     );

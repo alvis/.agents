@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 
@@ -15,6 +15,7 @@ interface RunningServer {
 
 async function startServer(): Promise<RunningServer> {
   const child = spawn("bun", [servePath], { stdio: "pipe" });
+  onTestFinished(() => stopServer(child));
   let output = "";
 
   return await new Promise<RunningServer>((resolve, reject) => {
@@ -42,23 +43,17 @@ async function startServer(): Promise<RunningServer> {
   });
 }
 
-async function stopServer(server: RunningServer): Promise<void> {
-  if (server.child.exitCode !== null || server.child.signalCode !== null)
-    return;
-  server.child.kill("SIGTERM");
-  await once(server.child, "exit");
+async function stopServer(
+  child: ChildProcessWithoutNullStreams,
+): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  await once(child, "exit");
 }
 
 describe("audit script static file serving", () => {
-  let server: RunningServer | undefined;
-
-  afterEach(async () => {
-    if (server) await stopServer(server);
-    server = undefined;
-  });
-
-  it("publishes an ephemeral localhost port and serves the script root", async () => {
-    server = await startServer();
+  it("should publish an ephemeral localhost port and serve the script root", async () => {
+    const server = await startServer();
 
     expect(server.port).toBeGreaterThanOrEqual(49_152);
     expect(server.port).toBeLessThanOrEqual(65_535);
@@ -68,8 +63,8 @@ describe("audit script static file serving", () => {
     expect(response.headers.get("content-type")).toContain("text/html");
   });
 
-  it("serves opaque script bytes for GET and preserves metadata for HEAD", async () => {
-    server = await startServer();
+  it("should serve opaque script bytes for GET and preserve metadata for HEAD", async () => {
+    const server = await startServer();
     const url = `http://127.0.0.1:${server.port}/serve.ts`;
 
     const get = await fetch(url);
@@ -85,26 +80,25 @@ describe("audit script static file serving", () => {
     expect((await head.arrayBuffer()).byteLength).toBe(0);
   });
 
-  it("rejects unsupported methods, missing files, and traversal paths", async () => {
-    server = await startServer();
+  it("should reject unsupported methods, missing files, and traversal paths", async () => {
+    const server = await startServer();
     const root = `http://127.0.0.1:${server.port}`;
 
     const unsupported = await fetch(`${root}/serve.ts`, { method: "POST" });
     const missing = await fetch(`${root}/missing.ts`);
-    const traversal = await fetch(`${root}/..%2f..%2fAGENTS.md`);
+    const traversal = await fetch(`${root}/..%2f..%2f..%2f..%2fAGENTS.md`);
 
     expect(unsupported.status).toBe(501);
     expect(missing.status).toBe(404);
     expect(traversal.status).toBe(404);
   });
 
-  it("keeps separate server processes isolated and terminates on signal", async () => {
+  it("should keep separate server processes isolated and terminate on signal", async () => {
     const first = await startServer();
     const second = await startServer();
-    server = second;
 
     expect(second.port).not.toBe(first.port);
-    await stopServer(first);
+    await stopServer(first.child);
     await expect(fetch(`http://127.0.0.1:${first.port}/`)).rejects.toThrow();
 
     const response = await fetch(`http://127.0.0.1:${second.port}/`);

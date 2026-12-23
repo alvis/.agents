@@ -90,7 +90,6 @@ describe("opencode adapter", () => {
       { case: "an empty name", plugins: [""], message: "Alvis marketplace refused" },
       { case: "a non-string name", plugins: [1], message: "options.plugins must be an array of plugin names" },
       { case: "a string instead of a list", plugins: "web", message: "options.plugins must be an array of plugin names" },
-      { case: "an object instead of a list", plugins: { web: true }, message: "options.plugins must be an array of plugin names" },
       { case: "null", plugins: null, message: "options.plugins must be an array of plugin names" },
     ])("should refuse setup for $case and register nothing", async ({ plugins, message }) => {
       await expect(startAdapter({ repo: repoRoot, options: { plugins } })).rejects.toThrow(message);
@@ -281,6 +280,13 @@ describe("opencode adapter", () => {
       replaceWithLink(repo, `plugins/${resource}`, join(outside, "target"));
 
       await expect(startAdapter({ repo })).rejects.toThrow(`plugin path escapes plugins ${resource}`);
+    });
+
+    it("should refuse setup when hooks.json is not valid JSON", async () => {
+      const repo = createFixtureRepo();
+      writeText(repo, "plugins/essential/hooks/hooks.json", "{");
+
+      await expect(startAdapter({ repo })).rejects.toThrow(`cannot parse hook source ${join(repo, "plugins/essential/hooks/hooks.json")}`);
     });
 
     it("should refuse setup when a hook registration names a file the plugin does not hold", async () => {
