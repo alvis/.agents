@@ -4,7 +4,7 @@ import { join } from "node:path";
 import {
   DOMAIN_RUNTIME_PLUGIN_RESOURCE,
   DOMAIN_RUNTIME_RESOURCE,
-  isGrokDeliveryCommand,
+  nativeDeliveryCommand,
   nativeDomainPayloadCommand,
   nativePayloadCommand,
   nativeScriptCommand as renderScriptCommand,
@@ -463,10 +463,10 @@ export function resolveHookReceipts(
   const { contract, pluginFiles, pluginFilesByName, pluginName, pluginRoot } = params;
   const receipts: HookReceipt[] = [];
   if (pluginFiles.includes("hooks/hooks.json")) {
-    // Grok Build delivery hooks act only under Grok, so OpenCode receives no receipt for them
+    // the adapter delivers context itself, so OpenCode receives no receipt for Essential's delivery hooks
     const registrations = parseGlobalRegistrations(
       join(pluginRoot, "hooks", "hooks.json"),
-    ).filter((registration) => !isGrokDeliveryCommand(registration.event, registration.command));
+    ).filter((registration) => registration.command !== nativeDeliveryCommand(registration.event));
     receipts.push(
       ...registrations.map((registration) =>
         receiptFromGlobalRegistration(contract, pluginName, registration),

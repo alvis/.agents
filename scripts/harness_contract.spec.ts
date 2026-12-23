@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  nativeDeliveryCommand,
   nativeDomainPayloadCommand,
   nativePayloadCommand,
   nativeScriptCommand,
@@ -51,6 +52,7 @@ function skillHookCommands(): readonly (readonly [string, string])[] {
 describe("fn:parseNativeHookCommand", () => {
   it.each([
     ["a domain runtime call", nativeDomainPayloadCommand("SessionStart", "ALLAGENT")],
+    ["a delivery call", nativeDeliveryCommand("PostToolUse")],
     ["a static runtime call", nativePayloadCommand("SubagentStart", "SUBAGENT")],
     ["a fail-closed script", nativeScriptCommand("state-guard", { failClosed: true })],
     ["a script with a plugin path", nativeScriptCommand("stop-first", { pluginPaths: ["hooks/STOP.md"] })],
@@ -62,7 +64,7 @@ describe("fn:parseNativeHookCommand", () => {
   });
 
   it("should describe the essential runtime call the domain command makes", () => {
-    expect(parseNativeHookCommand(nativeDomainPayloadCommand("PreToolUse", "MAINAGENT"))).toEqual({
+    expect(parseNativeHookCommand(nativeDomainPayloadCommand("UserPromptSubmit", "MAINAGENT"))).toEqual({
       failClosed: false,
       script: "scripts/plugin-root",
       arguments: [
@@ -70,8 +72,9 @@ describe("fn:parseNativeHookCommand", () => {
         { word: "--exec" },
         { word: "scripts/domain-context.ts" },
         { pluginPath: "" },
-        { word: "PreToolUse" },
+        { word: "UserPromptSubmit" },
         { word: "MAINAGENT" },
+        { word: "--enroll" },
       ],
     });
   });

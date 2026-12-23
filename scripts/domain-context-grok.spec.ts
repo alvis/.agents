@@ -2,11 +2,13 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,6 +17,7 @@ import { delimiter, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { GROK_DELIVERY } from "../plugins/essential/scripts/domain-context.ts";
+import { nativeDeliveryCommand } from "./harness_contract.ts";
 
 type Discovery = "registry" | "cli" | "none";
 
@@ -212,7 +215,7 @@ describe("Grok context delivery on the call after a single hold", () => {
     const reply = runDelivery(
       sandbox,
       { session_id: "main-session", tool_name: "Read", tool_input: {} },
-      { rootVariable: "CLAUDE_PLUGIN_ROOT" },
+      { rootVariable: "CLAUDE_PLUGIN_ROOT", payload: GROK_DELIVERY },
     );
 
     expect(reply).toBeUndefined();
@@ -306,19 +309,27 @@ function createSandbox(discovery: Discovery = "registry", overCap = false): Sand
   const essentialRoot =
     discovery === "registry"
       ? join(installed, "essential-4e4123f1")
-      : join(root, "claude-cache", "essential");
+      : join(root, "cache/marketplace/essential/1.0.0");
   const fixtureRoot =
     discovery === "registry"
       ? join(installed, "fixture-8b1d4019")
-      : join(root, "claude-cache", "fixture");
+      : join(root, "cache/marketplace/fixture/1.0.0");
   mkdirSync(join(essentialRoot, "scripts"), { recursive: true });
-  mkdirSync(join(essentialRoot, "hooks"), { recursive: true });
+  mkdirSync(join(essentialRoot, "hooks/scripts"), { recursive: true });
   mkdirSync(join(fixtureRoot, "hooks"), { recursive: true });
   for (const script of ["domain-context.ts", "grok.ts"])
     copyFileSync(
       resolve(import.meta.dirname, "../plugins/essential/scripts", script),
       join(essentialRoot, "scripts", script),
     );
+  for (const script of ["scripts/plugin-root", "hooks/scripts/grok-delivery"])
+    // keeps the executable mode, which the registered command needs
+    cpSync(
+      resolve(import.meta.dirname, "../plugins/essential", script),
+      join(essentialRoot, script),
+    );
+  mkdirSync(join(essentialRoot, ".claude-plugin"));
+  writeFileSync(join(essentialRoot, ".claude-plugin/plugin.json"), JSON.stringify({ name: "essential" }));
   writeFileSync(join(essentialRoot, "hooks/ALLAGENT.md"), `essential-all${overCap ? ` ${"x".repeat(12_000)}` : ""}\n`);
   writeFileSync(join(essentialRoot, "hooks/MAINAGENT.md"), "essential-main\n");
   writeFileSync(join(essentialRoot, "hooks/SUBAGENT.md"), "essential-child\n");
@@ -342,18 +353,21 @@ function createSandbox(discovery: Discovery = "registry", overCap = false): Sand
     join(installed, "registry.json"),
     JSON.stringify({
       version: 1,
-      repos:
-        discovery === "registry"
+      repos: {
+        ...(discovery === "registry"
           ? {
               "essential-4e4123f1": entry("essential", essentialRoot),
               "fixture-8b1d4019": entry("fixture", fixtureRoot),
-              "fixture-0f0f0f0f": { ...entry("fixture", foreign), marketplace: { source_url_or_path: join(root, "other") } },
             }
-          : {},
+          : {}),
+        "fixture-0f0f0f0f": { ...entry("fixture", foreign), marketplace: { source_url_or_path: join(root, "other") } },
+      },
     }),
   );
   writeFileSync(join(grokHome, "config.toml"), '[plugins]\nenabled = [\n    "essential",\n    "fixture",\n]\n');
   mkdirSync(join(root, "bin"));
+  // the hooks need these two, and no other tool of this machine, least of all an installed grok
+  for (const tool of ["bun", "jq"]) symlinkSync(Bun.which(tool)!, join(root, "bin", tool));
   if (discovery === "cli") {
     writeFileSync(
       join(root, "inspect.json"),
@@ -421,14 +435,15 @@ function runDelivery(
   } = {},
 ): Reply | undefined {
   const root = options.root ?? sandbox.essentialRoot;
+  const event = options.event ?? "PreToolUse";
+  // Essential's own delivery runs exactly as registered; a payload names another registration of the same runtime
+  const [program, words] =
+    options.payload === undefined
+      ? ["bash", ["-c", nativeDeliveryCommand(event)]]
+      : ["bun", [join(sandbox.essentialRoot, "scripts/domain-context.ts"), root, event, options.payload]];
   const result = spawnSync(
-    process.execPath.endsWith("bun") ? process.execPath : "bun",
-    [
-      join(sandbox.essentialRoot, "scripts/domain-context.ts"),
-      root,
-      options.event ?? "PreToolUse",
-      options.payload ?? GROK_DELIVERY,
-    ],
+    program,
+    words,
     {
       cwd: sandbox.root,
       encoding: "utf8",

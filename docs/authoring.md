@@ -32,6 +32,7 @@ A named validator is the required check. Hook byte budgets have no test gate; me
 | Codex overlay values are scalar TOML fields | Nicknames derive from metadata; stitched Codex and Grok bodies cannot promise Claude-only isolation (Grok 2.0 applies only the body) |
 | No native `memory` key; body has exactly one `## Memory` section naming `<state-root>/memories/<name>/MEMORY.mdcx` | Stitch validator preserves one portable memory contract |
 | Each injected payload is at most 2,000 bytes | Author review keeps per-event static context bounded |
+| All domain plugins' payloads together, with `{{PLUGIN_DIR}}` replaced by each installed path, stay under 10,000 characters | Author review; [one hook delivers them](architecture/harness-projections.md#conditional-domain-context), and Claude Code and Codex replace a longer hook output with a preview of it |
 | Each plugin's unconditional instructional read chain is at most 40,960 bytes | Author review bounds context loaded before task selection |
 | Eligible work-state Markdown stays within `plugins/essential/references/output-manifest.md` | Soft limit: the state tools warn and never refuse; `plugins/essential/scripts/check-markdown-size` is an optional diagnostic that reports `warn` and exits 0 for an oversize file |
 | Subagent dispatch or direct message is at most 4,096 characters | `plugins/essential/directions/delegate.md` preserves transport headroom |

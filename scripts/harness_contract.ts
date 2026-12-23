@@ -42,8 +42,14 @@ export const DOMAIN_RUNTIME_RESOURCE = "scripts/domain-context.ts";
 /** canonical static payload runtime inside Essential */
 export const STATIC_RUNTIME_RESOURCE = "scripts/static-context.ts";
 
-/** payload token of Essential's Grok Build delivery registrations, which deliver nothing under any other harness */
-export const GROK_DELIVERY_PAYLOAD = "GROK";
+/** payload token of Essential's registration that delivers every plugin's context before a tool call */
+const SHARED_DELIVERY_PAYLOAD = "SHARED";
+
+/** Essential's script for the events that only Grok Build's delivery needs, which any other harness leaves at once */
+const GROK_DELIVERY_SCRIPT = "grok-delivery";
+
+/** argument with which a plugin's registration leaves its context on tool calls to Essential's shared delivery */
+const ENROLLMENT_ARGUMENT = "--enroll";
 
 /** generated installed-plugin resolver local to every plugin */
 export const PLUGIN_ROOT_RESOLVER_RESOURCE = "scripts/plugin-root";
@@ -135,19 +141,27 @@ export function parseNativeHookCommand(
 /**
  * builds the command that runs one of the invoking plugin's hook scripts
  * @param script hook script basename under hooks/scripts
- * @param options fail-closed guard and plugin-relative path arguments
+ * @param options fail-closed guard and arguments
  * @param options.failClosed whether an unset plugin root or a missing script blocks the hooked call
+ * @param options.words literal arguments, passed first
  * @param options.pluginPaths arguments resolved under the invoking plugin root
  * @returns the hook command
  */
 export function nativeScriptCommand(
   script: string,
-  options: { readonly failClosed?: boolean; readonly pluginPaths?: readonly string[] } = {},
+  options: {
+    readonly failClosed?: boolean;
+    readonly words?: readonly string[];
+    readonly pluginPaths?: readonly string[];
+  } = {},
 ): string {
   return renderNativeHookCommand({
     failClosed: options.failClosed ?? false,
     script: `hooks/scripts/${script}`,
-    arguments: (options.pluginPaths ?? []).map((pluginPath) => ({ pluginPath })),
+    arguments: [
+      ...(options.words ?? []).map((word) => ({ word })),
+      ...(options.pluginPaths ?? []).map((pluginPath) => ({ pluginPath })),
+    ],
   });
 }
 
@@ -183,6 +197,8 @@ export function nativePayloadCommand(
 
 /**
  * invokes the canonical runtime from the current plugin's Essential dependency
+ *
+ * The plugin registers no tool event, so every command enrolls it in Essential's shared delivery.
  * @param event native hook event
  * @param payloadName selected static payload basename
  * @returns a command supporting versioned native installs and source-shaped bundles
@@ -191,23 +207,34 @@ export function nativeDomainPayloadCommand(
   event: string,
   payloadName: string,
 ): string {
-  return essentialRuntimeCommand(DOMAIN_RUNTIME_RESOURCE, event, payloadName);
+  return essentialRuntimeCommand(
+    DOMAIN_RUNTIME_RESOURCE,
+    event,
+    payloadName,
+    ENROLLMENT_ARGUMENT,
+  );
 }
 
 /**
- * tells whether a registration is one of Essential's Grok Build delivery hooks
- * @param event native hook event
- * @param command registered command text
- * @returns whether the command runs the domain runtime for the Grok delivery token
+ * builds Essential's own registration that delivers every plugin's context
+ * @param event native hook event; every event but PreToolUse carries Grok Build's delivery alone
+ * @returns the hook command
  */
-export function isGrokDeliveryCommand(event: string, command: string): boolean {
-  return command === nativeDomainPayloadCommand(event, GROK_DELIVERY_PAYLOAD);
+export function nativeDeliveryCommand(event: string): string {
+  return event === "PreToolUse"
+    ? essentialRuntimeCommand(
+        DOMAIN_RUNTIME_RESOURCE,
+        event,
+        SHARED_DELIVERY_PAYLOAD,
+      )
+    : nativeScriptCommand(GROK_DELIVERY_SCRIPT, { words: [event] });
 }
 
 function essentialRuntimeCommand(
   runtime: string,
   event: string,
   payloadName: string,
+  ...words: readonly string[]
 ): string {
   return renderNativeHookCommand({
     failClosed: false,
@@ -217,8 +244,7 @@ function essentialRuntimeCommand(
       { word: "--exec" },
       { word: runtime },
       { pluginPath: "" },
-      { word: event },
-      { word: payloadName },
+      ...[event, payloadName, ...words].map((word) => ({ word })),
     ],
   });
 }

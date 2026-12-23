@@ -32,7 +32,7 @@ export function projectDomainHooks(repositoryRoot: string): readonly string[] {
         readFileSync(path, "utf8"),
       );
       const hooks = { ...configuration.hooks };
-      // PostToolUse delivers no domain payload in any harness, so a registration left from before is removed
+      // Essential delivers every plugin's context on tool calls, so a tool event's registration left from before is removed
       for (const event of [
         "SessionStart",
         "SubagentStart",
@@ -51,7 +51,7 @@ export function projectDomainHooks(repositoryRoot: string): readonly string[] {
             ),
         );
         const payloadNames = (
-          event === "PostToolUse"
+          event === "PreToolUse" || event === "PostToolUse"
             ? []
             : event === "SubagentStart"
               ? ["ALLAGENT"]

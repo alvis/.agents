@@ -4,8 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
-  GROK_DELIVERY_PAYLOAD,
-  nativeDomainPayloadCommand,
+  nativeDeliveryCommand,
   nativePayloadCommand,
   nativeScriptCommand,
   nativeSkillScriptCommand,
@@ -304,14 +303,14 @@ describe("OpenCode hook receipt command validation", () => {
   });
 
   it.each(["PreToolUse", "PostToolUse", "PostCompact"])(
-    "should project no receipt for Essential's Grok Build %s delivery hook",
+    "should project no receipt for Essential's %s delivery hook",
     async (event) => {
       const pluginRoot = await createTemporaryDirectory("opencode-hook-receipt-");
       try {
         await writeFixture(
           pluginRoot,
           "hooks/hooks.json",
-          globalHooks(nativeDomainPayloadCommand(event, GROK_DELIVERY_PAYLOAD), event, ".*"),
+          globalHooks(nativeDeliveryCommand(event), event, ".*"),
         );
 
         const receipts = resolveHookReceipts({

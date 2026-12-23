@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# usage: grok-delivery <event>
+# Delivers context on the events that only Grok Build needs, PostToolUse and
+# PostCompact. Every other harness leaves here, so a finished tool call never
+# starts Bun to learn that it has nothing to deliver.
+# Compatible with bash 3.2+
+set -euo pipefail
+
+# Codex's own variable outranks Grok's; scripts/harness_contract.ts owns the order
+if [[ -n "${PLUGIN_ROOT:-}" || -z "${GROK_PLUGIN_ROOT:-}" ]]; then
+  # an unread input breaks the pipe under a harness that is still writing it
+  exec cat >/dev/null
+fi
+
+exec "$GROK_PLUGIN_ROOT/scripts/plugin-root" essential --exec scripts/domain-context.ts "$GROK_PLUGIN_ROOT" "$1" GROK
