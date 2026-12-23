@@ -20,13 +20,13 @@ A normal invocation is read-only; `--bootstrap` is the explicit main-agent-only 
 - `state_key` is `<host>/<path>` from the remote; `state_root` is `~/.agents/states/<state_key>`, and `work_dir` is always `<state-root>/works/<work-id>/`, whichever tree the caller is in.
 - Work state is centralized, never per-tree, and never committed: every tree reads the same state root. Two trees must not run the same stream concurrently — that is what the main-agent lease enforces.
 
-On `remote_required` the repository has no usable network remote, so no state root exists: every worker stops and returns the payload, and the main agent asks the user to add an `origin` remote, then reruns the resolver. On `legacy_stream` the selected stream holds `state.md` and no `state.mdcx`, so it is legacy and handled by hand under the state-write lease: the resolver bootstraps nothing beside it, every worker stops and returns the payload, and the main agent reads and edits the named legacy paths directly. Nothing MDCX is written until the status is `resolved`.
+On `remote_required` the repository has no usable network remote, so no state root exists: every worker stops and returns the payload, and the main agent asks the user to add an `origin` remote, then reruns the resolver. On `legacy_stream` the selected stream holds `state.md` and no `state.mdcx`, so it is legacy and handled by hand [under the lease](../directions/lease.md#writing-under-the-lease): the resolver bootstraps nothing beside it, every worker stops and returns the payload, and the main agent reads and edits the named legacy paths directly. Nothing MDCX is written until the status is `resolved`.
 
 A state command whose operation needs MDCX exits 6 with a `legacy_stream` result when its target is or stands beside a legacy `.md` document ([state-format.md](state-format.md#read-and-write-through-the-codec)); a command that lists streams lists it as legacy and carries on.
 
 ### First-use work-memory bootstrap
 
-For substantial work, follow [establish-work-stream.md](../directions/establish-work-stream.md) before the first-use bootstrap. It owns contextual identity selection, charter-safe reuse, the three intent checks, workspace selection, and their order. After its gates are settled, this lifecycle owns the resolved state paths; [lease.md](../directions/lease.md) owns the lease-verified invocation, no-clobber semantics, initial content, and returned paths that enter `generated_files`.
+For substantial work, follow [establish-work-stream.md](../directions/establish-work-stream.md) before the first-use bootstrap. It owns contextual identity selection, charter-safe reuse, the three intent checks, workspace selection, and their order. After its gates are settled, this lifecycle owns the resolved state paths; [lease.md](../directions/lease.md) owns the bootstrap call, no-clobber semantics, initial content, and returned paths that enter `generated_files`.
 
 ## Canonical topology
 
@@ -72,7 +72,7 @@ Persist state per event, never per step — append first, reconcile second. The 
 
 Track material-change obligations and acknowledge completed persistence through [checkpoint.md](../directions/checkpoint.md); Stop requests recovery only for pending owned work.
 
-The main agent holds the work item's lease and is the sole writer anywhere under the state root. It never grants this authority to a reviewer or other subagent. Subagents return proposed child content, paths, evidence, and reconciliation deltas; the main agent applies them. The lease is on disk, not just convention — never write under a live foreign lease, and claim an expired lease only through the explicit takeover verb, journaled as a `lease` event. Verbs, the write protocol, and the `stateRevision` bump live in [lease.md](../directions/lease.md); read it before any main-agent state write.
+The main agent holds the work item's lease and is the sole writer anywhere under the state root. It never grants this authority to a reviewer or other subagent. Subagents return proposed child content, paths, evidence, and reconciliation deltas; the main agent applies them. The lease is on disk, not just convention — never write under a live foreign lease, and claim an expired lease only by explicit takeover, journaled as a `lease` event. The state tools take, verify, and renew the lease and bump `stateRevision` on every write, so send the write directly; [lease.md](../directions/lease.md) owns a lost lease and the files those tools do not write.
 
 ### Overviews, decisions, and reviews
 
@@ -80,7 +80,7 @@ Create `proposals.mdcx`, `changes.mdcx`, `decisions.mdcx`, or `design.mdcx` with
 
 ## Specification lifecycle
 
-An explicit local path, approved inline candidate, or selected Notion identity may supply a specification; inline prompt text is evidence only until it becomes an approved candidate in the active work's `spec/`. Neither path claims a Notion round trip. Spec freshness is checked only at named gates — initial materialization, missing or mismatched evidence, before review, and at completion or publication; never per step or dispatch — and a changed base triggers the revalidation sweep. Mirrors, materialization, the sweep procedure, the authored-docs sweep, and completion verification live in [spec-lifecycle.md](spec-lifecycle.md); mid-execution change routing lives in [change-control.md](change-control.md).
+An explicit local path, approved inline candidate, or selected Notion identity may supply a specification; inline prompt text is evidence only until it becomes an approved candidate in the active work's `spec/`. Neither path claims a Notion round trip. Spec freshness is checked only at named gates — initial materialization, missing or mismatched evidence, before review, and at completion or publication; never per step or dispatch — and a changed base triggers the revalidation sweep. Mirrors, materialization, the sweep procedure, the authored-docs sweep, and completion verification live in [spec-lifecycle.md](spec-lifecycle.md); mid-execution change routing lives in [change-control.md](../directions/change-control.md).
 
 ## Evidence, continuity, and retirement
 

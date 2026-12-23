@@ -4,7 +4,7 @@ Use this convention for every work-state document. State is typed MDCX: [`script
 
 ## Read and write through the codec
 
-Every reader and writer decodes and encodes state through [`scripts/state-codec.ts`](../scripts/state-codec.ts): it parses each `.mdcx` document, validates it against its kind, resolves its links inside the state root, and checks the cross-entity invariants. A legacy `.md` state document stays as it is and is read and written by hand under the state-write lease (`docs/architecture/decisions/state/adr-4-state-tools.md`): a stream is legacy when its directory holds `state.md` and no `state.mdcx`, and an operation that needs MDCX on it returns `{status: "legacy_stream", issues}` (exit 6, defined in `scripts/state-codec/document.ts`) naming the stream and its legacy path. A legacy root document (`overview.md`, `actors.md`, `backlogs.md`, a `MEMORY.md`) never stands in for its `.mdcx` counterpart: MDCX work uses or creates the `.mdcx` beside it and the legacy file stays byte-for-byte as written. A command that lists state lists every legacy file as legacy Markdown state and carries on. Writers write only through the lease-verified protocol in [lease.md](../directions/lease.md#writing-under-the-lease).
+Every reader and writer decodes and encodes state through [`scripts/state-codec.ts`](../scripts/state-codec.ts): it parses each `.mdcx` document, validates it against its kind, resolves its links inside the state root, and checks the cross-entity invariants. A legacy `.md` state document stays as it is and is read and written by hand [under the lease](../directions/lease.md#writing-under-the-lease) (`docs/architecture/decisions/state/adr-4-state-tools.md`): a stream is legacy when its directory holds `state.md` and no `state.mdcx`, and an operation that needs MDCX on it returns `{status: "legacy_stream", issues}` (exit 6, defined in `scripts/state-codec/document.ts`) naming the stream and its legacy path. A legacy root document (`overview.md`, `actors.md`, `backlogs.md`, a `MEMORY.md`) never stands in for its `.mdcx` counterpart: MDCX work uses or creates the `.mdcx` beside it and the legacy file stays byte-for-byte as written. A command that lists state lists every legacy file as legacy Markdown state and carries on. Writers write only through the lease-verified protocol in [lease.md](../directions/lease.md#writing-under-the-lease).
 
 ## Roles and authority
 
@@ -36,7 +36,7 @@ Where a stream sits in the pipeline and what is stopping it are independent fact
 
 | Phase | Entry evidence |
 | --- | --- |
-| `planned` | main-agent-selected Work ID and `--bootstrap` run |
+| `planned` | main-agent-selected Work ID and bootstrap |
 | `working` | an owner exists and at least one required leaf is runnable |
 | `reviewing` | every required leaf `done` and the applicable submission recorded: pull request(s) for coding work; reviewed deliverables and required accepter for non-coding work |
 | `completed` | coding work observed merged or present on the default branch; non-coding work explicitly accepted with a promotion receipt listing durable paths or evidenced `not-required` |
@@ -96,6 +96,6 @@ Before dispatch, review, handover, takeover, cleanup, or retirement, load the st
 
 ## Change control and history
 
-Plans change during execution; that is the normal path, not an exception. When a mid-execution finding may change how, what, or why work is executed, follow the journal → classify (task-local / plan-level / spec-level) → resume procedure in Essential's [change-control.md](change-control.md).
+Plans change during execution; that is the normal path, not an exception. When a mid-execution finding may change how, what, or why work is executed, follow the journal → classify (task-local / plan-level / spec-level) → resume procedure in Essential's [change-control.md](../directions/change-control.md).
 
 `state/journal.mdcx` is append-only: one `state:event` per status transition, decision, plan or charter revision, sync event, sweep, review record, or lease event, newest last, never rewritten or deleted. Its ref `event-<stateRevision>-<sequence>` records the state revision the writer was at. The subject follows the stable-reference contract in [naming.md](naming.md): a Work ID, task ref, PR ID, or full Git commit SHA, never an ordinal-only label such as `slice 1`; `invalidates` names outputs or evidence the event made stale, and `decision` links the decision document a `decision` or `sweep` event records. A bulk rewrite across many streams — a migration, a backfill, a reformat — takes `sweep`, never `status`: `Last progress` reads `status` events only ([overviews.md](overviews.md)), so booking a sweep as `status` dates every stream it touched to the day it ran and reports long-dead streams as fresh. `state/revisions.mdcx` is the same discipline at plan granularity: one `state:revision` per approved plan or charter revision, linking the approval node that approved it ([approval binding](approvals.md)). Neither document is ever the plan authority; both make the registry auditable and reconstructible.

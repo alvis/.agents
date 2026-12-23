@@ -1,5 +1,5 @@
 /**
- * the one text channel every state tool reply travels in: a status line, then the engine's prose. Hosts may show the model only `structuredContent` when a reply carries it, so the outcome rides in the text instead. Grammar: `essential:references/state-tools.md`
+ * the one text channel every state tool reply travels in: a status line, then the engine's prose. Hosts may show the model only `structuredContent` when a reply carries it, so the outcome rides in the text instead
  */
 
 /** the outcome of a call, kept inside the server and printed only as the status line */
