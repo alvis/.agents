@@ -54,4 +54,4 @@ async function onPaymentEvent(event: PaymentEvent): Promise<void> {
 
 ## Related
 
-GEN-SAFE-02, GEN-SAFE-03, GEN-SCAL-03, GEN-CONS-03
+GEN-SAFE-02, GEN-SAFE-03, GEN-DESN-06, GEN-SCAL-03, GEN-CONS-03

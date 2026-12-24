@@ -27,6 +27,7 @@
 - **GEN-DESN-03**: A wrapper must add concrete value: boundary validation, policy enforcement, transformation, caching, telemetry, retries, or error normalization. (→ FUNC-ARCH-03)
 - **GEN-DESN-04**: Delete symbols with no consumer; a declared public-API export is not dead.
 - **GEN-DESN-05**: Before adding a helper or package, take the first fit in the [reuse order](rules/gen-desn-05.md): native runtime API, existing helper, dependency tree, transitive included (declared in the importing package's manifest before import), a user-approved full swap, then a new package with the official SDK first.
+- **GEN-DESN-06**: Assume every capability a provider supports is available, and let only optional configuration, never environment variables, narrow the capabilities or request rate. [No provider plan, tier, price, or plan limit](rules/gen-desn-06.md) appears in code, tests, configuration, or documentation.
 
 ### Consistency (GEN-CONS)
 
@@ -119,9 +120,10 @@ Before introducing a new pattern, inspect nearby code and match the established 
 2. If considering suppression, stop and get explicit user approval (`GEN-SAFE-01`).
 3. If adding abstraction, verify measurable value (`GEN-DESN-03`).
 4. If adding a helper or package, walk the reuse order first (`GEN-DESN-05`).
-5. If adding or removing runtime validation, apply the provenance, independent-invalidation, and exact-producer-test decision contract (`GEN-SAFE-03`).
-6. If adding or requesting failure handling, classify the failure and estimate a race's occurrence first (`GEN-SAFE-04`).
-7. If changing style/patterns, align with current architecture (`GEN-CONS-01`).
-8. If optimizing, provide profiling evidence (`GEN-SCAL-01`).
-9. For complex changes, run "what am I missing" check (`GEN-SCAL-03`).
-10. If replacing a declarative default with a conditional, revert to the declarative form (`GEN-CONS-04`).
+5. If integrating a provider, assume full capability and put any limit in configuration, never by plan (`GEN-DESN-06`).
+6. If adding or removing runtime validation, apply the provenance, independent-invalidation, and exact-producer-test decision contract (`GEN-SAFE-03`).
+7. If adding or requesting failure handling, classify the failure and estimate a race's occurrence first (`GEN-SAFE-04`).
+8. If changing style/patterns, align with current architecture (`GEN-CONS-01`).
+9. If optimizing, provide profiling evidence (`GEN-SCAL-01`).
+10. For complex changes, run "what am I missing" check (`GEN-SCAL-03`).
+11. If replacing a declarative default with a conditional, revert to the declarative form (`GEN-CONS-04`).
