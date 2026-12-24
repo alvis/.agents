@@ -23,6 +23,7 @@ This standard enforces requirements beyond common team conventions:
 | Optimize while implementing             | **Profile first, optimize second**                                 |
 | Mixed style tolerated                   | **Must match established project patterns**                        |
 | New package added when convenient       | **Native runtime API, then existing helper, then dependency tree, transitive included (declared in the importing package's manifest before import), before any new package; one library per job** |
+| Provider plan or tier encoded as a constant, default, or environment variable | **Provider plans never appear in the codebase; an integration assumes full capability, and only configuration narrows it** |
 | Bulky working code accepted             | **A concrete clearer equivalent is required when complexity adds no behavior or readability** |
 | Quick fixes accepted                    | **Root-cause remediation required**                                |
 
@@ -46,6 +47,6 @@ If exception note is missing, submission is rejected.
 ## Rule Groups
 
 - `GEN-SAFE-*`: Safety and root-cause remediation guardrails.
-- `GEN-DESN-*`: Core design hygiene (responsibility, DRY, wrapper value, dead code, reuse before adding).
+- `GEN-DESN-*`: Core design hygiene (responsibility, DRY, wrapper value, dead code, reuse before adding, provider-plan independence).
 - `GEN-CONS-*`: Consistency and readability conventions.
 - `GEN-SCAL-*`: Performance/scalability decision discipline.
