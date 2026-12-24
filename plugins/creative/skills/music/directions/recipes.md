@@ -1,15 +1,24 @@
-# Song recipes
+# Recipes
 
 <purpose>
-Read from `directions/motion-design/music.md` when writing lyrics, a hook, or the musical material a composition plan carries.
-
-Musical recipes M1–M8. Write their words and melody with the craft in [songwriting](directions/motion-design/music/songwriting.md).
+Read from `SKILL.md` step 1 to choose the form of a song or score. Write its words and melody with the craft in [songwriting](songwriting.md).
 </purpose>
 
-## Recipes
+## Choose a recipe
 
 <recipes>
-M1–M4 instrumental expression, M5 micro-jingle, M6 narrative song, M7 teaching song, M8 narration-led score. To fit phrases into a fixed slot, use [scoring](directions/motion-design/music/scoring.md).
+| Code | Recipe | Fits |
+| --- | --- | --- |
+| M1 | Motif, Variation, Changed Return | a character's development or recurring gestures |
+| M2 | Pattern, Anticipation, Comic Interruption | repeated attempts, overconfidence, comic reveal |
+| M3 | Pulse, Pressure, Decision, Release | chase, test, rescue, deadline, suspense |
+| M4 | Product Sound, Rhythm, Musical Identity | tactile product, process reel, sound-led identity |
+| M5 | Micro-Jingle: One Thought, One Hook | 10–30 s reel with one proposition |
+| M6 | Narrative Song with a Changed Refrain | musical short, a situation that changes meaning |
+| M7 | Teaching Song: Recall with Meaning | an accurate rule or sequence worth a sung refrain |
+| M8 | Narration Leads, Music Makes Room | explainers, documentary, instructions |
+
+M1–M4 also work without words. To fit phrases into a fixed length, use [scoring](scoring.md).
 </recipes>
 
 ## M1 · Motif, Variation, Changed Return
@@ -66,7 +75,7 @@ M1–M4 instrumental expression, M5 micro-jingle, M6 narrative song, M7 teaching
 - Use when: a 10–30 s reel with one proposition.
 - Ingredients: one plain message; a memorable phrase; its natural stresses; a simple contour; space to read and breathe.
 - Method: say the message as a person would → build a rhythmic phrase on the meaning words → hum a melody serving those stresses → repeat the hook once with a changed image, leaving a wordless span → tie it to the brand and finish inside the slot, decay included.
-- Timing: for 15 s, the sung-cue allocation in [scoring](directions/motion-design/music/scoring.md).
+- Timing: for 15 s, the sung-cue allocation in [scoring](scoring.md).
 - Variations: frustration, answer, phrase; or question, answer, refrain.
 - Fix: if the melody forces unnatural speech, shorten or rewrite the line.
 - Finish test: Can someone recall the phrase and link it to the right offer?
@@ -76,7 +85,7 @@ M1–M4 instrumental expression, M5 micro-jingle, M6 narrative song, M7 teaching
 
 <recipe>
 - Use when: a musical short or a repeated situation that changes meaning.
-- Ingredients: one speaker; one refrain; advancing verses; a turning point; a changed final reading.
+- Ingredients: one speaker, or two who disagree until the turn; one refrain; advancing verses; a turning point; a changed final reading.
 - Method: put the opening belief in the refrain → each verse adds an event, not synonyms → at the turn change a key word, speaker, or harmony, keeping the refrain recognisable → let the final image carry what the lyric leaves unsaid.
 - Timing: belief, consequence, refrain, consequence, changed understanding, final refrain, with instrumental space for action.
 - Variations: one changed pronoun, "I am still here" becoming "we are still here", once the verses earn it.

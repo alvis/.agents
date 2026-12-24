@@ -1,7 +1,7 @@
-# Scoring to fixed picture
+# Score to picture or narration
 
 <purpose>
-Read from `directions/motion-design/music.md` when a cut or narration leads and its cues, hits, or narration windows must be planned before composing.
+Read from `SKILL.md` before planning when a storyboard, cut, or narration leads and its cues, hits, or narration windows must be planned before composing.
 </purpose>
 
 ## Spot before choosing instruments
@@ -24,9 +24,9 @@ Keep one row per cue beside the composition plan: cue ID, picture version, entry
 ## Tempo arithmetic
 
 <tempo>
-Bar length is owned by [music](directions/motion-design/music.md) step 1.
+Bar length is owned by [compose](compose.md#lock-the-grid).
 
-- One beat lasts `60 / BPM` seconds; frames per beat are `fps × 60 / BPM` (at 96 BPM and 24 fps, 15 frames).
+- One beat lasts `60 / BPM` seconds; frames per beat are `fps × 60 / BPM` (at 96 BPM and 24 fps, 15 frames). When the picture dances to the beat, choose a tempo that makes this a whole number, so every repeated step lasts the same number of frames: at 24 fps, 80, 90, 96, 120, 144, or 160 BPM.
 - To fill a slot, `BPM = 60 × beats / seconds`. Several tempos fit one slot (6 bars at 96 BPM and 8 bars at 128 BPM both last 15 s); choose by performance and phrasing, not convenient arithmetic.
 - Compute every frame marker from absolute time and round once, because adding rounded beat lengths accumulates error.
 - A pickup, held chord, extra beat, local tempo change, or later entry is better than distorting the scene. Keep measured drift that belongs to the performance; a perfect grid is not proof of sync.
@@ -48,7 +48,7 @@ A 15 s sung cue as a starting allocation: 0–5 s one setup thought; 5–7.5 s n
 <emotional-ranges>
 - Give every cue one identity (motif, instrumental roles, harmonic world, vocal policy) and vary only the local job, space, duration, event, and ending. Do not generate each small scene as an unrelated track.
 - Build a mood range as sections of one plan, not separate generations: calm sparse piano, then expectant low pulses with resolution withheld, then a wider release with the motif answered; the motif and tempo relationship survive every span.
-- Judge emotional contrast, motif survival, seams, and measured timing separately. Replacing one span of an existing cue while protecting its neighbours follows [refine](directions/motion-design/music/refine.md).
+- Judge emotional contrast, motif survival, seams, and measured timing separately. Replacing one span of an existing cue while protecting its neighbours follows [refine](refine.md#repair-the-smallest-musical-unit).
 </emotional-ranges>
 
 ## Hard hits
@@ -69,5 +69,5 @@ A 15 s sung cue as a starting allocation: 0–5 s one setup thought; 5–7.5 s n
 ## Acceptance
 
 <acceptance>
-The score serves the chosen perspective; necessary words are intelligible on ordinary speakers; must-hits land within the [music](directions/motion-design/music.md) tolerance on the correct picture version; transitions stay musical; the decay fits inside the rendered runtime. Judge the rendered film with narration, effects, and music together, not the cue alone.
+The score serves the chosen perspective; necessary words are intelligible on ordinary speakers; must-hits land within the [tolerance](measure.md#lock-the-timing) on the correct picture version; transitions stay musical; the decay fits inside the runtime. Judge the finished piece with narration, effects, and music together, not the cue alone.
 </acceptance>

@@ -53,7 +53,7 @@ Story symptoms and audience numbers after release belong to `creative:storytelli
 
 | Symptom | Likely cause | First fix |
 | --- | --- | --- |
-| The lyrics sound awkward | Natural stress and breath fight the melody | Speak the line, simplify it, rebuild the phrase on the grid in [music](directions/motion-design/music.md) |
+| The lyrics sound awkward | Natural stress and breath fight the melody | Speak the line, simplify it, rebuild the phrase on the grid with `creative:music` |
 | Enjoyable lesson, cannot be applied | The viewer has a memorable example, not the mechanism | Add a fresh case with less guidance and explain its answer |
 | The metaphor creates a misconception | An imagined property transferred wrongly | Show the real correspondence and where it stops |
 | The tutorial can be followed, not repeated | Decisions and starting conditions were hidden | Show intermediate states; include an independent attempt |
