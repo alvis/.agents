@@ -53,7 +53,7 @@ For a plugin Grok Build installed itself, the resolver reads `${GROK_HOME:-~/.gr
 2. It takes that entry's `marketplace.source_url_or_path` as the invoking plugin's marketplace source.
 3. It selects the one entry from the same source whose `plugins` provide the requested name. No such entry, or more than one, fails the lookup.
 
-Under Grok Build, a declared marketplace is honored only when it equals the invoking plugin's own marketplace name, the `name` in that source's `.claude-plugin/marketplace.json`, read from the source directory for a local source and from Grok Build's cached clone under `${GROK_HOME:-~/.grok}/marketplace-cache/` whose origin is the recorded source for a remote one; a dependency from any other marketplace fails. A plugin whose root has no entry in that registry is one Grok Build loaded from Claude Code, and it resolves through the source-layout and cache rules above.
+Under Grok Build, a declared marketplace is honored only when it equals the invoking plugin's own marketplace name, the `name` in that source's `.claude-plugin/marketplace.json`, read from the source directory for a local source and from Grok Build's cached clone under `${GROK_HOME:-~/.grok}/marketplace-cache/` whose origin is the recorded source for a remote one; a dependency from any other marketplace fails. A plugin whose root has no entry in that registry is one Grok Build loaded from Claude Code, and it resolves through the neighbor and cache rules above.
 
 Every candidate must contain a harness manifest, the plugin's identity file, whose declared name equals the requested name: `.codex-plugin/plugin.json` or `.claude-plugin/plugin.json` under Codex, and `.claude-plugin/plugin.json` under Claude Code and Grok Build.
 
