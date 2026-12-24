@@ -622,6 +622,7 @@ describe("Grok Build install record resolution", () => {
   /** installs each copy under installed-plugins and records it as Grok Build 2.0 does */
   function installGrok(home: string, copies: readonly GrokCopy[]): string[] {
     const repos: Record<string, unknown> = {};
+    mkdirSync(join(home, "installed-plugins"), { recursive: true });
     const paths = copies.map((copy, index) => {
       const key = `${copy.name}-${String(index).padStart(8, "0")}`;
       const path = join(home, "installed-plugins", key);
@@ -663,9 +664,13 @@ describe("Grok Build install record resolution", () => {
   function runGrok(
     home: string,
     invoking: string,
-    args: readonly string[] = ["essential"],
+    {
+      args = ["essential"],
+      cwd,
+    }: { readonly args?: readonly string[]; readonly cwd?: string } = {},
   ): ReturnType<typeof spawnSync> {
     return spawnSync("/bin/bash", [resolver, ...args], {
+      cwd,
       encoding: "utf8",
       env: {
         ...cleanEnvironment(),
@@ -886,6 +891,56 @@ describe("Grok Build install record resolution", () => {
     }
   });
 
+  it.each([
+    ["through its source neighbor", "claude/plugins/coding", "claude/plugins/essential", "."],
+    [
+      "through its source neighbor from its own folder",
+      "claude/plugins/coding",
+      "claude/plugins/essential",
+      "claude/plugins/coding",
+    ],
+    [
+      "in Claude Code's cache",
+      "claude/cache/alvis/coding/1.0.0",
+      "claude/cache/alvis/essential/1.0.0",
+      ".",
+    ],
+  ])(
+    "should resolve a plugin imported from Claude Code %s when no install is recorded",
+    (_case, codingFolder, essentialFolder, cwd) => {
+      const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-no-installs-"));
+      try {
+        installGrok(join(root, "grok"), []);
+        const coding = createPlugin(join(root, codingFolder), "coding", "claude");
+        const essential = createPlugin(join(root, essentialFolder), "essential", "claude");
+
+        expect(runGrok(join(root, "grok"), coding, { cwd: join(root, cwd) })).toMatchObject({
+          status: 0,
+          stdout: `${realpathSync(essential)}\n`,
+        });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    ["blank", ""],
+    ["in an unknown shape", JSON.stringify({ version: 1, repos: [] })],
+  ])("should fail for a plugin imported from Claude Code when the install record is %s", (_case, registry) => {
+    const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-refused-"));
+    try {
+      installGrok(join(root, "grok"), []);
+      writeFileSync(join(root, "grok/installed-plugins/registry.json"), registry);
+      const coding = createPlugin(join(root, "claude/plugins/coding"), "coding", "claude");
+      createPlugin(join(root, "claude/plugins/essential"), "essential", "claude");
+
+      expect(runGrok(join(root, "grok"), coding)).toMatchObject({ status: 1, stdout: "" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("should run the recorded copy's resource in exec mode", () => {
     const root = mkdtempSync(join(tmpdir(), "plugin-root-grok-exec-"));
     try {
@@ -900,12 +955,9 @@ describe("Grok Build install record resolution", () => {
         "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
       );
 
-      const result = runGrok(join(root, "grok"), coding!, [
-        "essential",
-        "--exec",
-        "scripts/echo.ts",
-        "PreToolUse",
-      ]);
+      const result = runGrok(join(root, "grok"), coding!, {
+        args: ["essential", "--exec", "scripts/echo.ts", "PreToolUse"],
+      });
 
       expect(result).toMatchObject({ status: 0, stdout: JSON.stringify(["PreToolUse"]) });
     } finally {

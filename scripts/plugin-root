@@ -100,16 +100,21 @@ if [[ "$harness" == grok ]]; then
   grok_home=${GROK_HOME:-${HOME:+$HOME/.grok}}
   grok_registry="$grok_home/installed-plugins/registry.json"
   if [[ -n "$grok_home" && -f "$grok_registry" ]]; then
-    # one line per entry: path, source, then provided plugin names; a field that
-    # could split a line or a record that is not the known shape fails the lookup
-    records=$(jq -er '
-      .repos | if type == "object" then . else error("unrecognised") end | to_entries[] | .value |
+    # one line per entry: path, source, then provided plugin names; a record
+    # without entries gives one blank line, while a field that could split a line
+    # or a record that is not the known shape fails the lookup; -s makes a blank
+    # file fail too, because jq 1.6 reports success when it has read nothing
+    records=$(jq -rs '
+      [.[0].repos | if type == "object" then . else error("unrecognised") end | to_entries[] | .value |
       [.path, .marketplace.source_url_or_path, (.plugins | keys[])] |
-      if all(.[]; type == "string" and length > 0 and (test("[\t\n]") | not)) and length >= 3 then @tsv else error("unrecognised") end
+      if all(.[]; type == "string" and length > 0 and (test("[\t\n]") | not)) and length >= 3 then @tsv else error("unrecognised") end] |
+      join("\n")
     ' "$grok_registry" 2>/dev/null) || exit 1
     invoking_source=
     invoking_found=
     while IFS=$'\t' read -r recorded_path recorded_source _; do
+      # cd to an empty path would stay in the current folder
+      [[ -n "$recorded_path" ]] || continue
       canonical=$(cd "$recorded_path" 2>/dev/null && pwd -P) || continue
       [[ "$canonical" == "$current_root" ]] || continue
       [[ -z "$invoking_found" || "$invoking_source" == "$recorded_source" ]] || exit 1
