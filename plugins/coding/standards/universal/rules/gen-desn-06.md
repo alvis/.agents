@@ -5,8 +5,8 @@
 A provider changes its plans, prices, and plan limits whenever it likes. A copy in the codebase then goes wrong without failing a test, and slows or refuses an account that may do more. An integration assumes every capability the provider supports is available:
 
 - **Name no plan.** No provider product plan, tier, price, or plan limit appears in identifiers, constants, defaults, error messages, tests, fixtures, configuration, comments, or documentation.
-- **Act on no supposed plan.** Never refuse, slow, or reroute a request because of the plan an account might have. When the provider refuses a request, surface its own answer (`GEN-SAFE-02`) and handle its rate-limit response under `GEN-SAFE-04`.
-- **Narrow only through configuration.** Optional settings list the capabilities in use and cap the request rate, each stated directly and never as a plan. An omitted setting means every capability and no added cap. Environment variables never set either; they may still carry the integration's credentials.
+- **Never act on a guessed plan.** Never refuse, slow, or reroute a request because of the plan an account might have. When the provider refuses a request, surface its own answer (`GEN-SAFE-02`) and handle its rate-limit response under `GEN-SAFE-04`.
+- **Narrow only through configuration.** Offer optional settings that list the capabilities in use and cap the request rate, each stated directly and never as a plan. An omitted setting means every capability and no added cap. Environment variables never control how an integration behaves; they may still carry its credentials.
 
 ## Fix
 
@@ -34,7 +34,7 @@ const geocoder = createGeocoder(config.geocoder);
 
 - A limit the provider applies to every caller whatever the account, such as a maximum page size or the pace of a shared public endpoint, is a fact about its API and belongs in the integration.
 - Plans our own product sells are our domain, even when a billing provider stores them.
-- Assuming a capability is available is no reason to implement it; build only the operations the task needs.
+- Assuming a capability is available is no reason to implement it; `essential:references/working-attitude.md` keeps the work to its goal.
 
 ## Related
 

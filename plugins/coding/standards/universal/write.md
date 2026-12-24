@@ -27,7 +27,7 @@
 - **GEN-DESN-03**: A wrapper must add concrete value: boundary validation, policy enforcement, transformation, caching, telemetry, retries, or error normalization. (→ FUNC-ARCH-03)
 - **GEN-DESN-04**: Delete symbols with no consumer; a declared public-API export is not dead.
 - **GEN-DESN-05**: Before adding a helper or package, take the first fit in the [reuse order](rules/gen-desn-05.md): native runtime API, existing helper, dependency tree, transitive included (declared in the importing package's manifest before import), a user-approved full swap, then a new package with the official SDK first.
-- **GEN-DESN-06**: Assume every capability a provider supports is available, and let only optional configuration, never environment variables, narrow the capabilities or request rate. [No provider plan, tier, price, or plan limit](rules/gen-desn-06.md) appears in code, tests, configuration, or documentation.
+- **GEN-DESN-06**: Assume every capability a provider supports is available, offer optional configuration that narrows the capabilities and request rate, and never control an integration's behavior through environment variables. [No provider plan, tier, price, or plan limit](rules/gen-desn-06.md) appears in code, tests, configuration, or documentation.
 
 ### Consistency (GEN-CONS)
 
