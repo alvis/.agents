@@ -8,6 +8,10 @@
     "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|player|playback|playlists?|dashboard|git|api|endpoint|upload|database|table|schema|pages?|app|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:write|compose|make|create|generate|produce|record|fix|repair|mix|master|re-?write)\\b[^.!?\\n]*\\b(?:songs?|lyrics|soundtracks?|melod(?:y|ies)|(?:theme|background|original) (?:tunes?|music)|instrumentals?|film scores?)\\b",
     "\\b(?:jingles?|songwriting|text[- ]to[- ]music)\\b",
     "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|player|playback|playlists?|dashboard|git|api|endpoint|upload|database|table|schema|pages?|app|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:beats?|bpm|tempo|word (?:times?|timings?))\\b[^.!?\\n]*\\b(?:songs?|music|recordings?|mp3|soundtracks?)\\b",
+    "\\b(?:motion capture|mocap|lip[- ]?sync(?:ed|ing)?|choreograph(?:y|ed|ing)?|character animation)\\b",
+    "\\banimat(?:e|es|ed|ing|ion)\\b[^.!?\\n]*\\b(?:characters?|dancers?|puppets?|dances?|dancing|sings?|singing)\\b",
+    "\\b(?:characters?|dancers?|mascots?)\\b[^.!?\\n]*\\b(?:dances?|dancing|sings?|singing|puppet-like|distorted)\\b",
+    "\\b(?:make|create|produce|stage|perform(?:ing|s)?)\\b[^.!?\\n]*\\b(?:musicals?(?:\\s+numbers?)?(?=\\s*(?:$|[.,!?]|about|for|with|film|animation))|dance numbers?)",
     "(?<!data )\\bstorytelling\\b",
     "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|carousel|player|playback|loader|pixel|dashboard|model|git|api|endpoint|upload|state|lists?|page ?load|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:hooks?|scripts?|stor(?:y|ies)|storyboards?|openings?|retention|viewers|shares?|sharing|viral|engaging|keep (?:people|viewers) watching)\\b[^.!?\\n]{0,80}\\b(?:videos?|reels?|tiktoks?|shorts?|ads?|explainers?|films?)\\b",
     "^(?![^\\n]*\\b(?:react|jsx|tsx|components?|carousel|player|playback|loader|pixel|dashboard|model|git|api|endpoint|upload|state|lists?|page ?load|bundle|use(?:effect|state|ref))\\b)[^\\n]*\\b(?:videos?|reels?|tiktoks?|shorts?|ads?|explainers?|films?)\\b[^.!?\\n]{0,80}\\b(?:hooks?|scripts?|stor(?:y|ies)|storyboards?|openings?|retention|viewers|shares?|sharing|viral|engaging|keep (?:people|viewers) watching)\\b"

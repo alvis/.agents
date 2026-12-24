@@ -167,7 +167,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 | `client` | Client-facing screen-design contracts with Notion integration. | [plugins/client](plugins/client/README.md) |
 | `react` | React/JSX standards routing over the shared coding workflows. | [plugins/react](plugins/react/README.md) |
 | `web` | Web UX design, audits, imaging, Next.js diagnosis, Storybook checks. | [plugins/web](plugins/web/README.md) |
-| `creative` | Media/creative production: motion videos, music, asset provenance, render manifests, revision-bound review. | [plugins/creative](plugins/creative/README.md) |
+| `creative` | Media/creative production: motion videos, music, character animation, musical numbers, asset provenance, render manifests, revision-bound review. | [plugins/creative](plugins/creative/README.md) |
 | `maths` | Experimental research mathematics: conjecture, derivation, computation, inference, and independent verification, recorded in a checked claim ledger. | [plugins/maths](plugins/maths/README.md) |
 
 ## Work state and recovery
