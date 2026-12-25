@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { availableParallelism } from 'node:os';
-import { extname, join, resolve, sep } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
 const HELP = `usage: node render-frames.mjs <page.html[?key=value]> [options]
@@ -22,7 +22,8 @@ It reads its size from w and h in the address, for example w=640&h=360. The same
   --ss <k>         draw k times larger and shrink, for smooth edges (default 1; 1.5 for a final render)
   --workers <n>    browsers side by side (default: processor cores minus one)
   --frames <dir>   picture folder (default out/frames); a stopped render goes on from it
-  --fresh          empty the picture folder first; needed after any change to the film
+  --fresh          empty the picture folder first; needed after a change that touches the whole film
+  --redraw <a-b>   draw only seconds a to b again (b not drawn) and keep the other pictures; also 3-4.5,60-61
   --out <file>     join the pictures into this video
   --audio <file>   sound for the video, taken from second --from on
   --crf <n>        video quality (default 18, near lossless)
@@ -39,24 +40,37 @@ function fail(message) {
   process.exit(1);
 }
 
-function options() {
+function readOptions() {
   const text = { type: 'string' };
   const flag = { type: 'boolean' };
   try {
     // strict: a mistyped option must stop here instead of starting an hour of rendering
     return parseArgs({
       allowPositionals: true,
-      options: { to: text, from: text, fps: text, width: text, height: text, ss: text, workers: text, frames: text, fresh: flag, out: text, audio: text, crf: text, sheet: text, every: text, cols: text, crop: text, check: text, browser: text, help: flag },
+      options: { to: text, from: text, fps: text, width: text, height: text, ss: text, workers: text, frames: text, fresh: flag, redraw: text, out: text, audio: text, crf: text, sheet: text, every: text, cols: text, crop: text, check: text, browser: text, help: flag },
     });
   } catch (error) {
     return fail(`${error.message}\n\n${HELP}`);
   }
 }
 
-function number(values, name, fallback) {
-  const value = values[name] === undefined ? fallback : Number(values[name]);
-  if (!Number.isFinite(value)) fail(`--${name} must be a number`);
-  return value;
+const isNumber = (text) => text.trim() !== '' && Number.isFinite(Number(text));
+
+/** reads one option as a number and stops when it is outside what the option can mean */
+function readNumber(values, name, { fallback, test = () => true, need = 'a number' }) {
+  const text = values[name] ?? String(fallback);
+  if (!isNumber(text) || !test(Number(text))) fail(`--${name} must be ${need}: ${text}`);
+  return Number(text);
+}
+
+/** reads `a-b,c-d` as pairs of seconds inside the film */
+function readRanges(text, from, to) {
+  return text.split(',').map((range) => {
+    const ends = range.split('-');
+    const [start, end] = ends.map(Number);
+    if (ends.length !== 2 || !ends.every(isNumber) || start < from || end > to || start >= end) fail(`--redraw must be ranges such as 35-37.5 between ${from} and ${to} s: ${range}`);
+    return [start, end];
+  });
 }
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm' };
@@ -64,7 +78,10 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 /** serves the project folder to this machine only, because a page opened as a file cannot import modules */
 async function serve(root) {
   const server = createServer((request, response) => {
-    const path = resolve(root, `.${decodeURIComponent(new URL(request.url, 'http://x').pathname)}`);
+    const { pathname } = new URL(request.url, 'http://x');
+    // every browser asks for this icon; a 404 here would look like a missing texture
+    if (pathname === '/favicon.ico') return response.writeHead(204).end();
+    const path = resolve(root, `.${decodeURIComponent(pathname)}`);
     if (!path.startsWith(root + sep) || !existsSync(path) || !statSync(path).isFile()) return response.writeHead(404).end();
     response.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' });
     return createReadStream(path).pipe(response);
@@ -76,7 +93,10 @@ async function serve(root) {
 async function open(browser, url) {
   const page = await browser.newPage();
   page.on('pageerror', (error) => fail(`[page] ${error.message}`));
-  page.on('console', (message) => message.type() === 'error' && console.error(`[page] ${message.text()}`));
+  // the browser's own line about a failed file leaves out which one, so the two handlers below name it instead
+  page.on('console', (message) => message.type() === 'error' && !message.text().startsWith('Failed to load resource') && console.error(`[page] ${message.text()}`));
+  page.on('response', (response) => response.status() >= 400 && console.error(`[page] ${response.status()} ${response.url()}`));
+  page.on('requestfailed', (request) => console.error(`[page] ${request.failure()?.errorText ?? 'failed'} ${request.url()}`));
   await page.goto(url);
   await page.waitForFunction(() => typeof window.renderAt === 'function', null, { timeout: 120_000 });
   return page;
@@ -88,12 +108,12 @@ async function draw(page, seconds, type) {
   return Buffer.from(data.slice(data.indexOf(',') + 1), 'base64');
 }
 
-function ffmpeg(args) {
+function runFfmpeg(args) {
   const run = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
   if (run.status !== 0) fail('ffmpeg failed');
 }
 
-const { values, positionals } = options();
+const { values, positionals } = readOptions();
 if (values.help) {
   console.log(HELP);
   process.exit(0);
@@ -104,53 +124,74 @@ const [path, query] = positionals[0].split('?');
 if (!existsSync(join(root, path))) fail(`no such page under ${root}: ${path}`);
 if (!values.check && values.to === undefined) fail('--to is required');
 
+// every option is read before the first picture, so that a mistake costs a second and not a finished render
+const positive = { test: (value) => value > 0, need: 'a number above 0' };
+const whole = { test: (value) => Number.isInteger(value) && value > 0, need: 'a whole number above 0' };
+// H.264 video in yuv420p stores one color for every 2 × 2 pixels, so it has no odd sizes
+const even = { test: (value) => value > 0 && value % 2 === 0, need: 'an even number above 0' };
+const fps = readNumber(values, 'fps', { fallback: 24, ...positive });
+const width = readNumber(values, 'width', { fallback: 640, ...even });
+const height = readNumber(values, 'height', { fallback: Math.round((width * 9) / 16 / 2) * 2, ...even });
+const ss = readNumber(values, 'ss', { fallback: 1, ...positive });
+const from = readNumber(values, 'from', { fallback: 0, test: (value) => value >= 0, need: '0 or more' });
+const wanted = readNumber(values, 'workers', { fallback: Math.max(1, availableParallelism() - 1), ...whole });
+const crf = readNumber(values, 'crf', { fallback: 18, test: (value) => value >= 0 && value <= 51, need: 'from 0 to 51' });
+const every = readNumber(values, 'every', { fallback: 1, ...whole });
+const cols = readNumber(values, 'cols', { fallback: 8, ...whole });
+const times = values.check?.split(',') ?? [];
+if (!times.every(isNumber)) fail(`--check must be seconds such as 3.2,69,50: ${values.check}`);
+if (values.crop && !/^\d+:\d+:\d+:\d+$/.test(values.crop)) fail(`--crop must be w:h:x:y in pixels: ${values.crop}`);
+if (values.audio && !existsSync(values.audio)) fail(`no such sound: ${values.audio}`);
+if (values.fresh && values.redraw) fail('--fresh draws every picture again, so leave out --redraw');
+if ((values.out || values.sheet) && spawnSync('ffmpeg', ['-version']).status !== 0) fail('ffmpeg is not on PATH; --out and --sheet need it');
+
+const first = Math.round(from * fps);
+const to = values.check ? from : readNumber(values, 'to', { test: (value) => Math.round(value * fps) > first, need: 'at least one picture after --from' });
+const count = Math.round(to * fps) - first;
+const ranges = values.redraw && !values.check ? readRanges(values.redraw, from, to) : [];
+
 const { chromium } = await import('playwright');
-const fps = number(values, 'fps', 24);
-const width = number(values, 'width', 640);
-const height = number(values, 'height', Math.round((width * 9) / 16 / 2) * 2);
-const ss = number(values, 'ss', 1);
-const from = number(values, 'from', 0);
 const server = await serve(root);
 const url = `http://127.0.0.1:${server.address().port}/${path}?${query ? `${query}&` : ''}w=${Math.round(width * ss)}&h=${Math.round(height * ss)}`;
 // SwiftShader draws WebGL on the processor, so the same film renders on a machine without a graphics card
 const launch = () => chromium.launch({ executablePath: values.browser, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
 if (values.check) {
-  const times = values.check.split(',').map(Number);
+  const seconds = times.map(Number);
   const browser = await launch();
   // a second page draws them backwards, so state left over from the picture before cannot repeat itself
   const rounds = [];
-  for (const order of [times, times.toReversed()]) {
+  for (const order of [seconds, seconds.toReversed()]) {
     const page = await open(browser, url);
     const hashes = new Map();
     for (const t of order) hashes.set(t, createHash('sha256').update(await draw(page, t, 'image/png')).digest('hex'));
     rounds.push(hashes);
   }
-  const differing = times.filter((t) => rounds[0].get(t) !== rounds[1].get(t));
-  console.log(differing.length ? `differs at ${differing.join(', ')} s` : `same pictures at ${times.join(', ')} s`);
+  const differing = seconds.filter((t) => rounds[0].get(t) !== rounds[1].get(t));
+  console.log(differing.length ? `differs at ${differing.join(', ')} s` : `same pictures at ${seconds.join(', ')} s`);
   await browser.close();
   server.close();
   process.exit(differing.length ? 1 : 0);
 }
 
-const first = Math.round(from * fps);
-const count = Math.round(number(values, 'to') * fps) - first;
-if (count < 1) fail('--to must come after --from');
 const folder = resolve(values.frames ?? 'out/frames');
 if (values.fresh) rmSync(folder, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
 // pictures of another size or range must never be joined into this film
 const settings = JSON.stringify({ page: positionals[0], fps, width, height, ss, first, count });
 const receipt = join(folder, 'settings.json');
-if (existsSync(receipt) && readFileSync(receipt, 'utf8') !== settings) fail(`${folder} holds pictures made with other settings; add --fresh or name another --frames folder`);
+if (existsSync(receipt) && readFileSync(receipt, 'utf8') !== settings) fail(`${folder} holds pictures made with other settings; add --fresh or name another --frames folder. to draw some seconds again, keep the settings and add --redraw`);
 writeFileSync(receipt, settings);
+for (const target of [values.out, values.sheet]) if (target) mkdirSync(dirname(resolve(target)), { recursive: true });
 
 const file = (index) => join(folder, `${String(index).padStart(6, '0')}.jpg`);
+// deleting first means that a stopped redraw goes on like any other render, without --redraw
+for (const [start, end] of ranges) for (let index = Math.round(start * fps) - first; index < Math.round(end * fps) - first; index += 1) rmSync(file(index), { force: true });
 const missing = Array.from({ length: count }, (_, index) => index).filter((index) => !existsSync(file(index)));
-const workers = Math.min(Math.max(1, number(values, 'workers', availableParallelism() - 1)), missing.length || 1);
+const workers = Math.min(wanted, missing.length || 1);
 const started = Date.now();
 let done = 0;
-// neighbouring pictures go to one worker, because simulated hair and cloth are worked out once for each stretch
+// neighboring pictures go to one worker, because simulated hair and cloth are worked out once for each stretch
 const share = Math.ceil(missing.length / workers);
 await Promise.all(
   Array.from({ length: missing.length ? workers : 0 }, async (_, worker) => {
@@ -174,15 +215,13 @@ server.close();
 const input = ['-framerate', String(fps), '-i', join(folder, '%06d.jpg')];
 if (values.out) {
   const sound = values.audio ? ['-ss', String(first / fps), '-i', values.audio, '-map', '0:v', '-map', '1:a', '-c:a', 'aac', '-b:a', '256k'] : [];
-  ffmpeg([...input, ...sound, '-t', String(count / fps), '-vf', `scale=${width}:${height}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p`, '-c:v', 'libx264', '-crf', String(number(values, 'crf', 18)), '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', values.out]);
+  runFfmpeg([...input, ...sound, '-t', String(count / fps), '-vf', `scale=${width}:${height}:flags=lanczos:out_color_matrix=bt709:out_range=tv,format=yuv420p`, '-c:v', 'libx264', '-crf', String(crf), '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', values.out]);
   console.log(values.out);
 }
 if (values.sheet) {
-  const every = number(values, 'every', 1);
-  const cols = number(values, 'cols', 8);
   const rows = Math.ceil(Math.ceil(count / every) / cols);
   // the first picture of each tile row starts at its own index, so a fault found on the sheet has an exact time
   const crop = values.crop ? `scale=${width}:${height},crop=${values.crop},` : '';
-  ffmpeg([...input, '-vf', `select=not(mod(n\\,${every})),${crop}scale=${Math.floor(2560 / cols)}:-2,tile=${cols}x${rows}`, '-fps_mode', 'passthrough', '-frames:v', '1', '-q:v', '3', values.sheet]);
+  runFfmpeg([...input, '-vf', `select=not(mod(n\\,${every})),${crop}scale=${Math.floor(2560 / cols)}:-2,tile=${cols}x${rows}`, '-fps_mode', 'passthrough', '-frames:v', '1', '-q:v', '3', values.sheet]);
   console.log(`${values.sheet}: tile i is second ${from} + i × ${every}/${fps}`);
 }

@@ -14,7 +14,7 @@ The same second always gives the same picture, whatever was drawn before it. Par
 
 <host>
 - **A character film of its own**: a three.js page drawn by the bundled renderer below. A minute and a half with two dancers, sets, and simulated cloth has been finished with this approach on a machine without a graphics card.
-- **Character shots inside a `creative:motion-design` piece**: render them with the same renderer on that piece's timing data object and place them as clips, as `creative:skills/motion-design/directions/motion-design/blender.md` does for its plates, or mount the scene in the composition when a test shot renders fast enough there.
+- **Character shots inside a `creative:motion-design` piece**: render them with the same renderer on that piece's timing data object and hand it the encoded clip with its first and last second, to be placed like any other video, or mount the scene in the composition when a test shot renders fast enough there.
 </host>
 
 ## Set up the page
@@ -62,11 +62,14 @@ node render-frames.mjs film.html --from 35 --to 36 --width 640 --frames out/stri
 # only the character, larger, from the same pictures
 node render-frames.mjs film.html --from 35 --to 36 --width 640 --frames out/strip --sheet close.jpg --crop 240:300:200:40
 
+# seconds 35 to 37.5 drawn again inside the finished preview, which is then joined anew
+node render-frames.mjs film.html --to 82 --width 640 --frames out/preview --redraw 35-37.5 --out preview.mp4 --audio song.mp3
+
 # the final render: drawn 1.5 times larger and shrunk for smooth edges
 node render-frames.mjs film.html --to 82 --width 1920 --ss 1.5 --frames out/final --fresh --out master.mp4 --audio song.mp3
 ```
 
-- Without `--fresh`, a stopped render goes on where it stopped. After any change to the film, use `--fresh`, or old and new pictures end up in one film.
+- Without `--fresh`, a stopped render goes on where it stopped, and pictures already drawn stay as they are. After a change to a few shots, repeat the command that made the folder with `--redraw` and their seconds; after a change that every picture shows, such as a body, light, or grade, use `--fresh`. Anything else leaves old and new pictures in one film. Simulated hair and cloth can differ until the next restart, so redraw up to it.
 - Pass `--browser <path>` when Playwright's own browser is not installed.
 - On a small or shared machine, leave one core free and run one heavy render at a time.
 </commands>
@@ -74,7 +77,7 @@ node render-frames.mjs film.html --to 82 --width 1920 --ss 1.5 --frames out/fina
 ## Plan the time
 
 <cost>
-Measure before promising. Draw one second at full size, multiply, and tell the user the measured time with a margin. For scale: a film with two characters of 60,000 to 80,000 triangles, sets, and cloth took about 0.2 s a picture at 640 wide and 2.7 s at 1920 wide with `--ss 1.5`, for each of three workers on four cores without a graphics card. Its 82 seconds took 36 minutes.
+Measure before promising. Draw one second at full size, multiply, and tell the user the measured time with a margin. For scale: a film with two characters of 60,000 to 80,000 triangles, sets, and cloth took about 0.2 s a picture at 640 wide and 2.7 s at 1920 wide with `--ss 1.5`, for each of three workers on four cores without a graphics card. Its 82 seconds took 36 minutes in all, where the drawing alone works out at 30, so add at least a fifth to the multiplied time.
 
 When a wait is longer than promised, send the finished part without being asked, with its known faults named.
 </cost>

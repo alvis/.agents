@@ -16,7 +16,7 @@ Own how a character is built, moved, drawn, and checked, from a style sheet to f
 
 <boundaries>
 - Use for: designing a character's body and drawn look, fitting recorded movement to it, setting key poses, simulating hair and cloth, rendering character shots, and diagnosing movement a viewer calls stiff, strange, or distorted.
-- Do not use for: the brief, story, type, brand, or edit of a video (`creative:motion-design`, which calls this skill for character shots); a character who sings or dances to a song (`creative:musical`, which loads this skill first); a mascot that only blinks, sways, or slides, which `creative:skills/motion-design/directions/motion-design/build.md` covers with motion functions.
+- Do not use for: the brief, story, type, brand, or edit of a video (`creative:motion-design`, which calls this skill for character shots); a character who sings or dances to a song (`creative:musical`, which loads this skill first); a flat mascot that only blinks, sways, or slides through a video (`creative:motion-design`).
 
 <IMPORTANT>
 A real person appears as a clearly stylised character. Never produce lifelike footage of a real person doing something they did not do; say so when the style is chosen, before anything is built, and offer recognisable features (hair, clothes, a signature object) in the chosen style instead.

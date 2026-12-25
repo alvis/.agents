@@ -32,7 +32,7 @@ Write this contract down before anyone models or animates, because bodies, movem
 <skinning>
 Ordinary skinning averages bone matrices, which caves in a bent elbow and pinches a twisted forearm like a sweet wrapper. three.js skins only that way, so a body that looks right in Blender with Preserve Volume still collapses in the browser.
 
-1. Copy [drawn-look.js](../assets/drawn-look.js) into the project and call `installDualQuaternionSkinning()` before the first render. It patches every skinned material, shadows included. Bones may rotate and move but never scale.
+1. Copy [drawn-look.js](../assets/drawn-look.js) into the project and call `installDualQuaternionSkinning()` before the first render. It patches every skinned material, shadows included. Bones may rotate and move, but neither a bone nor any group above it may be scaled or mirrored once the body is bound: set the character's size in the geometry. The render stops and names the bone when one is.
 2. Add helper bones where a joint still loses its shape: a `twist_*` bone halfway along the forearm and upper arm carrying half the twist, and a `fix_*` bone at shoulder, elbow, wrist, hip, and knee turning half of the joint's angle. Drive them from the main bones on every picture; animation never sets them. Dual quaternions bulge slightly on the outside of a sharp bend, which these bones also correct.
 3. Render a joint sheet: elbow and knee at 0, 45, 90, and 130 degrees, forearm twisted 0 to 170, arm forward, sideways, and up. Fix the weights here, before any animation hides the fault.
 </skinning>
@@ -46,7 +46,7 @@ Ordinary skinning averages bone matrices, which caves in a bent elbow and pinche
 import { ink, installDualQuaternionSkinning, lamp, paint } from './drawn-look.js';
 
 installDualQuaternionSkinning();
-body.material = paint({ map: bodyColours, shade: '#d9a08f' });
+body.material = paint({ map: bodyColors, shade: '#d9a08f' });
 ink(body, { width: 0.004, color: '#5a3322' });
 lamp.value.set(0.5, 0.8, 0.6).normalize();
 ```
@@ -63,6 +63,6 @@ lamp.value.set(0.5, 0.8, 0.6).normalize();
 
 <face>
 - Keep the head round and blank, and lay eyes, brows, nose, mouth, and blush on it as separate drawings. Drawings wrapped onto the head foreshorten by themselves; flat ones must be shifted and narrowed for the angle between head and camera. Correct either kind by hand at three-quarter and side view, and hide what has turned away, so the face stays appealing in three-quarter and side view.
-- Prepare the expressions the story needs as blendable sets of the same parts, so any two can mix. Render them as one sheet and approve the faces before animating; viewers look there first.
+- Prepare the expressions the story needs as blendable sets of the same parts, so any two can mix. Shape keys on the mesh work with `paint` and `ink`, so a face can also be modelled in relief. Render them as one sheet and approve the faces before animating; viewers look there first.
 - Blink once in each slot of about 2.7 seconds, at an irregular moment derived from a seed, for about 0.2 seconds. Give each character another seed, or they blink together. Hold a surprised face open.
 </face>

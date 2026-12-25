@@ -5,7 +5,7 @@ The choreography that `musical` writes before animating and every scene file fol
 ```markdown
 # <Title>: count sheet
 
-Song: <file and hash> · <BPM> BPM · first beat <s> s · one beat = <n> pictures
+Song: <file and hash> · <BPM> BPM · first downbeat <s> s · one beat = <n> pictures
 Floor: metres, x + = screen right, z + = towards the audience. Heading in degrees: 0 = to the camera, 90 = screen right, 180 = away.
 
 ## <Section>: beats <from>–<to>, <place>

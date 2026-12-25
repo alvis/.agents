@@ -17,17 +17,21 @@ bun run "<loaded-animation-root>/scripts/measure-motion.ts" motion.json
 {
   "fps": 24,
   "height": 1.35,
-  "joints": { "foot_L": [[0.1, 0.05, 0]], "lowerLeg_L": [[0.1, 0.2, 0]], "hand_L": [[0.3, 0.5, 0.1]] },
+  "joints": {
+    "foot_L": [[0.1, 0.05, 0], [0.1, 0.05, 0]],
+    "lowerLeg_L": [[0.1, 0.2, 0], [0.1, 0.2, 0]],
+    "hand_L": [[0.3, 0.5, 0.1], [0.32, 0.5, 0.1]]
+  },
   "bones": [["lowerLeg_L", "foot_L"]],
-  "planted": { "foot_L": [[0, 0]] },
+  "planted": { "foot_L": [[0, 1]] },
   "hands": ["hand_L"],
-  "turns": { "head": [12] },
-  "widths": { "hem": [0.55] },
+  "turns": { "head": [12, 15] },
+  "widths": { "hem": [0.55, 0.56] },
   "cuts": []
 }
 ```
 
-Every list holds one entry per picture. Collect them in the film page: for each picture draw that second, then read `bone.getWorldPosition(new THREE.Vector3()).toArray()`, so all layers have run. For `planted`, use the ranges the leg solver held, and the toe instead of the ankle where a foot pivots. `--help` explains each field, and the script owns the limits. Fast steps and camera cuts can exceed them for a good reason: look at each finding, then repair it or note why it stays.
+Every list holds one entry per picture. Collect them in the film page: for each picture draw that second, then read `bone.getWorldPosition(new THREE.Vector3()).toArray()`, so all layers have run. For `planted`, use the ranges the leg solver held, and the toe instead of the ankle where a foot pivots. `--help` explains each field, and the script owns the limits. Data with a gap, a misspelled key, or a number the solver failed to compute exits 2 and names the place: repair the export, since nothing was measured. Fast steps and camera cuts can exceed them for a good reason: look at each finding, then repair it or note why it stays.
 
 Also list, from your own scene data, every picture in which one character hides another's face and every place where a hand, prop, or partner enters a body; rounded shapes around the bones are exact enough to find them. A number proves a fault, never its absence: faults of shape, likeness, and charm show only to the eye.
 </measure>
@@ -72,7 +76,7 @@ A fault in the main action (the turn, the dance, the hug) is a blocker however b
 
 <repair>
 1. Look for one cause behind several faults before treating them one by one; skirt snaps at eight different times have come from a single rule that switched on too fast.
-2. Change the cause, then re-render only the affected seconds and look at every picture there.
+2. Change the cause, then draw only the affected seconds again with the renderer's `--redraw` and look at every picture there.
 3. Check two other moments that use the same clip, simulation, or helper, because a repair often moves the fault.
 4. When the same complaint survives two repairs, question the method instead of tuning it a third time.
 </repair>

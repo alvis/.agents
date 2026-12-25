@@ -28,7 +28,7 @@ Keep every layer free of state from the picture before. Write timing in beats wh
 | Jumps, landings, pulling, hugging, freezes, jokes | Key poses, because no recording fits the prop, partner, or body |
 | Any keyed passage | Keep 12 to 25 % of a calm recording's trunk movement underneath; none looks dead, and more makes the pose twitch |
 | Hair, skirt, scarf, tail, bag | Simulation |
-| Small animals and mascots | Functions of time on the beat, as `creative:skills/motion-design/directions/motion-design/build.md` describes |
+| Small animals and mascots | [Functions of time](#small-animals-and-mascots) on the beat |
 
 Recordings come from three places:
 
@@ -42,6 +42,17 @@ Recordings come from three places:
 
 Cut a library of short named clips. For each, note the source, beats, whether it loops, how far and which way it travels, its best viewing side, and its worst foot slip, so choreography can pick by name. Kicks that swing forward and back, as in a Charleston, vanish from the front: turn the body 30 to 45 degrees.
 </sources>
+
+## Small animals and mascots
+
+<mascots>
+A frog on a drum or a bird on a hat needs no recording. Write each part as a function of the beat, so it repeats exactly and stays with the music:
+
+- **Breath and sway**: `size · sin(2π · beat / period + offset)`, with a period of 1 or 2 beats and a different offset for each part, or the whole animal moves as one block.
+- **Hop**: `height · |sin(π · beat)|` leaves and meets the ground on every beat. Squash the body by about 10 % for one or two pictures at each landing: enough to show weight, too little to look like another shape.
+- **Blink**: as [the face](character.md#draw-the-face) sets it.
+- **Reaction**: one keyed pose at a named beat, laid over the functions. Fade them down first, or the pose trembles.
+</mascots>
 
 ## Fit a recording to the body
 

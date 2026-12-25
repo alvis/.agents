@@ -28,7 +28,17 @@ describe("creative request patterns", () => {
     "Write a lullaby for my son",
     "Find the BPM of this track",
     "write a song for our wedding service",
-  ])("should match the music request: %s", (prompt) => {
+    "The character looks stiff when it turns",
+    "I want my character to walk and turn",
+    "Make the penguin dance",
+    "Animate two rabbits hugging",
+    "use motion capture for the walk",
+    "Fix the walk cycle",
+    "choreograph the chorus of our song",
+    "Make a musical starring my cat",
+    "Make a short musical where two rabbits argue",
+    "create a musical number for the finale",
+  ])("should match the request: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(true);
   });
 
@@ -43,6 +53,14 @@ describe("creative request patterns", () => {
     "Write unit tests for the instrumental variable estimator",
     "what tempo should our sprints have",
     "score the candidates and record the decision",
+    "Event choreography between the order and billing services",
+    "Animate the characters of the headline one by one",
+    "the parser turns each character into a token",
+    "escape the character when the regex runs",
+    "make a musical notes component",
+    "let the user walk through the setup",
+    "my dog runs away every morning",
+    "make a list of musical instruments",
   ])("should leave the software request alone: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(false);
   });
