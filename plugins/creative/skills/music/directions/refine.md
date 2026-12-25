@@ -79,7 +79,7 @@ Make these edits before the timing lock, and let the user hear the result.
 <mix-master>
 - Mix against the picture or narration when there is one, not alone. For fades, ducking under narration, and the music-bed level, use the [`media-use` mixing reference](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/references/mixing.md).
 - Check on headphones, small speakers, and summed to mono; words must be intelligible, with no clipping, no unintended silence, and an ending that decays with the last frame. Report a supplied track that ends abruptly rather than changing it.
-- Measure loudness on the final encoded file, the video when there is one, because encoding changes peaks: `ffmpeg -hide_banner -nostats -i <file> -af ebur128=peak=true:dualmono=true -f null -` reports integrated loudness (LUFS) and true peak (dBTP). `dualmono` matters for a mono file, which otherwise reads 3 LU quieter than it plays.
+- Measure loudness on the final encoded file, the video when there is one, because encoding changes peaks: `ffmpeg -hide_banner -nostats -i <file> -af ebur128=peak=true:dualmono=true:framelog=quiet -f null -` reports integrated loudness (LUFS) and true peak (dBTP). `dualmono` matters for a mono file, which otherwise reads 3 LU quieter than it plays.
 - Reach the target with plain gain, and a limiter only for the peaks that are left. Without `latency=true` the limiter delays the music by 5 ms, and `aresample` lets it see peaks between samples. For a mono source put `pan=stereo|c0=c0|c1=c0,` first, because `-ac 2` makes it 3 dB quieter:
 
   ```bash

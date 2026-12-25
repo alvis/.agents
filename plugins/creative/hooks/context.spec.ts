@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it } from "vitest";
+
+const { request_patterns: patterns } = JSON.parse(
+  readFileSync(new URL("./context.json", import.meta.url), "utf8"),
+) as { request_patterns: string[] };
+
+/**
+ * decides as Essential's domain matcher does: any pattern, ignoring case.
+ * @param prompt what a user typed
+ * @returns whether the creative workflow is loaded
+ */
+const isMatched = (prompt: string): boolean =>
+  patterns.some((pattern) => new RegExp(pattern, "i").test(prompt));
+
+describe("creative request patterns", () => {
+  it.each([
+    "write me a birthday song for my dad",
+    "I need a song for our wedding",
+    "Turn this poem into a song",
+    "make a jingle for our bakery",
+    "Compose music for my film",
+    "Write a score for the trailer",
+    "find the beats in take.mp3",
+    "What's the tempo of demo.mp3?",
+    "mix and master this instrumental",
+    "Write a lullaby for my son",
+    "Find the BPM of this track",
+    "write a song for our wedding service",
+  ])("should match the music request: %s", (prompt) => {
+    expect(isMatched(prompt)).toBe(true);
+  });
+
+  it.each([
+    "create a song list component in React",
+    "Write a function that returns all songs by artist",
+    "Write a query to list songs",
+    "add a Song class in models.ts for the music catalog",
+    "fix the music player playback",
+    "Create a REST service for lyrics",
+    "Refactor the word times recordings",
+    "Write unit tests for the instrumental variable estimator",
+    "what tempo should our sprints have",
+    "score the candidates and record the decision",
+  ])("should leave the software request alone: %s", (prompt) => {
+    expect(isMatched(prompt)).toBe(false);
+  });
+});
