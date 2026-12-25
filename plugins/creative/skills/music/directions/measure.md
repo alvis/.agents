@@ -20,9 +20,9 @@ npx hyperframes beats take.wav --json    # beat times and a tempo
 npx hyperframes audio take.wav --only downbeats,sections
 ```
 
-- Fit a straight line through the beat times (beat number against seconds): its slope gives the exact tempo, its start the first beat. Use these rather than the printed tempo, which is rounded. The tool also fills in beats inside silences, and its times can sit about 5 ms after the attack, well inside the [tolerance](#lock-the-timing).
+- Fit a straight line through the beat times (beat number against seconds): its slope gives the exact tempo, and it gives an exact time for every beat. Use these rather than the printed tempo, which is rounded. The tool also fills in beats inside silences, and its times can sit about 5 ms after the attack, well inside the [tolerance](#lock-the-timing).
 - Predict the beats of the last section from that line and compare them with the measured ones: an error of 0.1 BPM is about 50 ms off after a minute. When they drift, the tempo changes, usually at a join in a repaired take, so fit each stretch on its own.
-- Downbeats and sections found from the signal are guesses. Take beat 1 from the first sung downbeat, or from where the bass or chord changes, and section names from the plan. For a supplied recording, measure sections before cutting silences into it, since a cut misleads the tool; when nothing in the music changes, report one section and its repeating length rather than inventing parts.
+- Downbeats and sections found from the signal are guesses. Take the first downbeat from the first sung one, or from where the bass or chord changes; it is often not the first beat found, because many songs begin with a pickup. Take section names from the plan. For a supplied recording, measure sections before cutting silences into it, since a cut misleads the tool; when nothing in the music changes, report one section and its repeating length rather than inventing parts.
 - Prefer the planned tempo over its half or double.
 - Without `hyperframes`, decode to mono, take the rise in loudness every 10 ms, score every tempo from half to twice the planned one by the rises on its beats, and refine the best with the same line.
 </beats>
@@ -45,7 +45,7 @@ Confirm every planned silence on the audio with `ffmpeg -i take.wav -af silenced
 ## Timing map
 
 <timing-map>
-Save one `timing.json` in the `music` folder. Times are seconds in the file. Sections run back to back from the first beat, so an end belongs to the next section; what comes before is lead-in and what follows the last one is tail:
+Save one `timing.json` in the `music` folder. Times are seconds in the file. Sections run back to back from the first downbeat, so an end belongs to the next section; what comes before is lead-in or pickup, and what follows the last one is tail:
 
 ```json
 {
@@ -53,9 +53,12 @@ Save one `timing.json` in the `music` folder. Times are seconds in the file. Sec
   "sha256": "<hash>",
   "duration": 82.0,
   "bpm": 120.02,
-  "firstBeat": 0.08,
+  "firstDownbeat": 0.08,
   "beatsPerBar": 4,
-  "sections": [{ "name": "verse 1", "from": 4.08, "to": 20.08 }],
+  "sections": [
+    { "name": "intro", "from": 0.08, "to": 4.08 },
+    { "name": "verse 1", "from": 4.08, "to": 20.08 }
+  ],
   "words": [{ "text": "bells", "from": 4.52, "to": 4.96, "singer": "a" }],
   "silences": [{ "from": 35.36, "to": 36.05 }],
   "sounds": [{ "at": 35.62, "name": "croak" }]
@@ -63,8 +66,8 @@ Save one `timing.json` in the `music` folder. Times are seconds in the file. Sec
 ```
 
 - `silences` are where all the music stops, not the gaps between notes. `sounds` are the ones laid over the music on purpose. Leave out a list that nobody needs.
-- A second of the recording is beat `(seconds − firstBeat) × bpm / 60`.
-- When the tempo changes, replace `bpm` and `firstBeat` with a `beats` list of every beat time.
+- `firstDownbeat` is the first beat of the first full bar, on the fitted line. A second of the recording is beat `(seconds − firstDownbeat) × bpm / 60`, counted from 0, so every multiple of `beatsPerBar` starts a bar and pickup beats are negative. Bar 3 beat 1 is beat 8.
+- When the tempo changes, replace `bpm` with a `beats` list of every beat time from `firstDownbeat` on.
 - When the file's hash no longer matches, the map is stale: measure again before using it. The one exception is a master with the same start and length as the measured file: confirm that, then update `file` and `sha256`.
 </timing-map>
 

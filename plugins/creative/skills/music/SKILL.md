@@ -62,7 +62,7 @@ Without a key or permission to spend, steps 1–3 still finish: deliver the lyri
 
 1. **Agree on the idea**: the feeling as a change ("hesitates, then dares"), who sings to whom, the form from [recipes](directions/recipes.md), length, and language.
 2. **Write** the words, hook, and musical idea following [songwriting](directions/songwriting.md), fitted to a bar grid.
-3. **Plan** sections, tempo, voices, and exclusions following [compose](directions/compose.md), and get the plan approved. Approving it approves the timing.
+3. **Plan** sections, tempo, voices, and exclusions following [compose](directions/compose.md), and get the plan approved. Approving it approves the target timing; the take's measured timing is approved in step 5.
 4. **Generate takes** following [compose](directions/compose.md#generate) and [takes](directions/takes.md), check them mechanically, and let the user pick by ear.
 5. **Measure** the picked take following [measure](directions/measure.md). Repair a fault through [refine](directions/refine.md) and measure again, then lock the take and its timing map.
 6. **Finish** following [refine](directions/refine.md#mix-and-master): arrangement, mix, loudness, and an ending that is allowed to decay.
@@ -86,7 +86,7 @@ A change reopens only what depends on it, as the table in [refine](directions/re
 <verification>
 - The delivered file is the one the user approved, by hash, and the timing map was measured from it.
 - Every planned section, sung hook, silence, and singer was checked on the audio, not assumed from the plan.
-- Beats predicted from the map's tempo and first beat still match the recording in its last section.
+- Beats predicted from the map's tempo and first downbeat still match the recording in its last section.
 - Loudness, true peak, and the ending were measured on the delivered file.
 - Every paid call has a receipt, no key is in any file, and the rights to supplied words, voices, and references are recorded.
 - The user has listened to the exact delivered file.

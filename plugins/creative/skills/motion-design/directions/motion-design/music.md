@@ -22,7 +22,7 @@ Never force a plot onto a track whose promise is performance or atmosphere.
 1. **Lock the grid** while finalizing the storyboard. Take the storyboard's tempo and adjust frame durations, not tempo, so every section boundary falls on a whole bar. Each section's time window comes from the frames it scores, so approving the storyboard approves the song's timing.
 2. **Show the lyric versions** `creative:music` drafts for each sung section on the storyboard, so the user picks or mixes them there. The section whose first downbeat carries the biggest visual hit opens with the hook catchphrase.
 3. **Pass on** the approved music plan, the storyboard's sync points as planned hits, and the platform's delivery loudness when it publishes one.
-4. **Take back** the approved file and its measured timing map, and write them into the timing data object before the picture is built, so the cut is built once on the take instead of refitted after it. Reshape the storyboard around a take only when the user prefers that take as it is, and approve the changed frames again before building.
+4. **Take back** the approved file and its measured timing map, write them into the timing data object, and replace every sync point's planned `bar.beat` with its measured beat or word time there before the picture is built, so the cut is built once on the take instead of refitted after it. Reshape the storyboard around a take only when the user prefers that take as it is, and approve the changed frames again before building.
 </brief>
 
 ## Approval locks
