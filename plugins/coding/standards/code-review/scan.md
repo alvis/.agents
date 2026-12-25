@@ -14,6 +14,7 @@ Qualify blockers under the [evidence threshold](write.md#evidence-threshold) bef
 - DO NOT write disrespectful or unactionable feedback, cite a rule ID without explaining it, raise a blocker without a governing source, applicability evidence, and concrete impact, dismiss evidenced minimality or comparable-pattern violations, infer support from parser permissiveness, or require work for unsupported hypothetical inputs or failures below the `GEN-SAFE-04` bar [`CRV-FDBK-01`]
 - DO NOT reject contrary evidence, discourage reasoned challenge, or reopen a settled finding without new evidence invalidating its disposition [`CRV-FDBK-02`]
 - DO NOT raise a finding at any priority, or a thought, question, or note, for a [transient window](write.md#transient-windows) — a mis-sync that converges without intervention or a race reachable only during a deployment, migration, flag propagation, or rollout — unless evidence shows it can crash the system or cause irreversible damage; this exclusion takes precedence over `CRV-CORR-01` and `CRV-CORR-02` [`CRV-FDBK-03`]
+- DO NOT raise a finding at any priority, or a thought, question, or note, that a raw error message, cause, log line, or URL [might hold a sensitive value](write.md#presumed-sensitive-text), unless evidence meets the [`LOG-RISK-04`](../observability/rules/log-risk-04.md) decision test; this exclusion takes precedence over `CRV-CORR-02` [`CRV-FDBK-04`]
 
 ## Rule Matrix
 
@@ -27,3 +28,4 @@ Qualify blockers under the [evidence threshold](write.md#evidence-threshold) bef
 | `CRV-FDBK-01` | Unsupported blocker or unactionable feedback | Requiring HTML handling solely because a Markdown parser accepts tags; dismissing evidenced unnecessary work because it causes no runtime failure; blocking on a key retired during a millisecond decrypt |
 | `CRV-FDBK-02` | Evidence or settled disposition disregarded | Reopening a rejected finding solely because the commit SHA changed |
 | `CRV-FDBK-03` | Transient-window finding raised | Flagging a replica serving a just-saved row stale for seconds; flagging old and new pods returning a retryable error to each other during a rolling deploy |
+| `CRV-FDBK-04` | Presumed-sensitive text finding raised | Asking to mask `error.message` because a provider might echo a token; questioning a logged URL because its query could carry a key |

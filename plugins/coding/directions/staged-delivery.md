@@ -30,7 +30,7 @@ Publish exactly one draft PR from that bookmark through `coding:pr create`. A `d
 ## Approve the direction
 
 <approval>
-Give one independent reviewer only the charter, the draft diff, and the demo evidence: the floor's test output or walkthrough. The reviewer judges direction, architecture, major misbehavior, and scope fit; style, lint, and coverage belong to finalization. The reviewer also recounts the units and risk class and may only raise the zone. It raises no finding, risk item, or question for a transient window the [transient-window rule](../standards/code-review/write.md#transient-windows) (`CRV-FDBK-03`) excludes.
+Give one independent reviewer only the charter, the draft diff, and the demo evidence: the floor's test output or walkthrough. The reviewer judges direction, architecture, major misbehavior, and scope fit; style, lint, and coverage belong to finalization. The reviewer also recounts the units and risk class and may only raise the zone. It raises no finding, risk item, or question for a transient window the [transient-window rule](../standards/code-review/write.md#transient-windows) (`CRV-FDBK-03`) excludes, or for [presumed-sensitive text](../standards/code-review/write.md#presumed-sensitive-text) (`CRV-FDBK-04`).
 
 Read the authority from the zone computed by `classify-pr-size.ts`, then applied after any recount:
 
