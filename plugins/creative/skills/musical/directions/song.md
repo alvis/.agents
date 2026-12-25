@@ -30,7 +30,7 @@ export const beatAt = (seconds) => ((seconds - timing.firstDownbeat) * timing.bp
 export const timeOf = (beat) => timing.firstDownbeat + (beat * 60) / timing.bpm;
 export const sections = timing.sections.map((s) => ({ ...s, from: Math.round(beatAt(s.from)), to: Math.round(beatAt(s.to)) })); // beats
 const mouths = { bells: ['B', 'EH', 'L', 'Z'] }; // one entry per different word, as it is sung
-export const words = timing.words.map((w) => {
+export const words = (timing.words ?? []).map((w) => {
   // a missing entry would leave a closed mouth on a sung word
   if (!mouths[w.text]) throw new Error(`no mouth shapes for "${w.text}"`);
   return { ...w, sounds: mouths[w.text] };

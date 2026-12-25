@@ -43,6 +43,11 @@ const newPage = async () => {
 export const chromium = { launch: async () => ({ newPage, close: async () => {} }) };
 `;
 
+// stands in for ffmpeg and writes down what it was asked to do
+const FFMPEG = `#!/usr/bin/env node
+require('node:fs').appendFileSync('joins.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');
+`;
+
 /** a film project in a temporary folder */
 interface Project {
   /** runs the renderer there */
@@ -51,6 +56,8 @@ interface Project {
   ) => Promise<{ status: number | null; output: string }>;
   /** reads the pictures by file name */
   readonly pictures: () => Record<string, string>;
+  /** reads the arguments of every ffmpeg run that joined pictures */
+  readonly joins: () => string[][];
   /** changes what every later picture shows */
   readonly edit: (version: string) => void;
 }
@@ -75,12 +82,16 @@ function createProject(): Project {
     join(import.meta.dirname, "render-frames.mjs"),
     join(root, "render-frames.mjs"),
   );
+  const programs = join(root, "bin");
+  mkdirSync(programs);
+  writeFileSync(join(programs, "ffmpeg"), FFMPEG, { mode: 0o755 });
   const folder = join(root, "out/frames");
   return {
     render: async (...args) =>
       new Promise((resolve) => {
         const run = spawn("node", ["render-frames.mjs", ...args], {
           cwd: root,
+          env: { ...process.env, PATH: `${programs}:${process.env.PATH}` },
         });
         let output = "";
         run.stdout.on("data", (text) => (output += text));
@@ -97,6 +108,12 @@ function createProject(): Project {
             readFileSync(join(folder, name), "utf8"),
           ]),
       ),
+    joins: () =>
+      readFileSync(join(root, "joins.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[])
+        .filter(([first]) => first !== "-version"),
     edit: (version) => writeFileSync(join(root, "version.txt"), version),
   };
 }
@@ -157,6 +174,21 @@ describe("cmd:render-frames", () => {
     });
   });
 
+  it("should redraw the last picture that starts inside the range", async () => {
+    const project = createProject();
+    await project.render(...FILM);
+    project.edit("v2");
+
+    await project.render(...FILM, "--redraw", "0.4-1.1");
+
+    expect(project.pictures()).toEqual({
+      0: "v1 0",
+      1: "v2 0.5",
+      2: "v2 1",
+      3: "v1 1.5",
+    });
+  });
+
   it("should number redrawn seconds from the start of the film", async () => {
     const project = createProject();
     const late = ["film.html", "--from", "10", "--to", "12", "--fps", "2"];
@@ -182,6 +214,29 @@ describe("cmd:render-frames", () => {
     expect(result.status).toBe(1);
     expect(result.output).toContain("made with other settings");
     expect(Object.keys(project.pictures())).toHaveLength(4);
+  });
+
+  it("should cut the sound and the length to the drawn seconds", async () => {
+    const project = createProject();
+    const late = ["film.html", "--from", "10", "--to", "12", "--fps", "2"];
+
+    await project.render(...late, "--out", "cut/a.mp4", "--audio", "film.html");
+
+    const [args] = project.joins();
+    const at = (flag: string): string => args![args!.indexOf(flag) + 1]!;
+    expect(at("-ss")).toBe("10");
+    expect(at("-t")).toBe("2");
+    expect(at("-framerate")).toBe("2");
+    expect(args!.at(-1)).toBe("cut/a.mp4");
+  });
+
+  it("should give a sheet enough rows for every picture it shows", async () => {
+    const project = createProject();
+    const sheet = ["--sheet", "s.jpg", "--cols", "2", "--every", "1"];
+
+    await project.render("film.html", "--to", "2.5", "--fps", "2", ...sheet);
+
+    expect(project.joins()[0]!.join(" ")).toContain("tile=2x3");
   });
 
   it("should name a file the page could not load", async () => {
@@ -234,6 +289,7 @@ describe("cmd:render-frames", () => {
     ["--redraw must be ranges", [...FILM, "--redraw", "1"]],
     ["--redraw must be ranges", [...FILM, "--redraw", "1-3"]],
     ["--redraw must be ranges", [...FILM, "--redraw", "1.5-1"]],
+    ["holds no picture", [...FILM, "--redraw", "0.1-0.4"]],
     ["leave out --redraw", [...FILM, "--fresh", "--redraw", "0-1"]],
     ["Unknown option", [...FILM, "--frehs"]],
   ])("should stop before drawing: %s", async (message, args) => {

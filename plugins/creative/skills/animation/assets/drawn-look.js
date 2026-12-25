@@ -149,7 +149,7 @@ export function paint({ map = null, color = '#ffffff', shade = '#d9a08f', edge =
 
 /**
  * the ink line: a second copy of the body, puffed up and turned inside out, so only its rim shows.
- * `width` is in metres. an optional vertex attribute `ink` (0 to 1) thins the line on small parts such as fingers.
+ * `width` is in meters. an optional vertex attribute `ink` (0 to 1) thins the line on small parts such as fingers.
  * the mesh needs smooth normals: a hard edge splits the shell open. change shape keys in place, `influences[i] = x`.
  */
 export function ink(mesh, { width = 0.004, color = '#5a3322', heavier = 0.5 } = {}) {

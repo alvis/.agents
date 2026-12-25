@@ -9,13 +9,13 @@ and hands, heads, or hems that jump between two pictures. Exits 1 when anything 
 motion.json holds one entry per picture in every list of joints, turns, and widths, and at least one of bones, planted,
 hands, turns, and widths to measure:
   fps      pictures a second
-  height   height of the character in metres, headwear included
-  joints   { name: [[x, y, z], ...] } world positions in metres, Y up
+  height   height of the character in meters, headwear included
+  joints   { name: [[x, y, z], ...] } world positions in meters, Y up
   bones    [[parent, child], ...] joints whose distance must not change
   planted  { joint: [[first, last], ...] } pictures in which that foot stands still
   hands    [joint, ...]
   turns    { name: [degrees, ...] } heading of the head or body
-  widths   { name: [metres, ...] } width of a hem or another soft part
+  widths   { name: [meters, ...] } width of a hem or another soft part
   cuts     [picture, ...] first picture after each camera cut or restart; jumps into it are not counted
   limits   { limb, slip, hand, turn, width } to replace a default`;
 
@@ -53,14 +53,14 @@ const KEYS = [
 /** the keys that ask for a measurement; without one of them a clean result would mean nothing */
 const MEASURED_KEYS = ["bones", "planted", "hands", "turns", "widths"];
 
-/** world position in metres */
+/** world position in meters */
 type Point = readonly [number, number, number];
 
 /** sampled movement of one character */
 export interface Motion {
   /** pictures a second */
   readonly fps: number;
-  /** character height in metres */
+  /** character height in meters */
   readonly height: number;
   /** world positions per joint, one per picture */
   readonly joints: Readonly<Record<string, readonly Point[]>>;
@@ -74,7 +74,7 @@ export interface Motion {
   readonly hands?: readonly string[];
   /** headings in degrees, one per picture */
   readonly turns?: Readonly<Record<string, readonly number[]>>;
-  /** widths in metres, one per picture */
+  /** widths in meters, one per picture */
   readonly widths?: Readonly<Record<string, readonly number[]>>;
   /** first picture after each cut */
   readonly cuts?: readonly number[];
@@ -90,7 +90,7 @@ export interface Finding {
   readonly part: string;
   /** picture at which it is worst */
   readonly picture: number;
-  /** measured value in the limit's unit: share, metres, or degrees */
+  /** measured value in the limit's unit: share, meters, or degrees */
   readonly value: number;
   /** value that was allowed */
   readonly limit: number;
@@ -428,7 +428,7 @@ function measureSteps<T>(
  * measures the straight distance between two points.
  * @param a first point
  * @param b second point
- * @returns distance in metres
+ * @returns distance in meters
  */
 function measureDistance(a: Point, b: Point): number {
   return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);

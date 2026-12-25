@@ -23,7 +23,7 @@ It reads its size from w and h in the address, for example w=640&h=360. The same
   --workers <n>    browsers side by side (default: processor cores minus one)
   --frames <dir>   picture folder (default out/frames); a stopped render goes on from it
   --fresh          empty the picture folder first; needed after a change that touches the whole film
-  --redraw <a-b>   draw only seconds a to b again (b not drawn) and keep the other pictures; also 3-4.5,60-61
+  --redraw <a-b>   draw again only the pictures from second a up to, but not at, second b; also 3-4.5,60-61
   --out <file>     join the pictures into this video
   --audio <file>   sound for the video, taken from second --from on
   --crf <n>        video quality (default 18, near lossless)
@@ -145,10 +145,13 @@ if (values.audio && !existsSync(values.audio)) fail(`no such sound: ${values.aud
 if (values.fresh && values.redraw) fail('--fresh draws every picture again, so leave out --redraw');
 if ((values.out || values.sheet) && spawnSync('ffmpeg', ['-version']).status !== 0) fail('ffmpeg is not on PATH; --out and --sheet need it');
 
+// the first picture at or after a second; the allowance keeps a product such as 1.1 × 30 from landing a whole picture later
+const pictureFrom = (seconds) => Math.ceil(seconds * fps - 1e-6);
 const first = Math.round(from * fps);
 const to = values.check ? from : readNumber(values, 'to', { test: (value) => Math.round(value * fps) > first, need: 'at least one picture after --from' });
 const count = Math.round(to * fps) - first;
 const ranges = values.redraw && !values.check ? readRanges(values.redraw, from, to) : [];
+for (const [start, end] of ranges) if (pictureFrom(start) >= pictureFrom(end)) fail(`--redraw ${start}-${end} holds no picture at ${fps} a second`);
 
 const { chromium } = await import('playwright');
 const server = await serve(root);
@@ -186,7 +189,7 @@ for (const target of [values.out, values.sheet]) if (target) mkdirSync(dirname(r
 
 const file = (index) => join(folder, `${String(index).padStart(6, '0')}.jpg`);
 // deleting first means that a stopped redraw goes on like any other render, without --redraw
-for (const [start, end] of ranges) for (let index = Math.round(start * fps) - first; index < Math.round(end * fps) - first; index += 1) rmSync(file(index), { force: true });
+for (const [start, end] of ranges) for (let index = Math.max(0, pictureFrom(start) - first); index < pictureFrom(end) - first; index += 1) rmSync(file(index), { force: true });
 const missing = Array.from({ length: count }, (_, index) => index).filter((index) => !existsSync(file(index)));
 const workers = Math.min(wanted, missing.length || 1);
 const started = Date.now();

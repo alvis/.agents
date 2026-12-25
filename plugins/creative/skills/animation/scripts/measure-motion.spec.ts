@@ -126,6 +126,21 @@ describe("fn:measureMotion", () => {
     ]);
   });
 
+  it("should count slip towards the camera as well as sideways", () => {
+    const foot: Motion["joints"][string] = [
+      [0, 0, 0],
+      [0, 0, 0.05],
+    ];
+
+    const result = measureMotion(
+      motion({ joints: { foot }, planted: { foot: [[0, 1]] } }),
+    );
+
+    expect(result).toEqual([
+      expect.objectContaining({ check: "slip", value: 0.05 }),
+    ]);
+  });
+
   it("should list every hand jump except the one into a cut", () => {
     const hand: Motion["joints"][string] = [
       [0, 0, 0],
