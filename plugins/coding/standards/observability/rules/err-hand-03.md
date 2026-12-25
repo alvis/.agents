@@ -38,7 +38,8 @@ try {
 
 - When existing code matches prior violation patterns such as ❌ `logger.error(error.message)` (drops stack/cause), refactor before adding new behavior.
 - Always pass `{ cause: originalError }` when wrapping errors. Always log `error.stack` or the full error object, not just `error.message`.
+- Never drop or rewrite a cause, message, or stack because it might hold a sensitive value (`LOG-RISK-04`).
 
 ## Related
 
-ERR-HAND-01, ERR-HAND-02
+ERR-HAND-01, ERR-HAND-02, LOG-RISK-04

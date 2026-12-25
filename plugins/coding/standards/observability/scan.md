@@ -17,9 +17,10 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 - DO NOT write log messages without clear action/outcome, such as `logger.info("payment")` [`LOG-OPER-03`]
 - DO NOT omit required structured log context fields [`LOG-OPER-04`]
 - DO NOT use inconsistent domain terminology [`LOG-OPER-05`]
-- DO NOT log sensitive data, such as tokens, passwords, or auth headers [`LOG-RISK-01`]
+- DO NOT write a known sensitive value, such as a token, password, or auth header, into a log or an error message [`LOG-RISK-01`]
 - DO NOT skip audit logging for security-relevant actions [`LOG-RISK-02`]
 - DO NOT omit timing/threshold signals for long operations [`LOG-RISK-03`]
+- DO NOT mask, rewrite, drop, or otherwise guard a raw error message, cause, log line, or URL on the presumption that it may hold a sensitive value [`LOG-RISK-04`]
 
 ## Rule Matrix
 
@@ -34,6 +35,7 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 | `LOG-OPER-03` | Message lacks action/outcome clarity | `logger.info("payment")`; `logger.error("Error: " + error.message)` |
 | `LOG-OPER-04` | Logs omit structured context fields | `logger.info("done")` |
 | `LOG-OPER-05` | Domain terminology is inconsistent | `logger.info("client login failed")` |
-| `LOG-RISK-01` | Sensitive data appears in logs | `logger.info("token", { token })`; `logger.warn("auth failed", { password })` |
+| `LOG-RISK-01` | Sensitive data appears in logs or error messages | `logger.info("token", { token })`; `logger.warn("auth failed", { password })` |
 | `LOG-RISK-02` | Security-relevant action not audited | `updateUserRole(data)` |
 | `LOG-RISK-03` | Long operation has no timing signal | `generateInvoice(data); // no duration metric/log` |
+| `LOG-RISK-04` | Raw text guarded on presumption | `new SyncError("sync failed") // cause dropped in case it holds a token`; `logger.error(maskSecrets(error.message))`; `logger.info("calling endpoint", { url: stripQuery(url) })` |

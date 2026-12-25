@@ -7,7 +7,7 @@
 - Use the project logger (`action.log`/equivalent), never `console.*` in app logic
 - Map log levels to outcome severity deliberately
 - Always include structured context fields for traceability (ids, actor, operation, resource, latency)
-- Never log secrets, tokens, PII, or raw credentials
+- Never write a known secret, token, credential, or PII value into a log; never presume that a raw error message, cause, log line, or URL holds one
 - Record duration and threshold signals for expensive operations
 
 ## Core Rules Summary
@@ -29,9 +29,10 @@
 
 ### Logging Risk Controls (LOG-RISK)
 
-- **LOG-RISK-01**: Never log secrets or direct PII. Log stable identifiers and sanitized metadata instead.
+- **LOG-RISK-01**: Never write secrets or direct PII into a log or an error message. Log stable identifiers and sanitized metadata instead.
 - **LOG-RISK-02**: Log authorization changes, ownership changes, destructive operations, and compliance-sensitive actions.
 - **LOG-RISK-03**: Record duration and threshold signals for expensive operations.
+- **LOG-RISK-04**: Pass raw error messages, causes, log lines, and URLs through unchanged; add no guard for a sensitive value they are only presumed to hold.
 
 ## Patterns
 
@@ -111,12 +112,24 @@ action.log.info("created api token", {
 });
 ```
 
+This covers values the code knows are sensitive. Record a raw error message, cause, or URL as it is, under [`LOG-RISK-04`](rules/log-risk-04.md):
+
+```typescript
+action.log.error("Fetching catalog failed", {
+  operation: "catalog:fetch",
+  url,
+  errorMessage: exception.message,
+  stack: exception.stack,
+});
+```
+
 ## Anti-Patterns
 
 - Logging whole request/response payloads by default.
 - Free-form string-only logs with no machine-readable metadata.
 - Downgrading failure logs to `info` for noise control.
 - Swallowing errors with empty `catch` blocks or silent returns.
+- Masking or rewriting an error message, cause, log line, or URL because it might hold a secret.
 
 ## Quick Decision Tree
 
@@ -126,5 +139,5 @@ action.log.info("created api token", {
 4. If neither fits, follow [`ERR-HAND-01`'s blocking fallback procedure](rules/err-hand-01.md#no-suitable-error-exists) and do not continue before its approval requirement is met.
 5. Fail early and preserve the cause chain (`ERR-HAND-02`, `ERR-HAND-03`).
 6. Use the transactional logger with structured fields (`LOG-OPER-01`, `LOG-OPER-04`).
-7. Validate message quality, terminology, and sensitive-data handling (`LOG-OPER-03`, `LOG-OPER-05`, `LOG-RISK-01`).
+7. Validate message quality, terminology, and sensitive-data handling, without guarding raw text on presumption (`LOG-OPER-03`, `LOG-OPER-05`, `LOG-RISK-01`, `LOG-RISK-04`).
 8. Record duration for expensive operations (`LOG-RISK-03`).

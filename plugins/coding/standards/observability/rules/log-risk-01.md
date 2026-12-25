@@ -2,7 +2,7 @@
 
 ## Intent
 
-Never log secrets or direct PII: passwords, tokens, API keys, auth headers, credit-card data, sensitive full payloads, or raw email in message strings. Log stable identifiers (`userId`, `orderId`) and sanitized metadata instead.
+Never write a value known to be a secret or direct PII into a log or an error message: passwords, tokens, API keys, auth headers, credit-card data, sensitive full payloads, or raw email in message strings. Log stable identifiers (`userId`, `orderId`) and sanitized metadata instead.
 
 ## Fix
 
@@ -41,8 +41,8 @@ action.log.info("User login successful", {
 ## Edge Cases
 
 - When existing code matches prior violation patterns such as ❌ `logger.info("token", { token })` or ❌ `logger.warn("auth failed", { password })`, refactor before adding new behavior.
-- If an attribute might be sensitive, redact/omit by default and only allowlist fields proven safe.
+- Redact or omit an attribute by what its field holds, such as a password, token, or email, never because a value inside it might be sensitive. `LOG-RISK-04` covers raw error messages, causes, log lines, and URLs.
 
 ## Related
 
-LOG-RISK-02, LOG-RISK-03, LOG-OPER-01
+LOG-RISK-02, LOG-RISK-03, LOG-RISK-04, LOG-OPER-01

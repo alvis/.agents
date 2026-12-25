@@ -64,7 +64,7 @@ This requests a behavior-preserving private refactor with no reported malfunctio
 
 ### ❓ Information Needed
 
-Please provide the application version, upload method, exact steps, expected result, and actual error. Include relevant logs with credentials and personal data removed so we can identify the failing operation.
+Please provide the application version, upload method, exact steps, expected result, and actual error. Include relevant logs so we can identify the failing operation.
 
 ## Cause identified
 

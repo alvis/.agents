@@ -19,6 +19,7 @@ This standard enforces requirements beyond common logging practices:
 | Console logging tolerated in app code | **Transactional logger only**              |
 | Flexible log message style            | **Canonical message format is required**   |
 | Broad context logging by default      | **Strict sensitive-data exclusion**        |
+| Error messages, causes, and URLs masked just in case | **Raw error messages, causes, log lines, and URLs are never presumed sensitive; no guard is added for them** |
 
 ## Exception Policy
 

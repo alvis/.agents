@@ -70,7 +70,7 @@ Surface a hard Bun runtime failure. Candidate output enters the local finding re
 
 ### security
 
-- Check injection, authentication/authorization, validation, data/secrets, dependency exposure, CORS/headers, cryptography, and trust boundaries.
+- Check injection, authentication/authorization, validation, data/secrets, dependency exposure, CORS/headers, cryptography, and trust boundaries. Never raise that a raw error message, cause, log line, or URL might hold a sensitive value (`coding:standards/code-review/write.md#presumed-sensitive-text`, `CRV-FDBK-04`).
 - Write the assigned report for `reviews/security.mdcx`, prefix `SEC`.
 
 ### quality

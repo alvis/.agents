@@ -33,7 +33,7 @@ These are the findings a diff-only reader cannot make, and they are usually the 
 - **Does it follow every applicable standard?** Review file placement against `file-structure/`, behavior and APIs against `universal/` and `function/`, tests against `testing/`, docs and comments against `documentation/`, and each changed language against its language-specific standard. Cite the exact rule for a violation.
 - **Can anything be removed without changing the result?** Flag code, content, tests, helpers, wrappers, assertions, or repeated prose whose removal leaves required behavior and readability unchanged; abstraction alone is not evidence of removable work. Repetition is justified only when it materially improves readability or preserves a required boundary.
 - **Can the code be clearer, and do its checks prove what they claim?** Perform the mandatory semantic passes in `coding:directions/review.md`; report their coverage limits and assign findings to their owning areas.
-- **Secrets and trust boundaries the diff introduces.** Any token, credential, internal hostname, or widened trust boundary entering the repository in this diff.
+- **Secrets and trust boundaries the diff introduces.** Any token, credential, internal hostname, or widened trust boundary entering the repository in this diff. Text only [presumed to hold a sensitive value](../../../standards/code-review/write.md#presumed-sensitive-text) (`CRV-FDBK-04`) is omitted entirely.
 - **Docs the change makes wrong.** Read the README, API doc, or example the changed surface belongs to, and flag it when the diff contradicts it.
 
 `style` reports only what the candidate scan surfaced plus naming-policy gaps, each with its rule id. Never run project lint — `coding:lint` owns that.
