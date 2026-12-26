@@ -10,7 +10,7 @@ argument-hint: "[page/component/site | transition target/pattern] [--facelift] [
 # Web design
 
 <purpose>
-Produce purposeful, distinctive where appropriate, coherent, carefully crafted, working interfaces with proportionate effort. This skill owns the brief, direction, visual and interaction contract, implementation orchestration, and design-to-build reconciliation. `audit` owns independent rendered assessment, `next` runtime diagnosis, `storybook` story-state auditing, and `client:create-screen-design` Notion screen documentation.
+Produce purposeful, distinctive where appropriate, coherent, carefully crafted, working interfaces with proportionate effort. This skill owns the brief, direction, visual and interaction contract, implementation orchestration, and design-to-build reconciliation. `review` owns independent rendered assessment and story-state auditing, `next` runtime diagnosis, and `client:create-screen-design` Notion screen documentation.
 
 Judge every stage under the six dimensions in `web:directions/evaluation.md`: **Product fit, Distinctiveness, Coherence, Craft, Task completion, Efficiency**. That rubric owns criteria, quality levels, readiness checks, evidence, finding ownership, reviewer context, and the shared rework budget; this skill decides when to apply them.
 

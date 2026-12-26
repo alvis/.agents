@@ -119,12 +119,11 @@ Claude Code, Codex, and Grok Build are native targets. Grok Build 2.0 or later i
 | `specification:spec-code` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/specification/skills/spec-code/SKILL.md). |
 | `specification:sync-notion` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires the documented Notion transport and credentials. Source: [SKILL.md](plugins/specification/skills/sync-notion/SKILL.md). |
 | `specification:sync-spec` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires the documented Notion transport and credentials. Source: [SKILL.md](plugins/specification/skills/sync-spec/SKILL.md). |
-| `web:audit` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/audit/SKILL.md). |
 | `web:css` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/web/skills/css/SKILL.md). |
 | `web:design` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/web/skills/design/SKILL.md). |
 | `web:imagine` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires an image-generation provider or tool. Source: [SKILL.md](plugins/web/skills/imagine/SKILL.md). |
 | `web:next` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/next/SKILL.md). |
-| `web:storybook` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/storybook/SKILL.md). |
+| `web:review` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/review/SKILL.md). |
 
 ## Agents
 
