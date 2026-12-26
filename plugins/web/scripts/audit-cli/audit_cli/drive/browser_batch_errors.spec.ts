@@ -25,6 +25,29 @@ function finishWith(result: Partial<SpawnResult>): void {
   spawn.mockReturnValue(finished as SpawnResult);
 }
 
+/** answers batches as agent-browser 0.45 does: an item carrying the global `--json` flag fails, a snapshot returns its refs */
+function answerLikeAgentBrowser(refs: Readonly<Record<string, unknown>>): void {
+  spawn.mockImplementation((_binary, _args, options) => {
+    const commands = JSON.parse(String(options?.input)) as string[][];
+    const rejected = commands.some((command) => command.includes("--json"));
+    const entries = commands.map((command) =>
+      rejected
+        ? {
+            command,
+            error:
+              "Pass global flags on the outer batch invocation, not inside a batch item.",
+            success: false,
+          }
+        : { command, error: null, result: { refs }, success: true },
+    );
+    return {
+      status: rejected ? 1 : 0,
+      stdout: JSON.stringify(entries),
+      stderr: "",
+    } as Partial<SpawnResult> as SpawnResult;
+  });
+}
+
 describe("browser driver batch error reporting", () => {
   it("should use structured stdout errors when stderr is empty", () => {
     finishWith({
@@ -105,5 +128,12 @@ describe("browser driver batch error reporting", () => {
       event: "browser_action",
       error: expect.stringMatching(/^EACCES: permission denied/),
     });
+  });
+
+  it("should take an interactive snapshot that agent-browser accepts inside a batch", () => {
+    const refs = { e1: { name: "Go", role: "button" } };
+    answerLikeAgentBrowser(refs);
+
+    expect(new BrowserDriver().snapshot()).toEqual({ refs });
   });
 });

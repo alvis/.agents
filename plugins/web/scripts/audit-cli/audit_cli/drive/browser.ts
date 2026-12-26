@@ -54,7 +54,7 @@ export class BrowserDriver {
 
   snapshot(): Readonly<Record<string, unknown>> {
     const parsed = parseSingleJson(
-      this._run_batch([["snapshot", "-i", "--json"]]).stdout,
+      this._run_batch([["snapshot", "-i"]]).stdout,
     );
     return isRecord(parsed) ? parsed : { nodes: [] };
   }
