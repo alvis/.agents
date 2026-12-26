@@ -1,19 +1,21 @@
 # Creative workflow
 
 <purpose>
-Read this before making a motion video, making or fitting music, recording production assets or renders, or recording feedback or approval.
+Read this before making a motion video, making or fitting music, animating a character, staging a musical number, recording production assets or renders, or recording feedback or approval.
 </purpose>
 
 ## Actions
 
 <actions>
-Select by the requested action, not the subject noun. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, and music to `creative:music`; every other action belongs to `creative:motion-design`.
+Select by the requested action, not the subject noun. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, music to `creative:music`, character movement to `creative:animation`, and sung or danced numbers to `creative:musical`; every other action belongs to `creative:motion-design`.
 
 | Action | Additional required instructions |
 | --- | --- |
 | Make a new motion video, reel, music video, greeting, explainer, or animated piece from a blank or partial idea | `motion-design`; read `essential:skills/discover/SKILL.md` for the interview and board |
 | Write or punch up a video's story, hook, script, or storyboard beats; diagnose why a piece loses viewers or shares | `creative:storytelling` |
 | Write, generate, measure, repair, or finish a song, jingle, lyrics, or score, with or without a picture | `creative:music` |
+| Build, move, or repair a character that walks, turns, dances, or touches something; use motion capture or body tracking | `creative:animation` |
+| Make characters sing or dance to a song: a musical number, duet, or dance piece | `creative:musical`, which loads `creative:animation` and `creative:music` |
 | Research a production before planning or concepts: capture a brand's real logo, colours, fonts, and product screens, read references, find earlier productions | `creative:research` |
 | Register footage, audio, graphics, fonts, LUTs, templates, or generated media; record a render/export; declare provenance, rights, or delivery | `track`; read `essential:references/state.md`, Essential's shared domain README templates, and `creative:skills/motion-design/templates/asset-manifest.md` |
 | Review a cut or render; record feedback, approval, or approval validity after a change | `review`; read `essential:references/state.md`, `essential:references/approvals.md`, and `essential:references/reviews.md` |

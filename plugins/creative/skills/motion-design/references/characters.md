@@ -1,6 +1,6 @@
 # Character styles
 
-The catalogue the `motion-design` action suggests character and mascot styles from when a real person, pet, or brand figure appears on screen. Each style names how much likeness it keeps and how much it costs to animate.
+The catalogue the `motion-design` action suggests character and mascot styles from when a real person, pet, or brand figure appears on screen. Each style names how much likeness it keeps and how much it costs to animate. The flat styles (paper puppet, cut-out, flat mascot, sticker) hold only while the character faces the viewer; one who turns or dances needs a solid body, which `creative:animation` can draw in the chosen style.
 
 | Style | Look | Likeness | Animation cost |
 | --- | --- | --- | --- |

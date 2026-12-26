@@ -39,7 +39,7 @@ A change to the audio reopens what `creative:music` lists, plus the events, tran
 ## Choose the vocal job
 
 <vocal-job>
-A lyric video or stylised typography avoids lip-sync entirely. A lifelike singing face needs an **avatar** format from the [format catalogue](references/formats.md). When the typography shows selected words, keep complete captions as a separate track.
+A lyric video or stylised typography avoids lip-sync entirely. An animated character who sings follows `creative:musical`. A lifelike singing face needs an **avatar** format from the [format catalogue](references/formats.md). When the typography shows selected words, keep complete captions as a separate track.
 </vocal-job>
 
 ## Author semantic timing
