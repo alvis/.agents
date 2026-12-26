@@ -61,6 +61,16 @@ export interface Card {
   label: string;
 }
 
+/** the side a reader took on one principle. */
+export interface SavedStance {
+  /** the side, or empty for one stepped back from whose reason is kept */
+  stance: "agree" | "disagree" | "";
+  /** why they disagree, in their own words */
+  reason: string;
+  /** the questions agreeing filled in, which taking it back clears */
+  filled: string[];
+}
+
 /** the shape a page keeps in storage. */
 export interface SavedState {
   /** the control state each question holds, keyed by question id */
@@ -85,6 +95,8 @@ export interface SavedState {
    * new list into the old list's shape.
    */
   orders: Record<string, string[]>;
+  /** the side taken on each principle, keyed by its section id */
+  stances: Record<string, SavedStance>;
 }
 
 /** the storage surface this module needs, so a test can supply its own. */
@@ -105,7 +117,7 @@ export const SCHEMA = "v1";
  * @returns a state with every field present and empty
  */
 export function emptyState(): SavedState {
-  return { answers: {}, touched: [], annotations: {}, excerpts: {}, orders: {} };
+  return { answers: {}, touched: [], annotations: {}, excerpts: {}, orders: {}, stances: {} };
 }
 
 /** everything this page writes lives under one namespace. */

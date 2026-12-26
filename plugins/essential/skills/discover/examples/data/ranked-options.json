@@ -168,7 +168,7 @@
           "id": "final-direction",
           "ref": "C1",
           "label": "Final ranked direction",
-          "ask": "Select one direction after reviewing all four frames.",
+          "ask": "Which mechanism should carry the migration?",
           "choices": [
             {
               "value": "Producer adapter",
@@ -226,7 +226,11 @@
               ]
             }
           ],
-          "recommendation": "Take the producer adapter. It is the only one of the four that can be undone inside a single sprint, and nothing we know today tells us which of the other three is right — so the value of staying reversible is higher than the cost of translating in the producer for another quarter."
+          "recommendation": "Take the producer adapter. It is the only one of the four that can be undone inside a single sprint, and nothing we know today tells us which of the other three is right — so the value of staying reversible is higher than the cost of translating in the producer for another quarter.",
+          "undo": {
+            "how": "easy",
+            "why": "One switch puts the old path back, inside a single sprint."
+          }
         },
         {
           "type": "probe",
@@ -245,7 +249,11 @@
           "ref": "D2",
           "label": "Recommended direction",
           "ask": "Approve the producer adapter as the reversible baseline, with the forty-eight-hour overlap and a single-switch rollback, or ask for a change.",
-          "placeholder": "For example: hold the overlap open for a week."
+          "placeholder": "For example: hold the overlap open for a week.",
+          "undo": {
+            "how": "easy",
+            "why": "The same single switch rolls it back while the overlap is open."
+          }
         },
         {
           "type": "note",

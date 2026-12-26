@@ -4,7 +4,7 @@ import { renderBlock } from "../block.ts";
 import { RenderError } from "../error.ts";
 
 import { emptyContext } from "../context.ts";
-import { QUESTION_CSS } from "../style/question.ts";
+import { CARD_CSS } from "../style/card.ts";
 import { ruleFor } from "../../test-support.ts";
 
 import type { Block } from "../types.ts";
@@ -19,7 +19,14 @@ function html(block: unknown): string {
 }
 
 /** the smallest decision a board can ask. */
-const DECISION = { type: "decision", id: "d", ref: "D1", label: "L", ask: "A?" };
+const DECISION = {
+  type: "decision",
+  id: "d",
+  ref: "D1",
+  label: "L",
+  ask: "A?",
+  undo: { how: "easy", why: "One flag turns it off." },
+};
 
 /** the words a newcomer board puts on a decision it only offers to explain. */
 const EXPLAIN = {
@@ -43,11 +50,14 @@ function listOffered(drawn: string): string[] {
 }
 
 describe("fn:renderBlock decision", () => {
-  it("should render an unlabelled decision exactly as before labels existed", () => {
-    // every board already in circulation asks decisions without labels; one
-    // byte of drift here is a changed page nobody asked for
-    expect(html({ ...DECISION, placeholder: "p" })).toBe(
-      '<fieldset class="question" id="qs-d" tabindex="-1" data-question data-question-kind="decision" data-question-id="d" data-question-ref="D1" data-question-label="L"><legend><span class="q-ref">D1</span>L</legend><p class="ask">A?</p><div class="verdicts"><button type="button" class="verdict" data-verdict="approve" aria-pressed="false">Approve</button><button type="button" class="verdict" data-verdict="change" aria-pressed="false">Change</button></div><div class="verdict-note" data-verdict-note hidden><label class="q-label" for="q-d">What to change</label><textarea id="q-d" placeholder="p"></textarea></div></fieldset>',
+  it("should name an unlabelled decision's buttons and note in the words the reply reads back", () => {
+    const drawn = html({ ...DECISION, placeholder: "p" });
+
+    expect(drawn).toContain(
+      '<div class="verdicts"><button type="button" class="verdict" data-verdict="approve" aria-pressed="false">Approve</button><button type="button" class="verdict" data-verdict="change" aria-pressed="false">Change</button></div>',
+    );
+    expect(drawn).toContain(
+      '<div class="verdict-note" data-verdict-note hidden><label for="q-d">What to change</label><textarea id="q-d" placeholder="p"></textarea></div>',
     );
   });
 
@@ -61,7 +71,7 @@ describe("fn:renderBlock decision", () => {
       'data-verdict="change" aria-pressed="false" data-verdict-label="Tell me more about it">Tell me more about it</button>',
     );
     expect(drawn).toContain(
-      '<label class="q-label" for="q-d">What would you like to know? (optional)</label>',
+      '<label for="q-d">What would you like to know? (optional)</label>',
     );
   });
 
@@ -76,7 +86,7 @@ describe("fn:renderBlock decision", () => {
   it("should draw each button in a colour of its own once pressed", () => {
     const words = [...html(DECISION).matchAll(/data-verdict="(\w+)"/gu)].map(([, word]) => word);
     const rules = words.map((word) =>
-      ruleFor(QUESTION_CSS, `.verdict[data-verdict="${word}"][aria-pressed="true"]`),
+      ruleFor(CARD_CSS, `.verdict[data-verdict="${word}"][aria-pressed="true"]`),
     );
 
     expect(new Set(rules).size).toBe(2);
@@ -121,7 +131,7 @@ describe("fn:renderBlock decision", () => {
     expect(declared).toContain(
       'data-verdict-label="I&#39;m good with it" data-default>I&#39;m good with it<span class="badge">Default</span></button>',
     );
-    expect(declared.match(/Default/g)).toHaveLength(1);
+    expect(declared.match(/class="badge"/g)).toHaveLength(1);
     expect(declared.match(/data-default/g)).toHaveLength(1);
     expect(plain).toContain('data-default>Approve<span class="badge">Default</span></button>');
     expect(relabelled).not.toMatch(/Default|data-default/);
@@ -137,6 +147,16 @@ describe("fn:renderBlock decision", () => {
     expect(() => html({ ...DECISION, response: "follow-up", default: "change" })).toThrow(
       new RenderError('b.default: required one of "approve", received "change"'),
     );
+  });
+});
+
+describe("which of a card's words can carry a note", () => {
+  it("should leave out only the state, which changes as the reader answers", () => {
+    const [row] = /<summary[\s\S]*?<\/summary>/.exec(html({ ...DECISION, label: "Rollout" }))!;
+
+    // a mark's place is counted in the words that are not live
+    expect(row).toContain('<span class="ask-label">Rollout</span>');
+    expect([...row.matchAll(/<(\w+)([^>]*) data-live>/g)].map(([, , held]) => held)).toStrictEqual([" data-ask-state"]);
   });
 });
 

@@ -1,5 +1,6 @@
 import { freshIds } from "./id.ts";
 
+import type { AskedBoard } from "./basis.ts";
 import type { PageIds } from "./id.ts";
 import type { BoardSet } from "./types/set.ts";
 
@@ -25,6 +26,13 @@ export interface PageContext {
   files: Record<string, string>;
   /** the id of the board being drawn, which is what marks it as current */
   id: string;
+  /**
+   * what the whole board asks, read from the data before any of it is drawn.
+   *
+   * a question names the ones it depends on, wherever each sits, so it cannot
+   * wait for the page to be drawn.
+   */
+  asked: AskedBoard;
   /**
    * every section id the board declares, read from the data before any of it
    * is drawn.
@@ -64,6 +72,7 @@ export function emptyContext(): PageContext {
     ids: freshIds(),
     files: {},
     id: "page",
+    asked: { questions: new Map(), principles: [], indexed: false },
     quizzed: false,
     sections: new Set(),
   };

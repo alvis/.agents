@@ -77,7 +77,16 @@ function choicePage(
         title: "T",
         lede: CASE,
         blocks: [
-          { type: "choice", id: "c", ref: "Q2", label: "C", ask: "A", choices: [choice], ...overrides },
+          {
+            type: "choice",
+            id: "c",
+            ref: "Q2",
+            label: "C",
+            ask: "A",
+            choices: [choice],
+            undo: { how: "easy", why: "Nothing keeps it." },
+            ...overrides,
+          },
         ],
       },
     ],
@@ -85,10 +94,7 @@ function choicePage(
 }
 
 /**
- * every option label belonging to a `choice` question. The `checklist` branch
- * emits `<label class="choice">` too, so scoping to the fieldset kind is what
- * stops a checklist option — which carries neither attribute — from silently
- * satisfying the pairing assertion below.
+ * every option label belonging to a `choice` question.
  */
 function choiceLabels(html: string): string[] {
   return [
@@ -96,7 +102,7 @@ function choiceLabels(html: string): string[] {
       /<fieldset class="question"[^>]*data-question-kind="choice"[\s\S]*?<\/fieldset>/g,
     ),
   ].flatMap((fieldset) =>
-    [...fieldset[0].matchAll(/<label class="choice">[\s\S]*?<\/label>/g)].map(
+    [...fieldset[0].matchAll(/<label class="choice"[^>]*>[\s\S]*?<\/label>/g)].map(
       (match) => match[0],
     ),
   );
@@ -107,9 +113,10 @@ function inputAttribute(label: string, name: string): string | undefined {
   return new RegExp(`<input[^>]*\\b${name}="([^"]*)"`).exec(label)?.[1];
 }
 
-/** the visible words of a markup fragment, with tags and entities dropped. */
+/** the words a markup fragment reads as, with tags, entities, and anything hidden from a screen reader dropped. */
 function words(markup: string): string[] {
   return markup
+    .replaceAll(/<(\w+)[^>]*aria-hidden="true"[^>]*>[^<]*<\/\1>/g, " ")
     .replaceAll(/<[^>]+>/g, " ")
     .replaceAll(/&[a-z]+;|&#\d+;/g, " ")
     .split(/\s+/)
@@ -474,9 +481,9 @@ describe("fn:renderPage", () => {
     expect(html).not.toMatch(/<small\b/);
     expect(html).not.toContain('-summary"');
     expect(html).not.toContain('class="badge"');
-    expect(html).not.toContain('class="badges"');
+    expect(html).not.toContain('class="tags"');
     expect(html).not.toContain('class="tradeoffs"');
-    expect(html).not.toContain('class="recommendation"');
+    expect(html).not.toContain('class="ask-why"');
     // a note without a placeholder still emits a valid empty attribute
     expect(html).toContain('placeholder=""');
     // the masthead has no meta here, so no metric strip precedes the sections
@@ -519,12 +526,12 @@ describe("fn:renderPage", () => {
     );
 
     expect(html).toContain(
-      '<span class="tradeoffs"><span class="tradeoff" data-tradeoff="pros"><span class="tradeoff-label">Pros</span><span class="tradeoff-item">Cheap to reverse</span><span class="tradeoff-item">No new vendor</span></span><span class="tradeoff" data-tradeoff="cons"><span class="tradeoff-label">Cons</span><span class="tradeoff-item">Slower first release</span></span></span>',
+      '<span class="tradeoffs" id="qo-c-0"><span class="tradeoff" data-tradeoff="pros"><span class="tradeoff-label">Get</span><span class="tradeoff-item">Cheap to reverse</span><span class="tradeoff-item">No new vendor</span></span><span class="tradeoff" data-tradeoff="cons"><span class="tradeoff-label">Pay</span><span class="tradeoff-item">Slower first release</span></span></span>',
     );
     // <label> admits phrasing content only, so a <ul> here is invalid HTML.
     // It would still parse as a child of the label rather than being moved,
     // so this guards spec conformance, not the click target
-    const label = /<label class="choice">[\s\S]*?<\/label>/.exec(html)?.[0];
+    const label = /<label class="choice"[^>]*>[\s\S]*?<\/label>/.exec(html)?.[0];
     expect(label).toContain('class="tradeoffs"');
     expect(label).not.toContain("<ul");
   });
@@ -539,7 +546,7 @@ describe("fn:renderPage", () => {
     );
   });
 
-  it("should state the board's recommendation and its reason before the choices", () => {
+  it("should say after the choices which one the board recommends, why, and what undoing it costs", () => {
     const html = render(
       choicePage(
         { value: "only", tags: ["Recommended"] },
@@ -550,13 +557,14 @@ describe("fn:renderPage", () => {
       ),
     );
 
-    // the badge says which; questions.md also wants the why, and the why is
-    // a property of the question rather than of any single answer, so it sits
-    // between the ask and the options rather than inside one label
-    expect(html).toContain(
-      '<p class="ask">A</p><p class="recommendation"><span class="recommendation-label">Board recommends</span> <span class="recommendation-text">Producer adapter, because it is the only option we can reverse inside one sprint.</span></p><div class="choices">',
+    // the word beside the option says which; the why is a property of the
+    // question rather than of any single answer, so it follows all of them,
+    // naming its answer by the letter the option wears
+    const reasons = /<dl class="ask-why">[\s\S]*?<\/dl>/.exec(html)?.[0];
+    expect(reasons).toBe(
+      '<dl class="ask-why"><div><dt>Why A</dt><dd>Producer adapter, because it is the only option we can reverse inside one sprint.</dd></div><div><dt>Undo</dt><dd>Easy. Nothing keeps it.</dd></div></dl>',
     );
-    expect(html).not.toMatch(/<\/div><p class="recommendation">/);
+    expect(html.indexOf('class="ask-why"')).toBeGreaterThan(html.indexOf('class="choices"'));
   });
 
   it("should draw each option as a title row over its trade-offs, in authored order", () => {
@@ -580,13 +588,13 @@ describe("fn:renderPage", () => {
     );
     const [first, second] = choiceLabels(html);
 
-    // the recommendation moves above the options but the options never move:
-    // the recommended one keeps its authored place
+    // the recommended option keeps its authored place
     expect(inputAttribute(first, "value")).toBe("first");
     expect(inputAttribute(second, "value")).toBe("second");
-    // value, summary and tags share one title row; the trade-offs follow it
+    // value and tags share one title row, the recommendation first among the
+    // tags whatever order they were listed in; the rest follows it
     expect(second).toContain(
-      '<span class="choice-body"><span class="choice-head"><strong>second</strong><small id="qo-c-1-summary">Reversible.</small><span class="badges" id="qo-c-1-tags"><span class="badge" data-tag="Pragmatic">Pragmatic</span><span class="badge" data-tag="Recommended">Recommended</span></span></span><span class="choice-detail" id="qo-c-1"><span class="tradeoffs">',
+      '<span class="choice-body"><span class="choice-head"><strong>second</strong><span class="tags" id="qo-c-1-tags"><span class="recommended">Recommended</span><span class="tag">Pragmatic</span></span></span><small id="qo-c-1-summary">Reversible.</small><span class="tradeoffs" id="qo-c-1">',
     );
     // the radio is still named by its value alone and described by every
     // other word on the card, in reading order
@@ -595,13 +603,13 @@ describe("fn:renderPage", () => {
       "qo-c-1-summary qo-c-1 qo-c-1-tags",
     );
     expect(announcedDescription(html, second)).toBe(
-      "Reversible. Pros Undo in a sprint Cons Adapter stays Pragmatic Recommended",
+      "Reversible. Get Undo in a sprint Pay Adapter stays Recommended Pragmatic",
     );
     // a summary alone still earns both attributes, and the description reaches it
     expect(announcedName(first).join(" ")).toBe("first");
     expect(inputAttribute(first, "aria-describedby")).toBe("qo-c-0-summary");
     expect(announcedDescription(html, first)).toBe("Cheap.");
-    expect(first).not.toContain('class="choice-detail"');
+    expect(first).not.toContain('class="tradeoffs"');
   });
 
   it.each([
@@ -615,13 +623,13 @@ describe("fn:renderPage", () => {
       name: "trade-offs only",
       choice: { value: "v", pros: ["fast"] },
       describedBy: "qo-c-0",
-      description: "Pros fast",
+      description: "Get fast",
     },
     {
       name: "a summary and cons",
       choice: { value: "v", summary: "Short.", cons: ["slow"] },
       describedBy: "qo-c-0-summary qo-c-0",
-      description: "Short. Cons slow",
+      description: "Short. Pay slow",
     },
   ])(
     "should describe an option carrying $name by exactly what it has",
@@ -637,7 +645,7 @@ describe("fn:renderPage", () => {
 
   it("should keep option ids apart from every id another question can claim", () => {
     const option: Choice = { value: "v", summary: "Short.", pros: ["fast"], tags: ["Ideal"] };
-    const note = (id: string, ref: string): Block => ({ type: "note", id, ref, label: "N", ask: "A" });
+    const note = (id: string, ref: string): Block => ({ type: "note", response: "follow-up", id, ref, label: "N", ask: "A" });
     // each note's id spells an id an option drew under the old `q-` scheme,
     // and the notes come first so a browser resolving the first match would
     // describe the radio with a textarea; choice `c-0` is the question whose
@@ -672,7 +680,7 @@ describe("fn:renderPage", () => {
 
       expect(targets).toHaveLength(3);
       for (const target of targets) expect(label).toContain(` id="${target}"`);
-      expect(announcedDescription(html, label)).toBe("Short. Pros fast Ideal");
+      expect(announcedDescription(html, label)).toBe("Short. Get fast Ideal");
     }
   });
 
@@ -985,6 +993,11 @@ describe("fields an author got wrong", () => {
       "sections: required array, received {}",
     ],
     [
+      "a block",
+      { sections: [{ id: "a", label: "A", title: "A", blocks: [malformed(null)] }] },
+      "sections[0].blocks[0]: required object, received null",
+    ],
+    [
       "section.id",
       { sections: [{ id: "", label: "A", title: "A", blocks: [] }] },
       'sections[0].id: required non-empty string, received ""',
@@ -1229,7 +1242,7 @@ describe("fields an author got wrong", () => {
     );
 
     expect(html).toContain('<section class="section" id="s-gate"');
-    expect(html).toContain('<label class="q-label" for="q-gate">');
+    expect(html).toContain('<label for="q-gate">');
     expect(html).toContain('<textarea id="q-gate"');
     expect(html).toContain('data-question-id="gate"');
 
@@ -1289,6 +1302,7 @@ const NEW_BLOCKS = {
       ref: "Q23",
     label: "Rollout plan",
     ask: "Approve the staged rollout behind a flag, or ask for a change.",
+    undo: { how: "easy", why: "The flag turns it off." },
     placeholder: "For example: hold the flag open for a week.",
   },
 } as const satisfies Record<string, Block>;
@@ -1337,7 +1351,7 @@ describe("steps, findings, checklists and scales", () => {
     expect(html).toContain("<small>Reject stale evidence.</small>");
   });
 
-  it("should render a scale as ordinals with visible endpoint anchors", () => {
+  it("should render a scale as ordinals, each carrying its own wording", () => {
     const html = render(page(withBlocks(NEW_BLOCKS.scale)));
 
     expect(html).toContain('data-question-kind="scale"');
@@ -1345,33 +1359,16 @@ describe("steps, findings, checklists and scales", () => {
     expect(html).toContain('data-answer="1 of 3 — Untested"');
     expect(html).toContain('data-answer="2 of 3 — low"');
     expect(html).toContain('data-answer="3 of 3 — Drilled"');
-    // the segment shows the number; the wording rides the accessible name
-    expect(html).toContain(
-      '<span aria-hidden="true">1</span><span class="sr-only">1 of 3 — Untested</span>',
+    // every position spells out what it means, so the middle of the scale can
+    // be read without picking it, and is announced with its place on it
+    const points = [...html.matchAll(/<label class="scale-point"[\s\S]*?<\/label>/g)].map(
+      ([point]) => [inputAttribute(point, "aria-label"), words(point).join(" ")],
     );
-    // both ends are spelled out, so the row is readable without picking one
-    expect(html).toContain(
-      '<p class="scale-anchors"><span>1 — Untested</span><span>3 — Drilled</span></p>',
-    );
-  });
-
-  it("should give a one-point scale no endpoint anchors to contradict", () => {
-    const html = render(
-      page(
-        withBlocks({
-          type: "scale",
-          id: "one",
-      ref: "Q24",
-          label: "L",
-          ask: "A",
-          points: [{ value: "only" }],
-        }),
-      ),
-    );
-
-    expect(html).toContain('data-answer="1 of 1 — only"');
-    // the stylesheet still carries the rule; the markup must not use it
-    expect(html).not.toContain('<p class="scale-anchors">');
+    expect(points).toEqual([
+      ["1 of 3 — Untested", "Untested"],
+      ["2 of 3 — low", "low"],
+      ["3 of 3 — Drilled", "Drilled"],
+    ]);
   });
 });
 
@@ -1501,7 +1498,8 @@ describe("questions inside a variant", () => {
     // it would land on and show nothing: a panel is neither
     expect(panels).toContain('data-question-id="kept"');
     expect(panels).toContain('data-question-id="rollout"');
-    expect(panels).not.toContain("<details");
+    // a card is a disclosure itself, and on a board this small it starts open
+    expect(panels).not.toMatch(/<details(?![^>]*\sopen)/);
     expect(panels).not.toMatch(/<div class="variants?[^>]*\shidden/);
     // and the drawer lists them for a jump, as it does any question
     expect(markup).toContain('href="#qs-kept"');
@@ -1550,8 +1548,8 @@ describe("the outline of a section", () => {
         label: "Cards",
         title: "Questions first",
         blocks: [
-          { type: "note", id: "c1", ref: "C1", label: "One", ask: "A" },
-          { type: "note", id: "c2", ref: "C2", label: "Two", ask: "A" },
+          { type: "note", response: "follow-up", id: "c1", ref: "C1", label: "One", ask: "A" },
+          { type: "note", response: "follow-up", id: "c2", ref: "C2", label: "Two", ask: "A" },
           { type: "prose", text: "Afterwards." },
         ],
       },
@@ -1563,7 +1561,7 @@ describe("the outline of a section", () => {
           {
             type: "disclosure",
             summary: "Working",
-            blocks: [{ type: "note", id: "b1", ref: "B1", label: "Nested", ask: "A" }],
+            blocks: [{ type: "note", response: "follow-up", id: "b1", ref: "B1", label: "Nested", ask: "A" }],
           },
         ],
       },
@@ -1572,9 +1570,9 @@ describe("the outline of a section", () => {
         label: "Late",
         title: "A card after cards and content",
         blocks: [
-          { type: "note", id: "l1", ref: "L1", label: "First", ask: "A" },
+          { type: "note", response: "follow-up", id: "l1", ref: "L1", label: "First", ask: "A" },
           { type: "prose", text: "Between." },
-          { type: "note", id: "l2", ref: "L2", label: "Second", ask: "A" },
+          { type: "note", response: "follow-up", id: "l2", ref: "L2", label: "Second", ask: "A" },
         ],
       },
     ],
@@ -1824,7 +1822,7 @@ describe("the shipped examples", () => {
     for (const question of questions)
       expect(html).toMatch(
         new RegExp(
-          `- \\*\\*${question.ref} · ${question.label}:\\*\\* (unanswered|recommended [^<]*; not yet confirmed)`,
+          `- \\*\\*${question.ref} · ${question.label}:\\*\\* OPEN( \\(the board recommends [^<]*\\))?`,
         ),
       );
     // no id may repeat, or one answer would overwrite another silently
@@ -1868,17 +1866,20 @@ describe("theming", () => {
       page({ theme: { accent: 265, dark: { "--ui-canvas": "#05040a" } } }),
     );
 
-    expect(html).toContain("--ui-accent:oklch(.672 .131 265)");
-    expect(html).toContain("--ui-accent:oklch(.75 .14 265)");
+    expect(html).toContain("--ui-accent:oklch(.545 .15 265)");
+    expect(html).toContain("--ui-accent:oklch(.74 .13 265)");
     expect(html).toContain("--ui-canvas:#05040a");
   });
 
-  it("should draw each choice tag in a colour of its own", () => {
-    const html = render(choicePage({ value: "a", tags: [...CHOICE_TAGS] }));
-    const words = [...markupOf(html).matchAll(/data-tag="(\w+)"/gu)].map(([, word]) => word);
-    const rules = words.map((word) => ruleFor(stylesheet(html), `.badge[data-tag="${word}"]`));
+  it("should set only the recommendation apart among a choice's tags", () => {
+    // colour on the page says where an answer stands, and the recommendation is
+    // the only tag an answer is measured against
+    const html = markupOf(render(choicePage({ value: "a", tags: [...CHOICE_TAGS] })));
 
-    expect(new Set(rules).size).toBe(CHOICE_TAGS.length);
+    expect([...html.matchAll(/class="recommended">(\w+)</gu)].map(([, word]) => word)).toEqual([
+      "Recommended",
+    ]);
+    expect(html.match(/class="tag"/gu)).toHaveLength(CHOICE_TAGS.length - 1);
   });
 
   it("should refuse a bad theme by its JSON path, like every other field", () => {

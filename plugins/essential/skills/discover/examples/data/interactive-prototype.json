@@ -116,7 +116,11 @@
               "pros": ["No layout shift at all"],
               "cons": ["The queue does not get shorter, which is the point of merging"]
             }
-          ]
+          ],
+          "undo": {
+            "how": "easy",
+            "why": "It changes only how folded threads are drawn. They are kept whichever way is chosen."
+          }
         },
         {
           "type": "checklist",

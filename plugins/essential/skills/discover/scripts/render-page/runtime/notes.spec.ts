@@ -55,6 +55,7 @@ function openPage(confirms = true): Page {
       tag === "button" ? new PillElement() : new StubElement(tag),
     body: { append: () => undefined },
     documentElement: { clientWidth: 1440 },
+    createRange: () => ({ selectNodeContents: () => undefined }),
     querySelectorAll: (selector: string) => page.querySelectorAll(selector),
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       if (type === "selectionchange") watching.push(handler);
@@ -509,6 +510,20 @@ describe("a marked passage", () => {
     expect(painted.get("risks")).toStrictEqual(["e1"]);
   });
 
+  it("should reopen a note marked in a card's name without folding the card away", async () => {
+    const mark = new StubElement("mark", { "data-note-mark": "e1" });
+    const risks = openPage().section("risks", "Risks");
+    risks.root.append(new StubElement("summary", {}, [mark]));
+    const { asked } = wire({ ...emptyState(), excerpts: { risks: [{ id: "e1", quote: "Store", note: "Which one?" }] } });
+    let isFolding = true;
+
+    risks.root.dispatch("click", { target: mark, preventDefault: () => (isFolding = false) });
+    await flush();
+
+    expect(asked).toMatchObject([{ note: "Which one?" }]);
+    expect(isFolding).toBe(false);
+  });
+
   it("should reopen a marked passage from the keyboard", async () => {
     const { section } = openPage();
     const risks = section("risks", "Risks");
@@ -538,6 +553,42 @@ describe("a marked passage", () => {
     expect(asked).toHaveLength(0);
   });
 
+  it.each([
+    ["hold", "an open card", "a drag", { isOpen: true, detail: 1 }],
+    ["hold", "a shut card", "a drag", { isOpen: false, detail: 1 }],
+    ["hold", "an open card", "a double press", { isOpen: true, detail: 2 }],
+    ["unfold", "a shut card", "a double press", { isOpen: false, detail: 2 }],
+    ["fold", "an open card", "a key", { isOpen: true, detail: 0 }],
+  ])("should %s %s whose name is selected, on %s", (outcome, _card, _press, { isOpen, detail }) => {
+    const page = openPage();
+    const risks = page.section("risks", "Risks");
+    const name = new StubElement("span");
+    const card = new StubElement("details", {}, [new StubElement("summary", {}, [name])]);
+    card.open = isOpen;
+    risks.root.append(card);
+    wire();
+    page.report({ isCollapsed: false, anchorNode: name });
+    let isHeld = false;
+
+    risks.root.dispatch("click", { target: name, detail, preventDefault: () => (isHeld = true) });
+
+    expect(isHeld).toBe(outcome === "hold");
+  });
+
+  it("should fold a card pressed while words elsewhere are selected", () => {
+    const page = openPage();
+    const risks = page.section("risks", "Risks");
+    const name = new StubElement("span");
+    risks.root.append(new StubElement("details", {}, [new StubElement("summary", {}, [name])]));
+    wire();
+    page.report({ isCollapsed: false, anchorNode: risks.passage });
+    let isHeld = false;
+
+    risks.root.dispatch("click", { target: name, detail: 1, preventDefault: () => (isHeld = true) });
+
+    expect(isHeld).toBe(false);
+  });
+
   it("should remove a selection note reopened from its passage and unmark it", async () => {
     const { section } = openPage();
     const risks = section("risks", "Risks");
@@ -564,6 +615,38 @@ describe("a marked passage", () => {
 
     expect(asked[0]).toMatchObject({ quote: "a passage", note: "why", removable: true });
     expect(revealed).toStrictEqual(["e1"]);
+  });
+
+  it("should note a whole question from the button at its foot, then reopen that note", async () => {
+    const words = new StubElement("span", { "data-ask-words": "" });
+    words.textContent = "Which store\n  keeps the key?";
+    const button = new StubElement("button", { "data-ask-note": "" });
+    button.hidden = true;
+    const { root } = openPage().section("risks", "Risks");
+    root.append(
+      new StubElement(
+        "fieldset",
+        { "data-question": "", "data-question-ref": "C1", "data-question-label": "Store" },
+        [words, button],
+      ),
+    );
+    const { host, asked, answer } = wire();
+    expect(button.hidden).toBe(false);
+
+    answer({ note: "Ask the owner.", removed: false });
+    button.click();
+    await flush();
+
+    expect(host.state.excerpts.risks).toMatchObject([
+      { quote: "Which store keeps the key?", note: "Ask the owner.", card: { ref: "C1", label: "Store" } },
+    ]);
+
+    button.click();
+    await flush();
+
+    // one note, opened again, rather than a second beside it
+    expect(asked.at(-1)).toMatchObject({ note: "Ask the owner.", removable: true });
+    expect(host.state.excerpts.risks).toHaveLength(1);
   });
 
   it("should save where the passage sits and the card that holds it", async () => {
