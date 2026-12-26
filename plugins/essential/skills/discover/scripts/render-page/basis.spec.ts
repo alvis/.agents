@@ -136,6 +136,13 @@ describe("when a board has to state a principle", () => {
       refusal([principle([]), section("rest", FIVE.map((id) => choice(id)))]),
     ).toContain("sections[0].blocks: a principle holds the questions it bears on");
   });
+
+  it("should draw a small board that states a principle without an index", () => {
+    const page = html([principle([choice("C1")])]);
+
+    expect(page).toContain('data-principle="1"');
+    expect(page).not.toContain('<aside class="spine"');
+  });
 });
 
 describe("what a principle argues against", () => {

@@ -34,7 +34,7 @@ export interface AskedBoard {
   questions: Map<string, AskedQuestion>;
   /** the sections that state a principle, in reading order */
   principles: Section[];
-  /** whether the board asks more than a reader holds in mind at once */
+  /** whether the board asks enough to be drawn beside an index */
   indexed: boolean;
 }
 
@@ -53,7 +53,7 @@ function isSettled({ block }: PlacedQuestion): boolean {
 /**
  * reads what a board asks, tolerating anything its own checks will refuse.
  * @param data the board's data
- * @returns its questions, its principles, and whether it needs one
+ * @returns its questions, its principles, and whether it is indexed
  */
 export function readAsked(data: PageData): AskedBoard {
   const sections: (Section | null)[] = Array.isArray(data.sections)

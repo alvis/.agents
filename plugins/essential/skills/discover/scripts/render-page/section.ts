@@ -66,10 +66,12 @@ export function renderSection(section: Section, index: number, page: PageContext
   // read after the body is drawn, so every question the chips name has been
   // through its own refusals and has an id, a ref and a label worth linking to.
   // chips under a title that is followed directly by its cards repeat what is
-  // already on screen, so a section opening with all its questions draws none
-  const asks = opensWithQuestions(section.blocks, `${at}.blocks`)
-    ? ""
-    : renderAsks(asksIn(section.blocks, `${at}.blocks`));
+  // already on screen, and beside an index they repeat the index
+  const asks =
+    page.asked.indexed ||
+    opensWithQuestions(section.blocks, `${at}.blocks`)
+      ? ""
+      : renderAsks(asksIn(section.blocks, `${at}.blocks`));
   const stance = section.principle ? renderStance(section, at, page) : "";
 
   return `<section class="section" id="s-${escapeHtml(id)}" data-section data-section-id="${escapeHtml(id)}" data-section-label="${label}" data-section-title="${title}"${section.principle ? ` data-principle="${page.asked.principles.indexOf(section) + 1}"` : ""}><div class="section-heading"><p class="section-no">${kicker}</p><h2>${title}</h2>${noteControl(label)}</div>${lede}${stance}${asks}<div class="section-body" data-section-body>${body}</div><ul class="note-list" data-note-list aria-label="Notes on ${label}"></ul></section>`;

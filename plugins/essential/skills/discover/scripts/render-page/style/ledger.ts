@@ -12,7 +12,7 @@ export const LEDGER_CSS = `
    both disclosures here draw their own and neither is left without one */
 .ledger summary{list-style:none}
 .ledger summary::-webkit-details-marker{display:none}
-.ledger-twist{display:inline-block; width:.75rem; color:var(--ui-faint); font-size:.72rem; line-height:1.6}
+.ledger-twist{display:inline-block; width:.75rem; color:var(--ui-faint); font-size:.8125rem; line-height:1.6}
 .ledger [open]>summary>.ledger-twist{transform:rotate(90deg)}
 
 .ledger-group{border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-raised); box-shadow:var(--ui-shadow)}
@@ -23,7 +23,7 @@ export const LEDGER_CSS = `
 .ledger-group-name{min-width:0; font:650 .95rem/1.4 var(--font-display); letter-spacing:-.01em; overflow-wrap:anywhere}
 .ledger-group-note{flex:1 1 14rem; min-width:0; color:var(--ui-muted); font-size:.84rem; overflow-wrap:anywhere}
 .ledger-meter{width:5rem; flex:0 0 auto}
-.ledger-count{font:700 .74rem/1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--ui-faint)}
+.ledger-count{font:700 .78rem/1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--ui-faint)}
 .ledger-group-body{padding:.75rem .85rem .85rem}
 /* the group's own facts are separated from its rows rather than run together
    with them: they describe the group, and read as a first row otherwise */
@@ -35,15 +35,15 @@ export const LEDGER_CSS = `
 .ledger-row>summary{cursor:pointer}
 .ledger-row>summary:hover{background:var(--ui-surface)}
 .ledger-row>summary:focus-visible{outline:2px solid var(--ui-focus); outline-offset:-2px}
-.ledger-code{font:700 .74rem/1.6 var(--font-mono); color:var(--ui-accent-ink)}
+.ledger-code{font:700 .78rem/1.6 var(--font-mono); color:var(--ui-ink)}
 .ledger-what{font:.87rem/1.6 var(--font-body); color:var(--ui-ink); overflow-wrap:anywhere}
 /* the state is the record's own word, in the row's own family: the edge says
    the same thing in colour, and a reader who cannot use colour still reads it */
-.ledger-status{justify-self:end; padding:.05rem .5rem; border-radius:9999px; background:var(--row-wash); color:var(--row-ink); font:700 .72rem/1.7 var(--font-mono); letter-spacing:.06em; text-transform:uppercase; white-space:nowrap}
+.ledger-status{justify-self:end; padding:.05rem .5rem; border-radius:9999px; background:var(--row-wash); color:var(--row-ink); font:600 .8125rem/1.7 var(--font-body); text-transform:capitalize; white-space:nowrap}
 .ledger-detail{margin:0 .6rem; padding:.55rem 0 .65rem; border-top:1px dashed var(--ui-border)}
 
 .ledger-entry[data-tone="neutral"]{--row-edge:var(--ui-border-strong); --row-wash:var(--ui-surface); --row-ink:var(--ui-muted)}
-.ledger-entry[data-tone="busy"]{--row-edge:var(--ui-accent); --row-wash:var(--ui-accent-soft); --row-ink:var(--ui-accent-ink)}
+.ledger-entry[data-tone="busy"]{--row-edge:var(--ui-ink); --row-wash:var(--ui-surface); --row-ink:var(--ui-ink)}
 .ledger-entry[data-tone="good"]{--row-edge:var(--ui-positive); --row-wash:var(--ui-positive-soft); --row-ink:var(--ui-positive-ink)}
 .ledger-entry[data-tone="bad"]{--row-edge:var(--ui-critical); --row-wash:var(--ui-critical-soft); --row-ink:var(--ui-critical-ink)}
 `;

@@ -62,7 +62,7 @@ export function glyphOf(line: AnswerLine): string {
 }
 
 /**
- * says in a few words where a question stands, for its row.
+ * says in a few words where a question stands, for its row and the index.
  * @param line the question as it stands
  * @returns the state and what it was settled on, or what the question needs
  */
