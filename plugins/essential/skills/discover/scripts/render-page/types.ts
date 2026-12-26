@@ -11,8 +11,16 @@
 
 export { CHOICE_TAGS } from "./types/answer.ts";
 export { PAGE_KINDS } from "./types/page.ts";
+export { COMPARISONS, DRAWINGS } from "./types/picture.ts";
 
-export type { Block, Variant, VariantsBlock } from "./types/block.ts";
+export type {
+  Block,
+  Drawing,
+  Picture,
+  QuestionDisplay,
+  Variant,
+  VariantsBlock,
+} from "./types/block.ts";
 export type { Dependency, QuestionBasis, Undo } from "./types/basis.ts";
 export type { DiffPair } from "./types/diff.ts";
 export type { QuestionBlock, Response } from "./types/question.ts";
@@ -61,3 +69,10 @@ export type {
 export type { Rich, Run } from "./types/inline.ts";
 export type { BoardEntry, BoardSet } from "./types/set.ts";
 export type { PageData, PageKind, Principle, Section, Theme } from "./types/page.ts";
+export type {
+  Comparison,
+  Gates,
+  Lifespans,
+  Routes,
+  TimeBars,
+} from "./types/picture.ts";

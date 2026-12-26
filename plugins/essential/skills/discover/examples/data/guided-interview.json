@@ -13,6 +13,32 @@
       { "label": "Next owner", "value": "LLM coder" }
     ]
   },
+  "map": {
+    "type": "diagram",
+    "title": "Where each question acts",
+    "caption": "Press a code to open its question. The queue and the worker are there because the board recommends finalizing after the request; if C1 becomes “Complete in request”, both go. N11 acts on nothing drawn here.",
+    "flow": "across",
+    "wrap": 3,
+    "nodes": [
+      { "id": "caller", "label": "Caller", "layer": 0, "role": "client", "note": "Presses Finalize and waits for an answer." },
+      { "id": "api", "label": "Invoice API", "layer": 1, "role": "edge", "note": "Checks the request and hands back a job ID.", "asks": ["latency-tolerance"] },
+      { "id": "queue", "label": "Queue", "layer": 2, "role": "ephemeral", "note": "Holds invoices waiting for a worker." },
+      { "id": "worker", "label": "Worker", "layer": 3, "role": "engine", "note": "Finalizes the invoice, and may restart halfway." },
+      { "id": "platform", "label": "Platform team", "layer": 3, "role": "client", "note": "On call for the queue.", "asks": ["runbook-handoff"] },
+      { "id": "effects", "label": "Ledger, number, email, webhook", "layer": 4, "role": "source", "note": "What finalizing changes, inside the company and out." },
+      { "id": "record", "label": "Attempt record", "layer": 4, "role": "source", "note": "The input, and what has finished.", "asks": ["retention-window", "operator-autonomy"] },
+      { "id": "billing", "label": "Billing team", "layer": 5, "role": "client", "note": "On call for wrong or stuck invoices.", "asks": ["incident-ownership", "alert-signals"] }
+    ],
+    "edges": [
+      { "from": "caller", "to": "api", "label": "one press, or a retry", "asks": ["idempotency-identity"] },
+      { "from": "api", "to": "queue", "label": "the request ends", "asks": ["execution-boundary"] },
+      { "from": "queue", "to": "worker" },
+      { "from": "queue", "to": "platform", "label": "backs up" },
+      { "from": "worker", "to": "effects", "asks": ["guarded-effects"] },
+      { "from": "worker", "to": "record", "label": "each step" },
+      { "from": "effects", "to": "billing", "label": "if wrong", "asks": ["first-page"] }
+    ]
+  },
   "sections": [
     {
       "id": "visible",
@@ -53,7 +79,39 @@
           ],
           "recommendation": "The caller never waits on a large invoice, and hears once, when everything is ready or has failed.",
           "yourCall": "It adds five parts to build and run. The principle alone does not justify that cost.",
-          "undo": { "how": "hard", "why": "Callers build against the shape of the response." }
+          "undo": { "how": "hard", "why": "Callers build against the shape of the response." },
+          "picture": {
+            "type": "time-bars",
+            "title": "What the caller sees while one invoice finalizes",
+            "unit": "s",
+            "max": 90,
+            "key": { "solid": "Caller is waiting", "hatched": "Work continues without the caller" },
+            "limit": { "at": 60, "label": "Gateway limit" },
+            "slider": { "label": "This invoice takes", "min": 4, "value": 74 },
+            "rows": [
+              {
+                "option": "Accept, then finalize",
+                "stretches": [{ "is": "hatched", "to": "slider" }, { "is": "solid", "to": 0.8 }],
+                "note": "Job ID in 0.2 s, and notified at {value} s."
+              },
+              {
+                "option": "Complete in request",
+                "stretches": [{ "is": "hatched", "from": 60, "to": "slider" }, { "is": "solid", "to": "slider" }],
+                "note": "Invoice returned at {value} s.",
+                "past": "Timed out at 60 s. The caller can't tell whether it worked."
+              },
+              {
+                "option": "Split the boundary",
+                "stretches": [{ "is": "hatched", "to": "slider" }, { "is": "solid", "to": 3 }],
+                "note": "Money posted at 3 s. No PDF or email until {value} s."
+              }
+            ],
+            "caption": "At {value} s all three work, and B is the simplest.",
+            "past": "At {value} s B breaks, while A and C still answer in time. Drag below 60 s and all three work."
+          },
+          "background": [
+            { "type": "prose", "text": "This comes first because leaving it open blocks the response contract and the storage model. Every later question assumes work may be retried." }
+          ]
         },
         {
           "type": "scale",
@@ -115,7 +173,30 @@
           ],
           "recommendation": "It stops all four kinds of duplicate, including a retry after someone edits the invoice.",
           "yourCall": "It asks every caller to change what it sends, and the principle does not say who should bear that.",
-          "undo": { "how": "hard", "why": "Every client has to change what it sends." }
+          "undo": { "how": "hard", "why": "Every client has to change what it sends." },
+          "picture": {
+            "type": "gates",
+            "title": "Which duplicates each identity stops",
+            "heading": "The same invoice arrives again",
+            "cases": [
+              { "label": "Two clicks before a job exists", "stoppedBy": ["Client finalization key", "Invoice + revision"] },
+              { "label": "Client retries after a timeout", "stoppedBy": ["Client finalization key", "Invoice + revision"] },
+              { "label": "Worker restarts halfway", "stoppedBy": ["Client finalization key", "Invoice + revision", "Server job ID"] },
+              { "label": "Retry after someone edits the invoice", "stoppedBy": ["Client finalization key"] }
+            ],
+            "caption": "Each one that gets through is a second ledger entry, a second invoice number and a second email."
+          },
+          "background": [
+            {
+              "type": "table",
+              "columns": ["Who is looking", "What they see", "What it means"],
+              "rows": [
+                [{ "text": "The person" }, { "text": "One click, one submission, one invoice." }, { "text": "Match on what they meant to do." }],
+                [{ "text": "The system" }, { "text": "Three repeatable effects: write the ledger entry, reserve the invoice number, send the email." }, { "text": "Each effect needs its own checkpoint." }],
+                [{ "text": "A plain retry" }, { "text": "All three effects run again from the top." }, { "text": "Duplicate numbers and duplicate email." }]
+              ]
+            }
+          ]
         },
         {
           "type": "checklist",
@@ -178,7 +259,33 @@
             }
           ],
           "recommendation": "The seven-year duty covers the financial evidence, not the payload. A replay needed after more than 30 days would change this.",
-          "undo": { "how": "easy", "why": "The period can change at any time for invoices from then on." }
+          "undo": { "how": "easy", "why": "The period can change at any time for invoices from then on." },
+          "picture": {
+            "type": "lifespans",
+            "title": "How long each kind of data is kept",
+            "marks": [
+              { "label": "Retries stop", "at": 12 },
+              { "label": "30 days", "at": 36 },
+              { "label": "7 years", "at": 100 }
+            ],
+            "rows": [
+              { "until": "7 years", "note": "Financial evidence, 7 years. The same in every option, because the law requires it." },
+              { "option": "30-day replay, 7-year audit", "until": "30 days", "note": "Payload for 30 days, then deleted." },
+              { "option": "Full-period replay", "until": "7 years", "tone": "bad", "note": "Payload for 7 years. A leak in year six still exposes customer details." },
+              { "option": "Automatic retry only", "until": "Retries stop", "note": "Payload until retries stop. After that an engineer repairs each failure by hand." }
+            ],
+            "caption": "The time axis is not to scale."
+          },
+          "background": [
+            {
+              "type": "steps",
+              "items": [
+                { "title": "Attempt recorded", "text": "The hash of the input and the effect checkpoints are saved before work begins." },
+                { "title": "Partial failure", "text": "Email can fail after the accounting and the invoice number have succeeded." },
+                { "title": "Operator replay", "text": "Only the unfinished effects resume, under the same identity." }
+              ]
+            }
+          ]
         },
         {
           "type": "scale",
@@ -242,7 +349,34 @@
           ],
           "recommendation": "Only billing can tell that a number is wrong, and only platform can clear a queue.",
           "yourCall": "It binds two teams, and neither has agreed yet.",
-          "undo": { "how": "easy", "why": "Change where the alerts are sent." }
+          "undo": { "how": "easy", "why": "Change where the alerts are sent." },
+          "picture": {
+            "type": "routes",
+            "title": "Which team gets each alert",
+            "from": ["Queue backs up", "Invoice is wrong"],
+            "to": ["Platform", "Billing"],
+            "rows": [
+              {
+                "option": "Split by consequence",
+                "links": [{ "from": "Queue backs up", "to": "Platform" }, { "from": "Invoice is wrong", "to": "Billing" }]
+              },
+              {
+                "option": "Billing owns everything",
+                "links": [
+                  { "from": "Queue backs up", "to": "Billing", "wrong": "can't fix it" },
+                  { "from": "Invoice is wrong", "to": "Billing" }
+                ]
+              },
+              {
+                "option": "Platform owns everything",
+                "links": [
+                  { "from": "Queue backs up", "to": "Platform" },
+                  { "from": "Invoice is wrong", "to": "Platform", "wrong": "can't judge it" }
+                ]
+              }
+            ],
+            "caption": "A dashed red line is an alert that reaches a team that can't act on it."
+          }
         },
         {
           "type": "note",

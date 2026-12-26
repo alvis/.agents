@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 192" width="292" height="192" role="img">
+  <title>The queue after two threads merge, under each answer</title>
+  <text x="1" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="var(--ui-ink, #222)">A</text><text x="17" y="14" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">3 open</text>
+  <rect x="1" y="24" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="9" y="34" width="62" height="6" rx="3" fill="var(--ui-ink, #666)" />
+  <path d="M9 50v11h8" fill="none" stroke="var(--ui-control, #888)" stroke-width="1.5" /><text x="21" y="65" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" fill="var(--ui-ink, #222)">+ 1 folded</text>
+  <rect x="1" y="76" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="9" y="86" width="54" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <rect x="1" y="108" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="9" y="118" width="40" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <text x="1" y="170" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">Folded, one</text><text x="1" y="186" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">press away</text>
+  <text x="101" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="var(--ui-ink, #222)">B</text><text x="117" y="14" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">3 open</text>
+  <rect x="101" y="24" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="109" y="34" width="62" height="6" rx="3" fill="var(--ui-ink, #666)" />
+  <rect x="101" y="56" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="109" y="66" width="54" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <rect x="101" y="88" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="109" y="98" width="40" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <text x="101" y="170" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">Gone from</text><text x="101" y="186" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">the screen</text>
+  <text x="201" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="var(--ui-ink, #222)">C</text><text x="217" y="14" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">3 open</text>
+  <rect x="201" y="24" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="209" y="34" width="62" height="6" rx="3" fill="var(--ui-ink, #666)" />
+  <rect x="201" y="56" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-border-strong, #999)" stroke-dasharray="4 3" /><rect x="209" y="66" width="48" height="6" rx="3" fill="var(--ui-border-strong, #666)" />
+  <rect x="201" y="88" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="209" y="98" width="54" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <rect x="201" y="120" width="90" height="26" rx="6" fill="var(--ui-raised, #fff)" stroke="var(--ui-control, #999)" /><rect x="209" y="130" width="40" height="6" rx="3" fill="var(--ui-faint, #666)" />
+  <text x="201" y="170" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">Dimmed, but</text><text x="201" y="186" font-family="system-ui, sans-serif" font-size="12.5" font-weight="400" fill="var(--ui-muted, #222)">still there</text>
+</svg>

@@ -1,3 +1,5 @@
+import { DRAWINGS } from "./types/picture.ts";
+
 import type { Block, CodeExcerpt, PageData, Section } from "./types.ts";
 
 /** one block a board holds, against where in the data it sits. */
@@ -9,37 +11,63 @@ export interface Placed {
 }
 
 /**
- * lists the block lists one block holds, each with its own JSON path.
+ * places every entry of a list, or none of a value that is not one
+ * @param held the list, which may be malformed
+ * @param at JSON path of `held`
+ * @returns each entry with its own path
+ */
+function placed(held: unknown, at: string): Placed[] {
+  return Array.isArray(held)
+    ? held.map((block: Block, index) => ({ block, path: `${at}[${index}]` }))
+    : [];
+}
+
+/**
+ * lists the blocks one block holds directly, each with its own JSON path.
  *
- * a `disclosure` holds one list; a `variants` block holds one per item, which
- * is why the path cannot be derived from the block's type alone.
+ * a `disclosure` holds one list, a `variants` block holds one per item, and a
+ * question holds its background and, where the author drew it, its picture.
+ * The renderer's own comparisons are data rather than blocks, so a picture of
+ * that kind holds nothing to walk.
  * @param block the block to look inside, which may be malformed
  * @param path JSON path of `block`
- * @returns each list it holds, in the order it draws them
+ * @returns every block directly inside it, in the order it draws them
  */
-function heldBy(block: unknown, path: string): { held: unknown; at: string }[] {
-  const container = block as { type?: unknown; blocks?: unknown; items?: unknown } | null;
-  if (container?.type !== "variants")
-    return [{ held: container?.blocks, at: `${path}.blocks` }];
+function heldBy(block: unknown, path: string): Placed[] {
+  const container = block as {
+    type?: unknown;
+    blocks?: unknown;
+    items?: unknown;
+    background?: unknown;
+    picture?: { type?: unknown } | null;
+  } | null;
+  if (container?.type === "variants")
+    return Array.isArray(container.items)
+      ? container.items.flatMap((item: { blocks?: unknown } | null, index) =>
+          placed(item?.blocks, `${path}.items[${index}].blocks`),
+        )
+      : [];
 
-  return Array.isArray(container.items)
-    ? container.items.map((item: { blocks?: unknown } | null, index) => ({
-        held: item?.blocks,
-        at: `${path}.items[${index}].blocks`,
-      }))
-    : [];
+  const { picture } = container ?? {};
+
+  return [
+    ...placed(container?.blocks, `${path}.blocks`),
+    ...(DRAWINGS.some((type) => type === picture?.type)
+      ? [{ block: picture as Block, path: `${path}.picture` }]
+      : []),
+    ...placed(container?.background, `${path}.background`),
+  ];
 }
 
 /**
  * walks every block a list holds, including the ones a container nests.
  *
- * `disclosure` and `variants` carry blocks of their own, and a flat walk saw
- * none of them. One walk, shared by everything that asks a question of a
- * board's blocks, is what keeps those answers from disagreeing: a picture
- * behind a disclosure was once resolved by the reader that recursed and missed
- * by the one that did not, and a Mermaid graph behind one shipped with neither
- * its library nor a refusal because the guard deciding that never looked
- * inside.
+ * containers carry blocks of their own, and a flat walk saw none of them. One
+ * walk, shared by everything that asks a question of a board's blocks, is what
+ * keeps those answers from disagreeing: a picture behind a disclosure was once
+ * resolved by the reader that recursed and missed by the one that did not, and
+ * a Mermaid graph behind one shipped with neither its library nor a refusal
+ * because the guard deciding that never looked inside.
  * anything that is not a list walks as an empty one, because this runs before
  * validation: `section.ts` and `disclosure.ts` both name a malformed `blocks`
  * by its JSON path, and a walk that trusted the shape crashed with a raw
@@ -49,22 +77,16 @@ function heldBy(block: unknown, path: string): { held: unknown; at: string }[] {
  * @returns every block met, each with its own JSON path, outermost first
  */
 export function walkBlocks(blocks: Block[] | undefined, at: string): Placed[] {
-  if (!Array.isArray(blocks)) return [];
+  const descend = (held: Placed): Placed[] => [
+    held,
+    ...heldBy(held.block, held.path).flatMap(descend),
+  ];
 
-  return blocks.flatMap((block, index) => {
-    const path = `${at}[${index}]`;
-
-    return [
-      { block, path },
-      ...heldBy(block, path).flatMap(({ held, at: heldAt }) =>
-        walkBlocks(held as Block[] | undefined, heldAt),
-      ),
-    ];
-  });
+  return placed(blocks, at).flatMap(descend);
 }
 
 /**
- * walks every block a board holds, section by section.
+ * walks every block a board holds: its map, then section by section.
  *
  * asked of the data rather than of the rendered page, because the answers
  * decide what rendering is handed: which files to read, and whether to fetch
@@ -75,9 +97,12 @@ export function walkBlocks(blocks: Block[] | undefined, at: string): Placed[] {
 export function pageBlocks(data: PageData): Placed[] {
   const sections: Section[] = Array.isArray(data?.sections) ? data.sections : [];
 
-  return sections.flatMap((section, index) =>
-    walkBlocks(section?.blocks, `sections[${index}].blocks`),
-  );
+  return [
+    ...(data?.map ? [{ block: data.map, path: "map" }] : []),
+    ...sections.flatMap((section, index) =>
+      walkBlocks(section?.blocks, `sections[${index}].blocks`),
+    ),
+  ];
 }
 
 /**
@@ -138,7 +163,11 @@ export function mathOf(data: PageData): PlacedMath[] {
       : [],
   );
 
-  return [...blocks, ...mathRuns(data?.sections, "sections", false)];
+  return [
+    ...blocks,
+    ...mathRuns(data?.map, "map", false),
+    ...mathRuns(data?.sections, "sections", false),
+  ];
 }
 
 /**

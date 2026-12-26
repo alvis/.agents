@@ -12,6 +12,7 @@ import {
 } from "../validate.ts";
 
 import type { PageContext } from "../context.ts";
+import type { DrawBlock } from "../picture.ts";
 import type { Block, Observation } from "../types.ts";
 
 /** how many initials a source badge draws before it stops. */
@@ -100,12 +101,14 @@ function renderCard(
  * @param block the observations block
  * @param path JSON path of `block`, named verbatim by any refusal
  * @param page what the block is rendered into
+ * @param draw how a block the card holds is drawn
  * @returns the question as HTML
  */
 export function renderObservations(
   block: Extract<Block, { type: "observations" }>,
   path: string,
   page: PageContext,
+  draw: DrawBlock,
 ): string {
   return renderQuestionCard({
     block,
@@ -113,6 +116,7 @@ export function renderObservations(
     page,
     tag: "fieldset",
     body: (id) => drawObservations(block, path, id),
+    draw,
   });
 }
 

@@ -19,7 +19,12 @@ export interface Dependency {
   answer: string;
 }
 
-/** the fields every question the reader settles may carry. */
+/**
+ * the fields every question the reader settles may carry.
+ *
+ * what it shows, its picture and its background, is made of blocks, so those
+ * two are declared with the union they come from.
+ */
 export interface QuestionBasis {
   /** what the question is about, drawn under the ask and above the answers */
   case?: Rich;
@@ -48,4 +53,6 @@ export interface QuestionBasis {
    * answer, because the recommendation cannot be judged before it.
    */
   after?: string;
+  /** why no picture would help, drawn on the board in its place */
+  noPicture?: string;
 }

@@ -15,6 +15,7 @@ import {
 } from "../validate.ts";
 
 import type { PageContext } from "../context.ts";
+import type { DrawBlock } from "../picture.ts";
 import type { Choice, Option } from "../types.ts";
 import type { Question } from "../vocabulary.ts";
 
@@ -188,15 +189,17 @@ function drawChecklist(
  * @param block the question block
  * @param path JSON path of `block`, named verbatim by any refusal
  * @param page what the block is rendered into
+ * @param draw how a block the card holds is drawn
  * @returns the question as HTML
  */
 export function renderQuestion(
   block: Drawn,
   path: string,
   page: PageContext,
+  draw: DrawBlock,
 ): string {
   const card = (tag: "fieldset" | "div", body: (id: string) => string): string =>
-    renderCard({ block, path, page, tag, body });
+    renderCard({ block, path, page, tag, body, draw });
 
   switch (block.type) {
     case "choice":

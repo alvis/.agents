@@ -1,10 +1,12 @@
 import { readAsked, requirePrinciples } from "./basis.ts";
 import { usesMermaid } from "./block/mermaid.ts";
 import { renderMetrics } from "./block/metric.ts";
+import { partsCss } from "./diagram/parts.ts";
 import { COPY_ICONS } from "./copy.ts";
 import { RenderError } from "./error.ts";
 import { escapeHtml } from "./escape.ts";
 import { freshIds } from "./id.ts";
+import { renderMap } from "./map.ts";
 import { asksIn, questionsOf, renderReply, replyTemplate } from "./reply.ts";
 import { sectionState } from "./runtime/outline.ts";
 import { SCHEME_ICONS } from "./scheme.ts";
@@ -46,6 +48,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
     ids: freshIds(),
     asked,
     files: assets.files ?? {},
+    drawn: new Set(),
     id,
     // read through the same walk the files are, so a quiz behind a disclosure
     // is one this sees
@@ -65,6 +68,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   // after the sections, so a malformed question is refused for what is wrong
   // with it before the board is refused for how many it holds
   requirePrinciples(asked);
+  const map = data.map === undefined ? "" : renderMap(data.map, page);
   const sources = renderSources(data.sources, "sources");
   // a board that asks nothing carries no reply, and so no count to announce,
   // no reply to show, and nothing to copy. Drawing those controls anyway would
@@ -74,6 +78,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   const mermaid = mermaidScript(data, assets);
   const math = mathStyle(data, assets);
   const theme = renderTheme(data.theme, "theme");
+  const parts = partsCss(page.drawn);
   // drawn last inside the sheet, below the three columns. The grid is what a
   // reader opens the drawer for; the run's other boards are where they go once
   // they are finished with this one, so they read as a footer rather than as
@@ -92,7 +97,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
 <link rel="icon" href="data:," />
 <title>${escapeHtml(title)}</title>
 ${math}<style>
-${assets.css}${theme && `\n${theme}`}
+${assets.css}${parts && `\n${parts}`}${theme && `\n${theme}`}
 </style>
 <script>
 ${assets.boot}
@@ -108,6 +113,7 @@ ${asked.indexed ? chrome : ""}
 ${data.masthead.meta === undefined ? "" : renderMetrics(data.masthead.meta, "masthead.meta")}
 ${asked.indexed ? renderTriage(data) : ""}
 </header>
+${map}
 ${sections}
 ${sources}
 </main>

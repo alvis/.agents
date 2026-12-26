@@ -342,7 +342,8 @@
           "undo": {
             "how": "easy",
             "why": "A gate can be loosened on any day. Prose that has reached a customer record cannot be taken back."
-          }
+          },
+          "noPicture": "The three differ in what has to be proven first, which each one says in a line."
         },
         {
           "type": "note",

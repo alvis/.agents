@@ -223,6 +223,76 @@
           "undo": {
             "how": "easy",
             "why": "Nothing is built yet, so the next draft of the prompt can choose another reading."
+          },
+          "picture": {
+            "type": "routes",
+            "title": "Who finds what they came for",
+            "from": [
+              "Knows the word, current docs",
+              "Knows the word, older docs",
+              "Wants a section"
+            ],
+            "to": [
+              "Finds it",
+              "Gives up"
+            ],
+            "rows": [
+              {
+                "option": "Grow the palette to search page bodies, current version only",
+                "links": [
+                  {
+                    "from": "Knows the word, current docs",
+                    "to": "Finds it"
+                  },
+                  {
+                    "from": "Knows the word, older docs",
+                    "to": "Gives up",
+                    "wrong": "can't tell why"
+                  },
+                  {
+                    "from": "Wants a section",
+                    "to": "Finds it"
+                  }
+                ]
+              },
+              {
+                "option": "Full-text search across all five published versions",
+                "links": [
+                  {
+                    "from": "Knows the word, current docs",
+                    "to": "Finds it"
+                  },
+                  {
+                    "from": "Knows the word, older docs",
+                    "to": "Finds it"
+                  },
+                  {
+                    "from": "Wants a section",
+                    "to": "Finds it"
+                  }
+                ]
+              },
+              {
+                "option": "Fix navigation; do not add search at all",
+                "links": [
+                  {
+                    "from": "Knows the word, current docs",
+                    "to": "Gives up",
+                    "wrong": "no search"
+                  },
+                  {
+                    "from": "Knows the word, older docs",
+                    "to": "Gives up",
+                    "wrong": "no search"
+                  },
+                  {
+                    "from": "Wants a section",
+                    "to": "Finds it"
+                  }
+                ]
+              }
+            ],
+            "caption": "The second serves everyone, and is the only one that needs five indexes and a second search box."
           }
         }
       ]

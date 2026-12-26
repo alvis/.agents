@@ -257,7 +257,8 @@
           "undo": {
             "how": "easy",
             "why": "The definition can be revised after one release."
-          }
+          },
+          "noPicture": "The three differ only in who decides."
         }
       ]
     }

@@ -41,9 +41,10 @@ describe("fn:buildAssets", () => {
     const read = new Set([...css.matchAll(/var\((--[\w-]+)\)/gu)].map(([, name]) => name));
 
     // a colour read under a name nothing declares is dropped by the browser in
-    // silence. These three are set on the element, by the block that draws it
+    // silence. These are set on the element, by the block that draws it
     expect([...read].filter((name) => !declared.has(name)).sort()).toStrictEqual([
       "--fill",
+      "--limit",
       "--pin-x",
       "--pin-y",
     ]);

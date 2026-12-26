@@ -37,7 +37,7 @@ function keysOf(field: HTMLElement): string[] {
 
 /** what scrolls sideways, where an arrow key already moves the reader along. */
 const SCROLLERS =
-  ".diagram-frame, .svg-frame, .image-drawing, .mermaid-canvas, .table-wrap, .code, .tree, .math-display";
+  ".diagram-frame, .svg-frame, .image-drawing, .mermaid-canvas, .cmp-scroll, .table-wrap, .code, .tree, .math-display";
 
 /** the inputs a reader presses rather than types into. */
 const PRESSED = new Set<unknown>(["radio", "checkbox"]);
