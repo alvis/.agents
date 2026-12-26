@@ -2,7 +2,7 @@
 
 <report>
 
-Render audit findings into the shared Coding review-area schema. Never create a standalone audit Markdown report or a Web-specific detail-file format. Web fields enrich the canonical finding record; they do not replace its identity, disposition, count, or verdict fields.
+Render findings from every `web:review` action into the shared Coding review-area schema. Never create a standalone audit or walkthrough Markdown report or a Web-specific detail-file format. Web fields enrich the canonical finding record; they do not replace its identity, disposition, count, or verdict fields.
 
 ## Classification
 
@@ -24,7 +24,7 @@ Map the CLI's `critical|high|medium|low` severity to canonical `P0|P1|P2|P3`, re
 
 ## Stable canonical identity
 
-Build a stable Web source key from the CLI finding ID when present, otherwise `<rule-id>--<route-hash8>--<selector-hash8>`. On first render, allocate the next sequence for its canonical area and priority and persist both values in the detail record:
+Build a stable Web source key from the CLI finding ID when present, otherwise `<rule-id>--<route-hash8>--<selector-hash8>`; a walkthrough or critique finding has no rule ID, so its key is `<action>--<route-hash8>--<cause-slug>`, where the cause slug names the shared cause, not one symptom. On first render, allocate the next sequence for its canonical area and priority and persist both values in the detail record:
 
 ```text
 finding-<prefix>-p<n>-<seq>
@@ -39,6 +39,7 @@ Each applicable `reviews/<area>.mdcx` is a `review-area` document from `coding:s
 - The headline prose names the audit target, source report plus SHA-256, exact viewports, and `complete|partial|blocked` coverage.
 - `evidence` entries bind each observation: `summary` states the rule or source key, route, viewport, and selector with deterministic or AI confidence; `locator` is the report path at its hash; `inputs` are the crop, context, and data paths.
 - The finding body states the source (repository path and line, design clause, or report path plus JSON pointer), the affected user task and impact, the Web source key, and the specific correction with its observable acceptance check; never claim the correction was applied.
+- A walkthrough finding adds, in its body, who it affects and what happened to them, and in its evidence each visit it appeared in with the visit directory, seed, video timestamp, viewport and conditions, the frames and log lines, and the measurement that confirmed it; an inferred claim is labeled inferred. Strengths are not findings; the walkthrough returns them with its report.
 - A closed non-fixed disposition carries `rationale`, `owner`, and `recheck` (a specific event, date, revision, viewport, or evidence), and a P0/P1 one also `riskAcceptance`.
 
 New findings begin `open`. Preserve a prior disposition only after matching its source key and rechecking the current evidence. Apply the shared disposition semantics exactly:

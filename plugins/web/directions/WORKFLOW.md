@@ -12,7 +12,7 @@ Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, rendere
 | Design, redesign, or refine an interface and orchestrate its implementation | `web:design` |
 | Set design targets or evaluate a design, build, or concept under the six dimensions | [Evaluation](evaluation.md) |
 | Measure rendered text contrast for a design, build, or review | [Contrast protocol](contrast-protocol.md) |
-| Review a rendered interface against the rules (`audit`) or its Storybook states (`storybook`) | `web:review` |
+| Review a rendered interface: rules (`audit`), a recorded walkthrough (`walkthrough`), design quality (`critique`), or Storybook states (`storybook`) | `web:review`, automatically after a build under [Review after a build](#review-after-a-build) |
 | Create or maintain the root color-mode stylesheet | `web:css` |
 | Generate or edit visual assets | `web:imagine` |
 | Diagnose a Next.js runtime | `web:next` |
@@ -22,6 +22,28 @@ Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, rendere
 
 Before work delegation, read `web:references/ROUTING.md`.
 </actions>
+
+## Review after a build
+
+<build-review>
+Run `web:review` whenever a website, app, or user-facing flow has been built or materially changed and renders, whichever route built it: `web:design`, `frontend-implementer` directly, `design-lead`, `mobile-implementer`, or `desktop-implementer`. Run it after the build, typecheck, and tests pass and before the work is reported complete or its pull request is marked ready. Work whose review has not run, or whose P0 or P1 findings remain open under `web:templates/review.md`, is reported as partial, never complete.
+
+One review covers one revision. When any route has already run the actions the table asks for on this revision, that review satisfies this rule; never dispatch a second evaluation of the same build. A review that ran through one of its own fallbacks counts as run, and the report names the gaps it left.
+
+An implementer working as a subagent cannot start the reviewer, so it ends its report with the review the change needs from the table below; the main agent or the lead that assigned the work runs it before reporting.
+
+Scale the review to the change: take the first row that matches, then every "add" row that applies.
+
+| Change | Review |
+| --- | --- |
+| Only copy edits, a refactor with no visual change, or backend work | Skip, and say why in one line |
+| A new site or app | `audit` of every page, `critique`, and a full `walkthrough` |
+| A new or changed flow, page, layout, or component in an existing product | `audit` of the affected pages and a `walkthrough` of that flow on phone and desktop |
+| The design is new or materially changed, or the build implements an approved design | add `critique`, which also judges fidelity to that design |
+| A component changed in a project with Storybook | add `storybook` |
+
+When the change renders nowhere a reviewer can reach, follow the [walkthrough's fallbacks](../skills/review/directions/walkthrough.md#workflow); an unreachable native app is reported unverified, not skipped.
+</build-review>
 
 ## Standards
 

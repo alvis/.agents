@@ -123,7 +123,7 @@ Claude Code, Codex, and Grok Build are native targets. Grok Build 2.0 or later i
 | `web:design` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/web/skills/design/SKILL.md). |
 | `web:imagine` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires an image-generation provider or tool. Source: [SKILL.md](plugins/web/skills/imagine/SKILL.md). |
 | `web:next` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/next/SKILL.md). |
-| `web:review` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. Source: [SKILL.md](plugins/web/skills/review/SKILL.md). |
+| `web:review` skill | 🔌 Integration | 🔌 Integration | 🔌 Integration | 🔌 Integration | Requires a compatible browser integration. The `walkthrough` action's recordings, frames, and highlights also need `ffmpeg` with the libx264 encoder, and the highlights captions need ImageMagick; without a recorder the walkthrough falls back to screenshots and reports itself unrecorded. On OpenCode V2 the installed `aesthetic-evaluator` runs under the critic fence, a deny-all rule ([opencode_policy.ts:158](plugins/essential/skills/install/scripts/opencode_policy.ts#L158)) that reopens only the read actions listed at line 19 and its own memory folder, so it cannot run the recorder's shell commands; there the walkthrough is reported unverified unless a reviewer in another harness runs it. Source: [SKILL.md](plugins/web/skills/review/SKILL.md). |
 
 ## Agents
 

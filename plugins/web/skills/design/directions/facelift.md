@@ -82,7 +82,7 @@ When the direction is open, follow the skill's exploration route: 2–3 cheap co
 Deliver the chosen direction in slices, starting with the one that exposes the most risk, which is usually the primary conversion journey rather than the hero alone:
 
 1. **Build.** `frontend-implementer` works inside the theming contract and the component-reuse map, starting from the recorded decision.
-2. **Evaluate.** Use the rubric with neutral reviewer context: the brief, targets, direction, rendered artifact, and evidence, never builder rationale. Check contrast for every component slice. Check lab budgets for page-scope slices.
+2. **Evaluate.** Run `web:review` on the slice as [the skill's step 6.5](../SKILL.md#6-implement-when-authorized) sets out; its `critique` is the slice's one evaluation under the rubric. Check lab budgets for page-scope slices.
 3. **Repair or proceed.** Use the rubric's transition table within the shared rework budget. Turn a failed readiness check into a concrete repair. Address a weak organising idea at the concept, not with polish.
 4. **Save.** Make a save point through `coding:commit` (never raw history mutation) and record the change ID.
 5. **Return the ledger entry** for the main agent to add to the design child:

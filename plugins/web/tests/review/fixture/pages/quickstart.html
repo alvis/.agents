@@ -1,0 +1,113 @@
+<div class="shell doc">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a href="/docs">Docs</a></li>
+      <li><span aria-current="page">Quickstart</span></li>
+    </ol>
+  </nav>
+  <h1 class="doc-title">Quickstart</h1>
+  <p class="lede">Run your first Cairnfile check in five steps. Use any empty folder and a macOS, Linux or WSL terminal: nothing is installed and nothing leaves your machine.</p>
+
+  <figure class="doc-figure">
+    <img class="doc-image" src="/assets/preview.svg" alt="A terminal running sh cairn-check.sh. It prints: Tag pushed, then not ready, 1 open item in RELEASE.md." {{previewSize}} />
+    <figcaption>What step 4 prints the first time: one item is still open, so the check fails and names it. Step 5 makes it pass.</figcaption>
+  </figure>
+
+  <ol class="qs-steps">
+    <li class="qs-step" id="step-1">
+      <div class="qs-head">
+        <h2 class="qs-title">Make a folder</h2>
+        <span class="tag tag-required">Required</span>
+      </div>
+      <p>Start somewhere you can delete afterwards.</p>
+      <div class="code-block">
+        <pre><code>mkdir cairn-demo &amp;&amp; cd cairn-demo</code></pre>
+        <button class="copy-button" type="button" aria-label="Copy the step 1 command">Copy</button>
+      </div>
+    </li>
+    <li class="qs-step" id="step-2">
+      <div class="qs-head">
+        <h2 class="qs-title">Write a checklist</h2>
+        <span class="tag tag-required">Required</span>
+      </div>
+      <p>Any Markdown task list works. This one has one open item on purpose.</p>
+      <div class="code-block">
+        <pre><code>cat &gt; RELEASE.md &lt;&lt;'EOF'
+- [x] Changelog updated
+- [x] Version bumped
+- [ ] Tag pushed
+EOF</code></pre>
+        <button class="copy-button" type="button" aria-label="Copy the step 2 command">Copy</button>
+      </div>
+    </li>
+    <li class="qs-step" id="step-3">
+      <div class="qs-head">
+        <h2 class="qs-title">Point Cairnfile at it</h2>
+        {{configStepTag}}
+      </div>
+      <p>{{configStepNote}}</p>
+      <div class="code-block">
+        <pre><code>cat &gt; cairn.toml &lt;&lt;'EOF'
+project = "cairn-demo"
+checklist = "RELEASE.md"
+EOF</code></pre>
+        <button class="copy-button" type="button" aria-label="Copy the step 3 command">Copy</button>
+      </div>
+    </li>
+    <li class="qs-step" id="step-4">
+      <div class="qs-head">
+        <h2 class="qs-title">Run the check</h2>
+        <span class="tag tag-required">Required</span>
+      </div>
+      <p>The check is one small shell script. Save it beside <code>cairn.toml</code> and run it.</p>
+      <div class="code-block">
+        <pre><code>cat &gt; cairn-check.sh &lt;&lt;'EOF'
+if [ ! -f cairn.toml ]; then
+  echo "cairn: cairn.toml not found in $(pwd)" &gt;&amp;2
+  exit 1
+fi
+list=$(sed -n 's/^checklist *= *"\(.*\)".*/\1/p' cairn.toml)
+if [ ! -f "$list" ]; then
+  echo "cairn: checklist not found: $list" &gt;&amp;2
+  exit 1
+fi
+open=$(sed -n 's/^[[:space:]]*[-*+] \[ \]/○/p' "$list")
+if [ -z "$open" ]; then
+  echo "cairn: ready, 0 open items in $list"
+else
+  count=$(printf '%s\n' "$open" | wc -l | tr -d ' ')
+  printf '%s\n' "$open"
+  echo "cairn: not ready, $count open item(s) in $list"
+  exit 1
+fi
+EOF
+sh cairn-check.sh</code></pre>
+        <button class="copy-button" type="button" aria-label="Copy the step 4 command">Copy</button>
+      </div>
+      <p>You should see the check fail and name the open item. It exits 1, which is what stops a release:</p>
+      <pre class="output"><samp>○ Tag pushed
+cairn: not ready, 1 open item(s) in RELEASE.md</samp></pre>
+    </li>
+    <li class="qs-step" id="step-5">
+      <div class="qs-head">
+        <h2 class="qs-title">Tick the last item and check again</h2>
+        <span class="tag tag-required">Required</span>
+      </div>
+      <p>Mark the open item done, then run the script again.</p>
+      <div class="code-block">
+        <pre><code>sed -i.bak 's/^- \[ \] Tag pushed$/- [x] Tag pushed/' RELEASE.md
+rm RELEASE.md.bak
+sh cairn-check.sh</code></pre>
+        <button class="copy-button" type="button" aria-label="Copy the step 5 command">Copy</button>
+      </div>
+      <p>The check now passes and exits 0:</p>
+      <pre class="output"><samp>cairn: ready, 0 open items in RELEASE.md</samp></pre>
+    </li>
+  </ol>
+
+  <section class="next">
+    <h2 class="section-title">Next</h2>
+    <p>Read <a href="/docs/config">the configuration reference</a> or <a href="/docs/ci">run the check in CI</a>.</p>
+    <a class="button button-primary" href="/signup">Start free trial</a>
+  </section>
+</div>

@@ -166,7 +166,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 | `governance` | The meta-layer: creating and verifying agents, skills, and standards. | [plugins/governance](plugins/governance/README.md) |
 | `client` | Client-facing screen-design contracts with Notion integration. | [plugins/client](plugins/client/README.md) |
 | `react` | React/JSX standards routing over the shared coding workflows. | [plugins/react](plugins/react/README.md) |
-| `web` | Web UX design, audits, imaging, Next.js diagnosis, Storybook checks. | [plugins/web](plugins/web/README.md) |
+| `web` | Web UX design, rendered reviews with recorded walkthroughs after every build, imaging, Next.js diagnosis, Storybook checks. | [plugins/web](plugins/web/README.md) |
 | `creative` | Media/creative production: asset provenance, render manifests, revision-bound review. | [plugins/creative](plugins/creative/README.md) |
 | `maths` | Experimental research mathematics: conjecture, derivation, computation, inference, and independent verification, recorded in a checked claim ledger. | [plugins/maths](plugins/maths/README.md) |
 
@@ -182,7 +182,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 
 ## Agent team
 
-A cross-harness agent team is organized into a main-session Project Manager, domain leads, and their teammates. Shared operation lives in `plugins/essential/hooks/ALLAGENT.md` and `plugins/essential/hooks/MAINAGENT.md`, subagent conduct lives in `plugins/essential/directions/subagent.md`, a subagent's one mandated pre-read from `plugins/essential/hooks/SUBAGENT.md`, the scripted-execution proxy protocol lives in `plugins/essential/references/scripted-execution.md`, owner-specific routing lives in each contributing plugin's `plugins/<owner>/hooks/ALLAGENT.md`, and per-agent delegation topology lives in each agent definition. A plugin that owns an injected domain policy carries a `plugins/<owner>/hooks/MAINAGENT.md`, injected at `SessionStart` only: `coding` selects topology by semantic risk and `web` binds design initiatives to `design-lead`. Each lead wraps its `## Collaboration` map in an `<IMPORTANT>` tag, marking it as the map the lead routes from.
+A cross-harness agent team is organized into a main-session Project Manager, domain leads, and their teammates. Shared operation lives in `plugins/essential/hooks/ALLAGENT.md` and `plugins/essential/hooks/MAINAGENT.md`, subagent conduct lives in `plugins/essential/directions/subagent.md`, a subagent's one mandated pre-read from `plugins/essential/hooks/SUBAGENT.md`, the scripted-execution proxy protocol lives in `plugins/essential/references/scripted-execution.md`, owner-specific routing lives in each contributing plugin's `plugins/<owner>/hooks/ALLAGENT.md`, and per-agent delegation topology lives in each agent definition. A plugin that owns an injected domain policy carries a `plugins/<owner>/hooks/MAINAGENT.md`, injected at `SessionStart` only: `coding` selects topology by semantic risk and `web` binds design initiatives to `design-lead` and runs `web:review` after a build renders. Each lead wraps its `## Collaboration` map in an `<IMPORTANT>` tag, marking it as the map the lead routes from.
 
 Use [essential:install](plugins/essential/skills/install/SKILL.md) to install or refresh agents in Claude Code, Codex, Grok Build, or OpenCode V2. It stages definitions from the canonical split templates, protects conflicting files, and records ownership for [essential:uninstall](plugins/essential/skills/uninstall/SKILL.md). Uninstall preserves edited and unrelated files. On Grok it installs only from enabled, trusted plugins of this marketplace, and the other harnesses never touch Grok configuration. OpenCode installation writes only agents and prints the `opencode.json` entry that loads the plugins. Changes take effect in the next session.
 
@@ -210,7 +210,7 @@ Each role and skill declares independent minimums in `requirements.model` and `r
 | `code-quality-critic` | Code Quality Critic — the independent quality gate, day-to-day quality and security review |
 | `security-champion` | Security Champion — deep security review, explicit request only |
 | `adversarial-red-team` | Adversarial Red-Team — PoC exploits in an isolated worktree |
-| `aesthetic-evaluator` | Aesthetic Evaluator — design and build-vs-design judgment |
+| `aesthetic-evaluator` | Aesthetic Evaluator — design and build-vs-design judgment, recorded walkthroughs |
 | `specification-expert` | Specification Expert — DESIGN.md, requirements, user docs, Notion |
 | `project-initializer` | Project Initializer — run-once bootstrap |
 | `workflow-optimizer` | Workflow Optimizer — meta-review of agents/skills, proposes diffs only |

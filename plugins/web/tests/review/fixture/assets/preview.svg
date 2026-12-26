@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" rx="32" fill="#1f2421"/>
+  <g fill="#555b56"><circle cx="56" cy="56" r="12"/><circle cx="96" cy="56" r="12"/><circle cx="136" cy="56" r="12"/></g>
+  <g font-family="Menlo, Consolas, monospace" font-size="36" fill="#efe9dc">
+    <text x="64" y="192">$ sh cairn-check.sh</text>
+    <text x="64" y="272" fill="#f0a46b">○ Tag pushed</text>
+    <text x="64" y="352">cairn: not ready, 1 open item(s) in RELEASE.md</text>
+  </g>
+  <g fill="#aab0a8" opacity="0.5"><ellipse cx="1040" cy="620" rx="96" ry="36"/><ellipse cx="1040" cy="556" rx="70" ry="30"/><ellipse cx="1040" cy="500" rx="44" ry="24"/></g>
+</svg>
