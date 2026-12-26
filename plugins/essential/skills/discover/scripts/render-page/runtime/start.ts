@@ -342,7 +342,9 @@ export function start(): void {
   // a sheet of paper is too narrow for most maps, and gets the list of parts
   installPrint([
     ...cards,
-    ...document.querySelectorAll<HTMLDetailsElement>("[data-map] .dg-fold"),
+    ...document.querySelectorAll<HTMLDetailsElement>(
+      ".ask-background, [data-map] .dg-fold",
+    ),
   ]);
   // it answers every open recommendation, those a principle leaves to the
   // reader included, which is why its label counts them

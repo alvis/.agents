@@ -44,7 +44,7 @@ Board level:
 - [ ] Filter chips dim rather than hide, and carry counts
 - [ ] Every link to a question opens the card or fold it sits in
 - [ ] Keyboard: `J`/`K` between questions, the key an answer shows to pick it in the focused card, quizzes and observations included, `N` to note a selection; every control focusable with a visible focus
-- [ ] Printing opens every question and the map's list of parts, and leaves the page as it was
+- [ ] Printing opens every question, its background and the map's list of parts, and leaves the page as it was
 
 ## E. Content devices (menu — reach for what the content calls for)
 
