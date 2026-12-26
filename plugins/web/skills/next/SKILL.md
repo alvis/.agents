@@ -10,14 +10,14 @@ argument-hint: "[debug instruction or URL]"
 # Next.js debugging
 
 <purpose>
-Debug and inspect Next.js applications by combining Chrome DevTools MCP and the next-browser CLI. Chrome DevTools opens the browser page (foundation layer); next-browser connects via CDP port on top of it; each tool handles what it is best at. This skill owns runtime diagnosis; `design` owns visual creation, `audit` owns independent design assessment, `storybook` owns story-state auditing.
+Debug and inspect Next.js applications by combining Chrome DevTools MCP and the next-browser CLI. Chrome DevTools opens the browser page (foundation layer); next-browser connects via CDP port on top of it; each tool handles what it is best at. This skill owns runtime diagnosis; `design` owns visual creation, `review` owns independent design assessment and story-state auditing.
 </purpose>
 
 ## Boundaries
 
 <boundaries>
 - Use for: inspecting DOM, computed styles, or the accessibility tree; debugging React component trees, props, and state; analyzing console messages and errors; profiling performance and memory; Lighthouse audits; network monitoring; device emulation; screenshots and visual comparisons; cookies and web storage; and Next.js routes, server actions, and SSR behavior.
-- Do not use for: creating or iterating UI visuals (`design`), independent design QA (`audit`), or Storybook story audits (`storybook`).
+- Do not use for: creating or iterating UI visuals (`design`), independent design QA or Storybook story audits (`review`).
 </boundaries>
 
 ## Inputs
@@ -56,7 +56,7 @@ Debug and inspect Next.js applications by combining Chrome DevTools MCP and the 
 4. Analyze and summarize findings with evidence. If code fixes are needed, provide file paths and specific changes. Apply or dispatch repairs only when the agent invoking this skill already owns implementation for the affected files. Otherwise hand the evidence and proposed changes to `frontend-implementer` (or the documented implementation owner) and do not edit production source. An implementation-owning invoker may use [implementation-team.md](directions/implementation-team.md) for a multi-file repair.
 5. When this skill creates or modifies any visible page or component, integrate design quality:
    - Invoke the `design` skill first for all visual decisions — layout, color, typography, spacing, animation. Do not implement UI without it; it verifies the rendered result in a browser against targets under the six dimensions in `web:directions/evaluation.md`, within one shared rework budget, and reports whatever still falls short as a residual gap.
-   - After implementation, spawn a subagent to run the `audit` skill on the affected URL/component; it checks compliance against the web plugin's `standards/design/scan.md`. P0 and P1 findings block UI completion unless closed under the canonical [audit disposition rules](../../templates/review.md): a non-fixed closure requires explicit risk-acceptance authority, an accountable owner, non-placeholder rationale, durable acceptance evidence, and a concrete recheck condition. P2 and P3 are ranked follow-up, and info is advisory.
+   - After implementation, spawn a subagent to run the `review` skill's `audit` action on the affected URL/component; it checks compliance against the web plugin's `standards/design/scan.md`. P0 and P1 findings block UI completion unless closed under the canonical [audit disposition rules](../../templates/review.md): a non-fixed closure requires explicit risk-acceptance authority, an accountable owner, non-placeholder rationale, durable acceptance evidence, and a concrete recheck condition. P2 and P3 are ranked follow-up, and info is advisory.
    - Apply the web plugin's `design` standard as a writer under `essential:directions/standards.md`.
 6. If the issue is not resolved, try the fallback tool or a different approach and loop back to step 3.
 7. When done, optionally close skill-opened sessions with `next-browser close`; never close a browser session owned by another skill.

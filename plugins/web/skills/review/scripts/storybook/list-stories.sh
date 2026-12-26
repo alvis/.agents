@@ -55,7 +55,7 @@ done
 
 # resolve the plugin directory so we can find shared injections regardless of cwd.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PLUGIN_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+PLUGIN_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 INJECTION="$PLUGIN_DIR/scripts/injections/story-index.js"
 
 ROOT="${TMPDIR:-/tmp}/storybook-audit"

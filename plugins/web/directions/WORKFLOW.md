@@ -1,7 +1,7 @@
 # Web workflow
 
 <purpose>
-Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, Storybook audit, rendered-interface audit, or frontend implementation work.
+Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, rendered-interface or Storybook review, or frontend implementation work.
 </purpose>
 
 ## Actions
@@ -12,11 +12,10 @@ Read this before UI/UX design, CSS, image-generation, Next.js diagnosis, Storybo
 | Design, redesign, or refine an interface and orchestrate its implementation | `web:design` |
 | Set design targets or evaluate a design, build, or concept under the six dimensions | [Evaluation](evaluation.md) |
 | Measure rendered text contrast for a design, build, or review | [Contrast protocol](contrast-protocol.md) |
-| Audit a rendered interface | `web:audit` |
+| Review a rendered interface against the rules (`audit`) or its Storybook states (`storybook`) | `web:review` |
 | Create or maintain the root color-mode stylesheet | `web:css` |
 | Generate or edit visual assets | `web:imagine` |
 | Diagnose a Next.js runtime | `web:next` |
-| Audit Storybook | `web:storybook` |
 | Create or edit production frontend code | `frontend-implementer`, following `coding:directions/WORKFLOW.md` |
 | Test, review, save, or publish frontend code | Read `coding:directions/WORKFLOW.md`, then use its action owner |
 | Create or materially rewrite project artifacts | Follow the injected `essential:references/state.md` contract |
@@ -31,7 +30,7 @@ Select every row matching the artifact, read its scans before editing, and apply
 
 | Applies to | Scans |
 | --- | --- |
-| Visual and interaction design or audit | [Design](../standards/design/scan.md) |
+| Visual and interaction design or rendered review | [Design](../standards/design/scan.md) |
 | Light, dark, and system color modes | [CSS](../standards/css/scan.md), [Design](../standards/design/scan.md), and [Theming](../standards/theming/scan.md) |
 | Brand and token theming | [Theming](../standards/theming/scan.md) plus [CSS](../standards/css/scan.md) and [Design](../standards/design/scan.md) |
 | Color-mode or brand token names and scope identifiers | `coding:standards/naming/scan.md` |
