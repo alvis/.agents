@@ -11,14 +11,14 @@
  */
 export const QUIZ_CSS = `
 .quiz-options{display:grid; gap:.5rem; margin-top:.9rem}
-.quiz-option{display:grid; grid-template-columns:auto 1fr; gap:.2rem .7rem; padding:.7rem .85rem; border:1px solid var(--ui-border-strong); border-radius:var(--radius-control); background:var(--ui-canvas); cursor:pointer}
+.quiz-option{display:grid; grid-template-columns:auto auto 1fr; gap:.2rem .7rem; padding:.7rem .85rem; border:1px solid var(--ui-border-strong); border-radius:var(--radius-control); background:var(--ui-canvas); cursor:pointer}
 .quiz-option input{grid-row:1; margin:.2rem 0 0}
-.quiz-value{grid-row:1}
+:is(.quiz-option .key,.quiz-value){grid-row:1}
 /* the verdict and the rationale are both hidden until this option is the one
    chosen, so reading either is never a way of finding the answer without
    giving one, and no unanswered question ships a verdict nobody reached */
-.quiz-mark{grid-column:2; display:none; font:700 .72rem/1.55 var(--font-mono); letter-spacing:.1em; text-transform:uppercase}
-.quiz-because{grid-column:2; display:none; margin-top:.15rem; color:var(--ui-muted); font-size:.86rem}
+.quiz-mark{grid-column:3; display:none; font:700 .72rem/1.55 var(--font-mono); letter-spacing:.1em; text-transform:uppercase}
+.quiz-because{grid-column:3; display:none; margin-top:.15rem; color:var(--ui-muted); font-size:.86rem}
 .quiz-option:has(input:checked) .quiz-mark,
 .quiz-option:has(input:checked) .quiz-because{display:block}
 .quiz-option:has(input:checked) .quiz-value{font-weight:600}

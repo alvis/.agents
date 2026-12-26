@@ -340,6 +340,33 @@ describe("saved annotations as they are written", () => {
 });
 
 describe("saved orders", () => {
+  it("should keep a side taken and a reason alone, and drop a principle that holds neither", () => {
+    const store = memory();
+    const stances: SavedState["stances"] = {
+      agreed: { stance: "agree", reason: "", filled: ["C1"] },
+      reasoned: { stance: "", reason: "Batch jobs differ.", filled: [] },
+      silent: { stance: "", reason: " ", filled: [] },
+    };
+
+    saveState(store, "board", { ...emptyState(), stances });
+
+    expect(loadState(store, "board").stances).toStrictEqual({
+      agreed: stances.agreed,
+      reasoned: stances.reasoned,
+    });
+  });
+
+  it("should read what it can of a side saved in another shape", () => {
+    const { stances } = parseState(
+      JSON.stringify({ stances: { a: null, b: { stance: "maybe", reason: 4, filled: "C1" }, c: { stance: "disagree", reason: "r", filled: ["C1", 2] } } }),
+    );
+
+    expect(stances).toStrictEqual({
+      b: { stance: "", reason: "", filled: [] },
+      c: { stance: "disagree", reason: "r", filled: ["C1"] },
+    });
+  });
+
   it("should keep a ranking the reader made, so a reload does not undo it", () => {
     const store = memory();
 

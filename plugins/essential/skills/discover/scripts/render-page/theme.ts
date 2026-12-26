@@ -9,22 +9,28 @@ const THEME_KEYS = ["accent", "light", "dark"] as const;
 
 /**
  * the accent ramp per scheme, as the lightness and chroma each token keeps
- * while `accent` rotates its hue. The numbers are the built-in accents
+ * while `accent` rotates its hue. The primary button and the links are ink by
+ * default and join the ramp here, because a board given a hue of its own is
+ * one that wants to be recognised by it. The numbers are the built-in accents
  * converted to oklch, so an authored hue lands in the same contrast family the
  * default sits in rather than an arbitrary one.
  */
 const RAMP = {
   light: [
-    ["--ui-accent", ".672 .131"],
-    ["--ui-accent-soft", ".965 .013"],
-    ["--ui-accent-ink", ".482 .116"],
-    ["--ui-focus", ".58 .127"],
+    ["--ui-accent", ".545 .15"],
+    ["--ui-accent-soft", ".96 .018"],
+    ["--ui-accent-ink", ".42 .12"],
+    ["--ui-focus", ".545 .15"],
+    ["--ui-primary", ".42 .12"],
+    ["--ui-link", ".42 .12"],
   ],
   dark: [
-    ["--ui-accent", ".75 .14"],
-    ["--ui-accent-soft", ".29 .055"],
-    ["--ui-accent-ink", ".9 .055"],
-    ["--ui-focus", ".79 .14"],
+    ["--ui-accent", ".74 .13"],
+    ["--ui-accent-soft", ".29 .05"],
+    ["--ui-accent-ink", ".88 .07"],
+    ["--ui-focus", ".78 .13"],
+    ["--ui-primary", ".88 .07"],
+    ["--ui-link", ".88 .07"],
   ],
 } as const satisfies Record<string, readonly (readonly [string, string])[]>;
 

@@ -386,6 +386,17 @@ export class StubElement {
   }
 
   /**
+   * tells whether another element is this one or sits inside it
+   * @param other the element to look for
+   * @returns whether this one holds it
+   */
+  contains(other: StubElement | null): boolean {
+    for (let node = other; node; node = node.parent) if (node === this) return true;
+
+    return false;
+  }
+
+  /**
    * the element that follows this one under the same parent
    * @returns the next sibling, or null where this is the last
    */

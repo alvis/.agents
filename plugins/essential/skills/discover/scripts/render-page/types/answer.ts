@@ -46,6 +46,8 @@ export interface Option {
   value: string;
   /** one sentence on what selecting this commits to */
   summary?: string;
+  /** whether the board recommends ticking it */
+  recommended?: boolean;
 }
 
 /**
@@ -75,6 +77,12 @@ export interface ScalePoint {
   value: string;
   /** the wording shown for this position; defaults to `value` */
   label?: string;
+  /** whether this is the position the board recommends */
+  recommended?: boolean;
+  /** how much this position amounts to, 0 to 100, drawn as a bar */
+  amount?: number;
+  /** what this position allows, each drawn as a step on top of the last */
+  includes?: string[];
 }
 
 /**

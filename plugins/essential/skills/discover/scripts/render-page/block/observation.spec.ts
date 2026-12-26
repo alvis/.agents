@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { refusalOf, without } from "../../test-support.ts";
 import { renderObservations } from "./observation.ts";
-import { freshIds } from "../id.ts";
+import { emptyContext } from "../context.ts";
 
-import type { PageIds } from "../id.ts";
+import type { PageContext } from "../context.ts";
 import type { Block, Observation } from "../types.ts";
 
 /** the block every case below starts from. */
@@ -33,17 +33,17 @@ const BASE = {
 /**
  * renders one observations block
  * @param block what to render, filled out from a working default
- * @param ledger the ids claimed so far
+ * @param page what it is drawn into
  * @returns the block as HTML
  */
 function draw(
   block: Partial<Extract<Block, { type: "observations" }>> = {},
-  ledger: PageIds = freshIds(),
+  page: PageContext = emptyContext(),
 ): string {
   return renderObservations(
     { ...BASE, ...block } as Extract<Block, { type: "observations" }>,
     "sections[0].blocks[0]",
-    ledger,
+    page,
   );
 }
 
@@ -58,7 +58,7 @@ describe("fn:renderObservations", () => {
     // its own would be a fourth copy of the checklist serialisation
     expect(drawn).toContain('data-question-kind="checklist"');
     expect(drawn).toContain('data-question-label="Which of these land"');
-    expect(drawn).toContain('<span class="q-ref">O1</span>Which of these land');
+    expect(drawn).toContain('<span class="q-ref">O1</span>');
   });
 
   it("should draw one card per item, in the order authored", () => {

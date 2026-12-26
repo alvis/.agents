@@ -145,13 +145,14 @@ export function writeField(field: HTMLElement, saved: SavedAnswer): void {
 }
 
 /**
- * reads which answers the page recommends for a question.
+ * reads which answers the page recommends for a question, as the reply prints them.
  *
  * a decision recommends approval by construction — the page put a proposal in
  * front of the reader and asked them to approve it — so nothing is marked on
  * its buttons, and the recommendation is the approve button's own words, which
  * are what the answer prints; every other kind carries the mark on the option
- * itself.
+ * itself. A checklist's marks are one recommendation between them, because
+ * ticking some of them is not what the page recommended.
  * @param field the question's `[data-question]` element
  * @returns the recommended answers, empty where the page recommends none
  */
@@ -159,7 +160,57 @@ export function recommendedOf(field: HTMLElement): string[] {
   if (field.dataset.questionKind === "decision")
     return [verdictWordsOf(field).approve];
 
-  return [
+  const marked = [
     ...field.querySelectorAll<HTMLInputElement>("input[data-recommended]"),
-  ].map((input) => input.value);
+  ].map((input) => input.dataset.answer ?? input.value);
+
+  return field.dataset.questionKind === "checklist" && marked.length
+    ? [marked.join(", ")]
+    : marked;
+}
+
+/**
+ * reads what the reader has typed on a decision, shown or not
+ * @param field the decision's `[data-question]` element
+ * @returns the note, empty where nothing was typed
+ */
+function typedNote(field: HTMLElement): string {
+  return field.querySelector("textarea")!.value;
+}
+
+/**
+ * gives a question the answer the page recommends
+ *
+ * a decision keeps the note the reader had begun: it is out of sight once the
+ * answer is an approval, and still theirs if they press Change again.
+ * @param field the question's `[data-question]` element
+ */
+export function writeRecommended(field: HTMLElement): void {
+  const kind = field.dataset.questionKind;
+  if (kind === "decision") {
+    writeField(field, { kind, verdict: "approve", note: typedNote(field) });
+
+    return;
+  }
+  for (const input of field.querySelectorAll<HTMLInputElement>("input"))
+    input.checked = input.dataset.recommended !== undefined;
+}
+
+/**
+ * opens a question again, so it stands as it did before anyone answered.
+ *
+ * a decision's typed note stays, out of sight, exactly as it does when its
+ * button is pressed a second time.
+ * @param field the question's `[data-question]` element
+ */
+export function clearField(field: HTMLElement): void {
+  const kind = field.dataset.questionKind as SavedAnswer["kind"];
+  writeField(
+    field,
+    kind === "decision"
+      ? { kind, verdict: "", note: typedNote(field) }
+      : kind === "checklist"
+        ? { kind, values: [] }
+        : { kind, value: "" },
+  );
 }

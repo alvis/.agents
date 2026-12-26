@@ -38,7 +38,7 @@ const ROOTS = [
  *
  * these are the modules no shipped module imports.
  */
-const SUPPORT = ["dom-support.ts", "test-support.ts"];
+const SUPPORT = ["board-support.ts", "dom-support.ts", "test-support.ts"];
 
 /** the pure renderer, which may not be one import away from the filesystem. */
 const PAGE = "render-page/page.ts";

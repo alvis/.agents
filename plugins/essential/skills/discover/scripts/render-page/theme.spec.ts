@@ -36,8 +36,8 @@ describe("fn:renderTheme", () => {
         .toHaveLength(3);
     // the hue moves; the contrast family does not. Reading the default ramp's
     // own numbers back is what stops a rotation from quietly going pale
-    expect(sheet).toContain("--ui-accent:oklch(.672 .131 265)");
-    expect(sheet).toContain("--ui-accent:oklch(.75 .14 265)");
+    expect(sheet).toContain("--ui-accent:oklch(.545 .15 265)");
+    expect(sheet).toContain("--ui-accent:oklch(.74 .13 265)");
   });
 
   it("should reach the reader who follows the system and the one who chose", () => {

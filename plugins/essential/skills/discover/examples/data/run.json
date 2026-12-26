@@ -16,7 +16,7 @@
       "blurb": "Complete alternatives, ranked, each with what it costs — for a decision with more than one defensible answer."
     },
     {
-      "id": "guided-interview-invoice-finalization-v1",
+      "id": "guided-interview-invoice-finalization-v2",
       "label": "Guided interview",
       "data": "guided-interview.json",
       "out": "guided-interview.html",

@@ -562,7 +562,11 @@
           "ref": "D1",
           "label": "Review verdict",
           "ask": "Hold this change until the window is shared across replicas (W-1), rather than shipping it flagged-off with a per-replica window?",
-          "placeholder": "If shipping flagged-off is acceptable, say what the shadow run should measure instead."
+          "placeholder": "If shipping flagged-off is acceptable, say what the shadow run should measure instead.",
+          "undo": {
+            "how": "easy",
+            "why": "Nothing ships while the change is held, and the hold can be lifted at any time."
+          }
         }
       ]
     }

@@ -11,8 +11,6 @@ import { installKeys } from "./keys.ts";
 function choice(id: string): StubElement {
   const options = ["keep", "change", "drop"].map((value) => {
     const input = new StubElement("input", { type: "radio", value });
-    // the runtime places a badge after each control, which the stub records
-    Object.assign(input, { after: () => undefined });
 
     return new StubElement("label", {}, [input]);
   });
@@ -32,7 +30,6 @@ function choice(id: string): StubElement {
 function scale(id: string): StubElement {
   const points = [1, 2, 3, 4, 5].map((point) => {
     const input = new StubElement("input", { type: "radio", value: `${point}` });
-    Object.assign(input, { after: () => undefined });
 
     return new StubElement("label", { class: "scale-point" }, [input]);
   });
@@ -73,11 +70,9 @@ function fold(field: StubElement): StubElement {
 interface Installed {
   /** the event types the installer listens for */
   listening: string[];
-  /** the badges the installer asked the document to create */
-  badges: StubElement[];
   /** raises an event on the document */
   raise: (type: string, event: Record<string, unknown>) => void;
-  /** presses a key on the document, with anything else the event carries */
+  /** presses a key wherever focus is, unless the event says where it landed */
   press: (key: string, event?: Record<string, unknown>) => void;
 }
 
@@ -88,28 +83,30 @@ interface Installed {
  */
 function install(fields: StubElement[]): Installed {
   const handlers: Record<string, ((event: unknown) => void)[]> = {};
-  const badges: StubElement[] = [];
+  let focused: unknown = null;
+  for (const field of fields) {
+    const focus = field.focus.bind(field);
+    field.focus = (options) => {
+      focused = field;
+      focus(options);
+    };
+  }
   vi.stubGlobal("document", {
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       (handlers[type] ??= []).push(handler);
     },
-    createElement: (tag: string) => {
-      const made = new StubElement(tag);
-      badges.push(made);
-
-      return made;
-    },
   });
   installKeys(presentAs(fields));
-  const raise: Installed["raise"] = (type, event) =>
+  const raise: Installed["raise"] = (type, event) => {
+    if (type === "focusin") focused = event.target;
     handlers[type]?.forEach((handler) => handler(event));
+  };
 
   return {
     listening: Object.keys(handlers),
-    badges,
     raise,
     press: (key, event = {}) =>
-      raise("keydown", { key, target: null, preventDefault: () => undefined, ...event }),
+      raise("keydown", { key, target: focused, preventDefault: () => undefined, ...event }),
   };
 }
 
@@ -145,6 +142,55 @@ describe("fn:installKeys", () => {
     press("ArrowLeft");
 
     expect(fields[0]!.focused).toBe(true);
+  });
+
+  it("should move by letter as it does by arrow", () => {
+    const fields = [choice("a"), choice("b")];
+    const { press } = install(fields);
+
+    press("j");
+    press("j");
+    expect(fields[1]!.focused).toBe(true);
+    fields[0]!.focused = false;
+    press("k");
+
+    expect(fields[0]!.focused).toBe(true);
+  });
+
+  it("should leave the arrows to a control that already moves by them", () => {
+    const fields = [choice("a"), choice("b")];
+    const { press } = install(fields);
+    press("ArrowRight");
+    // the stand-in keeps the control's type as an attribute alone
+    const radio = Object.assign(fields[0]!.querySelector("input")!, { type: "radio" });
+
+    press("ArrowRight", { target: radio });
+    expect(fields[1]!.focused).toBe(false);
+    press("j", { target: radio });
+
+    expect(fields[1]!.focused).toBe(true);
+  });
+
+  it("should leave the arrows to a drawing that scrolls sideways", () => {
+    const fields = [choice("a"), choice("b")];
+    const { press } = install(fields);
+    press("ArrowRight");
+
+    press("ArrowRight", { target: new StubElement("div", { class: "diagram-frame" }) });
+
+    expect(fields[1]!.focused).toBe(false);
+  });
+
+  it("should step over a question an earlier answer made unnecessary", () => {
+    const fields = [choice("a"), choice("b"), choice("c")];
+    new StubElement("details", { "data-ask": "", "data-status": "unneeded", open: "" }, [fields[1]!]);
+    const { press } = install(fields);
+
+    press("ArrowRight");
+    press("ArrowRight");
+
+    expect(fields[1]!.focused).toBe(false);
+    expect(fields[2]!.focused).toBe(true);
   });
 
   it("should choose an option by its letter", () => {
@@ -245,17 +291,30 @@ describe("fn:installKeys", () => {
     expect(fields[0]!.querySelectorAll("input")[1]!.checked).toBe(false);
   });
 
-  it("should still answer once the dialog is closed", () => {
+  it("should answer again once the dialog has closed and given focus back", () => {
     const fields = [choice("a")];
     const { press } = install(fields);
     const inside = new StubElement("button", {}, []);
     const dialog = new StubElement("dialog", { open: "" }, [inside]);
-    dialog.close();
 
     press("ArrowRight");
     press("b", { target: inside });
+    dialog.close();
+    press("b");
 
     expect(fields[0]!.querySelectorAll("input")[1]!.checked).toBe(true);
+  });
+
+  it("should not answer a question the reader has left", () => {
+    // the arrow remembers where to go on from, but a letter acts only on the
+    // question holding focus: this one may have scrolled out of sight
+    const fields = [choice("a")];
+    const { press } = install(fields);
+
+    press("ArrowRight");
+    press("b", { target: null });
+
+    expect(fields[0]!.querySelectorAll("input")[1]!.checked).toBe(false);
   });
 
   it("should leave a modified key to the browser", () => {
@@ -280,12 +339,6 @@ describe("fn:installKeys", () => {
     expect(field.querySelectorAll("input").some((option) => option.checked)).toBe(false);
   });
 
-  it("should label each option with the letter that chooses it", () => {
-    const { badges } = install([choice("a")]);
-
-    expect(badges.map((badge) => badge.textContent)).toEqual(["a", "b", "c"]);
-  });
-
   it("should choose a scale point by its own number", () => {
     const fields = [scale("s")];
     const { press } = install(fields);
@@ -294,12 +347,6 @@ describe("fn:installKeys", () => {
     press("4");
 
     expect(fields[0]!.querySelectorAll("input")[3]!.checked).toBe(true);
-  });
-
-  it("should not letter a scale, whose points already carry their numbers", () => {
-    const { badges } = install([scale("s")]);
-
-    expect(badges).toEqual([]);
   });
 
   it("should leave a page with no questions alone", () => {

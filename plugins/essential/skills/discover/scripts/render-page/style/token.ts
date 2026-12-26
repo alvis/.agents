@@ -6,17 +6,15 @@
  * who do. Holding it here is what keeps those two copies from drifting.
  */
 const DARK_TOKENS = `
-  --ui-canvas:oklch(.165 .014 268); --ui-surface:oklch(.215 .016 268); --ui-raised:oklch(.255 .018 268);
-  --ui-ink:oklch(.955 .006 268); --ui-muted:oklch(.78 .012 268); --ui-faint:oklch(.67 .014 268);
-  --ui-border:oklch(.315 .018 268); --ui-border-strong:oklch(.46 .024 268);
-  --ui-accent:oklch(.72 .17 275); --ui-accent-soft:oklch(.285 .085 275); --ui-accent-ink:oklch(.87 .11 278);
-  --ui-positive:oklch(.78 .16 160); --ui-positive-soft:oklch(.285 .07 162); --ui-positive-ink:oklch(.89 .14 160);
-  --ui-amber:oklch(.82 .15 78); --ui-amber-soft:oklch(.3 .07 74); --ui-amber-ink:oklch(.92 .11 84);
-  --ui-critical:oklch(.7 .19 22); --ui-critical-soft:oklch(.3 .09 22); --ui-critical-ink:oklch(.85 .13 20);
-  --ui-focus:oklch(.75 .17 275); --ui-shadow:0 1px 2px oklch(.06 .02 268/.6), 0 14px 38px oklch(.06 .02 268/.45);
-  --tag-architectural:oklch(.78 .12 205); --tag-architectural-soft:oklch(.28 .06 205); --tag-architectural-ink:oklch(.87 .1 205);
-  --tag-ideal:oklch(.72 .18 305); --tag-ideal-soft:oklch(.29 .08 305); --tag-ideal-ink:oklch(.87 .12 305);
-  --tag-pragmatic:oklch(.74 .17 345); --tag-pragmatic-soft:oklch(.3 .08 345); --tag-pragmatic-ink:oklch(.87 .12 345);
+  --ui-canvas:oklch(.17 .004 260); --ui-surface:oklch(.205 .005 260); --ui-raised:oklch(.235 .006 260);
+  --ui-ink:oklch(.955 .003 260); --ui-muted:oklch(.8 .005 260); --ui-faint:oklch(.71 .006 260);
+  --ui-border:oklch(.32 .006 260); --ui-border-strong:oklch(.46 .008 260); --ui-control:oklch(.62 .008 260);
+  --ui-primary:oklch(.955 .003 260); --ui-on-primary:oklch(.17 .004 260); --ui-link:oklch(.955 .003 260);
+  --ui-accent:oklch(.74 .13 250); --ui-accent-soft:oklch(.29 .05 250); --ui-accent-ink:oklch(.88 .07 250);
+  --ui-positive:oklch(.78 .16 160); --ui-positive-soft:oklch(.285 .06 162); --ui-positive-ink:oklch(.89 .14 160);
+  --ui-amber:oklch(.82 .15 78); --ui-amber-soft:oklch(.3 .06 74); --ui-amber-ink:oklch(.92 .11 84);
+  --ui-critical:oklch(.7 .19 22); --ui-critical-soft:oklch(.3 .08 22); --ui-critical-ink:oklch(.87 .1 20);
+  --ui-focus:oklch(.78 .13 250); --ui-shadow:0 1px 2px oklch(.06 .01 260/.6), 0 16px 40px oklch(.06 .01 260/.45);
 `.trim();
 
 /**
@@ -27,50 +25,40 @@ const DARK_TOKENS = `
  * in every other style module reads these names rather than a colour, so
  * replacing this block is the whole of retheming a board.
  *
- * the palette is neutral-cool rather than warm, and the display face is a
- * grotesk rather than a serif, because the boards are engineering documents:
- * one saturated hue carries every interactive affordance, the greys stay out
- * of its way, and the semantic families — positive, amber, critical — are the
- * only other colours a reader ever has to decode.
+ * the page itself is ink on a neutral ground, controls included, so colour is
+ * left with one job: saying where an answer stands. Green goes with the board,
+ * amber against it, blue settles a question it had no view on, and red is
+ * something that fails. A board nobody has answered therefore has almost no
+ * colour in it, and fills in as the reader decides.
  */
 export const TOKEN_CSS = `
 :root{
-  --ui-canvas:#fafbfd; --ui-surface:#f1f3f8; --ui-raised:#fff;
-  --ui-ink:#171a24; --ui-muted:#565b66; --ui-faint:#7b808b;
-  --ui-border:#e0e3e8; --ui-border-strong:#b9bec7;
-  --ui-accent:#4d5fe4; --ui-accent-soft:#edf3ff; --ui-accent-ink:#3845bf;
-  --ui-positive:#00a062; --ui-positive-soft:#e4faec; --ui-positive-ink:#007343;
-  --ui-amber:#d78c00; --ui-amber-soft:#fff1d6; --ui-amber-ink:#9c5a00;
-  --ui-critical:#dd2c3e; --ui-critical-soft:#ffebe9; --ui-critical-ink:#b3102a;
-  --ui-focus:#5a70f5; --ui-shadow:0 1px 2px rgba(23,26,36,.05), 0 12px 32px rgba(23,26,36,.07);
-  /* one triple per tag in questions.md's closed vocabulary, in that reference's
-     order. Three alias a family the page already owns and follow it into dark
-     without a second definition; cyan, violet and rose belong to the tags, and
-     are what the dark block restates. None of the three sits near the accent's
-     indigo, which is the hue every control on the page already wears: a tag
-     that borrowed it would read as an affordance rather than as a label.
-     Recommended takes the positive family deliberately — agreeing with the
-     page is one colour, and a recommended option and a confirmed answer are
-     the same act seen before and after. */
-  --tag-architectural:#008f9f; --tag-architectural-soft:#ddfafd; --tag-architectural-ink:#006875;
-  --tag-ideal:#8e47cd; --tag-ideal-soft:#f8efff; --tag-ideal-ink:#6f29a7;
-  --tag-recommended:var(--ui-positive); --tag-recommended-soft:var(--ui-positive-soft); --tag-recommended-ink:var(--ui-positive-ink);
-  --tag-pragmatic:#ca449a; --tag-pragmatic-soft:#ffecf8; --tag-pragmatic-ink:#9d1f74;
-  --tag-hotfix:var(--ui-critical); --tag-hotfix-soft:var(--ui-critical-soft); --tag-hotfix-ink:var(--ui-critical-ink);
-  --tag-workaround:var(--ui-amber); --tag-workaround-soft:var(--ui-amber-soft); --tag-workaround-ink:var(--ui-amber-ink);
+  --ui-canvas:#fafafa; --ui-surface:#f2f2f3; --ui-raised:#fff;
+  --ui-ink:#18181b; --ui-muted:#505157; --ui-faint:#66676e;
+  --ui-border:#e2e2e5; --ui-border-strong:#b9babf; --ui-control:#7f8087;
+  --ui-primary:#18181b; --ui-on-primary:#fff; --ui-link:#18181b;
+  --ui-accent:#1f6fc9; --ui-accent-soft:#e9f2fd; --ui-accent-ink:#154f92;
+  --ui-positive:#008a55; --ui-positive-soft:#e6f7ed; --ui-positive-ink:#006b3f;
+  --ui-amber:#b87400; --ui-amber-soft:#fff3dc; --ui-amber-ink:#8a4f00;
+  --ui-critical:#d4293b; --ui-critical-soft:#ffecea; --ui-critical-ink:#ab0f28;
+  --ui-focus:#1f6fc9; --ui-shadow:0 1px 2px rgba(24,24,27,.05), 0 16px 40px rgba(24,24,27,.07);
   /* Baseline v2 scale: controls sit tightest, cards one step up, question cards one more so the primary surface reads largest, chips stay small to read as labels */
   --radius-control:.75rem; --radius-card:1rem;
   --radius-question:1.25rem; /* the question and probe cards are the board's primary surface */
-  --radius-chip:.6rem; /* small square-cornered labels must stay visibly squarer than controls */
+  --radius-chip:.5rem; /* small square-cornered labels must stay visibly squarer than controls */
   /* system faces only, because a board fetches nothing: the display and body
      stacks resolve to the platform grotesk a reader already has installed, and
      the layout's tight tracking is set for one */
   --font-display:"SF Pro Display",Inter,-apple-system,"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+  /* the platform's own reading serif, spent only on a principle */
+  --font-principle:ui-serif,"New York",Charter,"Iowan Old Style","Sitka Text",Georgia,serif;
   --font-body:"SF Pro Text",Inter,-apple-system,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
   --font-mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Menlo,Consolas,monospace;
   --pad:1.5rem; --cap:78rem; --bar:48px;
   color-scheme:light dark;
 }
+/* 44rem: a phone, where 4px a side is a word more on every line */
+@media (max-width:44rem){:root{--pad:1.25rem}}
 /* the reader's own choice outranks the system's, so the system rule steps
    aside for it rather than being overridden after the fact */
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){

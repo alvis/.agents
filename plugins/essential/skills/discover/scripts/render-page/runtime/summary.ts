@@ -1,6 +1,7 @@
 import { defaultAnswer, formatAnswers, summarise } from "./disposition.ts";
 import { countUnanswered, fillReply } from "./reply.ts";
 
+import type { PrincipleLine } from "./disposition.ts";
 import type { NoteRow } from "./note-view.ts";
 import type { ProbeOrder } from "./probe.ts";
 import type { AnswerLine } from "./reply.ts";
@@ -30,6 +31,8 @@ export interface SummaryTargets {
  *   the answers
  * @param probes where every ordering probe stands, which the reply carries
  *   alongside the answers once the reader has moved one
+ * @param principles every principle and the reader's side on it, which the
+ *   reply groups the answers by
  */
 export function paintSummary(
   targets: SummaryTargets,
@@ -38,6 +41,7 @@ export function paintSummary(
   ids: string[],
   notes: NoteRow[] = [],
   probes: ProbeOrder[] = [],
+  principles: PrincipleLine[] = [],
 ): void {
   targets.list.replaceChildren(
     ...lines.map((line, index) => {
@@ -93,8 +97,9 @@ export function paintSummary(
       lines,
       notes.length,
       probes.filter(({ moved }) => moved).length,
+      principles,
     ),
-    answers: formatAnswers(lines, probes),
+    answers: formatAnswers(lines, probes, principles),
     notes,
   });
 }

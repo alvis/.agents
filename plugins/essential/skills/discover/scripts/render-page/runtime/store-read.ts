@@ -1,6 +1,6 @@
 import { SCHEMA, emptyState } from "./store-state.ts";
 
-import type { Anchor, Card, SavedAnswer, SavedExcerpt, SavedState } from "./store-state.ts";
+import type { Anchor, Card, SavedAnswer, SavedExcerpt, SavedStance, SavedState } from "./store-state.ts";
 
 /**
  * reads one saved answer, or nothing when its shape is not usable
@@ -134,6 +134,35 @@ function readOrders(saved: unknown): Record<string, string[]> {
 }
 
 /**
+ * reads the sides taken on principles, dropping every entry of the wrong shape
+ * @param saved the entry as parsed, of unknown shape
+ * @returns the readable sides
+ */
+function readStances(saved: unknown): Record<string, SavedStance> {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+
+  return Object.fromEntries(
+    Object.entries(saved as Record<string, unknown>).flatMap(([id, entry]) => {
+      if (!entry || typeof entry !== "object") return [];
+      const { stance, reason, filled } = entry as Record<string, unknown>;
+
+      return [
+        [
+          id,
+          {
+            stance: stance === "agree" || stance === "disagree" ? stance : "",
+            reason: typeof reason === "string" ? reason : "",
+            filled: Array.isArray(filled)
+              ? filled.filter((held): held is string => typeof held === "string")
+              : [],
+          },
+        ] as [string, SavedStance],
+      ];
+    }),
+  );
+}
+
+/**
  * reads saved state, tolerating anything an older or corrupt write left.
  *
  * a reader who has answered a long board must never lose all of it to one bad
@@ -156,10 +185,8 @@ export function parseState(raw: string | null): SavedState {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
     return empty;
 
-  const { answers, touched, annotations, excerpts, orders } = parsed as Record<
-    string,
-    unknown
-  >;
+  const { answers, touched, annotations, excerpts, orders, stances } =
+    parsed as Record<string, unknown>;
   const readable =
     answers && typeof answers === "object" && !Array.isArray(answers)
       ? Object.entries(answers as Record<string, unknown>)
@@ -186,5 +213,6 @@ export function parseState(raw: string | null): SavedState {
           )
         : {},
     orders: readOrders(orders),
+    stances: readStances(stances),
   };
 }

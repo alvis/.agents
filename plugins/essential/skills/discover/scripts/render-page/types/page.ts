@@ -36,6 +36,22 @@ export const PAGE_KINDS = [
 /** one presentation kind. */
 export type PageKind = (typeof PAGE_KINDS)[number];
 
+/** what makes a section a principle the reader can agree or disagree with. */
+export interface Principle {
+  /**
+   * an answer on this board the principle argues against.
+   *
+   * a principle no answer contradicts settles nothing, so the renderer refuses
+   * one that names no question and option the board really offers.
+   */
+  against: {
+    /** the `id` of a `choice`, `scale` or `decision` */
+    question: string;
+    /** the answers it argues against: a `value`, or the words on a decision's button */
+    options: string[];
+  };
+}
+
 /** one numbered section of the page. */
 export interface Section {
   /** unique anchor the drawer's section navigation links to */
@@ -44,8 +60,16 @@ export interface Section {
   label: string;
   /** optional kicker rendered beside the section number */
   eyebrow?: string;
-  /** the section heading, rendered directly above the body */
+  /** the section heading, rendered directly above the body; a principle's statement */
   title: string;
+  /**
+   * makes the section a principle: its title is the statement, its lede why it
+   * holds, and its questions are the ones it bears on.
+   *
+   * required on at least one section of a board that asks
+   * `PRINCIPLES_FROM` questions or more.
+   */
+  principle?: Principle;
   /**
    * the section's answer in a sentence or two, drawn under the title.
    *
@@ -68,7 +92,8 @@ export interface Section {
 export interface Theme {
   /**
    * hue in degrees for the accent ramp. It rotates `--ui-accent`,
-   * `--ui-accent-soft`, `--ui-accent-ink` and `--ui-focus` in both schemes
+   * `--ui-accent-soft`, `--ui-accent-ink`, `--ui-focus`, `--ui-primary` and
+   * `--ui-link` in both schemes
    * while keeping the lightness and chroma of the built-ins, which is what
    * lets companion boards read as a set from one number each.
    */

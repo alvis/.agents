@@ -1,6 +1,15 @@
 import type { Card } from "./store.ts";
 
 /**
+ * what a question needs from the reader before anyone answers it.
+ *
+ * `call` is theirs to judge, `follows` is settled by agreeing with the
+ * principle above it, `words` asks for something only they can write, and
+ * `check` tests whether the board was read rather than asking for a decision.
+ */
+export type Mark = "call" | "follows" | "words" | "check";
+
+/**
  * fills a reply template's markers with the blocks they stand for.
  *
  * each replacement is a function, not a string: a typed answer containing
@@ -99,6 +108,15 @@ export interface AnswerLine {
    * reader would have pressed, so no count or bulk press treats it as open.
    */
   defaults: boolean;
+  /** what the question needs from the reader while it is open */
+  mark: Mark;
+  /** the id of the section that asks it, which is its principle where it has one */
+  section: string;
+  /**
+   * the earlier answer that makes this question unnecessary, such as
+   * `C1 is Complete in request`, or empty while the question still matters.
+   */
+  ruledOut: string;
 }
 
 /** the words a decision's two buttons carry, and so the words its answer prints. */
@@ -149,17 +167,28 @@ export function decisionAnswer(
 
   const asked = note.trim();
 
-  return asked ? `${words.change} — ${asked}` : words.change;
+  return asked ? `${noted(words.change)}${asked}` : words.change;
+}
+
+/**
+ * writes a verdict the way it opens an answer that carries a note
+ * @param verdict the words on the button
+ * @returns the words with what sets the note apart from them
+ */
+export function noted(verdict: string): string {
+  return `${verdict} — `;
 }
 
 /**
  * counts how many of the answers are still empty
  * @param lines every question's label and answer
  * @returns the number of unanswered questions, leaving out any question whose
- *   default already answers it
+ *   default already answers it or that an earlier answer made unnecessary
  */
 export function countUnanswered(lines: AnswerLine[]): number {
-  return lines.filter(({ value, defaults }) => !value && !defaults).length;
+  return lines.filter(
+    ({ value, defaults, ruledOut }) => !value && !defaults && !ruledOut,
+  ).length;
 }
 
 /**

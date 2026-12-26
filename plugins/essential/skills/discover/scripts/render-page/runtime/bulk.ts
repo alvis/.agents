@@ -7,13 +7,15 @@ import { defaultsOf } from "./answer.ts";
  * the gaps a reader left, and must never overwrite a judgement they made. A
  * question the board recommends nothing for also returns nothing, because there
  * is no answer to give it that the page could claim the reader agreed to; nor
- * does one whose default already answers it, because pressing it changes
- * nothing the reply says.
+ * does one whose default already answers it, or one an earlier answer has made
+ * unnecessary, because pressing it changes nothing the reply says.
  * @param field the question
  * @returns the control to press, or null where there is nothing to press
  */
 function pending(field: HTMLElement): HTMLElement | null {
   const kind = field.dataset.questionKind;
+  if (field.closest<HTMLElement>("[data-ask]")?.dataset.status === "unneeded")
+    return null;
 
   if (kind === "decision") {
     const settled =
@@ -25,7 +27,8 @@ function pending(field: HTMLElement): HTMLElement | null {
       : field.querySelector<HTMLElement>('[data-verdict="approve"]');
   }
 
-  if (kind !== "choice" || field.querySelector("input:checked")) return null;
+  if (kind !== "choice" && kind !== "scale") return null;
+  if (field.querySelector("input:checked")) return null;
 
   return field.querySelector<HTMLElement>("input[data-recommended]");
 }

@@ -1,4 +1,6 @@
-import { openQuestion } from "./question.ts";
+import { letterOf } from "../basis.ts";
+import { renderCard } from "../card.ts";
+import { keyChip } from "../comparison/frame.ts";
 import { escapeHtml } from "../escape.ts";
 import { RenderError } from "../error.ts";
 import { slugOf } from "../id.ts";
@@ -23,13 +25,15 @@ import type { Block, QuizOption } from "../types.ts";
  * board would put the answer the reader missed into the reply they send back.
  * @param option the offered answer
  * @param path JSON path of `option`, named verbatim by any refusal
- * @param name the question's id, which every option in it shares as its name
+ * @param control what the option is chosen by
+ * @param control.name the question's id, which every option in it shares as its name
+ * @param control.key the letter that chooses it
  * @returns whether this option is the correct one, and its markup
  */
 function renderOption(
   option: QuizOption,
   path: string,
-  name: string,
+  { name, key }: { name: string; key: string },
 ): [boolean, string] {
   requireObject<QuizOption>(option, path);
   const value = requireString(option.value, `${path}.value`);
@@ -55,7 +59,7 @@ function renderOption(
   // where each answer silently erased the other and the reply lost a line
   return [
     correct,
-    `<label class="quiz-option"><input type="radio" name="${escapeHtml(name)}" value="${escapeHtml(value)}"${correct ? " data-correct" : ""} /><span class="quiz-value">${escapeHtml(value)}</span>${mark}${note}</label>`,
+    `<label class="quiz-option"><input type="radio" name="${escapeHtml(name)}" value="${escapeHtml(value)}"${correct ? " data-correct" : ""} />${keyChip(key)}<span class="quiz-value">${escapeHtml(value)}</span>${mark}${note}</label>`,
   ];
 }
 
@@ -76,7 +80,29 @@ export function renderQuiz(
   path: string,
   page: PageContext,
 ): string {
-  const { id, head } = openQuestion(block, path, page.ids, "fieldset");
+  return renderCard({
+    block,
+    path,
+    page,
+    tag: "fieldset",
+    body: (id) => drawQuiz(block, path, page, id),
+  });
+}
+
+/**
+ * draws a quiz's answers, refusing a set the gate could not score
+ * @param block the quiz block
+ * @param path JSON path of `block`, named verbatim by any refusal
+ * @param page what the block is rendered into: claimed ids and section names
+ * @param id the question id the radios share as their group name
+ * @returns the answers as HTML
+ */
+function drawQuiz(
+  block: Extract<Block, { type: "quiz" }>,
+  path: string,
+  page: PageContext,
+  id: string,
+): string {
   const explains = requireString(block.explains, `${path}.explains`);
   // a link-back that scrolls nowhere is worse than none: it tells a reader who
   // got the answer wrong that there is nothing further to read
@@ -88,7 +114,10 @@ export function renderQuiz(
     block.options,
     `${path}.options`,
   ).map((option, index) =>
-    renderOption(option, `${path}.options[${index}]`, id),
+    renderOption(option, `${path}.options[${index}]`, {
+      name: id,
+      key: letterOf(index),
+    }),
   );
   // exactly one, both ways round. None makes the gate unpassable however
   // carefully the board is read; two makes it pass on an answer the change
@@ -99,7 +128,7 @@ export function renderQuiz(
       `${path}.options: a quiz needs exactly one option marked \`correct\`, and this one has ${right}`,
     );
 
-  return `${head}<div class="quiz-options" data-quiz data-quiz-explains="${escapeHtml(explains)}">${marked.map(([, html]) => html).join("")}</div></fieldset>`;
+  return `<div class="quiz-options" data-quiz data-quiz-explains="${escapeHtml(explains)}">${marked.map(([, html]) => html).join("")}</div>`;
 }
 
 /**

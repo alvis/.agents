@@ -1,4 +1,6 @@
-import { openQuestion } from "./question.ts";
+import { letterOf } from "../basis.ts";
+import { renderCard as renderQuestionCard } from "../card.ts";
+import { keyChip } from "../comparison/frame.ts";
 import { escapeHtml } from "../escape.ts";
 import { RenderError } from "../error.ts";
 import { renderInline } from "../inline.ts";
@@ -9,7 +11,7 @@ import {
   requireString,
 } from "../validate.ts";
 
-import type { PageIds } from "../id.ts";
+import type { PageContext } from "../context.ts";
 import type { Block, Observation } from "../types.ts";
 
 /** how many initials a source badge draws before it stops. */
@@ -45,13 +47,15 @@ function initialsOf(source: string): string {
  * reader comparing cards reads down one column of them.
  * @param item the observation
  * @param path JSON path of `item`, named verbatim by any refusal
- * @param name the question's id, which every tick in it shares as its name
+ * @param control what the tick is pressed by
+ * @param control.name the question's id, which every tick in it shares as its name
+ * @param control.key the letter that presses it
  * @returns the card's title, which its tick is recorded by, and its markup
  */
 function renderCard(
   item: Observation,
   path: string,
-  name: string,
+  { name, key }: { name: string; key: string },
 ): [string, string] {
   requireObject<Observation>(item, path);
   const title = requireString(item.title, `${path}.title`);
@@ -79,7 +83,7 @@ function renderCard(
     // observation landed instead of saying that the third one did — and so an
     // answer saved before the author reordered the cards still restores onto
     // the card the reader actually ticked
-    `<label class="observation-tick"><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(title)}" /><span>This resonates</span></label>`,
+    `<label class="observation-tick"><input type="checkbox" name="${escapeHtml(name)}" value="${escapeHtml(title)}" />${keyChip(key)}<span>This resonates</span></label>`,
     `</li>`,
   ].join("");
 
@@ -95,20 +99,43 @@ function renderCard(
  * chips, or the reply.
  * @param block the observations block
  * @param path JSON path of `block`, named verbatim by any refusal
- * @param ids every name already claimed on this page
+ * @param page what the block is rendered into
  * @returns the question as HTML
  */
 export function renderObservations(
   block: Extract<Block, { type: "observations" }>,
   path: string,
-  ids: PageIds,
+  page: PageContext,
 ): string {
-  const { id, head } = openQuestion(block, path, ids, "fieldset");
+  return renderQuestionCard({
+    block,
+    path,
+    page,
+    tag: "fieldset",
+    body: (id) => drawObservations(block, path, id),
+  });
+}
+
+/**
+ * draws the cards of an observations block
+ * @param block the observations block
+ * @param path JSON path of `block`, named verbatim by any refusal
+ * @param id the question's id, which every tick shares as its name
+ * @returns the cards as HTML
+ */
+function drawObservations(
+  block: Extract<Block, { type: "observations" }>,
+  path: string,
+  id: string,
+): string {
   const seen = new Set<string>();
   const cards = requireFilledArray<Observation>(block.items, `${path}.items`)
     .map((item, index) => {
       const at = `${path}.items[${index}]`;
-      const [title, card] = renderCard(item, at, id);
+      const [title, card] = renderCard(item, at, {
+        name: id,
+        key: letterOf(index),
+      });
       // a tick is recorded by its card's title, so two cards sharing one save
       // as a single value: the reader would tick two boxes, the reply would
       // report one, and restoring would light both
@@ -122,5 +149,5 @@ export function renderObservations(
     })
     .join("");
 
-  return `${head}<ol class="observations">${cards}</ol></fieldset>`;
+  return `<ol class="observations">${cards}</ol>`;
 }

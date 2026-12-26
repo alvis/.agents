@@ -119,9 +119,9 @@ export function renderBlock(block: Block, path: string, page: PageContext): stri
     case "scale":
     case "decision":
     case "note":
-      return renderQuestion(block, path, page.ids);
+      return renderQuestion(block, path, page);
     case "observations":
-      return renderObservations(block, path, page.ids);
+      return renderObservations(block, path, page);
     case "quiz":
       return renderQuiz(block, path, page);
     default:

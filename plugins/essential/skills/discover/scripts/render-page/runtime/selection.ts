@@ -1,3 +1,4 @@
+import { questionOf } from "./question-of.ts";
 import { collapse, truncate } from "./quote.ts";
 
 import type { Card } from "./store.ts";
@@ -45,7 +46,9 @@ function elementOf(node: Node | null): Element | null {
  * @returns the innermost card's ref and label, or undefined in plain prose
  */
 function cardOf(element: Element): Card | undefined {
-  const held = element.closest<HTMLElement>("[data-question], [data-card]");
+  const held =
+    element.closest<HTMLElement>("[data-question], [data-card]") ??
+    questionOf(element);
   if (!held) return undefined;
 
   const ref = held.dataset.questionRef ?? held.dataset.cardRef ?? "";

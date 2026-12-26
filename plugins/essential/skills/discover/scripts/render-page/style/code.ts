@@ -13,9 +13,9 @@
  * choice without being restated.
  */
 export const CODE_CSS = `
-.code{--t-comment:var(--ui-faint); --t-punct:var(--ui-muted); --t-keyword:var(--tag-ideal);
-  --t-string:var(--ui-positive); --t-number:var(--ui-amber-ink); --t-function:var(--tag-architectural);
-  --t-name:var(--ui-accent-ink); --t-tag:var(--ui-accent)}
+.code{--t-comment:var(--ui-faint); --t-punct:var(--ui-muted); --t-keyword:var(--ui-ink);
+  --t-string:var(--ui-positive-ink); --t-number:var(--ui-amber-ink); --t-function:var(--ui-accent-ink);
+  --t-name:var(--ui-ink); --t-tag:var(--ui-muted)}
 .code .t-comment,.code .t-prolog,.code .t-doctype,.code .t-cdata{color:var(--t-comment); font-style:italic}
 .code .t-punctuation,.code .t-template-punctuation{color:var(--t-punct)}
 .code .t-keyword,.code .t-control-flow,.code .t-atrule,.code .t-important,.code .t-directive{color:var(--t-keyword); font-weight:600}
@@ -32,21 +32,21 @@ export const CODE_CSS = `
    rounded edge on every cut would notch the run wherever colour changed under
    it. The underline is what makes the run read as picked rather than merely
    shaded, which matters most where a marked line is already shaded */
-.code-pick{background:var(--ui-accent-soft); box-shadow:inset 0 -2px 0 var(--ui-accent)}
-.code-pick-mark{margin-left:.1em; padding:0 .3em; border-radius:.7em; background:var(--ui-accent);
-  color:var(--ui-canvas); font:700 .72rem/1.4 var(--font-body); vertical-align:.45em}
+.code-pick{background:var(--ui-surface); box-shadow:inset 0 -2px 0 var(--ui-ink)}
+.code-pick-mark{margin-left:.1em; padding:0 .3em; border-radius:.7em; background:var(--ui-ink);
+  color:var(--ui-canvas); font:700 .8125rem/1.4 var(--font-body); vertical-align:.45em}
 .code-notes{margin:0; padding-left:1.6rem; display:grid; gap:.4rem; font-size:.9rem; color:var(--ui-muted)}
-.code-notes li::marker{color:var(--ui-accent); font-weight:700}
+.code-notes li::marker{color:var(--ui-ink); font-weight:700}
 .code-note-body{color:var(--ui-ink)}
 
 .code-path{margin:0 0 -.2rem; display:flex; align-items:baseline; justify-content:space-between; gap:.75rem}
 .code-path-file{font:.78rem/1.4 var(--font-mono); color:var(--ui-muted); overflow-wrap:anywhere}
-.code-path-language{font:700 .72rem/1.4 var(--font-mono); letter-spacing:.1em; text-transform:uppercase; color:var(--ui-faint)}
+.code-path-language{font:600 .8125rem/1.4 var(--font-body); text-transform:capitalize; color:var(--ui-faint)}
 /* the panel already names its language, so the excerpt does not say it twice */
 .code-path + .code[data-language]::before{display:none}
 
 .code-pair{margin:0; display:grid; gap:.6rem}
-.code-eyebrow{margin:0; font:700 .72rem/1.4 var(--font-mono); letter-spacing:.14em; text-transform:uppercase; color:var(--ui-faint)}
+.code-eyebrow{margin:0; font:600 .8125rem/1.4 var(--font-body); color:var(--ui-faint)}
 .code-pair-title{font:600 1rem/1.4 var(--font-body); color:var(--ui-ink)}
 .code-panels{display:grid; gap:.75rem; align-items:start}
 .code-panel{display:grid; gap:.35rem; min-width:0}

@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildAssets } from "../bundle.ts";
 import { renderPage } from "../page.ts";
 
-import type { Block, PageData } from "../types.ts";
+import type { Block, PageData, Section } from "../types.ts";
 
 /** how a module says a hook must be there: a query it refuses to null-check. */
 const HOOK = /querySelector(?:<[^>]*>)?\(\s*"(\[[^"]+\])"\s*\)!/g;
@@ -35,7 +35,22 @@ const HOOKS = [
  * page: `installVerdicts` reaches for the note inside the field it was pressed
  * in, so a board carrying no decision carries no note and is right not to.
  */
-const SCOPED = ["[data-verdict-note]"];
+const DECIDING = ["[data-verdict-note]"];
+
+/** the hooks every question's card is repainted and noted through. */
+const CARRYING = ["[data-ask-glyph]", "[data-ask-state]", "[data-ask-clear]", "[data-ask-words]"];
+
+/** the hooks a principle takes the reader's side through. */
+const STATING = [
+  "[data-stance]",
+  "[data-agree]",
+  "[data-disagree]",
+  "[data-stance-note]",
+  "[data-stance-reason]",
+];
+
+/** the hooks a part of the page owes, and only a board that has the part. */
+const SCOPED = [...DECIDING, ...CARRYING, ...STATING];
 
 /**
  * every hook the drawer's reply half is drawn from, present together or absent
@@ -66,16 +81,17 @@ const assets = await buildAssets();
  * document would find each hook in the text that asked for it rather than in
  * the element that has to answer it.
  * @param blocks the section's blocks
+ * @param section what the section carries besides them
  * @returns the page markup, scripts and stylesheets removed
  */
-function markup(blocks: Block[]): string {
+function markup(blocks: Block[], section: Partial<Section> = {}): string {
   const data: PageData = {
     kind: "guided-interview",
     id: "fixture",
     action: "Interview",
     title: "Fixture",
     masthead: { eyebrow: "e", headline: "h", lede: "l" },
-    sections: [{ id: "s", label: "S", title: "T", lede: "Why.", blocks }],
+    sections: [{ id: "s", label: "S", title: "T", lede: "Why.", blocks, ...section }],
     reply: { heading: "Reply", template: "{{answers}}" },
   };
 
@@ -99,8 +115,21 @@ function carries(html: string, selector: string): boolean {
 /** a board that asks a choice and a decision. */
 const ASKING = markup([
   { type: "choice", id: "c", ref: "Q1", label: "C", ask: "A", choices: [{ value: "one" }] },
-  { type: "decision", id: "d", ref: "D1", label: "L", ask: "A?" },
+  { type: "decision", id: "d", ref: "D1", label: "L", ask: "A?", undo: { how: "easy", why: "One flag turns it off." } },
 ] as Block[]);
+
+/** a board that states a principle. */
+const STATED = markup(
+  ["C1", "C2", "C3", "C4", "C5"].map((ref) => ({
+    type: "choice",
+    id: ref,
+    ref,
+    label: ref,
+    ask: "A?",
+    choices: [{ value: "one" }, { value: "two" }],
+  })) as Block[],
+  { principle: { against: { question: "C1", options: ["two"] } } },
+);
 
 /** a board that only reads. */
 const READING = markup([{ type: "prose", text: "A sentence." }] as Block[]);
@@ -108,7 +137,7 @@ const READING = markup([{ type: "prose", text: "A sentence." }] as Block[]);
 describe("the hooks the runtime demands", () => {
   it("should draw every hook the runtime demands, whether the board asks or reads", () => {
     // a demanded hook that is missing throws on load and leaves the board dead
-    const missing = [ASKING, READING].flatMap((html) =>
+    const missing = [ASKING, STATED, READING].flatMap((html) =>
       REQUIRED.filter((selector) => !carries(html, selector)),
     );
 
@@ -129,7 +158,21 @@ describe("the hooks the runtime demands", () => {
     const field =
       /<fieldset[^>]*data-question-kind="decision"[\s\S]*?<\/fieldset>/.exec(ASKING)?.[0] ?? "";
 
-    expect(SCOPED.filter((selector) => !carries(field, selector))).toStrictEqual([]);
+    expect(DECIDING.filter((selector) => !carries(field, selector))).toStrictEqual([]);
+  });
+
+  it("should give every question's card the parts it is repainted through", () => {
+    const cards = ASKING.match(/<details[^>]*data-ask=[\s\S]*?<\/details>/g) ?? [];
+    const missing = cards.flatMap((card) => CARRYING.filter((selector) => !carries(card, selector)));
+
+    expect(cards).toHaveLength(2);
+    expect(missing).toStrictEqual([]);
+  });
+
+  it("should give a principle the parts it is repainted through", () => {
+    const missing = STATING.filter((selector) => !carries(STATED, selector));
+
+    expect(missing).toStrictEqual([]);
   });
 
   it("should name the page its answers are saved under", () => {

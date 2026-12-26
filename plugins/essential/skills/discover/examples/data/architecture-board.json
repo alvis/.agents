@@ -47,7 +47,7 @@
         {
           "type": "prose",
           "text": [
-            "Each band below is one hop on the edit path, top to bottom, and the numbered badges give the order an edit travels. The tag inside a node says which tier it belongs to — the client, the stateless edge, a domain service, or persistence — so the four-tier decomposition survives even though the bands are ordered by hop. Two boxes are filled because the design turns on them: ",
+            "Each band below is one hop on the edit path, top to bottom, and the numbered badges give the order an edit travels. The tag inside a box says what it is — outside the system, an entry, logic, a process, or a store — so the tiers survive even though the bands are ordered by hop. Two boxes are filled because the design turns on them: ",
             {
               "kind": "tie",
               "text": "the merge engine",
@@ -147,13 +147,13 @@
             {
               "from": "realtime-gateway",
               "to": "session-coordinator",
-              "label": "route by document id",
+              "label": "by document",
               "kind": "flow"
             },
             {
               "from": "realtime-gateway",
               "to": "presence-service",
-              "label": "cursor moves",
+              "label": "cursors",
               "kind": "fanout"
             },
             {
@@ -524,7 +524,11 @@
               ]
             }
           ],
-          "recommendation": "Build to the approved decisions and leave the open items flagged. The two unresolved questions both need load data we cannot get without building part of the system, so waiting for them is a deadlock rather than caution."
+          "recommendation": "Build to the approved decisions and leave the open items flagged. The two unresolved questions both need load data we cannot get without building part of the system, so waiting for them is a deadlock rather than caution.",
+          "undo": {
+            "how": "easy",
+            "why": "An open item can be fixed, or a fixed one reopened, in any week. The cost is reworking what was built on it."
+          }
         },
         {
           "type": "note",

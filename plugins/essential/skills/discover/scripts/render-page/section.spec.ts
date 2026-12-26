@@ -17,7 +17,14 @@ const CHOICE = {
 } as Block;
 
 /** the smallest yes/no question a board can ask. */
-const DECISION = { type: "decision", id: "ship", ref: "D2", label: "Ship", ask: "Ship it?" } as Block;
+const DECISION = {
+  type: "decision",
+  id: "ship",
+  ref: "D2",
+  label: "Ship",
+  ask: "Ship it?",
+  undo: { how: "easy", why: "One flag turns it off." },
+} as Block;
 
 /** a sentence of context a reader sees without opening anything. */
 const PROSE = { type: "prose", text: "B-tree fsyncs on commit; LSM batches." } as Block;
@@ -74,7 +81,7 @@ describe("questions that stand on their own", () => {
   it("should refuse a choice that opens a section with no lede, naming its path", () => {
     expect(() => html([CHOICE])).toThrow(
       new RenderError(
-        "sections[0].blocks[0]: choice D1 asks the reader to settle something the board has not explained; give its section a lede, or put the context it rests on ahead of it in a block the reader sees without opening a closed disclosure or ledger row",
+        "sections[0].blocks[0]: choice D1 asks the reader to settle something the board has not explained; give it a \"case\" or its section a lede, or put the context it rests on ahead of it in a block the reader sees without opening a closed disclosure or ledger row",
       ),
     );
   });

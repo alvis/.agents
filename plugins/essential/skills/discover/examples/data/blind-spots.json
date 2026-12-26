@@ -219,7 +219,11 @@
               ]
             }
           ],
-          "recommendation": "Grow the palette to search page bodies, current version only"
+          "recommendation": "Grow the palette to search page bodies, current version only",
+          "undo": {
+            "how": "easy",
+            "why": "Nothing is built yet, so the next draft of the prompt can choose another reading."
+          }
         }
       ]
     },

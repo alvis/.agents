@@ -98,7 +98,7 @@ describe("fn:renderQuiz", () => {
     // shows only the one whose option the reader chose. A verdict computed at
     // answer time would be a verdict a reader with scripting off never gets
     expect(drawn).toContain(
-      'data-correct /><span class="quiz-value">Nowhere \u2014 the reply records the answer, never whether it was right</span><span class="quiz-mark">Correct</span>',
+      'data-correct /><span class="key" aria-hidden="true">A</span><span class="quiz-value">Nowhere \u2014 the reply records the answer, never whether it was right</span><span class="quiz-mark">Correct</span>',
     );
     expect(drawn).toContain('<span class="quiz-mark">Not this one</span>');
     // and neither verdict names the answer that was right: a reader who missed

@@ -99,6 +99,20 @@ describe("fn:installBulkApprove", () => {
     expect(install([decision("", true)]).button.hidden).toBe(true);
   });
 
+  it("should not offer to answer a question an earlier answer made unnecessary", () => {
+    const field = decision();
+    // the card holds the question, and is where the page writes that it is not needed
+    new StubElement("details", { "data-ask": "", "data-status": "unneeded" }, [field]);
+
+    expect(install([field]).button.hidden).toBe(true);
+  });
+
+  it("should not offer to write the reader's own words for them", () => {
+    const note = new StubElement("fieldset", { "data-question": "", "data-question-kind": "note" });
+
+    expect(install([note]).button.hidden).toBe(true);
+  });
+
   it("should approve every unmarked decision", () => {
     const fields = [decision(), decision()];
     const pressed: boolean[] = [];

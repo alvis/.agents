@@ -16,7 +16,8 @@ export type Disposition =
   | "changed"
   | "answered"
   | "suggested"
-  | "unanswered";
+  | "unanswered"
+  | "unneeded";
 
 /**
  * decides how an answer stands against the page's recommendation
@@ -24,6 +25,9 @@ export type Disposition =
  * @returns the answer's disposition
  */
 export function dispositionOf(line: AnswerLine): Disposition {
+  // whatever it holds, a question an earlier answer ruled out decides nothing
+  if (line.ruledOut) return "unneeded";
+
   // an untouched question is unresolved however the controls happen to sit: a
   // restored page and a page the reader has never scrolled to look identical.
   // A declared default is the exception, because it is itself the answer
@@ -45,6 +49,7 @@ const DECISION_HEADING: Record<Disposition, string> = {
   answered: "Answered",
   suggested: "Not yet marked",
   unanswered: "Not yet marked",
+  unneeded: "Not needed",
 };
 
 /** the follow-up headings, in the order they print. */
@@ -63,6 +68,7 @@ const FOLLOW_UP_HEADINGS = ["Requested", "Not requested", "Not yet requested"];
 function followUpHeading(line: AnswerLine, disposition: Disposition): string {
   if (disposition === "suggested" || disposition === "unanswered")
     return "Not yet requested";
+  if (disposition === "unneeded") return "Not requested";
   if (NONE.test(line.value)) return "Not requested";
   if (disposition === "changed" || disposition === "answered") return "Requested";
 
@@ -114,6 +120,9 @@ function unresolved(line: AnswerLine): string {
  * @returns the line
  */
 function lineOf(line: AnswerLine, disposition: Disposition): string {
+  if (disposition === "unneeded")
+    return `- **${line.ref} · ${line.label}:** not needed, because ${line.ruledOut}`;
+
   // a follow-up at its default names the default rather than an unmet suggestion
   if (line.defaults && disposition === "confirmed")
     return `- **${line.ref} · ${line.label}:** ${defaultAnswer(line)}`;
@@ -158,8 +167,98 @@ function group(
   return out.length ? out.join("\n").trimEnd() : empty;
 }
 
+/** where the reader stands on one principle, as the reply prints it. */
+export interface PrincipleLine {
+  /** the id of the section that states it */
+  section: string;
+  /** the principle itself, or the heading over questions no principle covers */
+  title: string;
+  /** the principle's number, absent for the questions no principle covers */
+  number?: number;
+  /** whether the reader took a side */
+  stance: "agree" | "disagree" | "";
+  /** why they disagree, in their own words */
+  reason: string;
+  /** the answer they gave that the principle argues against, once they have agreed with it */
+  conflict?: string;
+}
+
+/** what the reply says about each stance. */
+const STANCE_WORD = {
+  agree: "AGREED",
+  disagree: "DISAGREED",
+  "": "not marked",
+} as const;
+
 /**
- * renders the answers block, grouped by where each answer stands.
+ * the sentence that keeps an untouched recommendation from being acted on.
+ *
+ * the reply is read by whoever builds the thing, and a recommendation printed
+ * beside a blank answer reads as a default to anyone who was not told otherwise.
+ */
+const OPEN_IS_A_QUESTION =
+  "Anything marked OPEN is a question, not a default: ask before relying on it.";
+
+/**
+ * writes one question's line under its principle, its state in words
+ * @param line the question
+ * @returns the line
+ */
+function underPrinciple(line: AnswerLine): string {
+  const disposition = dispositionOf(line);
+  const recommended = line.recommended.join(", ");
+  const open = recommended ? `OPEN (the board recommends ${recommended})` : "OPEN";
+  const said: Record<Disposition, string> = {
+    confirmed: line.value ? `${line.value} (confirmed)` : defaultAnswer(line),
+    changed: `${line.value} (changed; the board recommended ${recommended})`,
+    answered: line.value,
+    suggested: open,
+    unanswered: open,
+    unneeded: `not needed, because ${line.ruledOut}`,
+  };
+
+  return `- **${line.ref} · ${line.label}:** ${said[disposition]}`;
+}
+
+/**
+ * groups the decisions under the principle each belongs to.
+ *
+ * the reader answered principle by principle, so the reply reads the same way:
+ * whether they agreed, why not where they did not, and what that left settled.
+ * @param lines every decision, in reading order
+ * @param principles every principle, then any section no principle covers
+ * @returns the section's body
+ */
+function groupByPrinciple(
+  lines: AnswerLine[],
+  principles: PrincipleLine[],
+): string {
+  const out = principles.flatMap(({ section, title, number, stance, reason, conflict }) => {
+    const held = lines.filter((line) => line.section === section);
+    if (!held.length && number === undefined) return [];
+
+    return [
+      number === undefined
+        ? `### ${title}`
+        : `### Principle ${number}, ${STANCE_WORD[stance]}: ${title}`,
+      ...(stance === "disagree" && reason.trim() ? [`Reason: ${reason.trim()}`] : []),
+      ...(conflict
+        ? [`Conflict: they agreed, but ${conflict}, which this principle argues against. Ask which one holds.`]
+        : []),
+      ...held.map(underPrinciple),
+      "",
+    ];
+  });
+  const open = lines.some((line) =>
+    ["suggested", "unanswered"].includes(dispositionOf(line)),
+  );
+
+  return [...out, ...(open ? [OPEN_IS_A_QUESTION] : [])].join("\n").trimEnd();
+}
+
+/**
+ * renders the answers block, grouped by where each answer stands, or by
+ * principle on a board that states any.
  *
  * a section is omitted entirely when the page asks nothing of that kind, so a
  * board with no follow-ups never sends a reply promising follow-ups; a section
@@ -167,11 +266,14 @@ function group(
  * empty one say different things to whoever reads the reply.
  * @param lines every question's label, answer, and recommendation
  * @param probes where every ordering probe stands
+ * @param principles every principle and the reader's side on it, empty on a
+ *   board that states none
  * @returns the block, or a plain marker when the page asks nothing at all
  */
 export function formatAnswers(
   lines: AnswerLine[],
   probes: ProbeOrder[] = [],
+  principles: PrincipleLine[] = [],
 ): string {
   const decisions = lines.filter(({ response }) => response !== "follow-up");
   const followUps = lines.filter(({ response }) => response === "follow-up");
@@ -181,12 +283,14 @@ export function formatAnswers(
     out.push(
       "## Decisions",
       "",
-      group(
-        decisions,
-        (_, disposition) => DECISION_HEADING[disposition],
-        [...new Set(Object.values(DECISION_HEADING))],
-        "- No decision has been marked yet.",
-      ),
+      principles.length
+        ? groupByPrinciple(decisions, principles)
+        : group(
+            decisions,
+            (_, disposition) => DECISION_HEADING[disposition],
+            [...new Set(Object.values(DECISION_HEADING))],
+            "- No decision has been marked yet.",
+          ),
     );
 
   if (followUps.length)
@@ -228,6 +332,7 @@ function tally(lines: AnswerLine[]): Record<Disposition, number> {
     answered: 0,
     suggested: 0,
     unanswered: 0,
+    unneeded: 0,
   };
   for (const line of lines) counts[dispositionOf(line)] += 1;
 
@@ -253,26 +358,41 @@ function plural(count: number, noun: string): string {
  * @param lines every question's label, answer, and recommendation
  * @param notes how many notes the reader left
  * @param reordered how many orderings the reader changed
+ * @param principles every principle and the reader's side on it
  * @returns the paragraph
  */
 export function summarise(
   lines: AnswerLine[],
   notes: number,
   reordered = 0,
+  principles: PrincipleLine[] = [],
 ): string {
+  const stated = principles.filter(({ number }) => number !== undefined);
+  const sided = (side: PrincipleLine["stance"]): number =>
+    stated.filter(({ stance }) => stance === side).length;
   // a reply that opens by listing nothing is worse than one that opens by
   // saying plainly that nothing has been decided; the body below still lists
   // every unmarked question, so the counts are not lost by saying so
   const settled = lines.some(
-    (line) => !["suggested", "unanswered"].includes(dispositionOf(line)),
+    (line) =>
+      !["suggested", "unanswered", "unneeded"].includes(dispositionOf(line)),
   );
-  if (!settled && !notes && !reordered)
+  if (!settled && !notes && !reordered && sided("") === stated.length)
     return "Nothing on this board has been answered or noted yet.";
 
   const decisions = lines.filter(({ response }) => response !== "follow-up");
   const followUps = lines.filter(({ response }) => response === "follow-up");
   const counts = tally(decisions);
   const said: string[] = [];
+
+  if (sided("") < stated.length) {
+    const parts = [
+      sided("agree") && `${sided("agree")} agreed`,
+      sided("disagree") && `${sided("disagree")} disagreed`,
+      sided("") && `${sided("")} left open`,
+    ].filter(Boolean);
+    said.push(`${plural(stated.length, "principle")} — ${parts.join(", ")}`);
+  }
 
   if (decisions.length) {
     const parts = [
@@ -281,6 +401,7 @@ export function summarise(
       counts.answered && `${counts.answered} answered`,
       counts.suggested + counts.unanswered &&
         `${counts.suggested + counts.unanswered} still unmarked`,
+      counts.unneeded && `${counts.unneeded} not needed`,
     ].filter(Boolean);
     said.push(`${plural(decisions.length, "decision")} — ${parts.join(", ")}`);
   }

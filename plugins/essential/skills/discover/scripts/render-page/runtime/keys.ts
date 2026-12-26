@@ -1,8 +1,7 @@
 import { isFolded, reveal } from "./fold.ts";
+import { OPTION_KEYS } from "./option-key.ts";
+import { questionOf } from "./question-of.ts";
 import { isInDialog, isTyping } from "./selection.ts";
-
-/** how far along the alphabet an option's key can be labelled. */
-const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 
 /** the question kinds whose options a key can choose. */
 const KEYED = ["choice", "checklist", "scale"];
@@ -32,43 +31,52 @@ function keysOf(field: HTMLElement): string[] {
   const scale = field.dataset.questionKind === "scale";
 
   return [...Array(count).keys()].map((index) =>
-    scale ? `${index + 1}` : (LETTERS[index] ?? ""),
+    scale ? `${index + 1}` : (OPTION_KEYS[index] ?? ""),
   );
 }
 
+/** what scrolls sideways, where an arrow key already moves the reader along. */
+const SCROLLERS =
+  ".diagram-frame, .svg-frame, .image-drawing, .mermaid-canvas, .table-wrap, .code, .tree, .math-display";
+
+/** the inputs a reader presses rather than types into. */
+const PRESSED = new Set<unknown>(["radio", "checkbox"]);
+
 /**
- * draws the letter that chooses each option.
- *
- * the badge is added by the runtime rather than by the renderer because the
- * shortcut it advertises only exists while the runtime is running: a page
- * opened with scripting off would otherwise promise a key that does nothing.
- * @param field the question to label
+ * tells whether a keystroke landed on a control that is pressed, not typed into
+ * @param target what the event reached
+ * @returns whether a letter means nothing to it
  */
-function labelOptions(field: HTMLElement): void {
-  // a scale needs no badge: the digit that picks a point is the point's label
-  if (field.dataset.questionKind === "scale") return;
-
-  const keys = keysOf(field);
-  for (const [index, control] of optionsOf(field).entries()) {
-    const key = keys[index];
-    if (!key) return;
-
-    const badge = document.createElement("span");
-    badge.className = "option-key";
-    badge.setAttribute("aria-hidden", "true");
-    badge.textContent = key;
-    control.after(badge);
-  }
+function isPressed(target: EventTarget | null): boolean {
+  return PRESSED.has((target as Partial<HTMLInputElement> | null)?.type);
 }
 
 /**
- * moves between questions with the arrow keys, and answers the current one
- * with a letter.
+ * reads which way a key moves through the board.
  *
- * "current" is wherever the reader last was — the question they arrowed to, or
- * the one holding focus. Without that anchor a letter key would have to guess
- * which question it meant, and a board with eight questions would answer the
- * wrong one seven times out of eight.
+ * the letters move from anywhere. The arrows stand aside on a control or a
+ * scrolling region, where they already mean something the reader expects.
+ * @param event the keystroke
+ * @returns 1 onwards, -1 back, 0 for any other key
+ */
+function stepOf(event: KeyboardEvent): number {
+  const key = event.key.toLowerCase();
+  if (key === "j") return 1;
+  if (key === "k") return -1;
+  const target = event.target as Partial<HTMLElement> | null;
+  if (isPressed(event.target) || target?.closest?.(SCROLLERS)) return 0;
+
+  return key === "arrowright" ? 1 : key === "arrowleft" ? -1 : 0;
+}
+
+/**
+ * moves between questions with J and K or the arrow keys, and answers the one
+ * holding focus with the key its option wears.
+ *
+ * moving starts from wherever the reader last was. Answering needs more than
+ * that: a letter acts only while focus is inside the question, because one
+ * reached from memory could belong to a card the reader has scrolled away from
+ * or shut, and would change an answer they cannot see.
  * @param fields every question on the page, in document order
  */
 export function installKeys(fields: HTMLElement[]): void {
@@ -78,7 +86,6 @@ export function installKeys(fields: HTMLElement[]): void {
     // a fieldset takes no focus of its own, and the reader has to land
     // somewhere for the next letter key to have a subject
     field.tabIndex = -1;
-    labelOptions(field);
   }
 
   let current = -1;
@@ -88,25 +95,39 @@ export function installKeys(fields: HTMLElement[]): void {
    * @param index which question to move to
    */
   const go = (index: number): void => {
-    current = Math.max(0, Math.min(fields.length - 1, index));
-    const field = fields[current];
+    const field = fields[index];
     if (!field) return;
+    current = index;
 
     // focus and scroll on a question inside a closed disclosure do nothing the
     // reader can see, and the next letter key would then answer a card that is
     // not on screen
     reveal(field);
-    field.focus();
-    field.scrollIntoView({ block: "center", behavior: "smooth" });
+    field.focus({ preventScroll: true });
+    // from the card's own top, because a card taller than the window centred in
+    // it would open on the middle of its answers
+    (field.closest("[data-ask]") ?? field).scrollIntoView({ block: "start" });
+  };
+
+  /**
+   * moves on past every question an earlier answer has made unnecessary
+   * @param step which way to move
+   */
+  const move = (step: number): void => {
+    let index = current + step;
+    while (
+      fields[index]?.closest<HTMLElement>("[data-ask]")?.dataset.status ===
+      "unneeded"
+    )
+      index += step;
+    go(index);
   };
 
   // the reader clicking or tabbing into a question is the same statement of
   // where they are as arrowing to it, and treating it otherwise would make the
   // letter keys answer whichever question they last arrowed past
   document.addEventListener("focusin", (event) => {
-    const field = (event.target as HTMLElement | null)?.closest?.<HTMLElement>(
-      "[data-question]",
-    );
+    const field = questionOf(event.target);
     const index = field ? fields.indexOf(field) : -1;
     if (index >= 0) current = index;
   });
@@ -119,23 +140,22 @@ export function installKeys(fields: HTMLElement[]): void {
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
-      isTyping(event.target) ||
+      (isTyping(event.target) && !isPressed(event.target)) ||
       isInDialog(event.target)
     )
       return;
 
-    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    const step = stepOf(event);
+    if (step) {
       event.preventDefault();
-      go(current + (event.key === "ArrowRight" ? 1 : -1));
+      move(step);
 
       return;
     }
 
-    const field = fields[current];
-    // "current" outlives the fold: the reader can arrow to a question and then
-    // close the disclosure around it, and a letter pressed now would answer a
-    // card they cannot see
-    if (!field || isFolded(field)) return;
+    const field = questionOf(event.target);
+    // focus can sit inside a card whose fold has just been shut around it
+    if (!field || !fields.includes(field) || isFolded(field)) return;
 
     if (event.key === "a" || event.key === "A") {
       const approve = field.querySelector<HTMLElement>('[data-verdict="approve"]');
