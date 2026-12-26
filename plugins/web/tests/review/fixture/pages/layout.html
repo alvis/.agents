@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"{{flags}}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{title}}</title>
+    <meta name="description" content="{{description}}" />
+    <link rel="icon" href="/assets/mark.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/assets/site.css" />
+    <script src="/assets/site.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="shell header-row">
+        <a class="brand" href="/" aria-label="Cairnfile home">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <ellipse cx="16" cy="25" rx="11" ry="4.5" />
+            <ellipse cx="16" cy="16.5" rx="8" ry="3.8" />
+            <ellipse cx="16" cy="9" rx="5" ry="3" />
+          </svg>
+          <span class="brand-name">Cairnfile</span>
+        </a>
+        <nav class="site-nav" aria-label="Primary">
+          <ul class="nav-list">{{nav}}</ul>
+        </nav>
+        {{headerAction}}
+      </div>
+    </header>
+    <main id="main" tabindex="-1">{{main}}</main>
+    <footer class="site-footer">
+      <div class="shell footer-row">
+        <p class="footer-note">Trial workspaces live in this browser. Sign-up details never leave it.</p>
+        <ul class="footer-links">
+          <li><a href="/docs/quickstart">Quickstart</a></li>
+          <li><a href="/docs/config">Configuration</a></li>
+          <li><a href="/signup">Start free trial</a></li>
+        </ul>
+      </div>
+    </footer>
+  </body>
+</html>

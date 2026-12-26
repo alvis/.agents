@@ -1,0 +1,87 @@
+<div class="shell signup">
+  <div class="signup-intro">
+    <h1 class="doc-title" data-signup-title>Start your 14-day trial</h1>
+    <p class="lede" data-signup-lede>Two short steps. The workspace keeps your team’s setup and writes the <code>cairn.toml</code> for your repository. It stays in this browser; nothing you enter here is sent anywhere.</p>
+    <ol class="progress" aria-label="Signup progress">
+      <li class="progress-step" data-progress="team" aria-current="step"><span class="progress-index">1</span> Your team</li>
+      <li class="progress-step" data-progress="account"><span class="progress-index">2</span> Your account</li>
+    </ol>
+  </div>
+
+  <div class="signup-panel">
+    <div class="form-alert" role="alert" data-form-alert hidden></div>
+
+    <form class="form-card" data-step="team" novalidate>
+      <h2 class="form-title" tabindex="-1">Your team</h2>
+      <div class="field" data-field>
+        <label class="field-label" for="team-name">Team name</label>
+        <p class="field-hint" id="team-name-hint">Shown on your workspace, 2 to 40 characters.</p>
+        <input class="input" id="team-name" name="teamName" type="text" autocomplete="organization" required minlength="2" maxlength="40" aria-describedby="team-name-hint" />
+        <p class="field-error" id="team-name-error" hidden></p>
+      </div>
+      <div class="field" data-field>
+        <label class="field-label" for="team-repo">Main repository</label>
+        <p class="field-hint" id="team-repo-hint">Where your release checklist lives, like github.com/acme/api.</p>
+        <input class="input" id="team-repo" name="repository" type="text" inputmode="url" autocomplete="off" spellcheck="false" required aria-describedby="team-repo-hint" />
+        <p class="field-error" id="team-repo-error" hidden></p>
+      </div>
+      <div class="field" data-field>
+        <label class="field-label" for="team-size">Team size</label>
+        <select class="input select" id="team-size" name="teamSize" required>
+          <option value="">Choose a size</option>
+          <option value="1">Just me</option>
+          <option value="2-10">2 to 10 people</option>
+          <option value="11-50">11 to 50 people</option>
+          <option value="51+">More than 50</option>
+        </select>
+        <p class="field-error" id="team-size-error" hidden></p>
+      </div>
+      <div class="form-actions">{{signupContinue}}</div>
+    </form>
+
+    <form class="form-card" data-step="account" novalidate hidden>
+      <h2 class="form-title" tabindex="-1">Your account</h2>
+      <div class="field" data-field>
+        <label class="field-label" for="account-name">Full name</label>
+        <input class="input" id="account-name" name="fullName" type="text" autocomplete="name" required />
+        <p class="field-error" id="account-name-error" hidden></p>
+      </div>
+      <div class="field" data-field>
+        <label class="field-label" for="account-email">Work email</label>
+        <p class="field-hint" id="account-email-hint">Shown on your workspace. We do not send email.</p>
+        <input class="input" id="account-email" name="email" type="email" autocomplete="email" required aria-describedby="account-email-hint" />
+        <p class="field-error" id="account-email-error" hidden></p>
+      </div>
+      <div class="field" data-field>
+        <label class="field-label" for="account-password">Password</label>
+        <p class="field-hint" id="account-password-hint">At least 10 characters. It is never stored, so a reload clears it.</p>
+        <input class="input" id="account-password" name="password" type="password" autocomplete="new-password" required minlength="10" aria-describedby="account-password-hint" />
+        <p class="field-error" id="account-password-error" hidden></p>
+      </div>
+      <div class="field field-check" data-field>
+        <input class="checkbox" id="account-terms" name="terms" type="checkbox" required />
+        <label class="check-label" for="account-terms">I accept the trial terms: 14 days, then the workspace is deleted. The check script keeps working.</label>
+        <p class="field-error" id="account-terms-error" hidden></p>
+      </div>
+      <div class="form-actions">
+        <button class="button button-secondary" type="button" data-step-back>Back</button>
+        <button class="button button-primary" type="submit">Start free trial</button>
+      </div>
+    </form>
+
+    <section class="form-card" data-step="done" hidden>
+      <h2 class="form-title" tabindex="-1" data-done-title>Your workspace is ready</h2>
+      <p data-done-summary></p>
+      <p>To check <strong data-done-repository></strong>, save this as <code>cairn.toml</code> in the root of that repository. Change <code>RELEASE.md</code> if your checklist has another name.</p>
+      <div class="code-block">
+        <pre><code data-done-config></code></pre>
+        <button class="copy-button" type="button" aria-label="Copy cairn.toml">Copy</button>
+      </div>
+      <p>Then save the check script beside it and run it.</p>
+      <div class="form-actions">
+        <button class="button button-secondary" type="button" data-done-edit>Change details</button>
+        <a class="button button-primary" href="/docs/quickstart#step-4">Get the check script</a>
+      </div>
+    </section>
+  </div>
+</div>

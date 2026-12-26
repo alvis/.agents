@@ -1,0 +1,11 @@
+<div class="shell doc">
+  <h1 class="doc-title">Search the docs</h1>
+  <form class="search-form" action="/search" method="get" role="search">
+    <label class="field-label" for="search-q">Search for a page or term</label>
+    <div class="search-row">
+      <input class="input" id="search-q" name="q" type="search" value="{{query}}" autocomplete="off" {{searchFocus}} />
+      <button class="button button-primary" type="submit">Search</button>
+    </div>
+  </form>
+  <div class="search-results">{{results}}</div>
+</div>
