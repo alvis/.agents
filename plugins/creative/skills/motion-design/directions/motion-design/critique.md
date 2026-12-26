@@ -35,7 +35,7 @@ Score each dimension the gate covers from 1 to 10. Every covered dimension must 
 | Brand and style accuracy | Real logo, screens, colours, and fonts; the palette, type, and banned looks follow the style sheet | every gate |
 | Motion quality | Everything springs with mass, nothing slides on a linear or default curve, no dead frames | rig, full pass, animatic, polish, final |
 | Variety | The change and payoff cadence the [storyboard template](templates/storyboard.md) sets holds in every scene | full pass, animatic, final |
-| Sound sync | Every hit lands within the [music](directions/motion-design/music.md) tolerance of its measured beat; sound effects sit on visible actions | polish, final |
+| Sound sync | Every hit lands within the `creative:music` tolerance of its measured beat; sound effects sit on visible actions | polish, final |
 | Polish | Transitions carry a short blur, scaled text stays crisp, edges do not shimmer | polish, final |
 
 The rig gate scores its reference scene; every other gate scores the whole film.

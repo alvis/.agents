@@ -60,7 +60,7 @@ R4, R6, R8, R9 and R10. Choose the job and apply the shelf rules, duration table
 - Use when: a simple, repeatable proposition that gains from a sung phrase. Default 15 or 30 s.
 - Ingredients: one short lyrical thought; a repeatable hook; a visible development; room for proof or comprehension; a clear finish.
 - Method: write the plain message first and strip words that only praise the brand → turn it into a question and answer, contrast or short refrain on natural speech stresses → give the picture the situation and consequence while the lyric carries attitude → leave a wordless passage wherever viewers must inspect a demonstration → reprise the hook over the changed state and tie it to the brand.
-- Timing: for 15 s on an optional 96 BPM grid (one 4/4 bar is 2.5 s, so sections land on bars), 0–5 s setup phrase; 5–7.5 s wordless action; 7.5–12.5 s answer; 12.5–15 s musical identity and hold. Fit lyrics to the grid with [music](directions/motion-design/music.md).
+- Timing: for 15 s on an optional 96 BPM grid (one 4/4 bar is 2.5 s, so sections land on bars), 0–5 s setup phrase; 5–7.5 s wordless action; 7.5–12.5 s answer; 12.5–15 s musical identity and hold. Fit lyrics to the grid with `creative:music`.
 - Variations: call and response, an accumulating list, a rhythmic spoken line or a short sung refrain.
 - Fix: if a feature list is forced into rhyme, keep one concrete image or useful promise and cut the rest.
 - Finish test: Can a listener remember the phrase and a viewer understand the actual offer?

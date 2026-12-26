@@ -8,7 +8,7 @@ Read from `directions/motion-design.md` step 8 for shots the storyboard marks `r
 
 <timing>
 - Set the Blender scene frame rate to the composition frame rate.
-- Derive each shot's frame range from the locked timing data object: `start = round(start_seconds × fps)`, `end = round(end_seconds × fps) − 1`. Its boundaries are measured from the accepted take in `directions/motion-design/music.md` step 6, so a plate rendered from them needs re-rendering only when the take is revised.
+- Derive each shot's frame range from the locked timing data object: `start = round(start_seconds × fps)`, `end = round(end_seconds × fps) − 1`. Its boundaries are measured from the accepted take ([music](directions/motion-design/music.md#brief-the-music)), so a plate rendered from them needs re-rendering only when the take is revised.
 </timing>
 
 ## Render

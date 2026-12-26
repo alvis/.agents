@@ -15,6 +15,6 @@ Turn a chosen V recipe into a treatment and animatic. The recipes and shelf rule
 - **Visual grammar**: identity anchors (proportions, location, materials, palette, light direction, camera language, transitions) go in the storyboard style sheet. At the final refrain change one meaningful property, such as who owns the motif or whether an empty space is filled; more particles is not development.
 - **Animatic**: placeholders timed to the locked take, signature recurring shot first. Check pacing, contrast, lyric readability, and ending; fix a weak treatment here, not with polish.
 - **Shot spec**: start composition, action, end composition, duration, continuity anchors, handles, and the phrase served. Render Blender or generated shots with handles so a cut can move without re-rendering.
-- **Lyrics and lip-sync**: lyric type can follow phrases with no singing face. Lock and [align](directions/motion-design/music/alignment.md) the vocal before mouth animation; a late lyric fix reopens those shots. Never stack dense text, a complex lyric, and a key action at once.
+- **Lyrics and lip-sync**: lyric type can follow phrases with no singing face. Lock and measure the vocal through `creative:music` before mouth animation; a late lyric fix reopens those shots. Never stack dense text, a complex lyric, and a key action at once.
 - **Review**: watch with sound, then silent for clutter; no rapid flashing as default excitement; cut any excerpt at a phrase arrival.
 </treatment>

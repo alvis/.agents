@@ -183,15 +183,4 @@ In [showreel](directions/motion-design/recipes/showreel.md).
 
 ## Song recipes (M)
 
-In [song-recipes](directions/motion-design/music/song-recipes.md).
-
-| Code | Recipe | Fits |
-| --- | --- | --- |
-| M1 | Motif, Variation, Changed Return | a character's development or recurring gestures |
-| M2 | Pattern, Anticipation, Comic Interruption | repeated attempts, overconfidence, comic reveal |
-| M3 | Pulse, Pressure, Decision, Release | chase, test, rescue, deadline, suspense |
-| M4 | Product Sound, Rhythm, Musical Identity | tactile product, process reel, sound-led identity |
-| M5 | Micro-Jingle: One Thought, One Hook | 10–30 s reel with one proposition |
-| M6 | Narrative Song with a Changed Refrain | musical short, a situation that changes meaning |
-| M7 | Teaching Song: Recall with Meaning | an accurate rule or sequence worth a sung refrain |
-| M8 | Narration Leads, Music Makes Room | explainers, documentary, instructions |
+M1–M8 are in the recipes of `creative:music`.

@@ -10,7 +10,7 @@ Read from `directions/motion-design/concept.md` when the chosen recipe is on thi
 - The hook can be a sound–image relationship the viewer wants to stay inside, not a question awaiting an answer. Name that relationship before designing shots.
 - Reward viewing now rather than promising a later event; never add artificial cliffhangers or jump scares to manufacture retention.
 - A shorter excerpt ends on a finished musical phrase or sensory action, never mid-gesture.
-- These entries own the visual form and its relation to the track; for songwriting, lyric timing, and scoring see [music](directions/motion-design/music.md). Use only music, lyrics, voices, and visuals with recorded rights ([track](directions/track.md)).
+- These entries own the visual form and its relation to the track; songwriting, lyric timing, and scoring belong to `creative:music`. Use only music, lyrics, voices, and visuals with recorded rights ([track](directions/track.md)).
 - Timings are starting allocations measured in the track's sections.
 </attention>
 

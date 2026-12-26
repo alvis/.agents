@@ -8,7 +8,7 @@ Read from `directions/motion-design.md` steps 7, 8, and 10, once `SPEC.md` and `
 
 <rules>
 - Every frame is a pure function of time. HyperFrames enforces a single paused, seekable timeline; keep it that way: no wall-clock reads, no `Math.random` or other unseeded randomness, no timers, no CSS transitions or animations, no state carried between frames. Seek-safety is what lets snapshots, parallel builders, draft renders, and a later take revision work.
-- Time everything from the timing data object locked in `directions/motion-design/music.md` step 6, never from hand-typed seconds. It holds the tempo, bar length, and every sync point's measured time, and the scenes import it, so a revised take moves the cut by editing one table.
+- Time everything from the timing data object locked at the music gate ([music](directions/motion-design/music.md#brief-the-music)), never from hand-typed seconds. It holds the tempo, bar length, and every sync point's measured time, and the scenes import it, so a revised take moves the cut by editing one table.
 - Follow the style sheet in the storyboard for palette, type, springs, and banned looks; a scene that needs a new colour or easing adds it to the style sheet first.
 - Use only the real assets `creative:research` captured or the user supplied; a product screen is cropped and animated from its capture, never redrawn from imagination.
 - Reuse components and functions as much as possible. The hero, recurring props, transitions, and motion functions each live once in shared components or helpers that every scene imports, with per-scene differences passed as parameters; before writing a second copy of anything, extract it into the shared files. Reuse keeps one grammar across scenes and lets one fix land everywhere.
@@ -80,7 +80,7 @@ Run after the user confirms the animatic, so polish spends effort only on approv
 
 - Tune each element to its spring preset.
 - Give each transition a short blur, and turn on HyperFrames' render-time motion blur for fast movers where the chosen renderer supports it, as its [motion reference](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/motion.md) describes.
-- Place sound effects (clicks, whooshes, hits) on the visible actions and their beats through [`media-use`](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/SKILL.md), and mix them under the music to the targets in [refine](directions/motion-design/music/refine.md).
+- Place sound effects (clicks, whooshes, hits) on the visible actions and their beats through [`media-use`](https://github.com/heygen-com/hyperframes/blob/main/skills/media-use/SKILL.md), and mix them under the music to the loudness targets of `creative:music`.
 - For a looping piece, make the state at `t = duration` equal the state at `t = 0`, so the frame after the last one is the first. A last frame equal to the first shows that image twice at the seam, which reads as a stutter.
 - Run `npx hyperframes check`, then the critique loop for the polish gate.
 </polish>
