@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SessionStart ALLAGENT --enroll"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" SubagentStart ALLAGENT --enroll"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}/scripts/plugin-root\" essential --exec scripts/domain-context.ts \"${PLUGIN_ROOT:-$CLAUDE_PLUGIN_ROOT}\" UserPromptSubmit ALLAGENT --enroll"
+          }
+        ]
+      }
+    ]
+  }
+}

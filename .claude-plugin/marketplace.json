@@ -57,6 +57,12 @@
       "category": "productivity"
     },
     {
+      "name": "marketing",
+      "source": "./plugins/marketing",
+      "description": "Product marketing: launches sized to the news, positioning and messaging, channels, launch copy, go/no-go checks, launch-day order, and results measured against a baseline",
+      "category": "productivity"
+    },
+    {
       "name": "maths",
       "source": "./plugins/maths",
       "description": "Experimental research-grade mathematics: conjecture, derivation, computation, inference, and verification, each result recorded in a checked claim ledger",

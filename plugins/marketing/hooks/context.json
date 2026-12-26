@@ -1,0 +1,17 @@
+{
+  "request_patterns": [
+    "(?:^|\\s)/?marketing:[a-z]",
+    "\\b(?:go[- ]to[- ]market|gtm (?:plan|strategy|motion|launch)|product hunt|show hn|product marketing)\\b",
+    "\\b(?:(?:product|feature|public|beta|startup|soft) (?:re)?launch(?:es)?|(?:re)?launch (?:plans?|strateg(?:y|ies)|weeks?|day|dates?|announcements?|posts?|emails?|copy|calendar|campaigns?|messag(?:e|ing)|checklists?|video|party|partners?))\\b",
+    "\\b(?:product positioning|positioning statements?|value propositions?|messaging (?:framework|house))\\b",
+    "(?:^|\\n)(?![^\\n]*\\b(?:locally|localhost|browser|chrome|simulator|emulator|debugger|terminal|subagents?|agents?|process|thread|server|script|cli|screenshots?|docker|container|instance|cluster|job|modal|dialog)\\b)[^\\n]*\\b(?:re)?launch(?:ing|ed)?\\s+(?:our|my|the|this|a)\\s+(?:[\\w-]+\\s+){0,4}(?:products?|features?|startup|saas|beta|pricing|price|plans?|integration|marketplace|newsletter|course|book|(?:app|site|website|tool|platform|service)\\b(?=[^\\n]*\\b(?:next|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|to (?:the )?(?:public|market|customers|users|world)|publicly|customers|audience)\\b))",
+    "(?:^|\\n)(?![^\\n]*\\b(?:screen reader|aria|console|websocket|channel|event bus|leader)\\b)[^\\n]*\\bannounc(?:e|ing)\\s+(?:(?:our|my|the|this|a)\\s+)?(?:[\\w-]+\\s+){0,4}(?:products?|features?|release|beta|pricing|price (?:change|increase)|integration|startup)\\b",
+    "\\b(?:why|how) (?:did|was|has|is) (?:our|my|the) (?:[\\w-]+\\s+){0,3}launch\\b|\\blaunch(?:ed)?\\b[^.!?\\n]*\\b(?:flopped|fell flat|crickets|no(?:body| one) (?:came|signed up|noticed|cared)|sign-?ups)\\b"
+  ],
+  "tool_patterns": [
+    "\\bmarketing:launch\\b"
+  ],
+  "agent_patterns": [
+    "\\bmarketing\\b"
+  ]
+}

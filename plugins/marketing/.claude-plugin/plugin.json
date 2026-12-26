@@ -1,0 +1,7 @@
+{
+  "name": "marketing",
+  "author": {"name": "Alvis"},
+  "dependencies": ["essential"],
+  "description": "Product marketing: launches sized to the news, positioning and messaging, channels, launch copy, go/no-go checks, launch-day order, and results measured against a baseline",
+  "version": "1.0.0"
+}
