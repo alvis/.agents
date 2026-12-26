@@ -49,8 +49,11 @@ const STATING = [
   "[data-stance-reason]",
 ];
 
+/** the hooks the index is repainted through. */
+const INDEXING = ["[data-spine-glyph]", "[data-spine-state]", "[data-triage-count]"];
+
 /** the hooks a part of the page owes, and only a board that has the part. */
-const SCOPED = [...DECIDING, ...CARRYING, ...STATING];
+const SCOPED = [...DECIDING, ...CARRYING, ...STATING, ...INDEXING];
 
 /**
  * every hook the drawer's reply half is drawn from, present together or absent
@@ -118,7 +121,7 @@ const ASKING = markup([
   { type: "decision", id: "d", ref: "D1", label: "L", ask: "A?", undo: { how: "easy", why: "One flag turns it off." } },
 ] as Block[]);
 
-/** a board that states a principle. */
+/** a board that states a principle, and asks enough that an index takes the drawer's place. */
 const STATED = markup(
   ["C1", "C2", "C3", "C4", "C5"].map((ref) => ({
     type: "choice",
@@ -169,8 +172,8 @@ describe("the hooks the runtime demands", () => {
     expect(missing).toStrictEqual([]);
   });
 
-  it("should give a principle the parts it is repainted through", () => {
-    const missing = STATING.filter((selector) => !carries(STATED, selector));
+  it("should give a principle and the index the parts they are repainted through", () => {
+    const missing = [...STATING, ...INDEXING].filter((selector) => !carries(STATED, selector));
 
     expect(missing).toStrictEqual([]);
   });

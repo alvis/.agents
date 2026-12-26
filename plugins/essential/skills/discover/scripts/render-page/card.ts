@@ -114,11 +114,23 @@ function drawReasons(block: Based, path: string, basis: CheckedBasis): string {
 /**
  * draws the controls at a card's foot.
  *
- * the buttons ship hidden because only the runtime makes them do anything.
+ * the buttons ship hidden because only the runtime makes them do anything; the
+ * link to the next question works without it.
+ * @param block the question
+ * @param page what the card is drawn into
  * @returns the foot as HTML
  */
-function drawFoot(): string {
-  return `<div class="ask-foot" data-live><div><button type="button" class="btn quiet" data-ask-note hidden>Add a note</button><button type="button" class="btn quiet" data-ask-clear hidden>Leave open</button></div></div>`;
+function drawFoot(block: Question, page: PageContext): string {
+  const order = [...page.asked.questions.values()];
+  const next = order[order.findIndex((held) => held.block === block) + 1]?.block;
+  const link =
+    page.asked.indexed && next
+      ? `<a class="btn" data-ask-next href="#qs-${escapeHtml(next.id)}">Next open: ${escapeHtml(`${next.ref} ${next.label}`)}</a>`
+      : page.asked.indexed
+        ? '<a class="btn" data-ask-next hidden></a>'
+        : "";
+
+  return `<div class="ask-foot" data-live><div><button type="button" class="btn quiet" data-ask-note hidden>Add a note</button><button type="button" class="btn quiet" data-ask-clear hidden>Leave open</button></div>${link}</div>`;
 }
 
 /**
@@ -137,8 +149,11 @@ function dependencyAttributes({ dependency, after }: CheckedBasis): string {
 /**
  * draws one question as a card that shuts down to a row.
  *
- * every kind opens here, so the identity the store and the reply both read is
- * written once.
+ * every kind opens here, so the identity the store, the index, the map and the
+ * reply all read is written once. On a board drawn beside an index the cards
+ * share a name, which is what makes the browser keep one open at a time; on a
+ * smaller board there is nothing to lose one's place among, so all of them
+ * open and none shuts another.
  * @param parts what the card is drawn from
  * @returns the card as HTML
  */
@@ -164,9 +179,11 @@ export function renderCard(parts: CardParts): string {
     based.case === undefined
       ? ""
       : `<p class="ask-case">${renderInline(based.case, `${path}.case`)}</p>`;
+  const first = page.asked.questions.keys().next().value === id;
+  const { indexed } = page.asked;
 
   return (
-    `<details class="ask" id="qc-${safeId}" data-ask="${safeId}" data-status="${dispositionOf(freshLine(block, path))}" open>` +
+    `<details class="ask" id="qc-${safeId}" data-ask="${safeId}" data-status="${dispositionOf(freshLine(block, path))}"${indexed ? ' name="asks"' : ""}${!indexed || first ? " open" : ""}>` +
     drawRow(block, path, basis) +
     // `tabindex` makes the card the target of every link to the question: a
     // fragment lands on an element the browser can focus, so the jump moves
@@ -181,7 +198,7 @@ export function renderCard(parts: CardParts): string {
     ` data-question-mark="${freshLine(block, path).mark}"${dependencyAttributes(basis)}>` +
     `${heading}${state}${drawDependency(basis)}${controls}` +
     drawReasons(based, path, basis) +
-    `${drawFoot()}</${tag}></details>`
+    `${drawFoot(block, page)}</${tag}></details>`
   );
 }
 

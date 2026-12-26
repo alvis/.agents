@@ -11,6 +11,7 @@ import { SCHEME_ICONS } from "./scheme.ts";
 import { renderSection } from "./section.ts";
 import { renderBoardSet } from "./set.ts";
 import { renderSources } from "./source.ts";
+import { renderSpine, renderTriage } from "./spine.ts";
 import { renderTheme } from "./theme.ts";
 import { PAGE_KINDS } from "./types/page.ts";
 import {
@@ -35,7 +36,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   requireObject<PageData>(data, "page");
   requireOneOf(data.kind, PAGE_KINDS, "kind");
   const title = requireString(data.title, "title");
-  const action = requireString(data.action, "action");
+  requireString(data.action, "action");
   requireObject<PageData["masthead"]>(data.masthead, "masthead");
   // one page-wide set per kind: a duplicate id is refused wherever the second
   // one sits, and a section may still share an authored name with a question
@@ -78,20 +79,10 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   // they are finished with this one, so they read as a footer rather than as
   // the first thing between the reader and the sections they came for
   const boardSet = renderBoardSet(assets.set, id);
-  // the chip strip is painted by the runtime, because a chip's colour is the
-  // answer behind it; the renderer ships the rail it paints into
-  const chips = asks
-    ? '<div class="chip-strip" data-chip-strip role="group" aria-label="Question status"></div>'
-    : "";
-  const counters = asks
-    ? `<span class="drawer-count" id="drawer-count" data-unanswered-count aria-live="polite">${asks} unanswered</span>
-<button type="button" class="reply-show" data-reply-open hidden>Show reply</button>
-<button type="button" class="copy" data-copy><span class="sr-only">Copy prompt for LLM coder</span>${COPY_ICONS}<span class="copy-state" data-copy-status role="status"></span></button>`
-    : "";
+  const chrome = asked.indexed
+    ? renderSpine(data, boardSet)
+    : renderDrawer(data, asks, boardSet);
   const reply = asks ? replyDialog(data) : "";
-  const nav = data.sections
-    .map((section, index) => renderNavLink(section, index, Boolean(asks)))
-    .join("");
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -107,35 +98,20 @@ ${assets.css}${theme && `\n${theme}`}
 ${assets.boot}
 </script>
 </head>
-<body data-page-id="${escapeHtml(id)}" data-kind="${escapeHtml(data.kind)}">
+<body data-page-id="${escapeHtml(id)}" data-kind="${escapeHtml(data.kind)}" data-layout="${asked.indexed ? "index" : "column"}">
+${asked.indexed ? chrome : ""}
 <main class="page">
 <header class="masthead">
 <p class="eyebrow">${escapeHtml(requireString(data.masthead.eyebrow, "masthead.eyebrow"))}</p>
 <h1>${escapeHtml(requireString(data.masthead.headline, "masthead.headline"))}</h1>
 <p class="lede">${escapeHtml(requireString(data.masthead.lede, "masthead.lede"))}</p>
 ${data.masthead.meta === undefined ? "" : renderMetrics(data.masthead.meta, "masthead.meta")}
+${asked.indexed ? renderTriage(data) : ""}
 </header>
 ${sections}
 ${sources}
 </main>
-<div class="drawer" data-drawer>
-<div class="drawer-bar" data-drawer-bar>
-<span class="drawer-action">${escapeHtml(action)}</span>${chips}
-<div class="drawer-controls">${counters}
-<button type="button" class="scheme" data-scheme-toggle data-scheme="auto">${SCHEME_ICONS}<span class="sr-only">Colour scheme: <span data-scheme-state>Auto</span></span></button>
-<button type="button" class="drawer-toggle" data-drawer-toggle aria-expanded="false" aria-controls="drawer-panel"${asks ? ' aria-describedby="drawer-count"' : ""}><span class="sr-only">${escapeHtml(action)}: </span><span class="drawer-hint" data-drawer-hint>Expand</span></button>
-</div>
-</div>
-<div class="drawer-panel" id="drawer-panel" inert aria-hidden="true">
-<div class="drawer-sheet">
-<div class="drawer-grid">
-<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3>${nav}</nav>
-<div><h3>Decisions</h3><ul class="summaries" data-summaries></ul><button type="button" class="approve-rest" data-approve-rest hidden>Approve the unmarked questions</button></div>
-<div class="drawer-notes"><h3>Notes <span class="note-count" data-note-count>0 notes</span></h3><ul class="note-list" data-notes></ul><button type="button" class="note-clear" data-note-clear hidden>Clear all notes</button></div>
-</div>${boardSet}
-</div>
-</div>
-</div>
+${asked.indexed ? "" : chrome}
 <dialog class="note-dialog" data-note-dialog aria-labelledby="note-dialog-title">
 <form method="dialog" class="note-form" data-note-form>
 <h3 id="note-dialog-title" data-note-title>Note</h3>
@@ -159,6 +135,49 @@ ${assets.runtime}
 }
 
 /**
+ * draws the drawer a board without an index keeps its controls in.
+ * @param data the parsed presentation data
+ * @param asks how many questions the board asks
+ * @param boardSet the run's other boards, already drawn
+ * @returns the drawer as HTML
+ */
+function renderDrawer(data: PageData, asks: number, boardSet: string): string {
+  const action = escapeHtml(data.action);
+  // the chip strip is painted by the runtime, because a chip's colour is the
+  // answer behind it; the renderer ships the rail it paints into
+  const chips = asks
+    ? '<div class="chip-strip" data-chip-strip role="group" aria-label="Question status"></div>'
+    : "";
+  const counters = asks
+    ? `<span class="drawer-count" id="drawer-count" data-unanswered-count aria-live="polite">${asks} unanswered</span>
+<button type="button" class="reply-show" data-reply-open hidden>See reply</button>
+<button type="button" class="btn primary copy" data-copy>${COPY_ICONS}<span>Copy prompt<span class="sr-only"> for LLM coder</span></span><span class="copy-state" data-copy-status role="status"></span></button>`
+    : "";
+  const nav = data.sections
+    .map((section, index) => renderNavLink(section, index, Boolean(asks)))
+    .join("");
+
+  return `<div class="drawer" data-drawer>
+<div class="drawer-bar" data-drawer-bar>
+<span class="drawer-action">${action}</span>${chips}
+<div class="drawer-controls">${counters}
+<button type="button" class="scheme" data-scheme-toggle data-scheme="auto">${SCHEME_ICONS}<span class="sr-only">Colour scheme: <span data-scheme-state>Auto</span></span></button>
+<button type="button" class="drawer-toggle" data-drawer-toggle aria-expanded="false" aria-controls="drawer-panel"${asks ? ' aria-describedby="drawer-count"' : ""}><span class="sr-only">${action}: </span><span class="drawer-hint" data-drawer-hint>Expand</span></button>
+</div>
+</div>
+<div class="drawer-panel" id="drawer-panel" inert aria-hidden="true">
+<div class="drawer-sheet">
+<div class="drawer-grid">
+<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3>${nav}</nav>
+<div><h3>Decisions</h3><ul class="summaries" data-summaries></ul><button type="button" class="approve-rest" data-approve-rest hidden>Approve the unmarked questions</button></div>
+<div class="drawer-notes"><h3>Notes <span class="note-count" data-note-count>0 notes</span></h3><ul class="note-list" data-notes></ul><button type="button" class="note-clear" data-note-clear hidden>Clear all notes</button></div>
+</div>${boardSet}
+</div>
+</div>
+</div>`;
+}
+
+/**
  * draws one section's link in the drawer's navigation.
  *
  * on a board that asks something the link also says where its section stands,
@@ -174,7 +193,7 @@ ${assets.runtime}
 function renderNavLink(section: Section, index: number, asked: boolean): string {
   const id = escapeHtml(section.id);
   const label = escapeHtml(section.label);
-  if (!asked) return `<a href="#s-${id}">${label}</a>`;
+  if (!asked) return `<a data-section-link href="#s-${id}">${label}</a>`;
 
   const { state, tally } = sectionState(
     asksIn(section.blocks, `sections[${index}].blocks`).map(
@@ -182,7 +201,7 @@ function renderNavLink(section: Section, index: number, asked: boolean): string 
     ),
   );
 
-  return `<a href="#s-${id}" data-nav-section="${id}" data-nav-state="${state}">${label} <span class="nav-tally">${tally}</span></a>`;
+  return `<a data-section-link href="#s-${id}" data-nav-section="${id}" data-nav-state="${state}">${label} <span class="nav-tally">${tally}</span></a>`;
 }
 
 /**

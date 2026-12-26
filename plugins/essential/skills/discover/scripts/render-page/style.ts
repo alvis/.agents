@@ -11,6 +11,7 @@ import { REPLY_CSS } from "./style/reply.ts";
 import { RESET_CSS } from "./style/reset.ts";
 import { SPINE_CSS } from "./style/spine.ts";
 import { TOKEN_CSS } from "./style/token.ts";
+import { TOUCH_CSS } from "./style/touch.ts";
 
 /**
  * the stylesheet inlined into every generated page, in cascade order. The
@@ -31,4 +32,5 @@ export const PAGE_CSS = [
   NOTE_CSS,
   REPLY_CSS,
   ANNOTATION_CSS,
+  TOUCH_CSS,
 ].join("\n\n");

@@ -1668,7 +1668,7 @@ describe("the outline of a section", () => {
       }), "reply"),
     );
 
-    expect(html).toContain('<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3><a href="#s-s">S</a></nav>');
+    expect(html).toContain('<nav class="drawer-nav" aria-label="Sections"><h3>Sections</h3><a data-section-link href="#s-s">S</a></nav>');
   });
 });
 
@@ -1948,10 +1948,10 @@ describe("theming", () => {
 
     // the bar toggles the drawer on a bare click, so a control inside it that
     // is not a button would open the drawer every time it was pressed
-    expect(bar).toContain('<button type="button" class="copy" data-copy>');
+    expect(bar).toContain('<button type="button" class="btn primary copy" data-copy>');
   });
 
-  it("should copy from a glyph, and say the outcome in words", async () => {
+  it("should name what copying takes, and say the outcome in words", async () => {
     const html = render(await loadExample());
     const bar = html.slice(
       html.indexOf('<div class="drawer-bar"'),
@@ -1961,10 +1961,10 @@ describe("theming", () => {
       ...markupOf(html).matchAll(/<button\b[^>]*data-copy\b[^>]*>[\s\S]*?<\/button>/g),
     ];
 
-    // a glyph says nothing to a screen reader, so the name is real text
+    // the press the whole board leads to is found by its words, not by a glyph
     expect(copyControls).toHaveLength(1);
     expect(copyControls[0][0]).toContain(
-      '<span class="sr-only">Copy prompt for LLM coder</span>',
+      '<span>Copy prompt<span class="sr-only"> for LLM coder</span></span>',
     );
     for (const icon of ["copy", "done"]) expect(bar).toContain(`data-icon="${icon}"`);
 

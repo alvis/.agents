@@ -49,7 +49,7 @@ function drawer(ids: string[]): StubElement {
     new StubElement(
       "nav",
       { class: "drawer-nav" },
-      ids.map((id) => new StubElement("a", { href: `#${id}` })),
+      ids.map((id) => new StubElement("a", { "data-section-link": "", href: `#${id}` })),
     ),
   ]);
 }

@@ -10,7 +10,7 @@ import {
 } from "./answer.ts";
 import { attributeOf } from "./attribute.ts";
 import { installBulkApprove } from "./bulk.ts";
-import { installCards } from "./card.ts";
+import { installCards, installOpenAll, installPrint } from "./card.ts";
 import { installChips } from "./chips.ts";
 import { installCopy } from "./copy.ts";
 import { ruledOutBy } from "./depend.ts";
@@ -32,6 +32,7 @@ import { installStances } from "./principle.ts";
 import { installProbes } from "./probe.ts";
 import { installQuiz } from "./quiz.ts";
 import { installReplyDialog } from "./reply-dialog.ts";
+import { installIndex, installSpine } from "./spine.ts";
 import { installSectionSpy } from "./spy.ts";
 import { installTies } from "./tie.ts";
 import { loadState, safeStore, saveState } from "./store.ts";
@@ -62,7 +63,10 @@ export function start(): void {
   const pageId = body.dataset.pageId ?? "";
   const drawerRoot = document.querySelector<HTMLElement>("[data-drawer]")!;
   const store = safeStore();
-  const drawer = installDrawer(drawerRoot);
+  // a board of many questions is read beside an index, which takes the drawer's
+  // place and carries the same controls
+  const indexed = drawerRoot.dataset.spine !== undefined;
+  const drawer = (indexed ? installSpine : installDrawer)(drawerRoot);
   installScheme(
     drawerRoot.querySelector<HTMLElement>("[data-scheme-toggle]")!,
     document.documentElement,
@@ -88,7 +92,7 @@ export function start(): void {
   // nothing to copy and no chips. These queries return null there rather than
   // an empty control, so every use of them below is guarded by the same fact
   const targets = {
-    list: drawerRoot.querySelector<HTMLElement>("[data-summaries]")!,
+    list: drawerRoot.querySelector<HTMLElement>("[data-summaries]"),
     count: drawerRoot.querySelector<HTMLElement>("[data-unanswered-count]"),
     // the reply lives in its own dialog rather than in the drawer, so it is
     // found from the document
@@ -100,6 +104,7 @@ export function start(): void {
   // the heading chips and the drawer's section states, which the renderer drew
   // from the fresh dispositions and which this repaints from the same lines
   const paintOutline = fields.length ? installOutline(fields) : undefined;
+  const paintIndex = indexed ? installIndex(drawerRoot, fields) : undefined;
 
   const saved: SavedState = loadState(store, pageId);
   const touched = new Set(saved.touched);
@@ -183,6 +188,7 @@ export function start(): void {
     // from the same lines, so the two can never disagree about a question
     paintChips?.(lines);
     paintOutline?.(lines);
+    paintIndex?.(lines);
     paintCards?.(lines);
     // the offer has to shrink as the reader answers, or it keeps promising to
     // fill gaps that are no longer there
@@ -300,11 +306,13 @@ export function start(): void {
     passages: domPassages,
   });
   if (targets.reply) {
+    const showReply = drawerRoot.querySelector<HTMLElement>("[data-reply-open]")!;
     installReplyDialog(
       document.querySelector<HTMLDialogElement>("[data-reply-dialog]")!,
-      drawerRoot.querySelector<HTMLElement>("[data-reply-open]")!,
+      showReply,
     );
-    installCopy(drawerRoot.querySelector<HTMLElement>("[data-copy]")!, targets.reply);
+    for (const button of drawerRoot.querySelectorAll<HTMLElement>("[data-copy]"))
+      installCopy(button, targets.reply);
     paintCards = installCards({
       fields,
       accept: (field) => {
@@ -320,8 +328,15 @@ export function start(): void {
         markTouched(field);
       },
       refresh: () => refresh(true),
+      showReply: () => showReply.click(),
     });
   }
+  const openAll = drawerRoot.querySelector<HTMLElement>("[data-open-all]");
+  const cards = [...document.querySelectorAll<HTMLDetailsElement>("[data-ask]")];
+  if (openAll) installOpenAll(openAll, cards);
+  installPrint(cards);
+  // it answers every open recommendation, those a principle leaves to the
+  // reader included, which is why its label counts them
   repaintBulk = installBulkApprove(
     drawerRoot.querySelector<HTMLElement>("[data-approve-rest]")!,
     fields,

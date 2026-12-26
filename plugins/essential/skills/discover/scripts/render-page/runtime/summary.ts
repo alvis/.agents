@@ -8,8 +8,12 @@ import type { AnswerLine } from "./reply.ts";
 
 /** the elements the drawer keeps in step with the page's answers. */
 export interface SummaryTargets {
-  /** the list of one row per question */
-  list: HTMLElement;
+  /**
+   * the list of one row per question.
+   *
+   * absent beside an index, which already lists every question with its state.
+   */
+  list: HTMLElement | null;
   /**
    * the live region carrying the unanswered tally.
    *
@@ -43,7 +47,7 @@ export function paintSummary(
   probes: ProbeOrder[] = [],
   principles: PrincipleLine[] = [],
 ): void {
-  targets.list.replaceChildren(
+  targets.list?.replaceChildren(
     ...lines.map((line, index) => {
       const { ref, label, value, defaults } = line;
       // an untouched follow-up with a default is answered by that default,

@@ -1,9 +1,9 @@
 /**
- * marks the drawer's nav link for whichever section is being read
- * @param drawer the drawer root, which holds the nav
+ * marks the link to whichever section is being read
+ * @param drawer the drawer or the index, which holds a link to each section
  */
 export function installSectionSpy(drawer: HTMLElement): void {
-  const links = [...drawer.querySelectorAll<HTMLElement>(".drawer-nav a")];
+  const links = [...drawer.querySelectorAll<HTMLElement>("[data-section-link]")];
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {

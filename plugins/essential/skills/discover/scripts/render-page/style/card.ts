@@ -148,5 +148,10 @@ textarea::placeholder{color:var(--ui-faint); opacity:1}
   .tick-head{display:none}
   .tick-when{display:inline}
   .verdict{flex:1 1 100%}
+  .ask-foot .btn[data-ask-next]{width:100%; justify-content:center}
+}
+@media (prefers-reduced-motion:no-preference){
+  .ask[name][open] > .question{animation:ask-open .22s cubic-bezier(.16,1,.3,1)}
+  @keyframes ask-open{from{opacity:.4; transform:translateY(-4px)}}
 }
 `.trim();
