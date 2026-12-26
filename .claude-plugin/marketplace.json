@@ -53,7 +53,7 @@
     {
       "name": "creative",
       "source": "./plugins/creative",
-      "description": "Media and creative production lifecycle: motion-video creation, music, character animation, musical numbers, video storytelling, asset provenance, render manifests, and revision-bound review",
+      "description": "Media and creative production lifecycle: motion-video creation, video cutting, music, character animation, musical numbers, video storytelling, asset provenance, render manifests, and revision-bound review",
       "category": "productivity"
     },
     {

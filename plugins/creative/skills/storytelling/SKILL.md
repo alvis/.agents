@@ -17,7 +17,7 @@ Give a time-based piece a story viewers cannot stop watching. A video that holds
 <boundaries>
 - Use for: the story of a video, reel, short, ad, animation, explainer, music video treatment, or narrated script, whether drafting it from facts or diagnosing an existing script, storyboard, cut, or its audience numbers.
 - `creative:motion-design` `motion-design` loads this skill for its message, concepts, storyboard arc, catchphrases, and packaging, then builds the animation itself.
-- Do not use for: producing media, rendering, or editing footage (`creative:motion-design`); recording assets, renders, feedback, or approval (`creative:motion-design` `track` and `review`); long-form written prose, documentation, or UI copy.
+- Do not use for: producing media or rendering (`creative:motion-design`); editing footage (`creative:cutting`); recording assets, renders, feedback, or approval (`creative:motion-design` `track` and `review`); long-form written prose, documentation, or UI copy.
 
 <IMPORTANT>
 - Use only facts, credentials, results, and anecdotes the user supplied or can verify. A missing fact stays a question for the user; never invent a credential to win authority, a result to win proof, or a story presented as real.

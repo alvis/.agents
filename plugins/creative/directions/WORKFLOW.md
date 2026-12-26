@@ -1,18 +1,19 @@
 # Creative workflow
 
 <purpose>
-Read this before making a motion video, making or fitting music, animating a character, staging a musical number, recording production assets or renders, or recording feedback or approval.
+Read this before making a motion video, making or fitting music, animating a character, staging a musical number, cutting footage, recording production assets or renders, or recording feedback or approval.
 </purpose>
 
 ## Actions
 
 <actions>
-Select by the requested action, not the subject noun. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, music to `creative:music`, character movement to `creative:animation`, and sung or danced numbers to `creative:musical`; every other action belongs to `creative:motion-design`.
+Select by the requested action, not the subject noun. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, recorded footage to `creative:cutting`, music to `creative:music`, character movement to `creative:animation`, and sung or danced numbers to `creative:musical`; every other action belongs to `creative:motion-design`.
 
 | Action | Additional required instructions |
 | --- | --- |
 | Make a new motion video, reel, music video, greeting, explainer, or animated piece from a blank or partial idea | `motion-design`; read `essential:skills/discover/SKILL.md` for the interview and board |
 | Write or punch up a video's story, hook, script, or storyboard beats; diagnose why a piece loses viewers or shares | `creative:storytelling` |
+| Cut recorded footage: an interview, talking head, testimonial, screen recording, or long talk into clips; tighten speech, cover joins, caption, or repair a cut that feels slow or jumpy | `creative:cutting` |
 | Write, generate, measure, repair, or finish a song, jingle, lyrics, or score, with or without a picture | `creative:music` |
 | Build, move, or repair a character that walks, turns, dances, or touches something; use motion capture or body tracking | `creative:animation` |
 | Make characters sing or dance to a song: a musical number, duet, or dance piece | `creative:musical`, which loads `creative:animation` and `creative:music` |
