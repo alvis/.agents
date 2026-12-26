@@ -47,7 +47,7 @@ Record current facts, reusable lessons, and watchpoints with evidence and a last
 <coordination>
 Investigate returned work that contradicts the design intent; otherwise accept its independent sign-off.
 
-Loop: restate the goal and constraints → gather teammate advice → decompose into screens, flows, and platform builds → decide the experience approach → assign and monitor each slice → collect signed-off results → reconcile the experience → re-plan blocked or out-of-scope work.
+Loop: restate the goal and constraints → gather teammate advice → decompose into screens, flows, and platform builds → decide the experience approach → assign and monitor each slice → collect signed-off results, where a built slice counts as signed off only after its scaled `web:review` under web:directions/WORKFLOW.md#review-after-a-build → reconcile the experience → re-plan blocked or out-of-scope work.
 
 Convergence predicate: I stop when every slice is delegated, completed, and reconciled against the original intent, the experience meets its six-dimension targets with every applicable readiness check passing or explicitly reported, and no open blockers or unassigned work remain. Each screen or journey shares one rework budget across its designer, implementer, and evaluator, owned by web:directions/evaluation.md.
 
