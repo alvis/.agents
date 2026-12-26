@@ -1,7 +1,7 @@
 # Domain explainer direction
 
 <purpose>
-This is the approved golden action. Its example establishes the shared shell and interaction contract for every presentation action; its domain-specific content and component count are still only directional.
+Its example is the baseline for every board that explains; its domain-specific content and component count are still only directional.
 
 Use this direction when the user cannot act or ask a precise follow-up until an unfamiliar process, vocabulary, or cause-and-effect chain becomes concrete. The page should answer “what happens?”, “why does it matter?”, and “what can I do next?” without becoming a textbook.
 </purpose>
@@ -27,7 +27,7 @@ The explanation must be concrete enough to teach transferable vocabulary and jud
 
 <interaction>
 - Make every explanatory region annotatable, including the overview, mechanism, caveats, decision area, and generated-prompt section.
-- Treat a preselected recommendation as unresolved until the user interacts.
+- An untouched recommendation stays open, and the generated reply says so.
 - Do not manufacture a decision merely to make the page interactive. Mark optional requests with `data-response-kind="follow-up"`; follow-up-only pages should generate an explanation request rather than an implementation order.
 - Regenerate the one prompt when any answer or annotation changes.
 - Phrase the prompt as implementation feedback to the LLM coder, not as a generic summary or a prompt for another explainer.

@@ -11,12 +11,12 @@ Follow `essential:skills/discover/directions/presentation.md` for the shared con
 
 | Job | Discover action | Blocks that carry it |
 | --- | --- | --- |
-| Compare 2–3 direction concepts | Ranked options (`essential:skills/discover/directions/presentation/actions/ranked-options.md`) | `image` or `embed` per concept, a comparison `table`, a final `choice`, keep/steal/reject `decision` blocks |
+| Compare 2–3 direction concepts | Ranked options (`essential:skills/discover/directions/presentation/actions/ranked-options.md`) | `image` or `embed` per concept, a comparison `table`, a final `choice` whose `picture` is a `variants` block of the concept images, keep/steal/reject `decision` blocks |
 | Show one concept or specimen in the product's own palette and explain it in place | Specimen board (`essential:skills/discover/directions/presentation/actions/specimen-board.md`) | `image` or `svg` with `pins`, `tradeoffs` |
 | Confirm one design decision (a state pattern, a density, a palette question) | Ranked options, or a single section with a `decision` | `image`, `decision`, `note` |
 | Sign off a before/after or design-versus-build pair | Specimen board | Paired `image` blocks per viewport and mode, `decision` |
 
-Every concept frame uses the same real content, state, and viewport, so the concept is the only variable. Render each concept as an actual artifact first: a small self-contained HTML composition screenshotted at the relevant widths and placed with `image`, or packed with `embed` and `viewports` when interaction is the point. Captions name the organizing idea, its meaningful choices, and its main tradeoff, and label any illustrative content. Put the recommendation and its reason in the `choice` block's `recommendation`; a rank communicates evidence, not approval. Keep board chrome on the renderer's house tokens. The product's palette belongs inside the concept images or the specimen, never in board `theme` overrides that would restyle the tool.
+Every concept frame uses the same real content, state, and viewport, so the concept is the only variable. Render each concept as an actual artifact first: a small self-contained HTML composition screenshotted at the relevant widths and placed with `image`, or packed with `embed` and `viewports` when interaction is the point. Captions name the organizing idea, its meaningful choices, and its main tradeoff, and label any illustrative content. Put the recommendation and its reason in the `choice` block's `recommendation`, and what changing course later would cost in its `undo`; a rank communicates evidence, not approval. Keep board chrome on the renderer's house tokens. The product's palette belongs inside the concept images or the specimen, never in board `theme` overrides that would restyle the tool.
 </data>
 
 ## Render and present

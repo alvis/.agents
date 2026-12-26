@@ -8,14 +8,14 @@ Use this direction when a viable set or several experiential directions need rec
 
 <structure>
 1. Restate one invariant outcome, the hard constraints, and the evidence used to rank the options.
-2. Present three to five materially different options using the same realistic scenario, inputs, and operating conditions. Repeated facts make the option, rather than the dataset, the variable under review.
+2. Present three to five materially different options, or two when the evidence has already ruled out the rest, using the same realistic scenario, inputs, and operating conditions. Repeated facts make the option, rather than the dataset, the variable under review.
 3. Give every option a complete, inspectable artifact frame. Show the actual task, information hierarchy, representative state, distinguishing traits, and at least one credible pressure case. For technical options, include the mechanism, owner, and rollback path. For visual or interaction directions, render the same content and state at the same viewport while varying hierarchy, density, composition, controls, or interaction model. A title, moodboard swatch, or paragraph does not qualify as an option frame.
 4. Vary the composition to reveal each mechanism honestly: for example, a flow may suit a compatibility boundary, a routing console may suit parallel infrastructure, and an ownership board may suit distributed migration. Do not force every option into the same generic card.
-5. Keep repeated comparison fields available after the frames so the user can check cost, reversibility, overlap, ownership, and failure behavior without reconstructing them from prose.
+5. Carry the final selection's [picture](../../presentation.md#described-answers-are-compared-in-a-picture) on the difference that decides the ranking, and keep the repeated comparison fields after the frames, so the user can check cost, reversibility, overlap, ownership, and failure behavior without reconstructing them from prose.
 6. Add an option-local reaction to every frame. Let the user keep the whole direction, steal a named trait, or reject it, then make one explicit final selection or shortlist. Preserve rejected options and their reasons.
 7. Route the selected option, retained strengths from alternatives, concerns, annotations, and unresolved ranking assumptions through one prompt.
 
-The rank communicates current evidence, not user approval. Recommended inputs may start selected, but remain unresolved until touched.
+The rank communicates current evidence, not user approval; the recommended option is badged, never preselected.
 </structure>
 
 ## Direction-decision acceptance
@@ -27,7 +27,7 @@ A direction page succeeds only when the user can answer all three questions with
 2. Which named traits from the other directions should survive?
 3. Which directions or traits should be rejected, and why?
 
-Declare one shared scenario ID on the page and repeat it on every direction frame. Give every frame a stable direction ID, a unique composition name, at least two visible named traits, and local keep/steal/reject controls. The final selection choices must map one-to-one to the rendered direction IDs. These are semantic hooks for validation and prompt synthesis, not styling APIs.
+Name the shared scenario once and use it in every frame. Give every frame its own name and at least two visible named traits, and a keep/steal/reject question where traits of one direction could survive in another. The final `choice` offers exactly the frames shown, under the same names.
 
 After a technical comparison, converge on the same board under the [decide contract](../../decide.md). After a visual or interaction direction comparison, route the chosen direction and retained traits to `web:design`; the discovery page does not replace the production design workflow.
 
