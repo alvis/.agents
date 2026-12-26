@@ -252,6 +252,22 @@ describe("a card's own controls", () => {
   );
 });
 
+describe("printing a card", () => {
+  it("should print the background a question folds away, and fold it again", () => {
+    const background = [{ type: "prose", text: "Every later answer rests on this one." }];
+    const board = openBoard(
+      boardOf({ ...REST, blocks: [choice("C1", { background })] }),
+      assets,
+    );
+    const fold = board.find(".ask-background");
+    expect(fold.open).toBe(false);
+
+    expect(board.print()).toContain(fold);
+
+    expect(fold.open).toBe(false);
+  });
+});
+
 /** a question of every kind whose options a key can choose, one of them with more than ten. */
 const KEYED: Section = {
   id: "keyed",
