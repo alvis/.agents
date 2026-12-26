@@ -1,0 +1,16 @@
+<div class="shell doc">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a href="/docs">Docs</a></li>
+      <li><span aria-current="page">Running in CI</span></li>
+    </ol>
+  </nav>
+  <h1 class="doc-title">Running in CI</h1>
+  <p class="lede">The check exits 1 while any item is open, so a pipeline step that runs it becomes a release gate.</p>
+  <p>Commit three files to the root of your repository: your checklist, <code>cairn.toml</code>, and <code>cairn-check.sh</code> from <a href="/docs/quickstart#step-4">step 4 of the quickstart</a>. If you have not run the check before, <a href="/docs/quickstart">start the quickstart at step 1</a>.</p>
+  <p>Then run the script in the job that releases, after the code is checked out. In GitHub Actions:</p>
+  <pre class="output"><code>- uses: actions/checkout@v4
+- name: Release checklist
+  run: sh cairn-check.sh</code></pre>
+  <p>Any other CI service works the same way: run <code>sh cairn-check.sh</code> before the release step. The log names each open item.</p>
+</div>

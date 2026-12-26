@@ -1,0 +1,25 @@
+<div class="shell doc">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a href="/docs">Docs</a></li>
+      <li><span aria-current="page">Configuration reference</span></li>
+    </ol>
+  </nav>
+  <h1 class="doc-title">Configuration reference</h1>
+  <p class="lede">Cairnfile checks a Markdown release checklist and fails while any item is open. It reads <code>cairn.toml</code> from the folder you run it in, and stops with <samp>cairn.toml not found</samp> when the file is missing.</p>
+  <pre class="output"><code>project = "api"
+checklist = "RELEASE.md"</code></pre>
+  <div class="table-wrap">
+    <table class="ref-table">
+      <caption>Keys in cairn.toml</caption>
+      <thead>
+        <tr><th scope="col">Key</th><th scope="col">Required</th><th scope="col">Meaning</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>project</code></td><td>No</td><td>A label for people reading the file. The check does not use it.</td></tr>
+        <tr><td><code>checklist</code></td><td>Yes</td><td>Path to the Markdown list, relative to <code>cairn.toml</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>New here? <a href="/docs/quickstart">Start with the quickstart</a>. Already checking a list? <a href="/docs/ci">Run the check in CI</a>.</p>
+</div>
