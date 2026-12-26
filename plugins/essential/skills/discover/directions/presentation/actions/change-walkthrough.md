@@ -50,7 +50,7 @@ Do not copy source-site branding, copyright, prose, or ornamental framing. Refer
 <interaction>
 - Make every user-facing section annotatable, including the change frame, the story deck, the file tour, the sign-off checklist, the landing section, the comprehension gate, the verdict, and the generated reply. The per-section note is where the reviewer records a concern a radio cannot capture.
 - Treat the comprehension questions as understanding evidence: mark them as follow-up responses so an untouched question is never mistaken for an answer, and reveal each explanation through a native disclosure that works without JavaScript.
-- Use radios for the singular merge verdict; treat a preselected recommendation as unresolved until the user interacts, and let the generated reply say so.
+- Use radios for the singular merge verdict; an untouched one stays open, and the generated reply says so.
 - The jump map is plain in-page anchors and the diff comments are static markup, so the whole tour navigates and reads with no JavaScript; the deck's key navigation and the annotation UI are progressive enhancement over that base.
 - The page has exactly one live prompt and one **Copy prompt for LLM coder** control; it regenerates after every answer or saved note. Phrase it as the reviewer's verdict, the sign-off items they ticked, and what they verified — implementation feedback to the coder — not as a restatement of the diff.
 </interaction>
