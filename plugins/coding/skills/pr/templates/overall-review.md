@@ -7,6 +7,10 @@ Fill this and submit it as the review `body`, in the voice from [review-tone.md]
 
 {{verdict_status}} Reviewed `{{head_sha_short}}` — {{files_changed}} files, +{{additions}}/-{{deletions}}, {{zone}} zone {{zone_glyph}}
 
+{{#carry_over}}
+Carried over to `{{current_sha_short}}` without a new review: every file this PR changes is identical there, and the base changed none of them.
+
+{{/carry_over}}
 {{one_paragraph_read}}
 
 {{#must_change}}

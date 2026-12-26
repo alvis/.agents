@@ -28,13 +28,52 @@ import {
 import { REVIEW_LANGUAGE_PATTERN } from "../../../scripts/gh/review-language.ts";
 import { readShellScript, UNKNOWN } from "../../../scripts/gh/shell.ts";
 import { listReviewThreads, threadResolutionRequest } from "../../../scripts/gh/threads.ts";
+import {
+  arrayValue,
+  assertUnique,
+  checked,
+  constant,
+  flag,
+  integer,
+  list,
+  matching,
+  nonemptyString,
+  nullable,
+  objectValue,
+  oneOf,
+  optional,
+  patternString,
+  record,
+  stated,
+  text,
+} from "./fields.ts";
+import { compareSurfaces } from "./pr-surface.ts";
 
 import type { GuardDecision } from "../../../scripts/gh/guard.ts";
 import type { ResolvedWord, ShellCommand, ShellScript } from "../../../scripts/gh/shell.ts";
+import type { Field, JsonObject, Read } from "./fields.ts";
+import type { SurfaceRevision } from "./pr-surface.ts";
 
-type JsonObject = Record<string, unknown>;
-type PublicationKind =
-  "discussion-reply" | "review" | "review-supplement" | "status";
+type PublicationKind = keyof typeof ASSESSMENTS;
+type PublicationIdentity = Read<typeof COMMON.reviewer>;
+type PublicationTarget = Read<typeof COMMON.target>;
+type SemanticApproval = Read<typeof COMMON.semantic_approval>;
+type ReviewFinding = Read<typeof FINDING>;
+type StandardAssessment = Read<typeof STANDARD>;
+type ReviewAssessment = Read<typeof JUDGMENT>;
+type TrustCap = ReviewAssessment["trust_caps"][number];
+type ReviewPublicationAssessment = Read<typeof ASSESSMENTS.review> & {
+  /** present only on a review that {@link carryOverReview} issued */
+  readonly carry_over?: Read<typeof CARRY_OVER>;
+};
+type ReviewSupplementAssessment = Read<(typeof ASSESSMENTS)["review-supplement"]>;
+type StatusAssessment = Read<typeof ASSESSMENTS.status>;
+type DiscussionReplyAssessment = Read<(typeof ASSESSMENTS)["discussion-reply"]>;
+type PublicationAssessment =
+  | DiscussionReplyAssessment
+  | ReviewPublicationAssessment
+  | ReviewSupplementAssessment
+  | StatusAssessment;
 type ReviewEvent = "COMMENT" | "REQUEST_CHANGES";
 /**
  * `not_run` means no CI result exists for the head: every run of some expected
@@ -51,131 +90,11 @@ const CI_VARIANTS = [...CI_STATES, "no_checks"] as const;
 type CiVariant = (typeof CI_VARIANTS)[number];
 /** variants a posted native review may still leave once CI starts or finishes */
 const OPEN_CI_VARIANTS = ["pending", "not_run", "no_checks"] as const;
-type TrustCap =
-  "ci-red" | "partial-review" | "spec-unreadable" | "tests-unconvincing";
 /**
  * the closing marker of a self-authored conversation review: its head, base, and assessment digest, which change
  * only when a new review replaces the comment's body, never on a CI update of the same review
  */
 export const CONVERSATION_REVIEW_MARKER = /\n<!-- independent-review [a-f0-9]{40} [a-f0-9]{40} [a-f0-9]{64} -->$/u;
-
-interface PublicationTarget {
-  readonly base_oid: string;
-  readonly base_ref: string;
-  readonly head_oid: string;
-  readonly host: string;
-  readonly owner: string;
-  readonly pr_author_login: string;
-  readonly pull_number: number;
-  readonly repo: string;
-}
-
-interface PublicationIdentity {
-  readonly agent_id: string;
-  readonly capability: string;
-  readonly login: string;
-}
-
-interface SemanticApproval {
-  readonly approved: true;
-  readonly evidence_sha256: string;
-  readonly reviewer_agent_id: string;
-  readonly reviewer_capability: string;
-  readonly reviewer_login: string;
-}
-
-interface ReviewFinding {
-  readonly body: string;
-  readonly evidence: string;
-  readonly id: string;
-  readonly kind: "chore" | "note" | "praise" | "question" | "thought" | null;
-  readonly line: number | null;
-  readonly path: string | null;
-  readonly priority: "P0" | "P1" | "P2" | "P3" | "P4" | null;
-  readonly side: "LEFT" | "RIGHT" | null;
-  readonly start_line: number | null;
-  readonly subject: string | null;
-  readonly title: string;
-}
-
-interface ReviewAssessment {
-  readonly alerts: {
-    readonly must_change: string | null;
-    readonly unanchored: string | null;
-    readonly worth_considering: string | null;
-  };
-  readonly findings: readonly ReviewFinding[];
-  readonly goal_alignment: string;
-  readonly intent_behavior: string;
-  readonly limitations: {
-    readonly entries: readonly {
-      readonly path: string;
-      readonly reason: string;
-    }[];
-    readonly review_complete: boolean;
-  };
-  readonly minimality: {
-    readonly contract: string | null;
-    readonly implementation: {
-      readonly evidence: string;
-      readonly result: "minimal" | "removable" | "unverified";
-    };
-    readonly scope: {
-      readonly evidence: string;
-      readonly result: "within_scope" | "extra_scope" | "unverified";
-    };
-    readonly units: readonly {
-      readonly basis: string | null;
-      readonly location: string;
-      readonly purpose: string;
-      readonly removal_impact: string | null;
-    }[];
-  };
-  readonly previous_reports: readonly {
-    readonly evidence: string;
-    readonly label: string;
-    readonly url: string;
-    readonly verdict: "does_not_apply" | "fixed" | "still_applies";
-  }[];
-  readonly requirements_alignment: string;
-  readonly reuse: string;
-  readonly standards: readonly StandardAssessment[];
-  readonly substantive_verdict: "PASS" | "REQUEST_CHANGES";
-  readonly statistics: {
-    readonly additions: number;
-    readonly deletions: number;
-    readonly files_changed: number;
-  };
-  readonly summary: string;
-  readonly tests: {
-    readonly confidence: "convincing" | "unconvincing";
-    readonly execution:
-      | { readonly evidence: string; readonly status: "executed" | "failed" }
-      | {
-          readonly status: "waived";
-          readonly waiver: {
-            readonly authorized_by: string;
-            readonly reason: string;
-            readonly scope: string;
-          };
-        };
-    readonly sensitivity: string;
-  };
-  readonly trust_caps: readonly TrustCap[];
-  readonly verdict_sentence: string;
-}
-
-interface StandardAssessment {
-  readonly evidence: string;
-  readonly result: "not-applicable" | "passes" | "violates";
-  readonly rules: readonly {
-    readonly evidence: string | null;
-    readonly id: string;
-    readonly result: "passes" | "violates";
-  }[];
-  readonly scans: readonly string[];
-  readonly standard: string;
-}
 
 interface ReviewTemplates {
   readonly inline: string;
@@ -203,72 +122,6 @@ type ReviewMarker =
   | "praise"
   | "question"
   | "thought";
-
-interface CommonAssessment {
-  readonly contract_version: typeof CONTRACT_VERSION;
-  readonly kind: PublicationKind;
-  readonly publisher: PublicationIdentity;
-  readonly reviewer: PublicationIdentity;
-  readonly semantic_approval: SemanticApproval;
-  readonly target: PublicationTarget;
-}
-
-interface ReviewPublicationAssessment extends CommonAssessment {
-  readonly assessment: ReviewAssessment;
-  readonly review_context: {
-    readonly ci: {
-      readonly expected_checks: readonly ExpectedCiCheck[];
-      readonly expected_sources_confirmed: boolean;
-      readonly required_policy_sha256: string;
-    };
-    readonly human_signoff_required: boolean;
-    readonly review_evidence_sha256: string;
-    readonly zone: "black" | "green" | "red" | "yellow";
-  };
-  readonly kind: "review";
-}
-
-interface ExpectedCiCheck {
-  readonly name: string;
-  readonly workflow?: string;
-  readonly link_prefix?: string;
-  readonly app_id?: number;
-}
-
-interface ReviewSupplementAssessment extends CommonAssessment {
-  readonly finding_ids: readonly string[];
-  readonly kind: "review-supplement";
-}
-
-interface StatusAssessment extends CommonAssessment {
-  readonly kind: "status";
-  readonly status:
-    | "merge-fix-published"
-    | "review-blocked"
-    | "review-complete"
-    | "review-in-progress"
-    | "review-started";
-}
-
-interface DiscussionReplyAssessment extends CommonAssessment {
-  readonly body: string | null;
-  readonly classification: {
-    readonly contains_overall_assessment: false;
-    readonly contains_verdict: false;
-  };
-  readonly comment_id: number | null;
-  readonly kind: "discussion-reply";
-  readonly operation:
-    "reply-inline" | "reply-issue" | "resolve-thread" | "unresolve-thread";
-  /** any comment in the thread a resolve/unresolve operation targets */
-  readonly thread_comment_id: number | null;
-}
-
-type PublicationAssessment =
-  | DiscussionReplyAssessment
-  | ReviewPublicationAssessment
-  | ReviewSupplementAssessment
-  | StatusAssessment;
 
 /** exact, deterministic evidence consumed by the publication-only command */
 export interface ReviewPublicationReceipt {
@@ -340,13 +193,12 @@ const SAFE_ID_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 const RULE_ID_PATTERN = /^[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{2}$/;
 const SCAN_PATH_PATTERN =
   /^(?:[a-z][a-z0-9-]*:)?(?:\S*\/)?standards\/[a-z0-9][a-z0-9-]*\/scan\.md$/;
-const TRUST_CAPS = new Set<TrustCap>([
-  "ci-red",
-  "partial-review",
-  "spec-unreadable",
-  "tests-unconvincing",
-]);
-const STATUS_TEXT: Readonly<Record<StatusAssessment["status"], string>> = {
+const HTTP_URL_PATTERN = /^https?:/i;
+// rules that a blank form states and the parser enforces
+const ONE_LEVEL = "exactly one of priority and kind";
+const WHOLE_ANCHOR = "path, line and side together, or none of them";
+const ONE_SOURCE = "exactly one of workflow, link_prefix and app_id";
+const STATUS_TEXT = {
   "merge-fix-published":
     "A merge-time fix was published; merging awaits explicit user approval.",
   "review-blocked": "Review is blocked pending new revision-bound evidence.",
@@ -354,7 +206,7 @@ const STATUS_TEXT: Readonly<Record<StatusAssessment["status"], string>> = {
     "Independent review is complete; see the published assessment for the verdict.",
   "review-in-progress": "Independent review is in progress.",
   "review-started": "Independent review has started.",
-};
+} as const;
 // a shell variable once quotes are removed: `$NAME`, `${NAME}`, or a
 // single-level `${NAME…}` parameter form
 const SHELL_VARIABLE = String.raw`\$(?:\w+|\{[^}]*\})`;
@@ -412,7 +264,7 @@ const templateDirectory = resolve(dirname(modulePath), "../templates");
 /**
  * validates an independent assessment and creates its exact publication receipt
  * @param input untrusted assessment JSON
- * @param parentApproval required only for a review supplement
+ * @param parentApproval the approval a review supplement or a carried-over review derives from, and only for these
  * @returns deterministic approval evidence and exact outgoing bytes
  */
 export function createReviewPublicationReceipt(
@@ -420,13 +272,15 @@ export function createReviewPublicationReceipt(
   parentApproval?: unknown,
 ): ReviewPublicationReceipt {
   const assessment = parseAssessment(input);
+  const isCarried = assessment.kind === "review" && assessment.carry_over !== undefined;
   const parent =
-    assessment.kind === "review-supplement"
+    assessment.kind === "review-supplement" || isCarried
       ? validateReviewPublicationReceipt(parentApproval)
       : null;
-  if (assessment.kind !== "review-supplement" && parentApproval !== undefined) {
-    throw new Error("parent approval is valid only for a review supplement");
+  if (parent === null && parentApproval !== undefined) {
+    throw new Error("parent approval is valid only for a review supplement or a carried-over review");
   }
+  if (isCarried) assertCarriesReview(assessment, requiredParentReview(parent));
   const templates =
     assessment.kind === "review" || assessment.kind === "review-supplement"
       ? loadReviewTemplates()
@@ -518,6 +372,81 @@ export function validateReviewPublicationReceipt(
     );
   }
   return regenerated;
+}
+
+/**
+ * issues the approval of a pull request's new revision from an earlier approval, when the reviewed files are identical
+ * @param approval the approval to carry over; one that was carried over itself is compared at the revision reviewed first
+ * @param current the new head and base commits
+ * @param repository a directory of the repository that holds the reviewed and the new commits
+ * @returns an approval that keeps the reviewer, assessment and verdict, records the reviewed revision, and embeds the original approval
+ * @throws {Error} when the approval cannot be carried over, naming each file that differs
+ */
+export function carryOverReview(
+  approval: unknown,
+  current: SurfaceRevision,
+  repository: string,
+): ReviewPublicationReceipt {
+  const validated = validateReviewPublicationReceipt(approval);
+  if (validated.kind !== "review")
+    throw new Error("carry-over refused: only a review can be carried over");
+  const original = validated.parent_approval ?? validated;
+  assertCarriable(original);
+  const { changes, differences } = compareSurfaces(repository, original.binding, current);
+  if (differences.length > 0) {
+    throw new Error(
+      `carry-over refused: the new revision needs a review because it differs from the reviewed one:\n${differences.map((difference) => `- ${difference}`).join("\n")}`,
+    );
+  }
+  return createReviewPublicationReceipt(
+    carriedAssessment(original, current, hashJson(changes)),
+    original,
+  );
+}
+
+/** the original assessment, aimed at the new revision and naming the one its reviewer read */
+function carriedAssessment(
+  original: ReviewPublicationReceipt,
+  { base_oid, head_oid }: SurfaceRevision,
+  surfaceSha256: string,
+): ReviewPublicationAssessment {
+  const assessment = original.approved_assessment as ReviewPublicationAssessment;
+  return {
+    ...assessment,
+    target: { ...assessment.target, base_oid, head_oid },
+    carry_over: {
+      reviewed_base_oid: assessment.target.base_oid,
+      reviewed_head_oid: assessment.target.head_oid,
+      surface_sha256: surfaceSha256,
+    },
+  };
+}
+
+/** refuses an approval whose evidence a new revision cannot take over */
+function assertCarriable(original: ReviewPublicationReceipt): void {
+  if (original.kind !== "review" || original.parent_approval !== null)
+    throw new Error("a carried-over review must derive from the original review approval");
+  const caps = original.binding.trust_caps;
+  if (caps.length > 0) {
+    throw new Error(
+      `carry-over refused: the trust caps ${caps.join(", ")} name evidence that was missing at the reviewed revision; the reviewer must check it again`,
+    );
+  }
+}
+
+/** refuses a carried-over assessment that says anything its original does not */
+function assertCarriesReview(
+  assessment: ReviewPublicationAssessment,
+  original: ReviewPublicationReceipt,
+): void {
+  assertCarriable(original);
+  const expected = carriedAssessment(
+    original,
+    assessment.target,
+    assessment.carry_over!.surface_sha256,
+  );
+  if (canonicalJson(assessment) !== canonicalJson(expected))
+    throw new Error("carried-over review differs from its original approval");
 }
 
 /**
@@ -1235,52 +1164,440 @@ function matchesCiLinkSource(prefix: string, link: string): boolean {
   }
 }
 
-function parseAssessment(input: unknown): PublicationAssessment {
-  const value = objectValue(input, "review publication assessment");
-  if (value.contract_version !== CONTRACT_VERSION) {
-    throw new Error(`contract_version must be ${CONTRACT_VERSION}`);
-  }
-  const common = parseCommonAssessment(value);
-  switch (value.kind) {
-    case "review":
-      return parseReviewAssessment(value, common);
-    case "review-supplement":
-      return parseReviewSupplement(value, common);
-    case "status":
-      return parseStatus(value, common);
-    case "discussion-reply":
-      return parseDiscussionReply(value, common);
-    default:
-      throw new Error("unsupported review publication kind");
-  }
+const identity = (role: string) =>
+  record(`${role} identity`, {
+    agent_id: text(`${role} agent ID`),
+    capability: text(`${role} capability`),
+    login: matching(`${role} login`, LOGIN_PATTERN),
+  });
+const COMMON = {
+  contract_version: constant("contract_version", CONTRACT_VERSION),
+  publisher: identity("publisher"),
+  reviewer: identity("reviewer"),
+  semantic_approval: record("semantic approval", {
+    approved: stated(true, "semantic approval is required"),
+    evidence_sha256: matching("semantic approval evidence", SHA256_PATTERN),
+    reviewer_agent_id: text("semantic approval reviewer agent ID"),
+    reviewer_capability: text("semantic approval reviewer capability"),
+    reviewer_login: matching("semantic approval reviewer login", LOGIN_PATTERN),
+  }),
+  target: record("publication target", {
+    base_oid: matching("base OID", OID_PATTERN),
+    base_ref: text("base ref"),
+    head_oid: matching("head OID", OID_PATTERN),
+    host: matching("GitHub host", HOST_PATTERN),
+    owner: matching("repository owner", OWNER_PATTERN),
+    pr_author_login: matching("PR author login", LOGIN_PATTERN),
+    pull_number: integer("pull request number", 1),
+    repo: matching("repository name", REPO_PATTERN),
+  }),
+};
+
+const FINDING = checked(
+  record("review finding", {
+    body: text("finding body"),
+    evidence: text("finding evidence"),
+    id: matching("finding ID", SAFE_ID_PATTERN),
+    kind: nullable(
+      "finding kind",
+      oneOf("finding kind", ["chore", "note", "praise", "question", "thought"]),
+      ONE_LEVEL,
+    ),
+    line: nullable("finding line", integer("finding line", 1), WHOLE_ANCHOR),
+    path: nullable("finding path", text("finding path"), WHOLE_ANCHOR),
+    priority: nullable(
+      "finding priority",
+      oneOf("finding priority", ["P0", "P1", "P2", "P3", "P4"]),
+      ONE_LEVEL,
+    ),
+    side: nullable("finding side", oneOf("finding side", ["LEFT", "RIGHT"]), WHOLE_ANCHOR),
+    start_line: nullable("finding start line", integer("finding start line", 1), "below line"),
+    subject: nullable("finding subject", text("finding subject")),
+    title: text("finding title"),
+  }),
+  (finding) => {
+    if ((finding.priority === null) === (finding.kind === null))
+      throw new Error(`a finding needs ${ONE_LEVEL}`);
+    const anchor = [finding.path, finding.line, finding.side];
+    const isAnchored = anchor.every((part) => part !== null);
+    if (!isAnchored && [...anchor, finding.start_line].some((part) => part !== null))
+      throw new Error(`a finding anchor needs ${WHOLE_ANCHOR}`);
+    if (finding.start_line !== null && finding.start_line >= finding.line!)
+      throw new Error("finding start_line must precede line");
+  },
+);
+
+const RULE_EVIDENCE = nullable("rule evidence", text("rule evidence"), "text for a violation");
+const STANDARD = checked(
+  record("standards assessment", {
+    evidence: text("standards evidence"),
+    result: oneOf("standards result", ["not-applicable", "passes", "violates"]),
+    rules: list(
+      "checked rules",
+      checked(
+        record("checked rule", {
+          // a passing rule may leave its evidence out
+          evidence: { ...RULE_EVIDENCE, read: (input) => RULE_EVIDENCE.read(input ?? null) },
+          id: matching("rule ID", RULE_ID_PATTERN),
+          result: oneOf("rule result", ["passes", "violates"]),
+        }),
+        (rule) => {
+          if (rule.result === "violates" && rule.evidence === null)
+            throw new Error(`${rule.id} violation needs evidence`);
+        },
+      ),
+    ),
+    scans: list(
+      "scan paths",
+      matching("scan path", SCAN_PATH_PATTERN),
+      "a standard must name the scan.md paths it applied",
+    ),
+    standard: text("standard identity"),
+  }),
+  ({ result, rules, scans, standard }) => {
+    assertUnique(scans);
+    assertUnique(rules.map((rule) => rule.id));
+    const plugin = /^([a-z][a-z0-9-]*):/.exec(standard)?.[1];
+    // an installed plugin sits under a version directory, as in .../react/1.0.0/standards/
+    const installed =
+      plugin === undefined ? undefined : new RegExp(`/${plugin}/(?:[^/]+/)?standards/`);
+    if (
+      plugin !== undefined &&
+      !scans.some(
+        (scan) =>
+          scan.startsWith(`${plugin}:standards/`) || installed!.test(scan),
+      )
+    ) {
+      throw new Error(`${standard} must name a ${plugin} scan.md path`);
+    }
+    const hasViolation = rules.some((rule) => rule.result === "violates");
+    if (result === "passes" && (rules.length === 0 || hasViolation))
+      throw new Error(`${standard} passes only with checked, passing rule IDs`);
+    if (result === "violates" && !hasViolation)
+      throw new Error(`${standard} violates only with a violating rule ID`);
+    if (result === "not-applicable" && hasViolation)
+      throw new Error(`${standard} cannot be not-applicable with a violation`);
+  },
+);
+
+const MINIMALITY = checked(
+  record("minimality assessment", {
+    contract: nullable("minimality contract", text("minimality contract"), "null if unresolved"),
+    implementation: record("minimality implementation", {
+      evidence: text("minimality implementation evidence"),
+      result: oneOf("minimality implementation result", ["minimal", "removable", "unverified"]),
+    }),
+    scope: record("minimality scope", {
+      evidence: text("minimality scope evidence"),
+      result: oneOf("minimality scope result", ["within_scope", "extra_scope", "unverified"]),
+    }),
+    units: list(
+      "minimality units",
+      record("minimality unit", {
+        basis: nullable("minimality unit basis", text("minimality unit basis"), "null if unestablished"),
+        location: text("minimality unit location"),
+        purpose: text("minimality unit purpose"),
+        removal_impact: nullable(
+          "minimality unit removal impact",
+          text("minimality unit removal impact"),
+          "null if none established",
+        ),
+      }),
+    ),
+  }),
+  ({ contract, implementation, scope, units }) => {
+    if (contract === null && scope.result !== "unverified")
+      throw new Error("unresolved minimality contract requires unverified scope");
+    if (
+      (scope.result !== "unverified" || implementation.result !== "unverified") &&
+      units.length === 0
+    ) {
+      throw new Error("verified minimality requires a nonempty unit inventory");
+    }
+    if (scope.result === "within_scope" && units.some((unit) => unit.basis === null)) {
+      throw new Error(
+        "within-scope minimality requires a governing basis for every unit",
+      );
+    }
+    if (
+      implementation.result === "minimal" &&
+      units.some((unit) => unit.removal_impact === null)
+    ) {
+      throw new Error(
+        "minimal implementation requires a removal impact for every unit",
+      );
+    }
+  },
+);
+
+const EXECUTION_STATUS = oneOf("test execution status", ["executed", "failed", "waived"]);
+const RUN_EVIDENCE = record("test execution", {
+  evidence: text("test execution evidence", "when executed or failed"),
+});
+const RUN_WAIVER = record("test execution", {
+  waiver: record("runtime-test waiver", {
+    authorized_by: text("waiver authorizer", "when waived"),
+    reason: text("waiver reason", "when waived"),
+    scope: text("waiver scope", "when waived"),
+  }),
+});
+/** a run needs its evidence and a waived one its waiver; the other part is dropped */
+const EXECUTION: Field<
+  | (Read<typeof RUN_EVIDENCE> & { readonly status: "executed" | "failed" })
+  | (Read<typeof RUN_WAIVER> & { readonly status: "waived" })
+> = {
+  blank: {
+    status: EXECUTION_STATUS.blank,
+    ...(RUN_EVIDENCE.blank as JsonObject),
+    ...(RUN_WAIVER.blank as JsonObject),
+  },
+  read(input) {
+    const status = EXECUTION_STATUS.read(objectValue(input, "test execution").status);
+
+    return status === "waived"
+      ? { status, ...RUN_WAIVER.read(input) }
+      : { status, ...RUN_EVIDENCE.read(input) };
+  },
+};
+
+const JUDGMENT = checked(
+  record("review assessment", {
+    alerts: record("review alerts", {
+      must_change: nullable(
+        "must-change alert",
+        text("must-change alert"),
+        "text exactly for REQUEST_CHANGES with an anchored blocker",
+      ),
+      unanchored: nullable(
+        "unanchored alert",
+        text("unanchored alert"),
+        "text exactly with an unanchored finding",
+      ),
+      worth_considering: nullable(
+        "worth-considering alert",
+        text("worth-considering alert"),
+        "text exactly for PASS with an anchored finding",
+      ),
+    }),
+    findings: list("review findings", FINDING),
+    goal_alignment: text("goal alignment"),
+    intent_behavior: text("intent behavior assessment"),
+    limitations: record("review limitations", {
+      entries: list(
+        "excluded paths",
+        record("excluded path", {
+          path: text("excluded path"),
+          reason: text("exclusion reason"),
+        }),
+      ),
+      review_complete: flag("review completeness"),
+    }),
+    minimality: MINIMALITY,
+    previous_reports: list(
+      "changed previous reports",
+      record("changed previous report", {
+        evidence: text("previous report evidence"),
+        label: text("previous report label"),
+        url: matching("previous report URL", HTTP_URL_PATTERN),
+        verdict: oneOf("previous report verdict", ["does_not_apply", "fixed", "still_applies"]),
+      }),
+    ),
+    requirements_alignment: text("requirements alignment"),
+    reuse: text("reuse assessment"),
+    standards: list(
+      "standards assessment",
+      STANDARD,
+      "static standards assessment is required",
+    ),
+    statistics: record("review statistics", {
+      additions: integer("review additions", 0),
+      deletions: integer("review deletions", 0),
+      files_changed: integer("review files changed", 0),
+    }),
+    substantive_verdict: oneOf("substantive verdict", ["PASS", "REQUEST_CHANGES"]),
+    summary: text("review summary"),
+    tests: record("test assessment", {
+      confidence: oneOf("test confidence", ["convincing", "unconvincing"]),
+      execution: EXECUTION,
+      sensitivity: text("test-sensitivity reasoning"),
+    }),
+    trust_caps: list(
+      "trust caps",
+      oneOf("trust cap", ["ci-red", "partial-review", "spec-unreadable", "tests-unconvincing"]),
+    ),
+    verdict_sentence: text("review verdict sentence"),
+  }),
+  (judgment) => {
+    const { entries, review_complete } = judgment.limitations;
+    if (review_complete === entries.length > 0) {
+      throw new Error(
+        review_complete
+          ? "a complete review cannot declare excluded paths"
+          : "an incomplete review must declare every excluded path",
+      );
+    }
+    for (const { url } of judgment.previous_reports)
+      if (!URL.canParse(url)) throw new Error("previous report URL must be an HTTP(S) URL");
+    assertUnique(judgment.trust_caps);
+    assertUnique(judgment.findings.map((finding) => finding.id));
+    validateReviewAlerts(judgment);
+    validateVerdict(judgment);
+    validateTrustCaps(judgment);
+  },
+);
+
+const EXPECTED_CHECK = checked(
+  record("expected CI check", {
+    // a trailing `*` makes the name a prefix
+    name: matching("expected CI check name", /^[^*\r\n]+\*?$/),
+    app_id: optional("expected CI app ID", integer("expected CI app ID", -1), ONE_SOURCE),
+    link_prefix: optional(
+      "expected CI link prefix",
+      matching("expected CI link prefix", /^https:/i),
+      ONE_SOURCE,
+    ),
+    workflow: optional(
+      "expected CI workflow",
+      matching("expected CI workflow", /^\.github\/workflows\/[^/\r\n]+\.ya?ml$/),
+      ONE_SOURCE,
+    ),
+  }),
+  ({ app_id, link_prefix, workflow }) => {
+    if (app_id === 0) throw new Error("expected CI app ID must be positive or -1");
+    if (link_prefix !== undefined) {
+      const parsed = URL.canParse(link_prefix) ? new URL(link_prefix) : null;
+      if (parsed === null || parsed.username || parsed.password)
+        throw new Error("expected CI link prefix must be an absolute HTTPS URL");
+    }
+    if ([workflow, link_prefix, app_id].filter((source) => source !== undefined).length !== 1)
+      throw new Error(`expected CI check requires ${ONE_SOURCE}`);
+  },
+);
+
+/** the assessment of each kind: the one definition the parser reads and the blank form prints */
+const ASSESSMENTS = {
+  review: checked(
+    record("review publication assessment", {
+      ...COMMON,
+      kind: constant("kind", "review"),
+      review_context: record("review context", {
+        ci: record("review CI context", {
+          expected_checks: list("expected CI checks", EXPECTED_CHECK),
+          expected_sources_confirmed: stated(
+            true,
+            "expected CI sources must be confirmed before review approval",
+          ),
+          required_policy_sha256: matching("required-check policy digest", SHA256_PATTERN),
+        }),
+        human_signoff_required: flag("human sign-off requirement"),
+        review_evidence_sha256: matching("review evidence digest", SHA256_PATTERN),
+        zone: oneOf("review zone", ["black", "green", "red", "yellow"]),
+      }),
+      assessment: JUDGMENT,
+    }),
+    ({ publisher, review_context, reviewer, semantic_approval }) => {
+      assertSemanticApproval(reviewer, semantic_approval);
+      assertIndependent(reviewer, publisher);
+      assertUnique(review_context.ci.expected_checks.map(canonicalJson));
+    },
+  ),
+  "review-supplement": checked(
+    record("review publication assessment", {
+      ...COMMON,
+      kind: constant("kind", "review-supplement"),
+      finding_ids: list(
+        "supplement finding IDs",
+        matching("supplement finding ID", SAFE_ID_PATTERN),
+        "review supplement needs approved findings",
+      ),
+    }),
+    ({ finding_ids, publisher, reviewer, semantic_approval }) => {
+      assertSemanticApproval(reviewer, semantic_approval);
+      assertIndependent(reviewer, publisher);
+      assertUnique(finding_ids);
+    },
+  ),
+  status: checked(
+    record("review publication assessment", {
+      ...COMMON,
+      kind: constant("kind", "status"),
+      status: oneOf("review status", Object.keys(STATUS_TEXT) as (keyof typeof STATUS_TEXT)[]),
+    }),
+    ({ reviewer, semantic_approval }) => assertSemanticApproval(reviewer, semantic_approval),
+  ),
+  "discussion-reply": checked(
+    record("review publication assessment", {
+      ...COMMON,
+      kind: constant("kind", "discussion-reply"),
+      body: nullable("discussion reply body", text("discussion reply body"), "text for a reply"),
+      classification: record("discussion classification", {
+        contains_overall_assessment: stated(false, "discussion reply cannot carry an overall assessment"),
+        contains_verdict: stated(false, "discussion reply cannot carry a verdict"),
+      }),
+      comment_id: nullable(
+        "discussion comment ID",
+        integer("discussion comment ID", 1),
+        "the comment a reply answers",
+      ),
+      operation: oneOf("discussion operation", [
+        "reply-inline",
+        "reply-issue",
+        "resolve-thread",
+        "unresolve-thread",
+      ]),
+      thread_comment_id: nullable(
+        "discussion thread comment ID",
+        integer("discussion thread comment ID", 1),
+        "any comment of the thread a resolve or unresolve targets",
+      ),
+    }),
+    (reply) => {
+      assertSemanticApproval(reply.reviewer, reply.semantic_approval);
+      assertIndependent(reply.reviewer, reply.publisher);
+      const isReply = reply.operation.startsWith("reply-");
+      if (isReply && reply.body === null)
+        throw new Error("discussion reply body is required");
+      if (reply.body !== null && REVIEW_LANGUAGE_PATTERN.test(reply.body))
+        throw new Error("discussion reply contains review-verdict language");
+      if (isReply && reply.comment_id === null)
+        throw new Error("discussion reply needs its target comment ID");
+      if (!isReply && reply.thread_comment_id === null)
+        throw new Error("thread operation needs a thread comment ID");
+    },
+  ),
+};
+
+/** the record of a review carried over to a revision with the same reviewed files */
+const CARRY_OVER = record("carry-over record", {
+  reviewed_base_oid: matching("reviewed base OID", OID_PATTERN),
+  reviewed_head_oid: matching("reviewed head OID", OID_PATTERN),
+  surface_sha256: matching("reviewed surface digest", SHA256_PATTERN),
+});
+
+/**
+ * prints a blank assessment, which shows every field with the values it accepts
+ * @param kind the message class
+ * @returns the blank, which the parser refuses until every field is filled in
+ */
+export function blankReviewAssessment(kind: string): unknown {
+  return ASSESSMENTS[oneOf("kind", Object.keys(ASSESSMENTS) as PublicationKind[]).read(kind)].blank;
 }
 
-function parseCommonAssessment(input: JsonObject): CommonAssessment {
-  const target = parseTarget(input.target);
-  const reviewer = parseIdentity(input.reviewer, "reviewer");
-  const publisher = parseIdentity(input.publisher, "publisher");
-  const semantic = objectValue(input.semantic_approval, "semantic approval");
-  if (semantic.approved !== true)
-    throw new Error("semantic approval is required");
-  const approval: SemanticApproval = {
-    approved: true,
-    evidence_sha256: sha256Value(
-      semantic.evidence_sha256,
-      "semantic approval evidence",
-    ),
-    reviewer_agent_id: nonemptyString(
-      semantic.reviewer_agent_id,
-      "semantic approval reviewer agent ID",
-    ),
-    reviewer_capability: nonemptyString(
-      semantic.reviewer_capability,
-      "semantic approval reviewer capability",
-    ),
-    reviewer_login: loginValue(
-      semantic.reviewer_login,
-      "semantic approval reviewer login",
-    ),
-  };
+function parseAssessment(input: unknown): PublicationAssessment {
+  const value = objectValue(input, "review publication assessment");
+  COMMON.contract_version.read(value.contract_version);
+  const kind = value.kind as PublicationKind;
+  if (kind === "review" && value.carry_over !== undefined)
+    return { ...ASSESSMENTS.review.read(input), carry_over: CARRY_OVER.read(value.carry_over) };
+  if (!Object.hasOwn(ASSESSMENTS, kind))
+    throw new Error("unsupported review publication kind");
+  return ASSESSMENTS[kind].read(input);
+}
+
+function assertSemanticApproval(
+  reviewer: PublicationIdentity,
+  approval: ReviewPublicationReceipt["semantic_approval"],
+): void {
   if (
     approval.reviewer_login.toLowerCase() !== reviewer.login.toLowerCase() ||
     approval.reviewer_agent_id !== reviewer.agent_id ||
@@ -1288,413 +1605,21 @@ function parseCommonAssessment(input: JsonObject): CommonAssessment {
   ) {
     throw new Error("semantic approval identity does not match the reviewer");
   }
-  return {
-    contract_version: CONTRACT_VERSION,
-    kind: input.kind as PublicationKind,
-    publisher,
-    reviewer,
-    semantic_approval: approval,
-    target,
-  };
 }
 
-function parseReviewAssessment(
-  input: JsonObject,
-  common: CommonAssessment,
-): ReviewPublicationAssessment {
-  if (common.reviewer.agent_id === common.publisher.agent_id) {
-    throw new Error(
-      "reviewer and publication agent must be independent identities",
-    );
-  }
-  const reviewContext = objectValue(input.review_context, "review context");
-  const zone = enumValue(
-    reviewContext.zone,
-    ["black", "green", "red", "yellow"] as const,
-    "review zone",
-  );
-  const assessment = parseReviewJudgment(input.assessment);
-  const ci = objectValue(reviewContext.ci, "review CI context");
-  const expectedChecks = arrayValue(ci.expected_checks, "expected CI checks").map(
-    (entry): ExpectedCiCheck => {
-      const check = objectValue(entry, "expected CI check");
-      const name = nonemptyString(check.name, "expected CI check name");
-      if (!/^[^*\r\n]+\*?$/.test(name))
-        throw new Error("expected CI check must be an exact name or trailing-* prefix");
-      const workflow = check.workflow === undefined
-        ? undefined
-        : nonemptyString(check.workflow, "expected CI workflow");
-      if (workflow !== undefined && !/^\.github\/workflows\/[^/\r\n]+\.ya?ml$/.test(workflow))
-        throw new Error("expected CI workflow must be a workflow file path");
-      const link_prefix = check.link_prefix === undefined
-        ? undefined
-        : nonemptyString(check.link_prefix, "expected CI link prefix");
-      const app_id = check.app_id;
-      if (
-        app_id !== undefined &&
-        (!Number.isSafeInteger(app_id) || (Number(app_id) < 1 && app_id !== -1))
-      )
-        throw new Error("expected CI app ID must be positive or -1");
-      if (link_prefix) {
-        let parsed: URL;
-        try {
-          parsed = new URL(link_prefix);
-        } catch {
-          throw new Error("expected CI link prefix must be an absolute HTTPS URL");
-        }
-        if (parsed.protocol !== "https:" || parsed.username || parsed.password)
-          throw new Error("expected CI link prefix must be an absolute HTTPS URL");
-      }
-      if ([workflow, link_prefix, app_id].filter((source) => source !== undefined).length !== 1)
-        throw new Error("expected CI check requires exactly one workflow, link prefix, or app ID");
-      return {
-        name,
-        ...(workflow ? { workflow } : {}),
-        ...(link_prefix ? { link_prefix } : {}),
-        ...(app_id !== undefined ? { app_id: Number(app_id) } : {}),
-      };
-    },
-  );
-  if (new Set(expectedChecks.map((check) => JSON.stringify(check))).size !== expectedChecks.length)
-    throw new Error("expected CI checks must be unique");
-  if (
-    booleanValue(
-      ci.expected_sources_confirmed,
-      "expected CI source confirmation",
-    ) !== true
-  ) {
-    throw new Error(
-      "expected CI sources must be confirmed before review approval",
-    );
-  }
-  const requiredPolicySha256 = sha256Value(
-    ci.required_policy_sha256,
-    "required-check policy digest",
-  );
-  validateVerdict(assessment);
-  validateTrustCaps(assessment);
-  return {
-    ...common,
-    assessment,
-    review_context: {
-      ci: {
-        expected_checks: expectedChecks,
-        expected_sources_confirmed: true,
-        required_policy_sha256: requiredPolicySha256,
-      },
-      human_signoff_required: booleanValue(
-        reviewContext.human_signoff_required,
-        "human sign-off requirement",
-      ),
-      review_evidence_sha256: sha256Value(
-        reviewContext.review_evidence_sha256,
-        "review evidence digest",
-      ),
-      zone,
-    },
-    kind: "review",
-  };
+function assertIndependent(reviewer: PublicationIdentity, publisher: PublicationIdentity): void {
+  if (reviewer.agent_id === publisher.agent_id)
+    throw new Error("reviewer and publication agent must be independent identities");
 }
 
-function parseReviewJudgment(input: unknown): ReviewAssessment {
-  const value = objectValue(input, "review assessment");
-  const tests = objectValue(value.tests, "test assessment");
-  const execution = objectValue(tests.execution, "test execution");
-  const executionStatus = enumValue(
-    execution.status,
-    ["executed", "failed", "waived"] as const,
-    "test execution status",
-  );
-  const parsedExecution: ReviewAssessment["tests"]["execution"] =
-    executionStatus === "waived"
-      ? {
-          status: "waived",
-          waiver: parseWaiver(execution.waiver),
-        }
-      : {
-          evidence: nonemptyString(
-            execution.evidence,
-            "test execution evidence",
-          ),
-          status: executionStatus,
-        };
-  const standards = arrayValue(value.standards, "standards assessment").map(
-    parseStandard,
-  );
-  if (standards.length === 0)
-    throw new Error("static standards assessment is required");
-  const limitations = objectValue(value.limitations, "review limitations");
-  const entries = arrayValue(
-    limitations.entries,
-    "review limitation entries",
-  ).map((entry, index) => {
-    const limitation = objectValue(entry, `review limitation ${index + 1}`);
-    return {
-      path: nonemptyString(limitation.path, "limitation path"),
-      reason: nonemptyString(limitation.reason, "limitation reason"),
-    };
-  });
-  const reviewComplete = booleanValue(
-    limitations.review_complete,
-    "review completeness",
-  );
-  if (reviewComplete === entries.length > 0) {
-    throw new Error(
-      reviewComplete
-        ? "a complete review cannot declare excluded paths"
-        : "an incomplete review must declare every excluded path",
-    );
-  }
-  const trustCaps = uniqueArray(
-    arrayValue(value.trust_caps, "trust caps").map((cap) => {
-      if (typeof cap !== "string" || !TRUST_CAPS.has(cap as TrustCap)) {
-        throw new Error("invalid review trust cap");
-      }
-      return cap as TrustCap;
-    }),
-  );
-  const findings = arrayValue(value.findings, "review findings").map(
-    parseFinding,
-  );
-  uniqueArray(findings.map((finding) => finding.id));
-  const substantiveVerdict = enumValue(
-    value.substantive_verdict,
-    ["PASS", "REQUEST_CHANGES"] as const,
-    "substantive verdict",
-  );
-  const alerts = objectValue(value.alerts, "review alerts");
-  const parsedAlerts: ReviewAssessment["alerts"] = {
-    must_change: nullableString(alerts.must_change, "must-change alert"),
-    unanchored: nullableString(alerts.unanchored, "unanchored alert"),
-    worth_considering: nullableString(
-      alerts.worth_considering,
-      "worth-considering alert",
-    ),
-  };
-  const previousReports = arrayValue(
-    value.previous_reports,
-    "changed previous reports",
-  ).map((entry, index) => {
-    const report = objectValue(entry, `changed previous report ${index + 1}`);
-    return {
-      evidence: nonemptyString(report.evidence, "previous report evidence"),
-      label: nonemptyString(report.label, "previous report label"),
-      url: httpUrl(report.url, "previous report URL"),
-      verdict: enumValue(
-        report.verdict,
-        ["does_not_apply", "fixed", "still_applies"] as const,
-        "previous report verdict",
-      ),
-    };
-  });
-  const statistics = objectValue(value.statistics, "review statistics");
-  validateReviewAlerts(parsedAlerts, findings, substantiveVerdict);
-  return {
-    alerts: parsedAlerts,
-    findings,
-    goal_alignment: nonemptyString(value.goal_alignment, "goal alignment"),
-    intent_behavior: nonemptyString(
-      value.intent_behavior,
-      "intent behavior assessment",
-    ),
-    limitations: {
-      entries,
-      review_complete: reviewComplete,
-    },
-    minimality: parseMinimality(value.minimality),
-    previous_reports: previousReports,
-    requirements_alignment: nonemptyString(
-      value.requirements_alignment,
-      "requirements alignment",
-    ),
-    reuse: nonemptyString(value.reuse, "reuse assessment"),
-    standards,
-    substantive_verdict: substantiveVerdict,
-    statistics: {
-      additions: nonnegativeInteger(statistics.additions, "review additions"),
-      deletions: nonnegativeInteger(statistics.deletions, "review deletions"),
-      files_changed: nonnegativeInteger(
-        statistics.files_changed,
-        "review files changed",
-      ),
-    },
-    summary: nonemptyString(value.summary, "review summary"),
-    tests: {
-      confidence: enumValue(
-        tests.confidence,
-        ["convincing", "unconvincing"] as const,
-        "test confidence",
-      ),
-      execution: parsedExecution,
-      sensitivity: nonemptyString(
-        tests.sensitivity,
-        "test-sensitivity reasoning",
-      ),
-    },
-    trust_caps: trustCaps,
-    verdict_sentence: nonemptyString(
-      value.verdict_sentence,
-      "review verdict sentence",
-    ),
-  };
-}
-
-/**
- * parses one standards entry, requiring proof of the scans read and rules checked
- * @param entry raw standards entry from the assessment
- * @param index zero-based entry position, used in error messages
- * @returns the validated standards entry
- */
-function parseStandard(entry: unknown, index: number): StandardAssessment {
-  const value = objectValue(entry, `standards assessment ${index + 1}`);
-  const standard = nonemptyString(value.standard, "standard identity");
-  const result = enumValue(
-    value.result,
-    ["not-applicable", "passes", "violates"] as const,
-    "standards result",
-  );
-  const scans = uniqueArray(
-    arrayValue(value.scans, `${standard} scan paths`).map((scan) =>
-      patternString(scan, SCAN_PATH_PATTERN, `${standard} scan path`),
-    ),
-  );
-  if (scans.length === 0)
-    throw new Error(`${standard} must name the scan.md paths it applied`);
-  const plugin = /^([a-z][a-z0-9-]*):/.exec(standard)?.[1];
-  // an installed plugin sits under a version directory, as in .../react/1.0.0/standards/
-  const installed =
-    plugin === undefined ? undefined : new RegExp(`/${plugin}/(?:[^/]+/)?standards/`);
-  if (
-    plugin !== undefined &&
-    !scans.some(
-      (scan) =>
-        scan.startsWith(`${plugin}:standards/`) || installed!.test(scan),
-    )
-  ) {
-    throw new Error(`${standard} must name a ${plugin} scan.md path`);
-  }
-  const rules = arrayValue(value.rules, `${standard} rules`).map(
-    (raw, ruleIndex) => {
-      const rule = objectValue(raw, `${standard} rule ${ruleIndex + 1}`);
-      const ruleResult = enumValue(
-        rule.result,
-        ["passes", "violates"] as const,
-        `${standard} rule result`,
-      );
-      return {
-        evidence:
-          ruleResult === "violates"
-            ? nonemptyString(rule.evidence, `${standard} violation evidence`)
-            : nullableString(rule.evidence ?? null, `${standard} rule evidence`),
-        id: patternString(rule.id, RULE_ID_PATTERN, `${standard} rule ID`),
-        result: ruleResult,
-      };
-    },
-  );
-  uniqueArray(rules.map((rule) => rule.id));
-  const hasViolation = rules.some((rule) => rule.result === "violates");
-  if (result === "passes" && (rules.length === 0 || hasViolation))
-    throw new Error(`${standard} passes only with checked, passing rule IDs`);
-  if (result === "violates" && !hasViolation)
-    throw new Error(`${standard} violates only with a violating rule ID`);
-  if (result === "not-applicable" && hasViolation)
-    throw new Error(`${standard} cannot be not-applicable with a violation`);
-  return {
-    evidence: nonemptyString(value.evidence, "standards evidence"),
-    result,
-    rules,
-    scans,
-    standard,
-  };
-}
-
-function parseMinimality(input: unknown): ReviewAssessment["minimality"] {
-  const value = objectValue(input, "minimality assessment");
-  const scope = objectValue(value.scope, "minimality scope");
-  const implementation = objectValue(
-    value.implementation,
-    "minimality implementation",
-  );
-  const minimality: ReviewAssessment["minimality"] = {
-    contract: nullableString(value.contract, "minimality contract"),
-    implementation: {
-      evidence: nonemptyString(
-        implementation.evidence,
-        "minimality implementation evidence",
-      ),
-      result: enumValue(
-        implementation.result,
-        ["minimal", "removable", "unverified"] as const,
-        "minimality implementation result",
-      ),
-    },
-    scope: {
-      evidence: nonemptyString(scope.evidence, "minimality scope evidence"),
-      result: enumValue(
-        scope.result,
-        ["within_scope", "extra_scope", "unverified"] as const,
-        "minimality scope result",
-      ),
-    },
-    units: arrayValue(value.units, "minimality units").map((entry) => {
-      const unit = objectValue(entry, "minimality unit");
-      return {
-        basis: nullableString(unit.basis, "minimality unit basis"),
-        location: nonemptyString(unit.location, "minimality unit location"),
-        purpose: nonemptyString(unit.purpose, "minimality unit purpose"),
-        removal_impact: nullableString(
-          unit.removal_impact,
-          "minimality unit removal impact",
-        ),
-      };
-    }),
-  };
-  if (
-    minimality.contract === null &&
-    minimality.scope.result !== "unverified"
-  ) {
-    throw new Error("unresolved minimality contract requires unverified scope");
-  }
-  if (
-    (minimality.scope.result !== "unverified" ||
-      minimality.implementation.result !== "unverified") &&
-    minimality.units.length === 0
-  ) {
-    throw new Error("verified minimality requires a nonempty unit inventory");
-  }
-  if (
-    minimality.scope.result === "within_scope" &&
-    minimality.units.some((unit) => unit.basis === null)
-  ) {
-    throw new Error(
-      "within-scope minimality requires a governing basis for every unit",
-    );
-  }
-  if (
-    minimality.implementation.result === "minimal" &&
-    minimality.units.some((unit) => unit.removal_impact === null)
-  ) {
-    throw new Error(
-      "minimal implementation requires a removal impact for every unit",
-    );
-  }
-  return minimality;
-}
-
-function validateReviewAlerts(
-  alerts: ReviewAssessment["alerts"],
-  findings: readonly ReviewFinding[],
-  substantiveVerdict: ReviewAssessment["substantive_verdict"],
-): void {
+function validateReviewAlerts({ alerts, findings, substantive_verdict }: ReviewAssessment): void {
   const anchored = findings.filter((finding) => finding.path !== null);
   const blocking = anchored.some(isBlockingFinding);
   const optional = anchored.some((finding) => !isBlockingFinding(finding));
   const unanchored = findings.some((finding) => finding.path === null);
-  const expectsMustChange = substantiveVerdict === "REQUEST_CHANGES" && blocking;
-  const expectsWorthConsidering = substantiveVerdict === "PASS" && optional;
   const expectations: readonly [string, boolean, string | null][] = [
-    ["must_change", expectsMustChange, alerts.must_change],
-    ["worth_considering", expectsWorthConsidering, alerts.worth_considering],
+    ["must_change", substantive_verdict === "REQUEST_CHANGES" && blocking, alerts.must_change],
+    ["worth_considering", substantive_verdict === "PASS" && optional, alerts.worth_considering],
     ["unanchored", unanchored, alerts.unanchored],
   ];
   for (const [name, expected, value] of expectations) {
@@ -1704,215 +1629,6 @@ function validateReviewAlerts(
       );
     }
   }
-}
-
-function parseWaiver(input: unknown): {
-  readonly authorized_by: string;
-  readonly reason: string;
-  readonly scope: string;
-} {
-  const waiver = objectValue(input, "runtime-test waiver");
-  return {
-    authorized_by: nonemptyString(waiver.authorized_by, "waiver authorizer"),
-    reason: nonemptyString(waiver.reason, "waiver reason"),
-    scope: nonemptyString(waiver.scope, "waiver scope"),
-  };
-}
-
-function parseFinding(input: unknown, index: number): ReviewFinding {
-  const finding = objectValue(input, `review finding ${index + 1}`);
-  const priority =
-    finding.priority === null
-      ? null
-      : enumValue(
-          finding.priority,
-          ["P0", "P1", "P2", "P3", "P4"] as const,
-          "finding priority",
-        );
-  const kind =
-    finding.kind === null
-      ? null
-      : enumValue(
-          finding.kind,
-          ["chore", "note", "praise", "question", "thought"] as const,
-          "finding kind",
-        );
-  if ((priority === null) === (kind === null)) {
-    throw new Error("each finding needs exactly one priority or kind");
-  }
-  const path = nullableString(finding.path, "finding path");
-  const line = nullablePositiveInteger(finding.line, "finding line");
-  const side =
-    finding.side === null
-      ? null
-      : enumValue(finding.side, ["LEFT", "RIGHT"] as const, "finding side");
-  const startLine = nullablePositiveInteger(
-    finding.start_line,
-    "finding start line",
-  );
-  if (
-    (path === null || line === null || side === null) &&
-    !(path === null && line === null && side === null && startLine === null)
-  ) {
-    throw new Error(
-      "finding anchors must be entirely present or entirely null",
-    );
-  }
-  if (startLine !== null && (line === null || startLine >= line)) {
-    throw new Error("finding start_line must precede line");
-  }
-  return {
-    body: nonemptyString(finding.body, "finding body"),
-    evidence: nonemptyString(finding.evidence, "finding evidence"),
-    id: safeId(finding.id, "finding ID"),
-    kind,
-    line,
-    path,
-    priority,
-    side,
-    start_line: startLine,
-    subject: nullableString(finding.subject, "finding subject"),
-    title: nonemptyString(finding.title, "finding title"),
-  };
-}
-
-function parseReviewSupplement(
-  input: JsonObject,
-  common: CommonAssessment,
-): ReviewSupplementAssessment {
-  if (common.reviewer.agent_id === common.publisher.agent_id) {
-    throw new Error("review supplement requires an independent reviewer");
-  }
-  const findingIds = uniqueArray(
-    arrayValue(input.finding_ids, "supplement finding IDs").map((id) =>
-      safeId(id, "supplement finding ID"),
-    ),
-  );
-  if (findingIds.length === 0)
-    throw new Error("review supplement needs approved findings");
-  return { ...common, finding_ids: findingIds, kind: "review-supplement" };
-}
-
-function parseStatus(
-  input: JsonObject,
-  common: CommonAssessment,
-): StatusAssessment {
-  return {
-    ...common,
-    kind: "status",
-    status: enumValue(
-      input.status,
-      [
-        "merge-fix-published",
-        "review-blocked",
-        "review-complete",
-        "review-in-progress",
-        "review-started",
-      ] as const,
-      "review status",
-    ),
-  };
-}
-
-function parseDiscussionReply(
-  input: JsonObject,
-  common: CommonAssessment,
-): DiscussionReplyAssessment {
-  if (common.reviewer.agent_id === common.publisher.agent_id) {
-    throw new Error(
-      "free-form discussion replies require an independent classifier",
-    );
-  }
-  const classification = objectValue(
-    input.classification,
-    "discussion classification",
-  );
-  if (
-    classification.contains_overall_assessment !== false ||
-    classification.contains_verdict !== false
-  ) {
-    throw new Error(
-      "discussion reply cannot carry an overall assessment or verdict",
-    );
-  }
-  const operation = enumValue(
-    input.operation,
-    [
-      "reply-inline",
-      "reply-issue",
-      "resolve-thread",
-      "unresolve-thread",
-    ] as const,
-    "discussion operation",
-  );
-  const body = nullableString(input.body, "discussion reply body");
-  const commentId = nullablePositiveInteger(
-    input.comment_id,
-    "discussion comment ID",
-  );
-  const threadCommentId = nullablePositiveInteger(
-    input.thread_comment_id,
-    "discussion thread comment ID",
-  );
-  if (operation.startsWith("reply-") && body === null) {
-    throw new Error("discussion reply body is required");
-  }
-  if (body !== null && REVIEW_LANGUAGE_PATTERN.test(body)) {
-    throw new Error("discussion reply contains review-verdict language");
-  }
-  if (
-    (operation === "reply-inline" || operation === "reply-issue") &&
-    commentId === null
-  ) {
-    throw new Error("discussion reply needs its target comment ID");
-  }
-  if (
-    (operation === "resolve-thread" || operation === "unresolve-thread") &&
-    threadCommentId === null
-  ) {
-    throw new Error("thread operation needs a thread comment ID");
-  }
-  return {
-    ...common,
-    body,
-    classification: {
-      contains_overall_assessment: false,
-      contains_verdict: false,
-    },
-    comment_id: commentId,
-    kind: "discussion-reply",
-    operation,
-    thread_comment_id: threadCommentId,
-  };
-}
-
-function parseTarget(input: unknown): PublicationTarget {
-  const target = objectValue(input, "publication target");
-  return {
-    base_oid: oidValue(target.base_oid, "base OID"),
-    base_ref: nonemptyString(target.base_ref, "base ref"),
-    head_oid: oidValue(target.head_oid, "head OID"),
-    host: patternString(target.host, HOST_PATTERN, "GitHub host"),
-    owner: patternString(target.owner, OWNER_PATTERN, "repository owner"),
-    pr_author_login: loginValue(target.pr_author_login, "PR author login"),
-    pull_number: positiveInteger(target.pull_number, "pull request number"),
-    repo: patternString(target.repo, REPO_PATTERN, "repository name"),
-  };
-}
-
-function parseIdentity(
-  input: unknown,
-  description: string,
-): PublicationIdentity {
-  const identity = objectValue(input, `${description} identity`);
-  return {
-    agent_id: nonemptyString(identity.agent_id, `${description} agent ID`),
-    capability: nonemptyString(
-      identity.capability,
-      `${description} capability`,
-    ),
-    login: loginValue(identity.login, `${description} login`),
-  };
 }
 
 function validateVerdict(assessment: ReviewAssessment): void {
@@ -2250,7 +1966,8 @@ function renderReview(
   // a trust cap only stops a pass from claiming full verification; it never hides a failure
   const submittedEvent =
     judgment.substantive_verdict === "REQUEST_CHANGES" ? "REQUEST_CHANGES" : "COMMENT";
-  const comments = judgment.findings
+  // the body holds every finding, and the inline comments of a carried-over review are on the reviewed commit already
+  const comments = (assessment.carry_over === undefined ? judgment.findings : [])
     .filter((finding) => finding.path !== null)
     .map((finding) => ({
       body: renderInlineFinding(finding, templates),
@@ -2278,7 +1995,7 @@ function renderOverallReview(
   templates: ReviewTemplates,
   ciVariant: CiVariant,
 ): string {
-  const { assessment, target } = input;
+  const { assessment, carry_over, target } = input;
   const blocking = assessment.findings.filter(
     (finding) => finding.path !== null && isBlockingFinding(finding),
   );
@@ -2330,7 +2047,7 @@ function renderOverallReview(
         assessment.goal_alignment,
         assessment.requirements_alignment,
       ].join("\n\n"),
-      head_sha_short: target.head_oid.slice(0, 7),
+      head_sha_short: (carry_over?.reviewed_head_oid ?? target.head_oid).slice(0, 7),
       intent_behavior_verdict: assessment.intent_behavior,
       minimality_verdict: renderMinimality(assessment.minimality),
       one_paragraph_read: assessment.summary,
@@ -2362,6 +2079,10 @@ function renderOverallReview(
       zone_glyph: zoneGlyph[input.review_context.zone],
     },
     {
+      carry_over: {
+        fields: ["current_sha_short"],
+        rows: carry_over === undefined ? [] : [{ current_sha_short: target.head_oid.slice(0, 7) }],
+      },
       excluded_paths: {
         fields: ["path", "reason"],
         rows: assessment.limitations.entries,
@@ -2556,7 +2277,7 @@ function requiredParentReview(
   parent: ReviewPublicationReceipt | null,
 ): ReviewPublicationReceipt {
   if (parent === null)
-    throw new Error("review supplement requires its parent approval");
+    throw new Error("the original review approval is required");
   return parent;
 }
 
@@ -3320,41 +3041,6 @@ function hashBytes(input: Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
 }
 
-function objectValue(input: unknown, description: string): JsonObject {
-  if (input === null || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error(`${description} must be an object`);
-  }
-  return input as JsonObject;
-}
-
-function arrayValue(input: unknown, description: string): readonly unknown[] {
-  if (!Array.isArray(input)) throw new Error(`${description} must be an array`);
-  return input;
-}
-
-function booleanValue(input: unknown, description: string): boolean {
-  if (typeof input !== "boolean")
-    throw new Error(`${description} must be a boolean`);
-  return input;
-}
-
-function nonemptyString(input: unknown, description: string): string {
-  if (typeof input !== "string" || input.trim() === "") {
-    throw new Error(`${description} must be a nonempty string`);
-  }
-  return input;
-}
-
-function patternString(
-  input: unknown,
-  pattern: RegExp,
-  description: string,
-): string {
-  const value = nonemptyString(input, description);
-  if (!pattern.test(value)) throw new Error(`${description} is invalid`);
-  return value;
-}
-
 function loginValue(input: unknown, description: string): string {
   return patternString(input, LOGIN_PATTERN, description);
 }
@@ -3363,73 +3049,13 @@ function oidValue(input: unknown, description: string): string {
   return patternString(input, OID_PATTERN, description);
 }
 
-function sha256Value(input: unknown, description: string): string {
-  return patternString(input, SHA256_PATTERN, description);
-}
-
-function safeId(input: unknown, description: string): string {
-  return patternString(input, SAFE_ID_PATTERN, description);
-}
-
 function positiveInteger(input: unknown, description: string): number {
-  if (!Number.isSafeInteger(input) || (input as number) <= 0) {
-    throw new Error(`${description} must be a positive integer`);
-  }
-  return input as number;
-}
-
-function nonnegativeInteger(input: unknown, description: string): number {
-  if (!Number.isSafeInteger(input) || (input as number) < 0) {
-    throw new Error(`${description} must be a nonnegative integer`);
-  }
-  return input as number;
-}
-
-function nullablePositiveInteger(
-  input: unknown,
-  description: string,
-): number | null {
-  return input === null ? null : positiveInteger(input, description);
-}
-
-function nullableString(input: unknown, description: string): string | null {
-  return input === null ? null : nonemptyString(input, description);
-}
-
-function httpUrl(input: unknown, description: string): string {
-  const value = nonemptyString(input, description);
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error(`${description} must be an HTTP(S) URL`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`${description} must be an HTTP(S) URL`);
-  }
-  return value;
+  return integer(description, 1).read(input);
 }
 
 function stringValue(input: unknown, description: string): string {
   if (typeof input !== "string")
     throw new Error(`${description} must be a string`);
-  return input;
-}
-
-function enumValue<const Values extends readonly string[]>(
-  input: unknown,
-  values: Values,
-  description: string,
-): Values[number] {
-  if (typeof input !== "string" || !values.includes(input)) {
-    throw new Error(`${description} must be one of ${values.join(", ")}`);
-  }
-  return input as Values[number];
-}
-
-function uniqueArray<Value>(input: readonly Value[]): readonly Value[] {
-  if (new Set(input).size !== input.length)
-    throw new Error("duplicate values are not allowed");
   return input;
 }
 
@@ -3610,7 +3236,9 @@ function printUsage(): never {
   process.stderr.write(
     [
       "usage:",
+      `  review-publication.ts form --kind <${Object.keys(ASSESSMENTS).join("|")}>`,
       "  review-publication.ts approve --assessment FILE [--parent-approval FILE]",
+      "  review-publication.ts carry-over --approval FILE --head OID --base OID",
       "  review-publication.ts t3 --approval FILE [--wrapper]",
       "  review-publication.ts validate --approval FILE",
       "  review-publication.ts publish --approval FILE [--dry-run]",
@@ -3629,6 +3257,12 @@ function main(arguments_: readonly string[]): void {
   if (action === "guard") {
     if (options.length > 0) printUsage();
     runGuard();
+    return;
+  }
+  if (action === "form") {
+    const kind = argumentValue(options, "--kind");
+    if (kind === undefined) printUsage();
+    process.stdout.write(`${JSON.stringify(blankReviewAssessment(kind))}\n`);
     return;
   }
   if (action === "policy-hash") {
@@ -3673,11 +3307,26 @@ function main(arguments_: readonly string[]): void {
     const assessmentPath = argumentValue(options, "--assessment");
     if (assessmentPath === undefined) printUsage();
     const parentPath = argumentValue(options, "--parent-approval");
+    const assessment = objectValue(readJsonFile(assessmentPath, "review assessment"), "review assessment");
+    if (assessment.carry_over !== undefined)
+      throw new Error("only carry-over records a carried-over review, after it compared the files");
     const receipt = createReviewPublicationReceipt(
-      readJsonFile(assessmentPath, "review assessment"),
+      assessment,
       parentPath === undefined
         ? undefined
         : readJsonFile(parentPath, "parent review approval"),
+    );
+    process.stdout.write(`${canonicalJson(receipt)}\n`);
+    return;
+  }
+  if (action === "carry-over") {
+    const head = argumentValue(options, "--head");
+    const base = argumentValue(options, "--base");
+    if (approvalPath === undefined || !head || !base) printUsage();
+    const receipt = carryOverReview(
+      readJsonFile(approvalPath, "review publication approval"),
+      { base_oid: oidValue(base, "base OID"), head_oid: oidValue(head, "head OID") },
+      process.cwd(),
     );
     process.stdout.write(`${canonicalJson(receipt)}\n`);
     return;
