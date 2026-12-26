@@ -4,47 +4,53 @@ The definitive checklist for every board the discover skill generates. **Floor**
 
 ## A. Shell (floor)
 
-- [ ] **Docbar**: document title (primary), product label (`<Product> · Discover`), `Generated reply ↓` quick link. No logo/docmark — the document title leads. `position: static` below the narrow-viewport breakpoint so a wrapped title never collides with content.
-- [ ] **Docnav** (right rail, hidden on narrow viewports): section nav with scroll-spy active state; **live input counters** (decisions/accepted, notes); **board set** — one `<li>` per board the run produced, on *every* board of a multi-board run, `aria-current` set by the runtime, whole block hidden below two entries so a single-artifact run shows nothing
-- [ ] **Masthead**: eyebrow (glyph + `Question N of M — Topic · Product` position line), display `h1`, dek/lede with `.mono` inline refs, stat strip with color rails when the content carries counts
-- [ ] **Footer**: sources with provenance, flagged live checks
+- [ ] **Drawer or index**: every section, every question with where it stands, every note, the board set, and the one reply. Which of the two a board gets, and how each behaves on a phone, is [the layout rule](../directions/presentation.md#layout-follows-what-the-board-asks)
+- [ ] **Board set**: one entry per board the run produced, on *every* board of a multi-board run, the current one marked; hidden below two entries, so a single-board run shows nothing
+- [ ] **Masthead**: eyebrow, headline, and a lede that says what the board asks of the reader; figures in `meta` when the content carries counts
+- [ ] **Footer**: `sources`, each with the `level` that says how far the author stands behind it
 
 ## B. Theming (floor)
 
-- [ ] Colors **only** via tokens: base `--ui-*` set + the board-theme overlay (whitelisted: board accent, `--ui-verdict-*`, `--ui-status-*`, `--ui-k-*` ramps with `-soft`/`-ink` variants)
-- [ ] Every token defined for **light and dark**; `prefers-color-scheme` + `data-theme` override both directions
-- [ ] Per-board accent so companion boards read as a themed set; ramps preferentially alias the shell's own palette families
-- [ ] Contrast floor holds in both themes
+- [ ] Colours **only** via `--ui-*` tokens, each defined for light and dark, under [the theme contract](../directions/presentation.md#shared-theme-contract)
+- [ ] Green, amber, and red kept for where an answer stands; no decoration in those hues
+- [ ] A hue per board on a companion set, away from those three; none on a single board
+- [ ] 4.5:1 text contrast in both schemes, the floor WCAG 1.4.3 sets, wherever `theme` overrides a token
 
 ## C. Interactive response capture (floor — the template's core value)
 
-Per **card** (any card carrying a recommendation, verdict, or decision):
-- [ ] **Choose between options when real alternatives exist** — never a bare Accept button in that case: render the option set as selectable cards, each with its reason, the recommended one badged; selection = the decision (keyboard `A` selects the recommended option)
-- [ ] **Accept** for single-recommendation cards — visible button (plus keyboard `A` on card-stage boards); toggleable; state shown on the card and on its pip/index entry (✓)
-- [ ] **Note per card** — visible button opening the note dialog; saved state shown on the button; editable/removable
+Per **board that asks**:
+- [ ] **Principles** once the board asks enough to need them, each one a reader could reject, under [their rule](../directions/presentation.md#questions-group-under-principles)
+- [ ] Under a principle, `follows` only where the principle alone is enough, and `yourCall` with its reason everywhere it is not
+
+Per **question**:
+- [ ] **Choose between options when real alternatives exist** — never a bare approve in that case: a `choice`, each answer with its reason, the recommended one badged
+- [ ] **Approve** for a single recommendation — a `decision`
+- [ ] **Its case** in `case`, or ahead of it on the page
+- [ ] **A picture** comparing described answers, or a [reason](../directions/presentation.md#described-answers-are-compared-in-a-picture) that says what a picture would not show
+- [ ] **What undoing it costs**, rated by what will already have happened
+- [ ] **What it depends on** in `onlyIf`, `unless`, or `after`, never in prose alone
 
 Per **section**:
-- [ ] Annotation trigger (`✎ Add note`) with the same dialog
-- [ ] **Selection-scoped note**: selecting text inside a section — prose, a table, code — offers an `Annotate` pill at the selection (plus keyboard `n`); the dialog quotes the passage; the passage stays marked, and pressing the mark or the note's row reopens it to edit or remove; the note reaches the generated prompt with its section, heading, enclosing card, and quote
+- [ ] A note control, and a **selection-scoped note**: selecting text inside a section or on the map — prose, a table, code, a question's name — offers a `Note selection` pill at the selection (plus keyboard `n`); the dialog quotes the passage; the passage stays marked, and pressing the mark or the note's row reopens it to edit or remove; the note reaches the reply with its section, heading, enclosing card, and quote
 
 Board level:
-- [ ] Live counters in the docnav update on every accept/choice/note
-- [ ] Exactly **one** generated-reply prompt host; the prompt **rebuilds live** from: accepted/overridden recommendations, option selections, per-card notes, per-section notes, and active filters
-- [ ] Copy button with `aria-live` copied-status feedback
+- [ ] Counts update on every answer and note
+- [ ] Exactly **one** generated reply, rebuilt live from every answer, principle, and note; an untouched recommendation prints as open
+- [ ] A copy button that says it copied
 
 ## D. Navigation & wayfinding (floor where the device is used)
 
-- [ ] Section nav scroll-spy
-- [ ] Filter chips: `aria-pressed`, show/hide or dim, counts where useful
-- [ ] Pip index for card stages: state-aware (blocking = danger color, accepted/decided = ✓, filtered-out = dimmed)
-- [ ] Keyboard: `←`/`→` between cards, `A` accept/choose-recommended, all controls focusable with visible focus
-- [ ] `Generated reply ↓` docbar link
+- [ ] The current section is marked in the drawer or index
+- [ ] Filter chips dim rather than hide, and carry counts
+- [ ] Every link to a question opens the card or fold it sits in
+- [ ] Keyboard: `J`/`K` between questions, the key an answer shows to pick it in the focused card, quizzes and observations included, `N` to note a selection; every control focusable with a visible focus
+- [ ] Printing opens every question and the map's list of parts, and leaves the page as it was
 
 ## E. Content devices (menu — reach for what the content calls for)
 
-verdict/finding cards with semantic edge + pill · option card set with recommended badge · readiness meter (`n/5`) · provenance chips (observed / inferred / needs-live-query) · owner chips with initials · severity tags · landing-map disposition rows · critical-path strip · risk-matrix table · Prevent/Detect/Contain failure map · timeline rail with recheck triggers · scope-cuts note · sign-off card · tl;dr block · glossary · entity card · flow strip · stat tiles · plain-English translation line · `file:line` source chips · data-driven card sets rendered from a JSON array · section lede with heading chips and drawer tallies · status-marked change inventory linking to its sections · numbered and emphasised diagram nodes shared with prose and code through ties · across-flow pipeline wrapped to the column · side-by-side variants panels · typeset display and inline equations
+verdict/finding cards with semantic edge + pill · option card set with recommended badge · readiness meter (`n/5`) · provenance chips (observed / inferred / needs-live-query) · owner chips with initials · severity tags · landing-map disposition rows · critical-path strip · risk-matrix table · Prevent/Detect/Contain failure map · timeline rail with recheck triggers · scope-cuts note · sign-off card · tl;dr block · glossary · entity card · flow strip · stat tiles · plain-English translation line · `file:line` source chips · data-driven card sets rendered from a JSON array · section lede with heading chips and drawer tallies · status-marked change inventory linking to its sections · numbered and emphasised diagram nodes shared with prose and code through ties · across-flow pipeline wrapped to the column · side-by-side variants panels · a page map of where each question lands · comparison pictures for time, cases, lifetime, and destination · typeset display and inline equations
 
-Fields and rules for the last six live in [the JSON block catalogue](../directions/presentation/components.md).
+Fields and rules live in [the JSON block catalogue](../directions/presentation/components.md).
 
 ## F. Legibility (floor)
 
@@ -71,6 +77,11 @@ Fields and rules for the last six live in [the JSON block catalogue](../directio
 | Every authored value escaped; no HTML pass-through | `scripts/render-page/escape.ts`, exercised by every block spec |
 | Unknown or malformed data refused by name, with its JSON path | `scripts/render-page/validate.ts` and `validate`'s callers, spec'd per block |
 | A `choice` or `decision` reached before its case: no section `lede` and no visible non-question block ahead of it | `scripts/render-page/section.ts`, spec'd in `section.spec.ts` |
+| A board with enough questions to need principles states at least one, and every principle names an answer it argues against | `scripts/render-page/basis.ts`, spec'd in `basis.spec.ts` |
+| `follows` only on an easy-to-undo recommendation under a principle; `undo` on every recommended decision; dependencies only on earlier questions | `scripts/render-page/basis.ts`, spec'd in `basis.spec.ts` |
+| Described answers carry a picture or a written reason, and a comparison picture shows every answer | `scripts/render-page/basis.ts` and `scripts/render-page/picture.ts`, spec'd in `basis.spec.ts` and `picture.spec.ts` |
+| Agreeing with a principle fills in only its open `follows` questions, never replaces an answer, and takes back only what it filled in | `scripts/render-page/runtime/principle.spec.ts` |
+| A principle a reader could reject, honest `follows` and `undo` labels, a `noPicture` reason that names what a picture would not show | the read that the skill's Verification requires; each is a judgement about meaning |
 | Every code defined, every item's case beside it, every group member listed, the background on the board | the read that the skill's Verification requires; no check reads it from the data, because a code and an ordinary word share a shape |
 | Dual-theme completeness | the author's: `theme` overrides no token by default, and nothing checks the contrast a board reaches once it does |
 | Self-containment — zero network subresources, including inside a packed `srcdoc` | `scripts/render-page.spec.ts`, `scripts/render-page/pack.spec.ts` |

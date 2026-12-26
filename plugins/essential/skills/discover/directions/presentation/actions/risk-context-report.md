@@ -35,7 +35,7 @@ Do not copy source-site branding, copyright, prose, or ornamental framing. Refer
 <interaction>
 - Make every user-facing section annotatable, including the evidence and generated-reply regions.
 - Keep hypotheses visibly distinct from verified observations and untouched recommendations visibly unresolved.
-- Allow multiple confirmed mitigations, constraints, or probes and list every touched answer and annotation beneath the sidebar labels.
+- Allow multiple confirmed mitigations, constraints, or probes and list every touched answer and annotation in the drawer.
 - Phrase the page's single generated prompt as implementation or planning feedback for an LLM coder. It must update after every answer or saved note.
 - Keep the report understandable without JavaScript; use native disclosure and form controls where interaction adds value.
 </interaction>

@@ -14,6 +14,7 @@ Use an interactive HTML review surface when visual relationships, comparison, or
 | `blindspots`     | blind spots           | A short request leaves its hard decisions to whoever reads it           |
 | `blindspots`     | concept primer        | One idea must be learned well enough to ask a professional for it       |
 | `options`        | ranked options        | Viable approaches or experiential directions need in-context comparison |
+| `options`        | guided interview      | Several separate decisions have to be made on one board                 |
 | `options`        | brainstorm spectrum   | The user should react to a deliberately broad solution space            |
 | `interview`      | guided interview      | Several coupled questions need visible supporting context               |
 | `plan`           | guided interview      | Each planning-interview round, closed by a readiness decision           |
@@ -33,15 +34,15 @@ These actions are directions, not page schemas. Add, remove, reorder, combine, o
 
 Each action must nevertheless feel complete for its own job. Build from one credible scenario and enough realistic data to expose the relevant trade-offs. An action page is not complete when it merely places the catalog markers on a few generic cards. Its core composition must let the user perform the action: compare full directions, manipulate a prototype, traverse a mechanism, react across a spectrum, answer an ordered interview, inspect source-to-target semantics, evaluate risks, or reach a readiness verdict.
 
-The approved [domain explainer](presentation/actions/domain-explainer.md) and its data at `examples/data/domain-explainer.json` define the shared visual hierarchy, responsive shell, annotation flow, and folded single-prompt experience. Render it to see them: `examples/html/` is generated, not committed, so the data is what to read and one `--set` run is what to look at. Every action example follows that contract while changing its content density and its blocks to fit the action.
+Two examples set the bar: `examples/data/domain-explainer.json` for a board that explains, and `examples/data/guided-interview.json` for a board that asks. Render them to see them: `examples/html/` is generated, not committed, so the data is what to read and one `--set` run is what to look at. Every other action example keeps the same shell, notes, and single reply while changing its density and its blocks to fit the action.
 
-Together, the sixteen action examples and four convention boards (specimen-board, board-hub, architecture-board, triage-board) must cover the complete reusable pattern catalog — sixteen against seventeen mode rows: build-journal has no row because it is authored rather than chosen, as above, `plan`'s row reuses the guided interview, and `status`'s row reuses project state. Use the [presentation coverage map](presentation/coverage.md) to see which action owns each demonstration. This is suite-level coverage: generated pages still select only the components that improve their task-specific UX. Neither is checked mechanically; rendered review is what judges whether an action is complete.
+Together, the sixteen action examples and four convention boards (specimen-board, board-hub, architecture-board, triage-board) must cover the complete reusable pattern catalog — build-journal has no mode row because it is authored rather than chosen, as above, and rows that name the same action share its example. Use the [presentation coverage map](presentation/coverage.md) to see which action owns each demonstration. This is suite-level coverage: generated pages still select only the components that improve their task-specific UX. Neither is checked mechanically; rendered review is what judges whether an action is complete.
 </actions>
 
 ## Variable length, modular sources
 
 <modularity>
-A board has no fixed shape. One single section demonstrating a component mockup is a complete, valid page; a ten-plus-section implementation-direction review is equally valid. Section count follows the information need, never the examples' density. Any section type repeats 1..N — several decision sections, several file cards — and the only per-page singleton is the generated-brief prompt host. The sidebar quick-links are not hand-authored; the runtime derives them at run time from the sections actually present.
+A board has no fixed shape. One single section demonstrating a component mockup is a complete, valid page; a ten-plus-section implementation-direction review is equally valid. Section count follows the information need, never the examples' density. Any section type repeats 1..N — several decision sections, several file cards — and the only per-page singleton is the generated reply. The section links in the drawer and the index are not authored; the renderer draws them from the sections present.
 
 Every board — including a generated user artifact — is authored as one JSON data file and rendered by `scripts/render-page/cli.ts`. Never write the page's markup, stylesheet, or script: the renderer owns every byte of the output, so the shell, the drawer, the annotation wiring, and the generated-prompt host are not yours to author, reproduce, or opt out of. What you author is the board's `kind`, `masthead`, `sections`, `sources`, and `reply`, and inside each section the ordered `blocks` that carry the content. That division is what keeps every board on the shared contract without a scaffold to copy or placeholders to fill. The twenty boards under `examples/data/` are the working catalogue of what the format can be asked to do.
 </modularity>
@@ -66,7 +67,7 @@ The renderer refuses the one part it can check reliably: a `choice` or `decision
 <explore>
 A section explaining an idea whose consequence depends on a quantity — how retries multiply load as failures rise, how a hit rate moves latency, how a curve spends its duration — carries a live demo in an [`embed`](presentation/components.md#embed) block, with prose as its support rather than its substitute. A decision-maker who moves the quantity and watches the consequence move understands where a threshold sits; one who reads a paragraph about it has to trust it. The renderer cannot judge whether an idea is quantity-driven or whether a demo is honest, so the read that the skill's [verification](../SKILL.md#verification) requires holds every board to this rule and to the demo contract below.
 
-The demo is one HTML file the author writes beside the board's data, and it:
+A [`time-bars`](presentation/components.md#comparison-pictures) picture with a `slider` is already such a demo, for answers that differ in time. Any other demo is one HTML file the author writes beside the board's data. A demo:
 
 - gives the reader a labelled control for the quantity, shows the control's current value, and visibly changes the consequence across the control's whole range — a demo that looks the same at both extremes disproves the idea it teaches;
 - states the consequence as a number with its unit, not only as a picture, so the reader can quote it back;
@@ -84,15 +85,54 @@ A section is a short argument, read top to bottom in this order: the title, whic
 
 A flow's figure is marked for the reader who will look for something in it. Emphasise only the moments the reader must find, because a figure with every box emphasised has emphasised none. Number those moments with `step` in the order they are read, and reuse the numbers through `tie` keys, so prose that says "step 3" lights the box rather than describing where it is. The fields are defined in [components](presentation/components.md#diagram).
 
-A long pipeline is drawn `across` with a `wrap`, so it reads along the column rather than down a figure taller than the screen. Choose a wrap whose row fits the reading column: a row wider than the column scrolls sideways inside its figure, and a row wider than a phone (about 390px, the phone viewport the embed example uses) always does there, so prefer the smallest wrap that keeps the pipeline to a few rows. The caption on an edge that turns between rows widens the gap there, so keep a turn caption short.
+A long pipeline is drawn `across` with a `wrap`, so it reads along the column rather than down a figure taller than the screen. Choose a wrap whose row fits the reading column, because a drawing much wider than its column is shown [as a list instead](presentation/components.md#diagram), and prefer the smallest wrap that keeps the pipeline to a few rows. The caption on an edge that turns between rows widens the gap there, so keep a turn caption short.
 </order>
+
+## Layout follows what the board asks
+
+<layout>
+The renderer picks the layout from the questions the reader has to settle, so nothing here is authored. Follow-ups and quizzes do not count towards it.
+
+- **None**: one open column of sections.
+- **A few**: the same column, with every question card open where the author put it.
+- **Enough to lose track of**: an index of every section and question takes the drawer's place and stands beside the page, one question is open at a time, and each card ends in a link to the next open one. The number that switches this on, and the reason for it, is `PRINCIPLES_FROM` in `scripts/render-page/basis.ts`; such a board must also [state principles](#questions-group-under-principles).
+
+Every board is also read on a phone. There the drawer is one line at the bottom, the index opens from that line, a `diagram` or the page's `map` becomes a list of its parts, and a comparison picture sits under its answers. What is left to the author is a drawing of their own: an `svg` keeps the size it was drawn at and scrolls when it is wider than its frame, so draw it at most 320px wide, the narrowest screen the page is laid out for, or in rows that still read when scrolled.
+</layout>
+
+## Questions group under principles
+
+<principles>
+A reader facing many questions decides faster by settling the few ideas behind them. A principle is one such idea: a [section](presentation/components.md#the-section) whose title states it, whose lede says why it holds here, and whose questions are the ones it bears on. Reading it, the reader agrees or disagrees once, instead of rebuilding the same argument at every question.
+
+**Find them from the answers, not from the topics.** Write down each recommended answer with its real reason. Reasons that repeat are the principles; a topic such as "Storage" or "API" is not one, because it groups questions without helping to answer any. A principle may hold a single question. A question no principle bears on goes in an ordinary section, which the page labels as not covered; never stretch a principle to reach it.
+
+**Write one a reader could reject.** "Slow work fails where someone can see it" rules an answer out; "Reliability matters" rules out nothing. `against` names the answer it rules out, and if no answer on the board contradicts the statement, it is not a principle.
+
+**Say what each question still needs from the reader.** Agreeing with a principle fills in its open questions marked `follows` and nothing else, so the mark is a promise that the principle is enough:
+
+- `follows` only when a reader who knows the principle and nothing more would pick the recommended answer, and a wrong pick is cheap;
+- `yourCall` on every other one, saying what the answer rests on that only the reader knows, or whom it binds who has not agreed. It helps on a board without principles too, wherever the reader could wonder why they are being asked.
+
+**Label `undo` by what has already happened by the time someone wants to go back.** It is hard once stored data must be rewritten or is gone, callers or other teams must rebuild what they built on it, or money or messages have gone out; it is easy when changing a setting or our own code is the whole of it. `why` names that work. Rating an answer easy to earn a `follows` puts an unread decision into the reply.
+
+Order principles by how much of the rest depends on them, and put a question after every question it depends on. A board with fewer questions may state principles too, when they shorten the reading.
+</principles>
+
+## Described answers are compared in a picture
+
+<pictures>
+Prose describes each answer alone and leaves the comparing to the reader. A `choice` whose answers need describing therefore shows them side by side in one `picture`, on one scale, for one realistic case. Pick it by how the answers differ: [comparison pictures](presentation/components.md#comparison-pictures) lists the ready-made ones, and a drawing, image, or live demo serves when none fits, provided it shows every answer. A table does not count, because reading a table is the work the picture is there to save. A `scale` and a `checklist` already draw their own differences.
+
+Use `noPicture` when a picture would show the reader nothing they do not already see, and say what that is: "Both answers build the same thing; they differ only in who signs it off." "Not needed" and "too complex to draw" are not reasons, and an answer too complex to draw is the one the reader most needs drawn.
+</pictures>
 
 ## Shared interaction contract
 
 <interaction>
-Follow [components](presentation/components.md) for the declarative HTML hooks. Every user-facing section must be annotatable, at two scopes from one dialog: the whole section, and a passage the reader selects inside it. A selection note carries its quote into the generated prompt, so a comment on one sentence arrives attached to that sentence; both come from the shared runtime, and a section neither re-implements nor opts out of them. Answers, decisions, optional follow-up requests, overrides, and annotations regenerate one Markdown prompt immediately. The page displays that prompt in one host and provides exactly one control labelled **Copy prompt for LLM coder**. Do not add per-section prompt copy actions. A separately labelled copy control for non-prompt material, such as code, is allowed only when it cannot be mistaken for the generated reply.
+Follow [components](presentation/components.md) for the fields. Every user-facing section must be annotatable, at two scopes from one dialog: the whole section, and a passage the reader selects inside it. A selection note carries its quote into the generated prompt, so a comment on one sentence arrives attached to that sentence; both come from the shared runtime, and a section neither re-implements nor opts out of them. Answers, decisions, optional follow-up requests, overrides, and annotations regenerate one Markdown prompt immediately. The page displays that prompt in one host and provides exactly one control labelled **Copy prompt for LLM coder**. Do not add per-section prompt copy actions. A separately labelled copy control for non-prompt material, such as code, is allowed only when it cannot be mistaken for the generated reply.
 
-Untouched defaults are suggestions, not user decisions, except a follow-up [`decision`](presentation/components.md#decision) that declares a `default`, which is an answer that asks for nothing. Record whether a control was touched. Show suggested responses in the sidebar immediately; do not fill empty lists with static explanatory strings. In the generated prompt, distinguish confirmed recommendations, explicit overrides, optional or selected follow-ups, unresolved suggestions, and free-form notes. User input always outranks a recommendation. Do not manufacture a decision for an explanatory page; it may contain only follow-up actions.
+Untouched defaults are suggestions, not user decisions, except a follow-up [`decision`](presentation/components.md#decision) that declares a `default`, which is an answer that asks for nothing. Record whether a control was touched. The drawer lists every question with where it stands from the first render. In the generated prompt, distinguish confirmed recommendations, explicit overrides, optional or selected follow-ups, unresolved suggestions, and free-form notes. User input always outranks a recommendation. Do not manufacture a decision for an explanatory page; it may contain only follow-up actions.
 
 Use safe text APIs for user content. The page must remain legible when JavaScript fails, storage is unavailable, or the clipboard API is blocked. Persist only page answers and annotations in browser-local storage; fall back to in-memory state without preventing review.
 </interaction>
@@ -100,15 +140,17 @@ Use safe text APIs for user content. The page must remain legible when JavaScrip
 ## Shared theme contract
 
 <theme>
-The renderer emits its own stylesheet, and the `--ui-*` tokens it defines are the only theme-value source. Every colour on a board resolves through one of them, so a board is themed by re-pointing tokens rather than by writing rules.
+The `--ui-*` tokens in `scripts/render-page/style/token.ts` are the only colours a board has, so a board is themed by re-pointing tokens rather than by writing rules.
 
-The `theme` key. A board carries an optional `theme` object — the one place colour is re-pointed for the board at hand. Its `accent` is a hue in degrees, which rotates `--ui-accent`, `--ui-accent-soft`, `--ui-accent-ink`, and `--ui-focus` in both schemes while keeping the built-ins' lightness and chroma; one number is enough to give each board of a companion set its own identity so the set reads as themed siblings. Its `light` and `dark` maps override any `--ui-*` token by name, including the semantic ramps `--ui-verdict-*`, `--ui-status-*`, and `--ui-k-*`, which is how a board's domain states — go/stop verdicts, work statuses, finding categories — are mapped onto the shell's vocabulary. Nothing is whitelisted and nothing checks the result, so the contrast a themed board reaches in both schemes is the author's to hold. Prefer aliasing the shell's own families (`--ui-positive`, `--ui-insight`, `--ui-provenance-amber`, `--ui-sev-critical`) over inventing hues.
+**Quiet until answered.** The page is ink on a neutral ground, controls included, which leaves colour one job: saying where an answer stands. Green went with the board, amber went against it, blue settled something the board had no view on or marks the reader's own notes, and red marks what fails. A shape or a word always says the same, so nothing rests on colour alone. Labels that are not an answer, such as Recommended or how a figure is known, stay in ink; only a picture, a table verdict, a severity, or a step's state may use green, amber, and red for how good something is. A board nobody has answered is nearly colourless and fills in as the reader decides; spending those hues on decoration takes that signal away.
+
+The `theme` key is the one place a board changes colour. Its `accent` is a hue in degrees that recolours the buttons, links, and blue marks in both schemes at the built-ins' lightness and chroma; give one to each board of a companion set so the set reads as siblings, away from the hues of green, amber, and red, and leave it out of a single board. Its `light` and `dark` maps override any `--ui-*` token by name, for a board that should carry a product's own palette. Nothing checks the result, so the contrast a themed board reaches in both schemes is the author's to hold. A theme that re-points the green, amber, or red families changes what an answer's state looks like, so keep the three apart.
 
 The specimen exception. House tokens stay the default for page chrome, but an embedded specimen or mockup should read as the subject product, not the tool. An `image` or `svg` block carries the product's own palette inside the picture itself, and an inlined SVG that draws with `var(--ui-*, …)` fallbacks inherits the board's tokens where it wants to and keeps its own where it does not. The annotation pins layered over a specimen stay on house tokens, because they are the tool's layer rather than the product's.
 
 The page follows the host system's scheme by default and carries one control that cycles auto, light, dark; the choice is saved across boards rather than per board, because a reader who picks dark on one wants dark on its companions. Both schemes are first-class — a token overridden in one and not the other is a board that only half works.
 
-The shared visual direction is an empowering developer workspace with liquid glass depth and the warm editorial grammar of the approved source reference: a natural canvas, translucent layered surfaces, crisp code typography, terracotta interaction energy, and restrained olive for insight. Glass supports hierarchy rather than decorating every region; prose sections can remain open on the canvas. Preserve readable fallback colors whenever `backdrop-filter` is unavailable.
+Text is set in the platform's own faces, because a board fetches nothing. The serif is spent on a principle's statement alone, so a reader scanning a long board can tell the ideas from the questions.
 </theme>
 
 ## Guided conventions and extensibility
@@ -121,9 +163,9 @@ Four optional conventions raise the honesty and depth of a review surface when t
 - author annotation pins over a browser-frame specimen teach a mockup in place, distinct from the user's own Add-note mechanism;
 - a multi-board hub links sibling boards by session-relative href.
 
-Two things are standard rather than optional, because a reader needs them whether or not the content warrants a convention. A run that produces more than one board puts the **board set** in every board's docnav, not only on a hub — the runtime hides the block below two entries, so a single-artifact run shows nothing and the author does nothing differently. And a section explaining a flow, pipeline, or state machine **draws it**: hand-authored SVG where the drawing carries the claim, otherwise a Mermaid figure, with prose supporting the diagram rather than replacing it. How a drawn flow is marked and laid out is under [reading order inside a section](#reading-order-inside-a-section).
+Two things are standard rather than optional, because a reader needs them whether or not the content warrants a convention. A run that produces more than one board puts the **board set** in every board's drawer or index, not only on a hub — the runtime hides the block below two entries, so a single-artifact run shows nothing and the author does nothing differently. And a section explaining a flow, pipeline, or state machine **draws it**: hand-authored SVG where the drawing carries the claim, otherwise a Mermaid figure, with prose supporting the diagram rather than replacing it. How a drawn flow is marked and laid out is under [reading order inside a section](#reading-order-inside-a-section).
 
-The foundation is fixed: the page shell, annotatable sections, **per-card response capture** (an option set with reasons and a badged recommendation wherever a card carries a real decision with alternatives — never a bare accept; an accept toggle for single-recommendation cards; a note affordance per card; every response reflected on the card, in the docnav counters, and in the live prompt), the single-prompt contract, a board that [stands alone](#a-board-stands-alone), the `--ui-*` tokens and the `theme` rules above, and these provenance, trade-off, pin, and board conventions. `references/features.md` enumerates this floor as a checklist with its validation mapping.
+The foundation is fixed: the page shell, annotatable sections, **per-card response capture** (an option set with reasons and a badged recommendation wherever a card carries a real decision with alternatives — never a bare accept; an accept toggle for single-recommendation cards; a note affordance per card; every response reflected on the card, in the drawer's counts, and in the live prompt), the single-prompt contract, a board that [stands alone](#a-board-stands-alone), [principles](#questions-group-under-principles) and [pictures](#described-answers-are-compared-in-a-picture) where the questions call for them, the `--ui-*` tokens and the `theme` rules above, and these provenance, trade-off, pin, and board conventions. `references/features.md` enumerates this floor as a checklist with its validation mapping.
 
 **Above that floor, design freely.** The block catalog is a reference shelf of proven devices, not a completeness requirement, and the action recipes are starting points, not prescribed section lists. Section order, block choice, and the shape of each block are the executor's design decisions, made for the content at hand — approach each board like a design lead giving this product its own treatment, not a form-filler. Guided, not rigid — and never omit ledger content because no block fits it neatly; say it in prose rather than losing it.
 </conventions>
@@ -150,7 +192,7 @@ bun --install=force run scripts/render-page/cli.ts <timestamped-board>.json -o <
 bun --install=force run scripts/render-page/cli.ts --set <run>.json -o <dir>
 ```
 
-A run file names each board's data, its output, and the label and blurb the set list shows for it. Set each user-specific board's output to its timestamped filename before rendering so the renderer derives matching cross-links; do not rename outputs afterward. The set block appears in every board's drawer, not only on a hub, and stays hidden below two entries — so a single-board run shows nothing and the author does nothing differently.
+A run file names each board's data, its output, and the label and blurb the set list shows for it. Set each user-specific board's output to its timestamped filename before rendering so the renderer derives matching cross-links; do not rename outputs afterward. The set block stays hidden below two entries — so a single-board run shows nothing and the author does nothing differently.
 
 The output is one self-contained document that makes no network request: the stylesheet and runtime are emitted inline, images arrive base64, SVG arrives as markup, and a prototype arrives packed into a sandboxed `srcdoc`. A remote URL is refused rather than fetched. Mermaid is the one heavy inclusion, and it is inlined **only** into a board that carries a `mermaid` block, because the bundle is several megabytes; a board without one weighs a few hundred kilobytes. That is the trade the figure buys, taken per board.
 
@@ -244,12 +286,12 @@ The path must stay absolute: a relative one resolves against the host's page ori
 The companion carries the whole board, so a board with Mermaid weighs several megabytes; when the tool refuses that size, move on to the file link. Never externalize sensitive discovery content merely to satisfy the preference order.
 </present>
 
-## Golden-example confirmation
+## Baseline examples
 
 <golden>
-The domain-explainer example was explicitly approved after desktop and narrow review. Treat it as the golden baseline for new action pages. Preserve its right-side desktop navigation, bottom narrow navigation, shared button language, section annotation dialog, live decision/note lists, and one folded generated prompt. The action recipe remains directional: change, remove, or add content components whenever that improves the task-specific UX.
+Preserve what the two baseline examples share: an open reading column, one control that keeps progress and the reply in reach, one button language, the section note dialog, live lists of decisions and notes, and one generated reply. The action recipe remains directional: change, remove, or add content components whenever that improves the task-specific UX.
 
-Read the golden examples as a ceiling of craft to aspire to, not a floor to clear. They deliberately showcase the system at full stretch — a complete provenance table, every trade-off group, a richly illustrated specimen — so one page can demonstrate the whole catalog at once. A generated page is not obliged to match that density: fill only what its own artifact needs, and let the showcase set the bar for polish and personality rather than hand you a checklist of sections to reproduce. Matching the golden board's delight is the goal; copying its inventory is the failure mode.
+Read the baseline examples as a ceiling of craft to aspire to, not a floor to clear. They deliberately showcase the system at full stretch — a complete provenance table, every trade-off group, a richly illustrated specimen — so one page can demonstrate the whole catalog at once. A generated page is not obliged to match that density: fill only what its own artifact needs, and let the showcase set the bar for polish and personality rather than hand you a checklist of sections to reproduce. Matching their craft is the goal; copying its inventory is the failure mode.
 </golden>
 
 ## Non-goals and routing

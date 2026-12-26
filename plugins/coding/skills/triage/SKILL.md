@@ -67,7 +67,7 @@ Turn unanalysed issues into triaged issues filed under GitHub Projects, then sta
 8. **Present the board.** Present one `essential:discover` board that shows:
    - each triaged issue with its outcome and comment link;
    - each issue added to an existing project;
-   - each proposed project, with its members and an approve, change, or reject choice;
+   - each proposed project, with its members and an approve, change, or reject choice, grouped once there are enough to need it under the principles that shaped the clusters, such as "one project per feature, even across repositories" (`essential:skills/discover/directions/presentation.md#questions-group-under-principles`);
    - a checklist of projects with open issues to advance now;
    - skipped and unresolved issues with reasons.
 9. **Apply the answers.** Create each approved project through the projects direction, add its members, and record its deferred relationships. Rework a changed proposal and present it again; after three rounds without approval, ask whether to approve the latest draft or reject it, because repeated changes usually mean the grouping itself is wrong. A rejected proposal's issues stay triaged and are reported as filed under no project. For each project the user checked, launch work in a durable checkout of its anchor repository, the one holding most of its open issues, with ties going to the alphabetically first, because a work stream and a worktree each belong to one repository. When that repository has no local checkout outside the temporary clone directory, ask through the question tool where to clone it, because a lasting clone location is the user's choice. Then:
