@@ -52,6 +52,12 @@
           ]
         },
         {
+          "type": "svg",
+          "src": "assets/both-shapes.svg",
+          "title": "The window where both shapes are true",
+          "alt": "Three releases left to right. The old shape exists from the start until partway through Contract. The new shape exists from partway through Expand onwards. Both exist for all of Migrate. Expand is undone by dropping what it added, Migrate by reading the old shape again, and Contract cannot be undone."
+        },
+        {
           "type": "list",
           "ordered": true,
           "items": [

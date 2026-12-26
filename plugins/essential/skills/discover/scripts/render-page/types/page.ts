@@ -1,5 +1,6 @@
 import type { Block } from "./block.ts";
 import type { Metric, Source } from "./content.ts";
+import type { DiagramBlock } from "../diagram/shape.ts";
 import type { Rich } from "./inline.ts";
 
 /**
@@ -127,6 +128,13 @@ export interface PageData {
   };
   /** optional colour overrides for this board alone */
   theme?: Theme;
+  /**
+   * the system the board is about, drawn once above the first section.
+   *
+   * its boxes and arrows name the questions that act on them, so a reader sees
+   * where each question lands before opening any.
+   */
+  map?: DiagramBlock;
   /** the page's sections, numbered in the order given */
   sections: Section[];
   /** what the page rests on, listed in a footer beneath the last section */

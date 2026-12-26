@@ -256,6 +256,61 @@
           "undo": {
             "how": "easy",
             "why": "Each half ships on its own and can be reverted on its own."
+          },
+          "picture": {
+            "type": "time-bars",
+            "title": "How long before each one has shipped",
+            "unit": "wk",
+            "max": 15,
+            "key": {
+              "solid": "Shortest estimate",
+              "hatched": "Longest estimate"
+            },
+            "limit": {
+              "at": 4,
+              "label": "These four weeks"
+            },
+            "rows": [
+              {
+                "option": "Band B, with Band A alongside",
+                "stretches": [
+                  {
+                    "is": "hatched",
+                    "to": 8
+                  },
+                  {
+                    "is": "solid",
+                    "to": 3
+                  }
+                ],
+                "note": "The rewrite in week 1. Deferred setup in week 3 to 8, depending on the item."
+              },
+              {
+                "option": "Band A only, and measure",
+                "stretches": [
+                  {
+                    "is": "solid",
+                    "to": 1
+                  }
+                ],
+                "note": "The rewrite in week 1, then three weeks of measuring."
+              },
+              {
+                "option": "Band C, starting now",
+                "stretches": [
+                  {
+                    "is": "hatched",
+                    "to": 15
+                  },
+                  {
+                    "is": "solid",
+                    "to": 13
+                  }
+                ],
+                "note": "A quarter at least, with no upper estimate."
+              }
+            ],
+            "caption": "Only the empty-state rewrite is certain to ship inside the four weeks."
           }
         },
         {

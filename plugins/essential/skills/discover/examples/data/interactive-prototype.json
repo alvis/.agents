@@ -120,6 +120,12 @@
           "undo": {
             "how": "easy",
             "why": "It changes only how folded threads are drawn. They are kept whichever way is chosen."
+          },
+          "picture": {
+            "type": "svg",
+            "title": "The queue after two threads merge",
+            "src": "./assets/folded-threads.svg",
+            "alt": "Three small queues. A: the surviving thread carries a line reading plus one folded, and the count is three. B: the folded thread is gone and the count is three. C: the folded thread stays as a dimmed, dashed row, so four rows show for three open threads."
           }
         },
         {

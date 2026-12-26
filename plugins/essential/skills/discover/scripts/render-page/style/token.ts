@@ -14,7 +14,7 @@ const DARK_TOKENS = `
   --ui-positive:oklch(.78 .16 160); --ui-positive-soft:oklch(.285 .06 162); --ui-positive-ink:oklch(.89 .14 160);
   --ui-amber:oklch(.82 .15 78); --ui-amber-soft:oklch(.3 .06 74); --ui-amber-ink:oklch(.92 .11 84);
   --ui-critical:oklch(.7 .19 22); --ui-critical-soft:oklch(.3 .08 22); --ui-critical-ink:oklch(.87 .1 20);
-  --ui-focus:oklch(.78 .13 250); --ui-shadow:0 1px 2px oklch(.06 .01 260/.6), 0 16px 40px oklch(.06 .01 260/.45);
+  --ui-focus:oklch(.78 .13 250); --ui-hatch:oklch(.955 .003 260/.26); --ui-shadow:0 1px 2px oklch(.06 .01 260/.6), 0 16px 40px oklch(.06 .01 260/.45);
 `.trim();
 
 /**
@@ -41,7 +41,7 @@ export const TOKEN_CSS = `
   --ui-positive:#008a55; --ui-positive-soft:#e6f7ed; --ui-positive-ink:#006b3f;
   --ui-amber:#b87400; --ui-amber-soft:#fff3dc; --ui-amber-ink:#8a4f00;
   --ui-critical:#d4293b; --ui-critical-soft:#ffecea; --ui-critical-ink:#ab0f28;
-  --ui-focus:#1f6fc9; --ui-shadow:0 1px 2px rgba(24,24,27,.05), 0 16px 40px rgba(24,24,27,.07);
+  --ui-focus:#1f6fc9; --ui-hatch:rgba(24,24,27,.17); --ui-shadow:0 1px 2px rgba(24,24,27,.05), 0 16px 40px rgba(24,24,27,.07);
   /* Baseline v2 scale: controls sit tightest, cards one step up, question cards one more so the primary surface reads largest, chips stay small to read as labels */
   --radius-control:.75rem; --radius-card:1rem;
   --radius-question:1.25rem; /* the question and probe cards are the board's primary surface */

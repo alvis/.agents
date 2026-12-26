@@ -206,6 +206,50 @@
           "undo": {
             "how": "hard",
             "why": "Every consumer has to handle the new error, and taking it away breaks them a second time."
+          },
+          "picture": {
+            "type": "routes",
+            "title": "Who learns that events are missing",
+            "from": [
+              "Expired position"
+            ],
+            "to": [
+              "The consumer",
+              "Only a log line",
+              "Whoever is on call"
+            ],
+            "rows": [
+              {
+                "option": "Add an expired-position error to the contract",
+                "links": [
+                  {
+                    "from": "Expired position",
+                    "to": "The consumer"
+                  }
+                ]
+              },
+              {
+                "option": "Skip to the earliest available offset and log",
+                "links": [
+                  {
+                    "from": "Expired position",
+                    "to": "Only a log line",
+                    "wrong": "silent loss"
+                  }
+                ]
+              },
+              {
+                "option": "Fail the instance and page",
+                "links": [
+                  {
+                    "from": "Expired position",
+                    "to": "Whoever is on call",
+                    "wrong": "stream stops"
+                  }
+                ]
+              }
+            ],
+            "caption": "Only the consumer knows whether skipping ahead is acceptable, so the news has to reach it."
           }
         }
       ]

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 206" width="320" height="206" role="img">
+  <title>Which shapes exist during each release of a migration</title>
+  <defs><pattern id="both" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0v6" stroke="var(--ui-hatch, rgba(0,0,0,.2))" stroke-width="2"/></pattern></defs>
+  <text x="44" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="middle">Expand</text><text x="160" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="middle">Migrate</text><text x="276" y="14" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="middle">Contract</text>
+  <path d="M88 4v196M232 4v196" stroke="var(--ui-control, #888)" stroke-dasharray="2 4"/>
+  <rect x="36" y="26" width="240" height="96" rx="6" fill="url(#both)"/>
+  <rect x="1" y="34" width="275" height="32" rx="5" fill="var(--ui-raised, #fff)" stroke="var(--ui-ink, #222)" stroke-width="1.5"/><text x="10" y="55" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="start">Old shape</text>
+  <rect x="36" y="82" width="283" height="32" rx="5" fill="var(--ui-raised, #fff)" stroke="var(--ui-ink, #222)" stroke-width="1.5"/><text x="45" y="103" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="start">New shape</text>
+  <path d="M36 128v6h240v-6" fill="none" stroke="var(--ui-ink, #222)" stroke-width="1.5"/>
+  <rect x="82" y="138" width="148" height="18" fill="var(--ui-raised, #fff)"/><text x="156" y="152" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="middle">Both shapes are true</text>
+  <text x="44" y="182" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="var(--ui-muted, #555)" text-anchor="middle">Undo:</text><text x="44" y="199" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="var(--ui-muted, #555)" text-anchor="middle">drop it</text>
+  <text x="160" y="182" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="var(--ui-muted, #555)" text-anchor="middle">Undo: read the</text><text x="160" y="199" font-family="system-ui, sans-serif" font-size="13" font-weight="400" fill="var(--ui-muted, #555)" text-anchor="middle">old shape again</text>
+  <text x="276" y="182" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="var(--ui-ink, #222)" text-anchor="middle">No undo</text>
+</svg>
