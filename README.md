@@ -169,6 +169,7 @@ This path avoids Notion and remote publication entirely. It leaves verified code
 | `web` | Web UX design, audits, imaging, Next.js diagnosis, Storybook checks. | [plugins/web](plugins/web/README.md) |
 | `creative` | Media/creative production: motion videos, music, character animation, musical numbers, asset provenance, render manifests, revision-bound review. | [plugins/creative](plugins/creative/README.md) |
 | `maths` | Experimental research mathematics: conjecture, derivation, computation, inference, and independent verification, recorded in a checked claim ledger. | [plugins/maths](plugins/maths/README.md) |
+| `marketing` | Product launches: positioning, message, channels, copy, go/no-go checks, launch day, and results. | [plugins/marketing](plugins/marketing/README.md) |
 
 ## Work state and recovery
 

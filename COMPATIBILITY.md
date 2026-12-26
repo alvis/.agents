@@ -108,6 +108,7 @@ Claude Code, Codex, and Grok Build are native targets. Grok Build 2.0 or later i
 | `governance:update-agent` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/governance/skills/update-agent/SKILL.md). |
 | `governance:update-standard` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/governance/skills/update-standard/SKILL.md). |
 | `governance:write-skill` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/governance/skills/write-skill/SKILL.md). |
+| `marketing:launch` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Reading current channel rules needs web access; without it the plan marks them unchecked. Source: [SKILL.md](plugins/marketing/skills/launch/SKILL.md). |
 | `maths:computation` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Experimental plugin. Source: [SKILL.md](plugins/maths/skills/computation/SKILL.md). |
 | `maths:derivation` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Experimental plugin. Source: [SKILL.md](plugins/maths/skills/derivation/SKILL.md). |
 | `maths:inference` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Experimental plugin. Source: [SKILL.md](plugins/maths/skills/inference/SKILL.md). |
