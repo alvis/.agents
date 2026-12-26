@@ -1,17 +1,24 @@
-import { checkBasis, letterOf } from "./basis.ts";
+import {
+  checkBasis,
+  letterOf,
+  requireNoQuestion,
+  requirePicture,
+} from "./basis.ts";
 import { escapeHtml } from "./escape.ts";
 import { requireFreshId, requireFreshRef } from "./id.ts";
 import { renderInline } from "./inline.ts";
+import { renderPicture } from "./picture.ts";
 import { recommendedOf, responseAttribute } from "./question.ts";
 import { freshLine } from "./reply.ts";
 import { dispositionOf } from "./runtime/disposition.ts";
 import { glyphOf, standingOf } from "./runtime/standing.ts";
-import { optionalString, requireString } from "./validate.ts";
+import { optionalString, requireFilledArray, requireString } from "./validate.ts";
 import { ANSWER_KIND } from "./vocabulary.ts";
 
 import type { CheckedBasis } from "./basis.ts";
 import type { PageContext } from "./context.ts";
-import type { QuestionBasis } from "./types.ts";
+import type { DrawBlock } from "./picture.ts";
+import type { Block, QuestionBasis, QuestionDisplay } from "./types.ts";
 import type { Question } from "./vocabulary.ts";
 
 /** what each cost of taking an answer back is called on the card. */
@@ -29,10 +36,12 @@ export interface CardParts {
   tag: "fieldset" | "div";
   /** draws the controls alone, given the question's id */
   body: (id: string) => string;
+  /** how a block the card holds is drawn */
+  draw: DrawBlock;
 }
 
 /** a question with every field a basis may carry, absent where its kind has none. */
-type Based = Question & QuestionBasis;
+type Based = Question & QuestionBasis & QuestionDisplay;
 
 /**
  * draws the row a question is listed as, which stays on screen when it is shut.
@@ -112,6 +121,24 @@ function drawReasons(block: Based, path: string, basis: CheckedBasis): string {
 }
 
 /**
+ * draws the evidence a question folds away
+ * @param block the question
+ * @param path JSON path of `block`
+ * @param draw how a held block is drawn
+ * @returns the fold as HTML, or nothing for a question that carries none
+ */
+function drawBackground(block: Based, path: string, draw: DrawBlock): string {
+  if (block.background === undefined) return "";
+  const blocks = requireFilledArray<Block>(block.background, `${path}.background`);
+  requireNoQuestion(blocks, `${path}.background`);
+  const held = blocks
+    .map((inner, index) => draw(inner, `${path}.background[${index}]`))
+    .join("");
+
+  return `<details class="ask-background"><summary>Background</summary><div class="disclosure-body">${held}</div></details>`;
+}
+
+/**
  * draws the controls at a card's foot.
  *
  * the buttons ship hidden because only the runtime makes them do anything; the
@@ -158,7 +185,7 @@ function dependencyAttributes({ dependency, after }: CheckedBasis): string {
  * @returns the card as HTML
  */
 export function renderCard(parts: CardParts): string {
-  const { block, path, page, tag, body } = parts;
+  const { block, path, page, tag, body, draw } = parts;
   const id = requireFreshId(block.id, path, "question", page.ids);
   const ref = requireFreshRef(block.ref, path, page.ids);
   const label = requireString(block.label, `${path}.label`);
@@ -166,6 +193,7 @@ export function renderCard(parts: CardParts): string {
   const based = block as Based;
   const controls = body(id);
   const basis = checkBasis(block, path, page.asked);
+  requirePicture(block, path);
 
   const safeId = escapeHtml(id);
   // the ref and label belong to the group's accessible name, so a reader who
@@ -179,6 +207,15 @@ export function renderCard(parts: CardParts): string {
     based.case === undefined
       ? ""
       : `<p class="ask-case">${renderInline(based.case, `${path}.case`)}</p>`;
+  const picture = renderPicture(based, path, draw);
+  // panels compare by standing side by side, which half a card has no room for
+  const isUnder = based.picture?.type === "variants";
+  const grid = picture
+    ? `<div class="ask-grid${isUnder ? " is-stacked" : ""}"><div>${controls}</div><div class="ask-picture">${picture}</div></div>`
+    : controls;
+  const noPicture = based.noPicture
+    ? `<p class="ask-no-picture">No picture: ${escapeHtml(based.noPicture)}</p>`
+    : "";
   const first = page.asked.questions.keys().next().value === id;
   const { indexed } = page.asked;
 
@@ -196,8 +233,9 @@ export function renderCard(parts: CardParts): string {
     `${responseAttribute(block, path)} data-question-id="${safeId}"` +
     ` data-question-ref="${escapeHtml(ref)}" data-question-label="${escapeHtml(label)}"` +
     ` data-question-mark="${freshLine(block, path).mark}"${dependencyAttributes(basis)}>` +
-    `${heading}${state}${drawDependency(basis)}${controls}` +
+    `${heading}${state}${drawDependency(basis)}${grid}${noPicture}` +
     drawReasons(based, path, basis) +
+    drawBackground(based, path, draw) +
     `${drawFoot(block, page)}</${tag}></details>`
   );
 }

@@ -14,8 +14,10 @@ export const TAG_ZONE = 28;
 export const LINE_HEIGHT = 18;
 /** average advance of the label face at .9rem, in px. */
 export const LABEL_ADVANCE = 7.15;
-/** advance of the mono edge-label face at .78rem plus its halo, in px. */
-export const EDGE_ADVANCE = 7.7;
+/** average advance of the edge-label face at .8125rem, in px. */
+export const EDGE_ADVANCE = 6.6;
+/** what a caption may run past its average, in px: a short one of wide letters measured 6px over it, and the halo adds 2. */
+export const EDGE_SLACK = 8;
 /** characters a label line holds before it wraps. */
 export const WRAP_LIMIT = 20;
 /** lines a node label may occupy before the remainder is run together. */
@@ -54,7 +56,7 @@ export const MAX_STEP = 99;
 export const ACROSS_GAP = 56;
 /** clear space each side of an across-flow caption, in px: the 10px arrowhead plus 2px, so a caption never covers a head. */
 export const CAPTION_PAD = 12;
-/** height of an across-flow caption's baseline above the line it names, in px: the .78rem mono face's descenders reach about 3px, and its 3px halo must clear the line's 1.9px stroke. */
+/** height of an across-flow caption's baseline above the line it names, in px: the .8125rem face's descenders reach about 3px, and its 3px halo must clear the line's 1.9px stroke. */
 export const CAPTION_RISE = 7;
 
 /**
@@ -81,7 +83,7 @@ export function measureBox(
 
 /**
  * measures one side's margin, wide enough for every lane routed down it and
- * that lane's caption
+ * what is drawn beside that lane
  * @param routed every edge routed down this side, with its lane
  * @returns the margin in px, the frame padding alone when no edge uses the side
  */
@@ -92,7 +94,7 @@ export function margin(routed: LaneUse[]): number {
     LANE_INSET +
     Math.max(
       ...routed.map(
-        ({ lane, label }) => lane * LANE_GAP + LANE_LABEL_GAP + captionWidth(label),
+        ({ lane, width }) => lane * LANE_GAP + LANE_LABEL_GAP + width,
       ),
     ) +
     FRAME_PAD
@@ -105,6 +107,6 @@ export function margin(routed: LaneUse[]): number {
  * @returns the caption's width in px, zero for an unlabelled edge
  */
 export function captionWidth(label: string | undefined): number {
-  return Math.ceil((label ?? "").length * EDGE_ADVANCE);
+  return label ? Math.ceil(label.length * EDGE_ADVANCE) + EDGE_SLACK : 0;
 }
 

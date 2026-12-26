@@ -2,24 +2,31 @@ import { RenderError } from "../error.ts";
 import {
   ACROSS_GAP,
   CAPTION_PAD,
-  CAPTION_RISE,
   COLUMN_GAP,
   FRAME_PAD,
   LANE_GAP,
   LANE_INSET,
   LANE_LABEL_GAP,
   LAYER_GAP,
-  captionWidth,
   margin,
   measureBox,
 } from "./geometry.ts";
+import {
+  alongMargin,
+  besideTurn,
+  heightOfPins,
+  overLine,
+  paintedWidth,
+  settleCaptions,
+} from "./caption.ts";
 
+import type { Spot } from "./caption.ts";
 import type {
   LaneUse,
-  PlacedEdge,
   PlacedNode,
   Placement,
   ResolvedEdge,
+  RoutedEdge,
 } from "./shape.ts";
 
 /** how an across-flow edge travels between its two boxes. */
@@ -115,9 +122,41 @@ export function placeAcross(
     (course, index) =>
       courses.slice(0, index).filter((seen) => seen === course).length,
   );
+  // arrows sharing a box run along one line up to the bend in the gap, so each
+  // keeps its words to the half it has to itself
+  const besides = edges.map((_, index) =>
+    courses[index] === "row"
+      ? edges.filter((_, at) => at !== index && courses[at] === "row")
+      : [],
+  );
+  const forked = edges.map((edge, index) =>
+    besides[index].some((other) => other.from === edge.from),
+  );
+  const joined = edges.map((edge, index) =>
+    besides[index].some((other) => other.to === edge.to),
+  );
+  // a level arrow has the whole gap for its words, which sit above it, unless
+  // another one meets it from above and crosses them. Its questions sit on the
+  // line, where any arrow meeting it would seem to share them
+  const whole = edges.map((edge, index) => {
+    const meets = (other: ResolvedEdge): boolean => {
+      const end = other.from === edge.from ? other.to : other.from;
+
+      return edge.pins.length > 0 || yOf(end) < yOf(edge.from);
+    };
+
+    return (
+      yOf(edge.from) === yOf(edge.to) &&
+      !besides[index]
+        .filter((other) => other.from === edge.from || other.to === edge.to)
+        .some(meets)
+    );
+  });
   const routedDown = (side: "left" | "right"): LaneUse[] =>
     courses.flatMap((course, index) =>
-      course === side ? [{ lane: lanes[index], label: edges[index].label }] : [],
+      course === side
+        ? [{ lane: lanes[index], width: paintedWidth(edges[index]) }]
+        : [],
     );
 
   // a gap is wide enough for the widest caption drawn in it: a level edge's
@@ -126,15 +165,16 @@ export function placeAcross(
     Math.max(
       ACROSS_GAP,
       ...edges
+        .map((edge, index) => ({ edge, index }))
         .filter(
-          (edge, index) =>
+          ({ edge, index }) =>
             courses[index] === "row" &&
             Math.min(columnOf(edge.from.layer), columnOf(edge.to.layer)) === gap,
         )
-        .map((edge) => {
-          const need = captionWidth(edge.label) + 2 * CAPTION_PAD;
+        .map(({ edge, index }) => {
+          const need = paintedWidth(edge) + 2 * CAPTION_PAD;
 
-          return yOf(edge.from) === yOf(edge.to) ? need : 2 * need;
+          return whole[index] ? need : 2 * need;
         }),
     ),
   );
@@ -151,24 +191,35 @@ export function placeAcross(
     y: yOf(node),
   });
   const frame = { nodeWidth, nodeHeight, left, right, tops, bands, rowOf };
+  const width = right + margin(routedDown("right"));
 
-  return {
-    width: right + margin(routedDown("right")),
-    height:
-      2 * FRAME_PAD +
-      bands.reduce((sum, band) => sum + band, 0) +
-      (rows - 1) * LAYER_GAP,
-    nodeWidth,
-    nodeHeight,
-    nodes: stacks.flat().map(placeNode),
-    edges: edges.map((edge, index) =>
+  const placed = settleCaptions(
+    edges.map((edge, index) =>
       route({
         edge: { ...edge, from: placeNode(edge.from), to: placeNode(edge.to) },
         course: courses[index],
         lane: lanes[index],
+        whole: whole[index],
+        // an arrow that only shares its target has its own line until the bend
+        tailFirst: joined[index] && !forked[index],
         frame,
       }),
     ),
+    width,
+  );
+
+  return {
+    width,
+    height: Math.max(
+      2 * FRAME_PAD +
+        bands.reduce((sum, band) => sum + band, 0) +
+        (rows - 1) * LAYER_GAP,
+      heightOfPins(placed),
+    ),
+    nodeWidth,
+    nodeHeight,
+    nodes: stacks.flat().map(placeNode),
+    edges: placed,
   };
 }
 
@@ -188,17 +239,51 @@ function refuseLongRange(edges: ResolvedEdge[], path: string): void {
 }
 
 /**
- * computes the polyline and caption of one across-flow edge
- * @param params the edge with both ends placed, its course and lane, and the frame
- * @returns the routed edge
+ * lists the places a level or bent arrow's words may take, best first
+ * @param from where the arrow leaves its box, in px
+ * @param to where it enters the next, in px
+ * @param has what the arrow has to itself
+ * @param has.whole whether its words may span the gap
+ * @param has.tailFirst whether the half nearer its own box is its own, rather than the half nearer the next
+ * @returns the places: the middle of the gap, or the half it has to itself
+ *   before the half it shares, each then a row further from the line
+ */
+function spotsInRow(
+  from: [number, number],
+  to: [number, number],
+  has: { whole: boolean; tailFirst: boolean },
+): [Spot, ...Spot[]] {
+  const [startX, startY] = from;
+  const [endX, endY] = to;
+  const bend = (startX + endX) / 2;
+  if (has.whole) return [overLine(bend, endY), overLine(bend, endY, 1)];
+
+  const tail = [(startX + bend) / 2, startY] as const;
+  const head = [(bend + endX) / 2, endY] as const;
+  const [first, second] = has.tailFirst ? [tail, head] : [head, tail];
+
+  return [
+    overLine(...first),
+    overLine(...second),
+    overLine(...first, 1),
+    overLine(...second, 1),
+  ];
+}
+
+/**
+ * computes the polyline of one across-flow edge, and where its words may go
+ * @param params the edge with both ends placed, its course and lane, what it has to itself in a gap it crosses, and the frame
+ * @returns the routed edge with the places its words may take
  */
 function route(params: {
   edge: ResolvedEdge;
   course: Course;
   lane: number;
+  whole: boolean;
+  tailFirst: boolean;
   frame: Frame;
-}): PlacedEdge {
-  const { edge, course, lane, frame } = params;
+}): { edge: RoutedEdge; spots: [Spot, ...Spot[]] } {
+  const { edge, course, lane, whole, tailFirst, frame } = params;
   const { from, to } = edge;
   const { nodeWidth, nodeHeight } = frame;
   const fromMiddle = from.y + nodeHeight / 2;
@@ -207,34 +292,20 @@ function route(params: {
   if (course === "row") {
     // each edge leaves the side of its box that faces the way the row reads
     const forward = frame.rowOf(from.layer) % 2 === 0;
-    const startX = forward ? from.x + nodeWidth : from.x;
-    const endX = forward ? to.x : to.x + nodeWidth;
-    const bend = (startX + endX) / 2;
-    const level = fromMiddle === toMiddle;
+    const start: [number, number] = [forward ? from.x + nodeWidth : from.x, fromMiddle];
+    const end: [number, number] = [forward ? to.x : to.x + nodeWidth, toMiddle];
+    const bend = (start[0] + end[0]) / 2;
 
     return {
-      ...edge,
-      around: false,
-      points: level
-        ? [
-            [startX, fromMiddle],
-            [endX, toMiddle],
-          ]
-        : [
-            [startX, fromMiddle],
-            [bend, fromMiddle],
-            [bend, toMiddle],
-            [endX, toMiddle],
-          ],
-      ...(edge.label === undefined
-        ? {}
-        : {
-            caption: {
-              x: level ? bend : (bend + endX) / 2,
-              y: toMiddle - CAPTION_RISE,
-              anchor: "middle" as const,
-            },
-          }),
+      edge: {
+        ...edge,
+        around: false,
+        points:
+          fromMiddle === toMiddle
+            ? [start, end]
+            : [start, [bend, fromMiddle], [bend, toMiddle], end],
+      },
+      spots: spotsInRow(start, end, { whole, tailFirst }),
     };
   }
 
@@ -242,28 +313,25 @@ function route(params: {
   // an odd one, so its caption reads inward, across the empty strip between
   // the two rows
   const inward = frame.rowOf(from.layer) % 2 === 0 ? -1 : 1;
-
   if (course === "drop") {
     const centre = from.x + nodeWidth / 2;
     const row = frame.rowOf(from.layer);
 
     return {
-      ...edge,
-      around: false,
-      points: [
-        [centre, from.y + nodeHeight],
-        [centre, to.y],
-      ],
-      ...(edge.label === undefined
-        ? {}
-        : {
-            caption: {
-              x: centre + inward * LANE_LABEL_GAP,
-              y: frame.tops[row] + frame.bands[row] + LAYER_GAP / 2,
-              anchor: inward < 0 ? ("end" as const) : ("start" as const),
-              baseline: "middle" as const,
-            },
-          }),
+      edge: {
+        ...edge,
+        around: false,
+        points: [
+          [centre, from.y + nodeHeight],
+          [centre, to.y],
+        ],
+      },
+      spots: besideTurn(
+        centre,
+        frame.tops[row] + frame.bands[row] + LAYER_GAP / 2,
+        inward,
+        LANE_LABEL_GAP,
+      ),
     };
   }
 
@@ -274,23 +342,20 @@ function route(params: {
   const side = course === "left" ? 0 : nodeWidth;
 
   return {
-    ...edge,
-    around: false,
-    points: [
-      [from.x + side, fromMiddle],
-      [laneX, fromMiddle],
-      [laneX, toMiddle],
-      [to.x + side, toMiddle],
-    ],
-    ...(edge.label === undefined
-      ? {}
-      : {
-          caption: {
-            x: laneX - inward * LANE_LABEL_GAP,
-            y: (fromMiddle + toMiddle) / 2,
-            anchor: inward < 0 ? ("start" as const) : ("end" as const),
-            baseline: "middle" as const,
-          },
-        }),
+    edge: {
+      ...edge,
+      around: false,
+      points: [
+        [from.x + side, fromMiddle],
+        [laneX, fromMiddle],
+        [laneX, toMiddle],
+        [to.x + side, toMiddle],
+      ],
+    },
+    spots: alongMargin({
+      x: laneX - inward * LANE_LABEL_GAP,
+      y: (fromMiddle + toMiddle) / 2,
+      anchor: inward < 0 ? "start" : "end",
+    }),
   };
 }

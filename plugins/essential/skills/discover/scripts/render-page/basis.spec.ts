@@ -322,3 +322,81 @@ describe("a board written wrong", () => {
     expect(refusal([section("s", [bare])])).toContain(`sections[0].blocks[0].${field}`);
   });
 });
+
+/** two answers that need describing, which is what a picture is asked of. */
+const DESCRIBED = {
+  choices: [{ value: "one", summary: "Slow.", tags: ["Recommended"] }, { value: "two" }],
+};
+
+/** a picture showing both answers. */
+const GATES = {
+  type: "gates",
+  title: "What each stops",
+  heading: "A retry arrives",
+  cases: [{ label: "Twice at once", stoppedBy: ["one"] }],
+};
+
+describe("described answers", () => {
+  it.each(["summary", "pros", "cons"])("should be refused when a %s comes with no picture", (field) => {
+    const held = field === "summary" ? "Slow." : ["Slow."];
+    const choices = [{ value: "one", [field]: held }, { value: "two" }];
+
+    expect(refusal([section("s", [choice("C1", { choices })])])).toContain(
+      "shows no picture of them side by side",
+    );
+  });
+
+  it("should be accepted with a picture", () => {
+    expect(html([section("s", [choice("C1", { ...DESCRIBED, picture: GATES })])])).toContain(
+      'data-cmp="gates"',
+    );
+  });
+
+  it("should be accepted with a reason, which the page prints", () => {
+    expect(
+      html([section("s", [choice("C1", { ...DESCRIBED, noPicture: "They differ only in who signs." })])]),
+    ).toContain("No picture: They differ only in who signs.");
+  });
+
+  it("should be refused with a picture and a reason for having none", () => {
+    expect(
+      refusal([section("s", [choice("C1", { ...DESCRIBED, picture: GATES, noPicture: "None helps." })])]),
+    ).toContain("carries both a picture and a reason for having none");
+  });
+
+  it("should not count a table as a picture", () => {
+    const table = { type: "table", columns: ["A"], rows: [[{ text: "one" }]] };
+
+    expect(refusal([section("s", [choice("C1", { ...DESCRIBED, picture: table })])])).toContain(
+      "picture.type",
+    );
+  });
+
+  it("should not count panels of words as a picture", () => {
+    const words = { label: "L", blocks: [{ type: "prose", text: "Slow." }] };
+    const drawn = { label: "L", blocks: [{ type: "disclosure", summary: "S", open: true, blocks: [{ type: "mermaid", alt: "A", source: "graph LR; a-->b" }] }] };
+    const picture = { type: "variants", items: [drawn, words] };
+
+    expect(refusal([section("s", [choice("C1", { ...DESCRIBED, picture })])])).toContain(
+      "picture.items[1]: draws nothing",
+    );
+  });
+
+  it("should be refused at a picture of panels that holds none", () => {
+    expect(
+      refusal([section("s", [choice("C1", { ...DESCRIBED, picture: { type: "variants" } })])]),
+    ).toContain("picture.items");
+  });
+
+  it("should leave answers that need no describing alone", () => {
+    expect(refusal([section("s", [choice("C1")])])).toBe("rendered");
+  });
+});
+
+describe("a question inside another question", () => {
+  it("should be refused in its background, where both would share one answer", () => {
+    expect(
+      refusal([section("s", [choice("C1", { background: [choice("C2")] })])]),
+    ).toContain("background[0]: C2 is asked inside another question");
+  });
+});

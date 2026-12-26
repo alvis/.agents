@@ -36,6 +36,15 @@ export const DESKTOP_PANEL = "calc((80rem - 2 * var(--pad) - 1rem - 1rem) / 2)";
 export const WIDE_TRACK = `max(${PROSE_TRACK}, ${DESKTOP_PANEL})`;
 
 /**
+ * the narrowest a panel comparing a question's answers may be drawn, as a CSS length.
+ *
+ * 360px, a phone's width, which is what a drawing or a demo a phone reader must
+ * use is made for already. Two of them and the gap are 46rem, which a card has
+ * beside the index too, where two desktop halves never fit.
+ */
+export const ANSWER_TRACK = "22.5rem";
+
+/**
  * alternatives laid side by side, carried only by a board that draws one.
  *
  * the block states a density from what its panels hold, `wide` or `prose`,
@@ -53,6 +62,9 @@ export const VARIANTS_CSS = `
    frame, because the panel holds it and the frame is what overflows */
 .variants-grid{--track:${PROSE_TRACK}; display:grid; gap:1rem; align-items:stretch; grid-template-columns:repeat(auto-fit,minmax(min(var(--track),100%),1fr))}
 .variants-grid[data-grid-density="wide"]{--track:${WIDE_TRACK}}
+/* a graph has words to keep readable, and in a track that narrow it would turn
+   into its list of parts on a desktop too */
+.ask-picture > .variants > .variants-grid:not(:has(.diagram,.mermaid-figure)){--track:${ANSWER_TRACK}}
 /* a grid item will not shrink below its content unless told it may, and a
    figure drawn at natural size would then push its neighbours out of the row
    instead of scrolling inside its own frame */

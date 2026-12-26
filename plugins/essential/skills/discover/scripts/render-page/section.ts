@@ -207,6 +207,6 @@ function renderAsks(asks: Ask[]): string {
  * @param label the section's label, which names the control
  * @returns the control as HTML
  */
-function noteControl(label: string): string {
+export function noteControl(label: string): string {
   return `<button type="button" class="note-add" data-note-add title="Note this section, or the passage you have selected"><svg class="note-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 4.5h15v10.5h-8L7 19.5v-4.5H4.5z" /></svg><span class="note-tally" data-note-tally aria-hidden="true"></span><span class="sr-only">Add a note to ${label}</span></button>`;
 }

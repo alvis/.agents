@@ -3,13 +3,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { refusalOf, without } from "../../test-support.ts";
+import { emptyContext } from "../context.ts";
 import { renderDiagram } from "../diagram.ts";
 import {
   ACROSS_GAP,
   CAPTION_PAD,
-  EDGE_ADVANCE,
   FRAME_PAD,
   LAYER_GAP,
+  captionWidth,
 } from "./geometry.ts";
 import { place } from "./place.ts";
 
@@ -18,10 +19,13 @@ import type { DiagramBlock, DiagramEdge, DiagramNode, Placement } from "./shape.
 /** JSON path every refusal below is expected to name. */
 const at = "sections[0].blocks[2]";
 
+/** a board that asks nothing, so no part of a graph can name a question. */
+const board = emptyContext().asked;
+
 /** directory holding the example boards, every one of which renders in CI. */
 const EXAMPLES = new URL("../../../examples/data/", import.meta.url);
 
-/** a caption's drawn height, in px: the .78rem mono face at a 16px root, rounded up. */
+/** a caption's drawn height, in px: the .8125rem face at a 16px root, rounded up. */
 const CAPTION_HEIGHT = 13;
 
 /** an axis-aligned rectangle, as its left, top, right and bottom edges. */
@@ -115,7 +119,7 @@ function boxes(placement: Placement): Box[] {
 function captions(placement: Placement): Box[] {
   return placement.edges.flatMap(({ caption, label }) => {
     if (!caption) return [];
-    const width = Math.ceil((label ?? "").length * EDGE_ADVANCE);
+    const width = captionWidth(label);
     const left =
       caption.anchor === "start"
         ? caption.x
@@ -159,7 +163,7 @@ function columnsOf(placement: Placement, layer: number): number[] {
  * @returns the message of the raised RenderError
  */
 function refusal(block: DiagramBlock): string {
-  return refusalOf(() => place(block, at));
+  return refusalOf(() => place(block, at, board));
 }
 
 /**
@@ -177,7 +181,7 @@ function diagramsIn(value: unknown): DiagramBlock[] {
 
 describe("an across flow", () => {
   it("should draw no box over another", () => {
-    const drawn = boxes(place(pipeline(), at));
+    const drawn = boxes(place(pipeline(), at, board));
     const clashes = drawn.flatMap((box, index) =>
       drawn.slice(index + 1).filter((other) => overlaps(box, other)),
     );
@@ -186,7 +190,7 @@ describe("an across flow", () => {
   });
 
   it("should draw every segment horizontal or vertical", () => {
-    const diagonal = place(pipeline(), at).edges.flatMap((edge) =>
+    const diagonal = place(pipeline(), at, board).edges.flatMap((edge) =>
       edge.points
         .slice(1)
         .map((point, index) => [edge.points[index], point])
@@ -197,7 +201,7 @@ describe("an across flow", () => {
   });
 
   it("should read even rows left to right and odd rows right to left", () => {
-    const placement = place(chain(7, { wrap: 4 }), at);
+    const placement = place(chain(7, { wrap: 4 }), at, board);
     const x = (layer: number): number => columnsOf(placement, layer)[0]!;
 
     expect([x(0) < x(1), x(1) < x(2), x(2) < x(3)]).toStrictEqual([true, true, true]);
@@ -207,7 +211,7 @@ describe("an across flow", () => {
   it("should turn every wrap down the column the two rows share", () => {
     // A3: three rows of three turn once on the right and once on the left, and
     // each turn is a single vertical segment because both ends share a column
-    const placement = place(chain(9, { wrap: 3 }), at);
+    const placement = place(chain(9, { wrap: 3 }), at, board);
     const turns = placement.edges.filter((edge) => edge.to.layer % 3 === 0);
 
     expect(columnsOf(placement, 2)).toStrictEqual(columnsOf(placement, 3));
@@ -220,7 +224,7 @@ describe("an across flow", () => {
   });
 
   it("should take the outer lane when a turn cannot drop straight down", () => {
-    const placement = place(pipeline(), at);
+    const placement = place(pipeline(), at, board);
     const contentRight = Math.max(...boxes(placement).map((box) => box.right));
     const [drop, lane] = placement.edges.filter((edge) => edge.from.id === "score");
 
@@ -230,8 +234,27 @@ describe("an across flow", () => {
     expect(lane!.points[1]![0]).toBeLessThan(placement.width);
   });
 
+  it("should take the outer lane on the left after a row that reads back", () => {
+    const block = chain(5, { wrap: 2 });
+    const placement = place(
+      {
+        ...block,
+        // two boxes in the third row's first column, so one of them is not under the turn
+        nodes: [...block.nodes, { id: "low", label: "Low", layer: 4 }],
+        edges: [...block.edges, { from: "n3", to: "low", label: "again" }],
+      },
+      at,
+      board,
+    );
+    const lane = placement.edges.at(-1)!;
+    const contentLeft = Math.min(...boxes(placement).map((box) => box.left));
+
+    expect(lane.points[1]![0]).toBeLessThan(contentLeft);
+    expect(captions(placement).every(({ left }) => left >= 0)).toBe(true);
+  });
+
   it("should keep every caption inside the drawing and off every box", () => {
-    const placement = place(pipeline(), at);
+    const placement = place(pipeline(), at, board);
     const drawn = boxes(placement);
     const painted = captions(placement);
     const outside = painted.filter(
@@ -248,7 +271,7 @@ describe("an across flow", () => {
   it("should size the drawing from its columns, gaps, bands and padding", () => {
     // every turn here is a straight drop and every label is short, so no lane
     // widens a margin and every gap stays at its floor
-    const placement = place(chain(7, { wrap: 4 }), at);
+    const placement = place(chain(7, { wrap: 4 }), at, board);
 
     expect(placement.width).toBe(2 * FRAME_PAD + 4 * placement.nodeWidth + 3 * ACROSS_GAP);
     expect(placement.height).toBe(2 * FRAME_PAD + 2 * placement.nodeHeight + LAYER_GAP);
@@ -256,10 +279,10 @@ describe("an across flow", () => {
 
   it("should widen a gap to clear a long caption and its arrowhead", () => {
     const label = "a caption far wider than the floor of a gap";
-    const plain = place(chain(3), at);
+    const plain = place(chain(3), at, board);
     const block = chain(3);
-    const labelled = place({ ...block, edges: [{ ...block.edges[0]!, label }, block.edges[1]!] }, at);
-    const need = Math.ceil(label.length * EDGE_ADVANCE) + 2 * CAPTION_PAD;
+    const labelled = place({ ...block, edges: [{ ...block.edges[0]!, label }, block.edges[1]!] }, at, board);
+    const need = captionWidth(label) + 2 * CAPTION_PAD;
 
     expect(labelled.width - plain.width).toBe(need - ACROSS_GAP);
   });
@@ -279,8 +302,9 @@ describe("an across flow", () => {
         edges: [{ from: "a", to: "c", label }],
       },
       at,
+      board,
     );
-    const need = 2 * (Math.ceil(label.length * EDGE_ADVANCE) + 2 * CAPTION_PAD);
+    const need = 2 * (captionWidth(label) + 2 * CAPTION_PAD);
 
     expect(bent.width).toBe(2 * FRAME_PAD + 2 * bent.nodeWidth + need);
   });
@@ -337,7 +361,7 @@ describe("a down flow", () => {
 
   it("should render every example diagram byte for byte as an explicit down flow", () => {
     const drifted = blocks.filter(
-      (block) => renderDiagram({ ...block, flow: "down" }, at) !== renderDiagram(block, at),
+      (block) => renderDiagram({ ...block, flow: "down" }, at, emptyContext()) !== renderDiagram(block, at, emptyContext()),
     );
 
     expect(blocks.length).toBeGreaterThan(0);
@@ -348,7 +372,7 @@ describe("a down flow", () => {
     // the baseline moved from the edge's routing to its caption; a down flow
     // keeps drawing exactly the captions it drew when routing decided it
     const misplaced = blocks
-      .flatMap((block) => place(block, at).edges)
+      .flatMap((block) => place(block, at, board).edges)
       .filter((edge) => edge.caption && (edge.caption.baseline === "middle") !== edge.around);
 
     expect(misplaced).toStrictEqual([]);

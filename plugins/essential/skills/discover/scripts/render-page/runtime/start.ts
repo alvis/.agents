@@ -12,6 +12,7 @@ import { attributeOf } from "./attribute.ts";
 import { installBulkApprove } from "./bulk.ts";
 import { installCards, installOpenAll, installPrint } from "./card.ts";
 import { installChips } from "./chips.ts";
+import { installSliders } from "./comparison.ts";
 import { installCopy } from "./copy.ts";
 import { ruledOutBy } from "./depend.ts";
 import { installMermaid } from "./diagram.ts";
@@ -22,6 +23,7 @@ import { installFilters } from "./filter.ts";
 import { installJumps } from "./fold.ts";
 import { installKanbanDetail } from "./kanban.ts";
 import { installKeys } from "./keys.ts";
+import { installMap } from "./map.ts";
 import { installNone } from "./none.ts";
 import { installNoteDialog } from "./note-dialog.ts";
 import { rowsOf } from "./note-view.ts";
@@ -105,6 +107,7 @@ export function start(): void {
   // from the fresh dispositions and which this repaints from the same lines
   const paintOutline = fields.length ? installOutline(fields) : undefined;
   const paintIndex = indexed ? installIndex(drawerRoot, fields) : undefined;
+  const paintMap = installMap(fields);
 
   const saved: SavedState = loadState(store, pageId);
   const touched = new Set(saved.touched);
@@ -189,6 +192,7 @@ export function start(): void {
     paintChips?.(lines);
     paintOutline?.(lines);
     paintIndex?.(lines);
+    paintMap(lines);
     paintCards?.(lines);
     // the offer has to shrink as the reader answers, or it keeps promising to
     // fill gaps that are no longer there
@@ -294,6 +298,7 @@ export function start(): void {
   installDiagramDetail();
   installKanbanDetail();
   installFilters();
+  installSliders();
   installNotes({
     state: saved,
     save: () => refresh(true),
@@ -334,7 +339,11 @@ export function start(): void {
   const openAll = drawerRoot.querySelector<HTMLElement>("[data-open-all]");
   const cards = [...document.querySelectorAll<HTMLDetailsElement>("[data-ask]")];
   if (openAll) installOpenAll(openAll, cards);
-  installPrint(cards);
+  // a sheet of paper is too narrow for most maps, and gets the list of parts
+  installPrint([
+    ...cards,
+    ...document.querySelectorAll<HTMLDetailsElement>("[data-map] .dg-fold"),
+  ]);
   // it answers every open recommendation, those a principle leaves to the
   // reader included, which is why its label counts them
   repaintBulk = installBulkApprove(

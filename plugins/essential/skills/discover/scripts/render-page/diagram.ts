@@ -5,29 +5,41 @@ import {
   drawLegend,
   drawMarkers,
   drawNode,
+  drawPins,
   drawTextList,
 } from "./diagram/draw.ts";
 import { slugOf } from "./id.ts";
 import { pinFrame, renderPins } from "./block/pin.ts";
+import { leastWidth, renderParts } from "./diagram/parts.ts";
 import { place } from "./diagram/place.ts";
 import { EDGE_KINDS } from "./diagram/vocabulary.ts";
 import { requireString } from "./validate.ts";
 
+import type { PageContext } from "./context.ts";
 import type { DiagramBlock } from "./diagram/shape.ts";
 
 /**
- * renders a `diagram` block as inline SVG at its natural pixel size.
+ * renders a `diagram` block as inline SVG, with its parts as a list beside it.
  *
- * The drawing is never scaled to fit: it carries explicit `width` and `height`
- * and no `viewBox`, so nothing can shrink its type below the small-type floor.
- * A viewport narrower than the graph scrolls the surrounding frame instead.
+ * the drawing shrinks a little to fit its column. Past the point where its
+ * words would be too small to read, the sheet shows the list instead, so a
+ * phone never gets one corner of a system and nothing to say there is more.
  * @param block the block as the author wrote it
  * @param path JSON path of the block, named verbatim by every refusal
+ * @param page what the diagram is drawn into, whose questions it may name
+ * @param map what the page's own map adds: a note control beside its title,
+ *   the filter under it, and a list that starts closed, because it stands ahead
+ *   of every question
  * @returns the figure's HTML, including its text alternative and legend
  */
-export function renderDiagram(block: DiagramBlock, path: string): string {
+export function renderDiagram(
+  block: DiagramBlock,
+  path: string,
+  page: PageContext,
+  map?: { note: string; controls: string },
+): string {
   const title = requireString(block.title, `${path}.title`);
-  const placement = place(block, path);
+  const placement = place(block, path, page.asked);
   const slug = slugOf(path, "dg");
   const kinds = EDGE_KINDS.filter((kind) =>
     placement.edges.some((edge) => edge.kind === kind),
@@ -49,26 +61,36 @@ export function renderDiagram(block: DiagramBlock, path: string): string {
     : "";
 
   const { layer, cards } = renderPins(block.pins ?? [], `${path}.pins`, slug);
+  const least = leastWidth(placement.width);
+  page.drawn.add(least);
+  const caption =
+    block.caption === undefined
+      ? ""
+      : `<p class="diagram-caption">${renderInline(block.caption, `${path}.caption`)}</p>`;
+
+  const heading = `<h3 class="diagram-title" id="${slug}-title">${escapeHtml(title)}</h3>`;
 
   return [
-    `<figure class="diagram" aria-labelledby="${slug}-title">`,
-    `<h3 class="diagram-title" id="${slug}-title">${escapeHtml(title)}</h3>`,
+    `<figure class="diagram" data-least="${least}" aria-labelledby="${slug}-title">`,
+    map ? `<div class="map-heading">${heading}${map.note}</div>${map.controls}` : heading,
     drawTextList(placement),
     `<div class="diagram-frame">`,
-    // the frame the pins measure against is the drawing itself, inside the
-    // scroller rather than around it, so a pin keeps its place on the graph
-    // when a narrow viewport scrolls the graph sideways under it
+    // the frame the pins measure against is the drawing itself, so a pin keeps
+    // its place on the graph when a narrow column shrinks it
     pinFrame(
       [
-        `<svg width="${placement.width}" height="${placement.height}" role="group" aria-label="${escapeHtml(title)}">`,
+        `<svg width="${placement.width}" height="${placement.height}" viewBox="0 0 ${placement.width} ${placement.height}" role="group" aria-label="${escapeHtml(title)}">`,
         drawMarkers(kinds, slug),
         placement.edges.map((edge) => drawEdge(edge, slug)).join(""),
         placement.nodes.map((node) => drawNode(node, size)).join(""),
+        drawPins(placement),
         `</svg>`,
       ].join(""),
       layer,
     ),
     `</div>`,
+    renderParts(placement, path, map === undefined),
+    caption,
     cards,
     host,
     drawLegend(placement),

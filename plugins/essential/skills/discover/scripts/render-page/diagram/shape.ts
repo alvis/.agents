@@ -1,13 +1,14 @@
+import type { AnswerLine } from "../runtime/reply.ts";
 import type { Pin } from "../types/content.ts";
 import type { Rich } from "../types/inline.ts";
 
 /**
  * how a node participates in the system.
  *
- * SC-6 — the role reaches the reader through four channels, colour last: the
- * uppercase tag drawn inside the node (the only channel that is injective, so
- * the role survives greyscale on its own), the box's stroke pattern, its
- * stroke weight, and only then its hue.
+ * the role reaches the reader through three channels and never colour, which a
+ * diagram keeps for where a question stands: the tag drawn inside the node,
+ * the only channel that is injective, then the box's stroke pattern and its
+ * stroke weight.
  */
 export type NodeRole =
   | "client"
@@ -62,6 +63,8 @@ export interface DiagramNode {
    * key, which all light together when any one of them is hovered or focused.
    */
   tie?: string;
+  /** the `id` of each question that acts here, drawn as a link carrying its ref */
+  asks?: string[];
 }
 
 /** one directed connection between two declared nodes. */
@@ -74,6 +77,8 @@ export interface DiagramEdge {
   label?: string;
   /** the kind of traffic, drawn as pattern and arrowhead; defaults to `flow` */
   kind?: EdgeKind;
+  /** the `id` of each question that acts on it, drawn as a link carrying its ref */
+  asks?: string[];
 }
 
 /** a node-and-edge graph drawn as inline SVG at natural size. */
@@ -86,6 +91,8 @@ export interface DiagramBlock {
   nodes: DiagramNode[];
   /** every connection; each end must name a declared node */
   edges: DiagramEdge[];
+  /** what to take from the drawing, or what it leaves out, drawn under it */
+  caption?: Rich;
   /**
    * the author's numbered pins, placed against the drawing.
    *
@@ -113,6 +120,15 @@ export interface DiagramBlock {
   wrap?: number;
 }
 
+/** one question acting on a part of a diagram. */
+export interface AskPin {
+  /** the question's id, which its card and the runtime both know it by */
+  id: string;
+  /** the id of the section that asks it, which the map filters by */
+  section: string;
+  /** the question as it stands on a fresh page */
+  line: AnswerLine;
+}
 
 /** a node once its label is wrapped and its box is placed. */
 export interface PlacedNode extends DiagramNode {
@@ -124,6 +140,20 @@ export interface PlacedNode extends DiagramNode {
   x: number;
   /** top edge of the box, in px */
   y: number;
+  /** the questions acting on the box, found on the board */
+  pins: AskPin[];
+}
+
+/** where an edge's words sit. */
+export interface Caption {
+  /** where the words start, centre or end, in px */
+  x: number;
+  /** the words' baseline, or their middle, in px */
+  y: number;
+  /** which part of the words `x` places */
+  anchor: "start" | "middle" | "end";
+  /** set when `y` is the words' middle, beside a line round the margin, rather than their baseline */
+  baseline?: "middle";
 }
 
 /** an edge once both ends resolve and its polyline is computed. */
@@ -136,29 +166,30 @@ export interface PlacedEdge {
   kind: EdgeKind;
   /** what crosses the edge, if the author said */
   label?: string;
+  /** the questions acting on the edge, found on the board */
+  pins: AskPin[];
   /** true when the edge skips or reverses layers and routes round the margin */
   around: boolean;
   /** the polyline the edge draws, as `x y` pairs */
   points: number[][];
   /** where the edge's label sits, absent when the edge carries none */
-  caption?: {
-    x: number;
-    y: number;
-    anchor: "start" | "middle" | "end";
-    /** set when `y` is the caption's middle, beside a vertical line, rather than its baseline above a horizontal one */
-    baseline?: "middle";
-  };
+  caption?: Caption;
+  /** the centre of the row of questions acting on the edge, in px */
+  pinsAt: { x: number; y: number };
 }
 
+/** an edge once it is routed, before its words have a place. */
+export type RoutedEdge = Omit<PlacedEdge, "caption" | "pinsAt">;
+
 /** an edge once both ends resolve, before it is routed. */
-export type ResolvedEdge = Omit<PlacedEdge, "around" | "points" | "caption">;
+export type ResolvedEdge = Omit<RoutedEdge, "around" | "points">;
 
 /** one edge routed down a margin lane, as far as the margin's width depends on it. */
 export interface LaneUse {
   /** how many lanes sit between this one and the content */
   lane: number;
-  /** what the edge carries, drawn beside its lane */
-  label?: string;
+  /** width of what is drawn beside the lane, in px: the edge's words or its questions */
+  width: number;
 }
 
 /** the whole graph, measured and placed. */

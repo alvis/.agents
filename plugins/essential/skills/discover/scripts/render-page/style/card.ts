@@ -40,6 +40,12 @@ export const CARD_CSS = `
 .ask-case{max-width:74ch; margin:0; padding-top:.5rem; color:var(--ui-muted)}
 .ask-depends{margin:0; padding-top:.6rem; color:var(--ui-muted); font-size:.9rem}
 .ask-depends a{color:var(--ui-link); font-weight:600}
+/* 5 to 7: an option's text needs about 24rem to keep its lines near 45
+   characters, and a picture comparing three of them needs the rest */
+.ask-grid{display:grid; grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:1.25rem; align-items:start}
+.ask-grid > *{min-width:0}
+.ask-grid.is-stacked{grid-template-columns:minmax(0,1fr); gap:0}
+.ask-no-picture{margin:.9rem 0 0; color:var(--ui-muted); font-size:.9rem}
 
 .choices{display:grid; gap:.5rem; margin-top:1.1rem}
 .choice{display:grid; grid-template-columns:1.125rem 1.5rem minmax(0,1fr); gap:.5rem; padding:.75rem .875rem; border:1px solid var(--ui-border-strong); border-radius:var(--radius-control); background:var(--ui-raised); cursor:pointer}
@@ -119,6 +125,8 @@ textarea::placeholder{color:var(--ui-faint); opacity:1}
 .ask-why{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr)); gap:.6rem 1.5rem; margin:1.1rem 0 0; padding-top:.9rem; border-top:1px solid var(--ui-border); font-size:.9375rem; line-height:1.5}
 .ask-why dt{font-weight:600}
 .ask-why dd{margin:0; color:var(--ui-muted)}
+.ask-background{margin-top:.9rem; font-size:.9375rem}
+.ask-background > summary{width:max-content; padding:.35rem 0; color:var(--ui-link); font-weight:600; cursor:pointer}
 .ask-foot{display:flex; flex-wrap:wrap; gap:.5rem; align-items:center; justify-content:space-between; margin-top:1rem}
 .ask-foot > div{display:flex; flex-wrap:wrap; gap:.25rem; margin-left:-.5rem}
 
@@ -129,6 +137,9 @@ textarea::placeholder{color:var(--ui-faint); opacity:1}
 .btn.quiet:hover{background:var(--ui-surface)}
 .btn[hidden]{display:none}
 
+/* 68rem: beside a 18.5rem index the card is then under 46rem, and a picture in
+   seven twelfths of it falls below the 26rem its longest row needs */
+@media (max-width:68rem){.ask-grid{grid-template-columns:minmax(0,1fr); gap:0}}
 /* 44rem: a phone, or a window as narrow as one */
 @media (max-width:44rem){
   /* on its own line, where a separator would lead rather than separate */

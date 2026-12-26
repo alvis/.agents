@@ -1,8 +1,10 @@
+import { readAsks } from "./ask-pin.ts";
 import { RenderError } from "../error.ts";
 import { requireString } from "../validate.ts";
 import { MAX_LINES, MAX_STEP, WRAP_LIMIT } from "./geometry.ts";
 import { DIAGRAM_FLOWS, EDGE_KINDS, NODE_ROLES } from "./vocabulary.ts";
 
+import type { AskedBoard } from "../basis.ts";
 import type {
   DiagramBlock,
   DiagramEdge,
@@ -132,9 +134,14 @@ function wrapLabel(label: string): string[] {
  * validates every declared node and wraps its label
  * @param nodes the author-supplied node list
  * @param path JSON path of the block, used as the prefix of every refusal
+ * @param board what the board asks, which a node may name questions of
  * @returns each node with its role resolved and its label wrapped, unplaced
  */
-export function readNodes(nodes: unknown, path: string): PlacedNode[] {
+export function readNodes(
+  nodes: unknown,
+  path: string,
+  board: AskedBoard,
+): PlacedNode[] {
   return requireArray(nodes, `${path}.nodes`).reduce<PlacedNode[]>(
     (read, entry, index) => {
       const at = `${path}.nodes[${index}]`;
@@ -166,6 +173,7 @@ export function readNodes(nodes: unknown, path: string): PlacedNode[] {
           // inviting them to open one
           ...(node.detail === undefined ? {} : { detail: node.detail }),
           ...readMarks(node, at, read),
+          pins: readAsks(node.asks, `${at}.asks`, board),
           lines: wrapLabel(label),
           x: 0,
           y: 0,
@@ -208,12 +216,14 @@ export function readFlow(
  * @param edges the author-supplied edge list
  * @param nodes every node already validated by `readNodes`
  * @param path JSON path of the block, used as the prefix of every refusal
+ * @param board what the board asks, which an edge may name questions of
  * @returns each edge with its ends and kind resolved, unrouted
  */
 export function readEdges(
   edges: unknown,
   nodes: PlacedNode[],
   path: string,
+  board: AskedBoard,
 ): ResolvedEdge[] {
   return requireArray(edges, `${path}.edges`).map((entry, index) => {
     const at = `${path}.edges[${index}]`;
@@ -243,6 +253,7 @@ export function readEdges(
       from,
       to,
       kind: requireToken(edge.kind, EDGE_KINDS, "flow", `${at}.kind`),
+      pins: readAsks(edge.asks, `${at}.asks`, board),
       ...(edge.label === undefined
         ? {}
         : { label: requireString(edge.label, `${at}.label`) }),

@@ -45,6 +45,9 @@ import type { Block } from "./types.ts";
 export function renderBlock(block: Block, path: string, page: PageContext): string {
   requireObject<Block>(block, path);
   requireString((block as { type?: unknown }).type, `${path}.type`);
+  // a container draws what it holds through here rather than importing this
+  // module, which would put the two in a cycle
+  const draw = (held: Block, at: string): string => renderBlock(held, at, page);
   switch (block.type) {
     case "prose":
       return `<p class="prose">${renderInline(block.text, `${path}.text`)}</p>`;
@@ -55,7 +58,7 @@ export function renderBlock(block: Block, path: string, page: PageContext): stri
     case "callout":
       return renderCallout(block, path);
     case "diagram":
-      return renderDiagram(block, path);
+      return renderDiagram(block, path, page);
     case "tree":
       return renderTree(block, path, page);
     case "mermaid":
@@ -109,9 +112,9 @@ export function renderBlock(block: Block, path: string, page: PageContext): stri
     case "boards":
       return renderBoards(block, path, page);
     case "disclosure":
-      return renderDisclosure(block, path, (held, at) => renderBlock(held, at, page));
+      return renderDisclosure(block, path, draw);
     case "variants":
-      return renderVariants(block, path, (held, at) => renderBlock(held, at, page));
+      return renderVariants(block, path, draw);
     case "probe":
       return renderProbe(block, path, page.ids);
     case "choice":
@@ -119,11 +122,11 @@ export function renderBlock(block: Block, path: string, page: PageContext): stri
     case "scale":
     case "decision":
     case "note":
-      return renderQuestion(block, path, page);
+      return renderQuestion(block, path, page, draw);
     case "observations":
-      return renderObservations(block, path, page);
+      return renderObservations(block, path, page, draw);
     case "quiz":
-      return renderQuiz(block, path, page);
+      return renderQuiz(block, path, page, draw);
     default:
       throw new RenderError(
         `${path}.type: unknown block type ${JSON.stringify((block as { type: string }).type)}`,

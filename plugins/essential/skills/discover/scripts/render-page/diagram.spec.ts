@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { presentAs, StubElement } from "../dom-support.ts";
 import { refusalOf } from "../test-support.ts";
 import { renderCode } from "./block/code.ts";
+import { emptyContext } from "./context.ts";
 import { renderDiagram } from "./diagram.ts";
+import { partsCss } from "./diagram/parts.ts";
 import { renderInline } from "./inline.ts";
 import { installDiagramDetail } from "./runtime/detail.ts";
 import { installTies } from "./runtime/tie.ts";
@@ -41,24 +43,59 @@ function diagram(overrides: Record<string, unknown> = {}): DiagramBlock {
  * @returns the message of the raised RenderError
  */
 function refusal(block: DiagramBlock): string {
-  return refusalOf(() => renderDiagram(block, at));
+  return refusalOf(() => renderDiagram(block, at, emptyContext()));
 }
 
 describe("fn:renderDiagram", () => {
-  it("should emit the graph at natural size and never scale it to fit", () => {
-    const svg = /<svg\b[^>]*>/.exec(renderDiagram(diagram(), at))?.[0] ?? "";
+  it("should size the drawing so it can shrink to its column", () => {
+    const svg = /<svg\b[^>]*>/.exec(renderDiagram(diagram(), at, emptyContext()))?.[0] ?? "";
+    const [, width, height] = /width="(\d+)" height="(\d+)"/.exec(svg) ?? [];
 
-    // R-8: a viewBox smaller than the drawing would shrink its type below the
-    // legibility floor, so the drawing carries pixel width and height only
-    expect(svg).toMatch(/\bwidth="\d+"/);
-    expect(svg).toMatch(/\bheight="\d+"/);
-    expect(svg).not.toMatch(/\bviewBox=/);
-    expect(svg).not.toMatch(/\bpreserveAspectRatio=/);
-    expect(svg).not.toMatch(/width="\d+%"/);
+    expect(svg).toContain(`viewBox="0 0 ${width} ${height}"`);
+  });
+
+  it("should list every part, and tell the page how narrow the drawing may get", () => {
+    const page = emptyContext();
+    const html = renderDiagram(diagram(), at, page);
+    const [least] = page.drawn;
+
+    expect(html).toContain(`data-least="${least}"`);
+    expect(html).toContain('<details class="dg-fold" open>');
+    expect(html).toContain("<li><span>→ Beta: send</span></li>");
+    // the page's own rules are what swap one for the other
+    expect(partsCss(page.drawn)).toContain(`(width < ${least}px)`);
+  });
+
+  it("should say in the list where each part of a sideways drawing leads", () => {
+    const block = diagram({ flow: "across" });
+    const [first, second] = [block.edges[0]!, { from: "b", to: "c", label: "stores" }];
+
+    expect(renderDiagram({ ...block, edges: [first, second] }, at, emptyContext())).toContain(
+      "<li><span>→ Gamma: stores</span></li>",
+    );
+  });
+
+  it("should light a listed part from the prose tied to it", () => {
+    const [first, ...rest] = diagram().nodes;
+    const html = renderDiagram(diagram({ nodes: [{ ...first, tie: "entry" }, ...rest] }), at, emptyContext());
+
+    expect(html).toContain('<li data-sync="tie:entry">');
+  });
+
+  it("should open the page's map as a closed list, so the questions stay near", () => {
+    expect(renderDiagram(diagram(), "map", emptyContext(), { controls: "<b>filter</b>" })).toContain(
+      '<details class="dg-fold"><summary>',
+    );
+  });
+
+  it("should say under the drawing what the author wants taken from it", () => {
+    expect(renderDiagram(diagram({ caption: "Drawn as today." }), at, emptyContext())).toContain(
+      '<p class="diagram-caption">Drawn as today.</p>',
+    );
   });
 
   it("should make every node focusable in reading order", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
     const groups = [...html.matchAll(/<g class="dg-node[^"]*" tabindex="0" role="group"><title>([^<]*)<\/title>/g)];
 
     expect(groups.map((group) => group[1])).toStrictEqual([
@@ -69,37 +106,38 @@ describe("fn:renderDiagram", () => {
   });
 
   it("should enumerate every node and edge as clipped text beside the figure", () => {
-    const html = renderDiagram(diagram(), at);
-    const list = /<div class="sr-only">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
+    const html = renderDiagram(diagram(), at, emptyContext());
+    const list = /<div class="sr-only dg-text">([\s\S]*?)<\/div>/.exec(html)?.[1] ?? "";
 
     expect(list).toContain("<li>Alpha -&gt; Beta: send</li>");
     expect(list).toContain("<li>Alpha -&gt; Gamma: skips</li>");
-    expect(list).toContain("<li>Alpha — outside the service boundary, layer 0</li>");
+    expect(list).toContain("<li>Alpha — not part of this system, layer 0</li>");
   });
 
   it("should name an unlabelled edge by its kind in the text list", () => {
     const html = renderDiagram(
       diagram({ edges: [{ from: "a", to: "b", kind: "fanout" }] }),
       at,
+      emptyContext(),
     );
 
-    expect(html).toContain("<li>Alpha -&gt; Beta: fan-out</li>");
+    expect(html).toContain("<li>Alpha -&gt; Beta: goes to many</li>");
   });
 
   it("should separate roles and kinds before any colour differs", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
 
     // SC-6 channel 1 — an injective text tag inside each node
-    expect(html).toContain(">CLIENT</text>");
-    expect(html).toContain(">DOMAIN</text>");
-    expect(html).toContain(">SOURCE</text>");
+    expect(html).toContain(">Outside</text>");
+    expect(html).toContain(">Logic</text>");
+    expect(html).toContain(">Record</text>");
     // SC-6 channel 2 — a distinct arrowhead shape per kind
     const heads = [...html.matchAll(/<marker id="[^"]*-(\w+)"[^>]*>(<path d="[^"]+" \/>)/g)];
     expect(new Set(heads.map((head) => head[2])).size).toBe(heads.length);
   });
 
   it("should route a layer-skipping edge around the margin and mark it", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
     const skipping = /<path class="dg-edge dg-edge-derive dg-edge-around" d="([^"]+)"/.exec(html);
 
     // three segments: out to the lane, along it, then back in
@@ -108,7 +146,7 @@ describe("fn:renderDiagram", () => {
   });
 
   it("should keep every drawn glyph inside the emitted drawing", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
     const width = Number(/<svg width="(\d+)"/.exec(html)?.[1]);
     const xs = [...html.matchAll(/ x="(-?\d+(?:\.\d+)?)"/g)].map((m) => Number(m[1]));
 
@@ -118,18 +156,18 @@ describe("fn:renderDiagram", () => {
   });
 
   it("should give each diagram document-unique arrowhead ids", () => {
-    const first = renderDiagram(diagram(), "sections[0].blocks[1]");
-    const second = renderDiagram(diagram(), "sections[2].blocks[0]");
+    const first = renderDiagram(diagram(), "sections[0].blocks[1]", emptyContext());
+    const second = renderDiagram(diagram(), "sections[2].blocks[0]", emptyContext());
 
     expect(first).toContain('id="dg-sections-0-blocks-1-flow"');
     expect(second).toContain('id="dg-sections-2-blocks-0-flow"');
   });
 
   it("should list only the roles and kinds the graph actually draws", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
 
-    expect(html).toContain('<span class="dg-key-tag">CLIENT</span>');
-    expect(html).not.toContain('<span class="dg-key-tag">ENGINE</span>');
+    expect(html).toContain('<span class="dg-key-tag">Outside</span>');
+    expect(html).not.toContain('<span class="dg-key-tag">Process</span>');
   });
 });
 
@@ -270,6 +308,7 @@ describe("pins on a diagram", () => {
     const html = renderDiagram(
       diagram({ pins: [{ x: 20, y: 40, text: "The seam" }] }),
       at,
+      emptyContext(),
     );
 
     // the pin layer sits within the frame that scrolls, wrapped around the
@@ -290,6 +329,7 @@ describe("pins on a diagram", () => {
         ],
       }),
       at,
+      emptyContext(),
     );
     const keys = [...html.matchAll(/data-sync="pin:([^"]+)"/g)].map(
       (one) => one[1],
@@ -306,7 +346,7 @@ describe("pins on a diagram", () => {
   });
 
   it("should leave an unpinned graph exactly as it was", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
 
     expect(html).toContain(`<div class="diagram-frame"><svg`);
     expect(html).not.toContain("pin-frame");
@@ -331,6 +371,7 @@ describe("the detail of a node", () => {
         ],
       }),
       at,
+      emptyContext(),
     );
     const pick = (attribute: string) =>
       [...html.matchAll(new RegExp(`${attribute}="([^"]+)"`, "g"))].map(
@@ -345,7 +386,7 @@ describe("the detail of a node", () => {
   });
 
   it("should offer no host when no node explains itself", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
 
     expect(html).not.toContain("data-diagram-detail-host");
     expect(html).not.toContain("data-diagram-node");
@@ -399,7 +440,7 @@ describe("the marks of a node", () => {
   }
 
   it("should draw every mark of a node on its own group", () => {
-    const html = renderDiagram(marked(), at);
+    const html = renderDiagram(marked(), at, emptyContext());
     const group = groupOf(html, "Beta");
 
     expect(group).toContain('class="dg-node dg-node-domain is-emphasis"');
@@ -411,7 +452,7 @@ describe("the marks of a node", () => {
   });
 
   it("should keep a box chosen and lit at once, because they are different classes", () => {
-    const key = /data-sync="([^"]+)"/.exec(groupOf(renderDiagram(marked(), at), "Beta"))?.[1];
+    const key = /data-sync="([^"]+)"/.exec(groupOf(renderDiagram(marked(), at, emptyContext()), "Beta"))?.[1];
     const node = new StubElement("g", {
       "data-sync": key ?? "",
       "data-diagram-node": "b",
@@ -442,7 +483,7 @@ describe("the marks of a node", () => {
       } as Parameters<typeof renderCode>[0],
       "c",
     );
-    const keys = [prose, code, renderDiagram(marked(), at)].map(
+    const keys = [prose, code, renderDiagram(marked(), at, emptyContext())].map(
       (html) => /data-sync="([^"]+)"/.exec(html)?.[1] ?? "",
     );
     const [run, line, node] = keys.map(
@@ -472,6 +513,7 @@ describe("the marks of a node", () => {
         ],
       }),
       at,
+      emptyContext(),
     );
     const [, width, height] = /<svg width="(\d+)" height="(\d+)"/.exec(html)?.map(Number) ?? [];
     const tiles = [
@@ -493,13 +535,13 @@ describe("the marks of a node", () => {
     const stepped = diagram().nodes.map((node, index) => ({ ...node, step: index + 1 }));
     const size = (html: string) => /<svg width="\d+" height="\d+"/.exec(html)?.[0];
 
-    expect(size(renderDiagram(diagram({ nodes: stepped }), at))).toBe(
-      size(renderDiagram(diagram(), at)),
+    expect(size(renderDiagram(diagram({ nodes: stepped }), at, emptyContext()))).toBe(
+      size(renderDiagram(diagram(), at, emptyContext())),
     );
   });
 
   it("should lead the title and the text list with the step", () => {
-    const html = renderDiagram(marked(), at);
+    const html = renderDiagram(marked(), at, emptyContext());
 
     expect(html).toContain("<title>Step 2: Beta — owns the order</title>");
     expect(html).toContain("<li>Step 3: Gamma");
@@ -507,11 +549,11 @@ describe("the marks of a node", () => {
   });
 
   it("should draw a graph without marks exactly as it was", () => {
-    const html = renderDiagram(diagram(), at);
+    const html = renderDiagram(diagram(), at, emptyContext());
     const falsy = diagram().nodes.map((node) => ({ ...node, emphasis: false }));
 
     expect(html).not.toMatch(/is-emphasis|dg-step|Step \d|data-sync/);
-    expect(renderDiagram(diagram({ nodes: falsy }), at)).toBe(html);
+    expect(renderDiagram(diagram({ nodes: falsy }), at, emptyContext())).toBe(html);
   });
 
   it("should refuse an emphasis that is not a boolean, by the node's path", () => {

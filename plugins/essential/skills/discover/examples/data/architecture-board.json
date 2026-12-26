@@ -528,7 +528,8 @@
           "undo": {
             "how": "easy",
             "why": "An open item can be fixed, or a fixed one reopened, in any week. The cost is reworking what was built on it."
-          }
+          },
+          "noPicture": "The three differ only in how much of the diagram above is binding."
         },
         {
           "type": "note",

@@ -14,6 +14,7 @@ import {
 import { QUIZ_MARK_LABEL } from "../vocabulary.ts";
 
 import type { PageContext } from "../context.ts";
+import type { DrawBlock } from "../picture.ts";
 import type { Block, QuizOption } from "../types.ts";
 
 /**
@@ -73,12 +74,14 @@ function renderOption(
  * @param block the quiz block
  * @param path JSON path of `block`, named verbatim by any refusal
  * @param page what the block is rendered into: claimed ids and section names
+ * @param draw how a block the card holds is drawn
  * @returns the question as HTML
  */
 export function renderQuiz(
   block: Extract<Block, { type: "quiz" }>,
   path: string,
   page: PageContext,
+  draw: DrawBlock,
 ): string {
   return renderCard({
     block,
@@ -86,6 +89,7 @@ export function renderQuiz(
     page,
     tag: "fieldset",
     body: (id) => drawQuiz(block, path, page, id),
+    draw,
   });
 }
 

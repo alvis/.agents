@@ -230,6 +230,59 @@
           "undo": {
             "how": "easy",
             "why": "One switch puts the old path back, inside a single sprint."
+          },
+          "picture": {
+            "type": "routes",
+            "title": "Who carries the translation, and how they undo it",
+            "from": [
+              "v1 to v2 translation"
+            ],
+            "to": [
+              "Producer: one switch",
+              "Platform: repoint a route",
+              "Platform: revise a policy",
+              "Consumers: six reverts"
+            ],
+            "rows": [
+              {
+                "option": "Producer adapter",
+                "links": [
+                  {
+                    "from": "v1 to v2 translation",
+                    "to": "Producer: one switch"
+                  }
+                ]
+              },
+              {
+                "option": "Versioned topics",
+                "links": [
+                  {
+                    "from": "v1 to v2 translation",
+                    "to": "Platform: repoint a route"
+                  }
+                ]
+              },
+              {
+                "option": "Consumer translators",
+                "links": [
+                  {
+                    "from": "v1 to v2 translation",
+                    "to": "Consumers: six reverts",
+                    "wrong": "no single undo"
+                  }
+                ]
+              },
+              {
+                "option": "Schema gateway",
+                "links": [
+                  {
+                    "from": "v1 to v2 translation",
+                    "to": "Platform: revise a policy"
+                  }
+                ]
+              }
+            ],
+            "caption": "A and B are undone in one step. D waits for a policy revision, and C for all six consumer teams."
           }
         },
         {

@@ -1,6 +1,7 @@
 import { ANNOTATION_CSS } from "./style/annotation.ts";
 import { BLOCK_CSS } from "./style/block.ts";
 import { CARD_CSS } from "./style/card.ts";
+import { COMPARISON_CSS } from "./style/comparison.ts";
 import { CONTENT_CSS } from "./style/content.ts";
 import { DRAWER_CSS } from "./style/drawer.ts";
 import { INLINE_CSS } from "./style/inline.ts";
@@ -26,6 +27,7 @@ export const PAGE_CSS = [
   CONTENT_CSS,
   INLINE_CSS,
   CARD_CSS,
+  COMPARISON_CSS,
   PROBE_CSS,
   DRAWER_CSS,
   SPINE_CSS,

@@ -144,3 +144,23 @@ describe("questions that stand on their own", () => {
     );
   });
 });
+
+describe("where a question's picture stands", () => {
+  /** a graph small enough to stand in for any drawing. */
+  const DRAWN = { type: "mermaid", alt: "A", source: "graph LR; a-->b" } as Block;
+  const asking = (picture: Block): string =>
+    html([{ ...CHOICE, picture } as Block], { lede: "B-tree never loses a write." });
+
+  it("should stand beside the answers when it is one drawing", () => {
+    expect(asking(DRAWN)).toContain('<div class="ask-grid"><div>');
+  });
+
+  it("should stand under them when it is panels, which compare side by side", () => {
+    const panels = {
+      type: "variants",
+      items: ["B-tree", "LSM"].map((label) => ({ label, blocks: [DRAWN] })),
+    } as Block;
+
+    expect(asking(panels)).toContain('<div class="ask-grid is-stacked"><div>');
+  });
+});

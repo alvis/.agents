@@ -24,13 +24,15 @@ export interface PageContext {
    * reaching for the disk itself.
    */
   files: Record<string, string>;
+  /** the narrowest column each diagram drawn so far fits, extended in place */
+  drawn: Set<number>;
   /** the id of the board being drawn, which is what marks it as current */
   id: string;
   /**
    * what the whole board asks, read from the data before any of it is drawn.
    *
-   * a question names the ones it depends on, wherever each sits, so it cannot
-   * wait for the page to be drawn.
+   * a question names the ones it depends on, and a map names the ones that act
+   * on it, wherever each sits; neither can wait for the page to be drawn.
    */
   asked: AskedBoard;
   /**
@@ -71,6 +73,7 @@ export function emptyContext(): PageContext {
   return {
     ids: freshIds(),
     files: {},
+    drawn: new Set(),
     id: "page",
     asked: { questions: new Map(), principles: [], indexed: false },
     quizzed: false,

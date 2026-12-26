@@ -129,6 +129,9 @@ class PageElement extends StubElement {
   /** joins split runs of text, which a tree without text nodes never holds. */
   normalize(): void {}
 
+  /** moves the caret, which nothing here reads. */
+  setSelectionRange(): void {}
+
   /**
    * raises an event here and lets it climb to the document
    * @param type the event type

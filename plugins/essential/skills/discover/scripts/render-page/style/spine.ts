@@ -1,4 +1,4 @@
-/** the index beside a board of many questions and its principles. */
+/** the index beside a board of many questions, its principles, and its map. */
 export const SPINE_CSS = `
 /* 18.5rem holds a principle's sentence in two or three lines and a question's
    label in one, and leaves a 1280px screen the 60rem a card with a picture
@@ -75,6 +75,39 @@ body[data-layout="index"] .masthead .metrics{display:flex; flex-wrap:wrap; gap:.
 body[data-layout="index"] .masthead .metric{display:flex; flex-wrap:wrap; gap:0 .45rem; padding:0; border:0}
 body[data-layout="index"] .masthead .metric :is(dt,dd){margin:0; font:inherit; letter-spacing:0}
 body[data-layout="index"] .masthead .metric dd{font-weight:600}
+
+.map{display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; margin-bottom:1rem}
+.map-heading{display:flex; gap:.8rem; align-items:center}
+.map-filter{display:flex; flex-wrap:wrap; gap:.375rem}
+.map-filter[hidden]{display:none}
+.map-filter button{min-height:1.9rem; padding:.2rem .7rem; border:1px solid var(--ui-border-strong); border-radius:9999px; background:none; color:var(--ui-muted); font:500 .8125rem/1.3 var(--font-body); cursor:pointer}
+.map-filter button:hover{border-color:var(--ui-ink); color:var(--ui-ink)}
+.map-filter button[aria-pressed="true"]{border-color:var(--ui-ink); background:var(--ui-ink); color:var(--ui-canvas)}
+.ask-pin{font:700 .78rem/1 var(--font-mono); text-decoration:none}
+.ask-pin .glyph{width:.75rem; height:.75rem}
+svg .ask-pin rect{fill:var(--ui-raised); stroke:var(--ui-ink); stroke-width:1.5}
+svg .ask-pin text{fill:var(--ui-ink)}
+svg .ask-pin:hover rect{fill:var(--ui-surface)}
+svg .ask-pin:focus-visible{outline:3px solid var(--ui-focus); outline-offset:2px}
+svg .ask-pin[data-status="confirmed"] rect{fill:var(--ui-positive-soft); stroke:var(--ui-positive)}
+svg .ask-pin[data-status="confirmed"] text{fill:var(--ui-positive-ink)}
+svg .ask-pin[data-status="changed"] rect{fill:var(--ui-amber-soft); stroke:var(--ui-amber)}
+svg .ask-pin[data-status="changed"] text{fill:var(--ui-amber-ink)}
+svg .ask-pin[data-status="answered"] rect{fill:var(--ui-accent-soft); stroke:var(--ui-accent)}
+svg .ask-pin[data-status="answered"] text{fill:var(--ui-accent-ink)}
+svg .ask-pin[data-status="unneeded"] rect{stroke:var(--ui-border-strong); stroke-dasharray:3 3}
+svg .ask-pin[data-status="unneeded"] text{fill:var(--ui-faint)}
+/* by its ink rather than its opacity: a see-through pin shows the box behind
+   it as a line struck across its code */
+svg .ask-pin[data-dimmed] rect{fill:var(--ui-raised); stroke:var(--ui-border)}
+svg .ask-pin[data-dimmed] text{fill:var(--ui-border-strong)}
+.ask-pin[data-dimmed] [data-pin-shape]{opacity:.4}
+.dg-parts .ask-pin[data-dimmed]{border-color:var(--ui-border); background:none; color:var(--ui-border-strong)}
+.dg-parts .ask-pin{display:inline-flex; gap:.3rem; align-items:center; justify-content:center; min-width:2.75rem; min-height:2rem; padding:0 .4rem; border:1.5px solid var(--ui-ink); border-radius:.45rem; color:var(--ui-ink)}
+.dg-parts .ask-pin[data-status="confirmed"]{border-color:var(--ui-positive); background:var(--ui-positive-soft); color:var(--ui-positive-ink)}
+.dg-parts .ask-pin[data-status="changed"]{border-color:var(--ui-amber); background:var(--ui-amber-soft); color:var(--ui-amber-ink)}
+.dg-parts .ask-pin[data-status="answered"]{border-color:var(--ui-accent); background:var(--ui-accent-soft); color:var(--ui-accent-ink)}
+.dg-parts .ask-pin[data-status="unneeded"]{border:1px dashed var(--ui-border-strong); color:var(--ui-faint)}
 
 /* 60rem: below it the index would leave the page under 41rem, too narrow for a
    picture, so it folds into a bar with the same panel behind it */

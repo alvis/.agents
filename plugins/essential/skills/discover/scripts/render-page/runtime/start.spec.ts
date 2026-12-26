@@ -52,8 +52,11 @@ const STATING = [
 /** the hooks the index is repainted through. */
 const INDEXING = ["[data-spine-glyph]", "[data-spine-state]", "[data-triage-count]"];
 
+/** the hooks a question's pin on a drawing is repainted through. */
+const PINNING = ["[data-pin-shape]", "[data-pin-name]"];
+
 /** the hooks a part of the page owes, and only a board that has the part. */
-const SCOPED = [...DECIDING, ...CARRYING, ...STATING, ...INDEXING];
+const SCOPED = [...DECIDING, ...CARRYING, ...STATING, ...INDEXING, ...PINNING];
 
 /**
  * every hook the drawer's reply half is drawn from, present together or absent
@@ -134,6 +137,12 @@ const STATED = markup(
   { principle: { against: { question: "C1", options: ["two"] } } },
 );
 
+/** a board whose drawing names the question it asks. */
+const PINNED = markup([
+  { type: "diagram", title: "Ways in", nodes: [{ id: "a", label: "A", layer: 0, asks: ["c"] }, { id: "b", label: "B", layer: 1 }], edges: [{ from: "a", to: "b" }] },
+  { type: "choice", id: "c", ref: "Q1", label: "C", ask: "A", choices: [{ value: "one" }] },
+] as Block[]);
+
 /** a board that only reads. */
 const READING = markup([{ type: "prose", text: "A sentence." }] as Block[]);
 
@@ -175,6 +184,14 @@ describe("the hooks the runtime demands", () => {
   it("should give a principle and the index the parts they are repainted through", () => {
     const missing = [...STATING, ...INDEXING].filter((selector) => !carries(STATED, selector));
 
+    expect(missing).toStrictEqual([]);
+  });
+
+  it("should give a pin the parts it is repainted through, in the drawing and in the list", () => {
+    const pins = PINNED.match(/<a class="ask-pin"[\s\S]*?<\/a>/g) ?? [];
+    const missing = pins.flatMap((pin) => PINNING.filter((selector) => !carries(pin, selector)));
+
+    expect(pins).toHaveLength(2);
     expect(missing).toStrictEqual([]);
   });
 

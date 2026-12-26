@@ -1,9 +1,13 @@
 import { escapeHtml } from "../escape.ts";
 import { syncAttribute } from "../sync.ts";
+import { drawAskPins, pinsWidth } from "./ask-pin.ts";
 import { LINE_HEIGHT, STEP_CORNER, STEP_HALF, TAG_ZONE } from "./geometry.ts";
 import { EDGE_KINDS, KIND_NOTE, NODE_ROLES, ROLE_NOTE, ROLE_TAG } from "./vocabulary.ts";
 
 import type { EdgeKind, PlacedEdge, PlacedNode, Placement } from "./shape.ts";
+
+/** distance from a box's right edge to its last pin, in px: its 10px corner radius, so a pin starts where the edge is straight. */
+const PIN_INSET = 10;
 
 /**
  * names a node's place in the sequence, for the title and the text list
@@ -66,6 +70,31 @@ export function drawNode(
 }
 
 /**
+ * draws every question acting on the graph.
+ *
+ * they are painted after the boxes and the lines, so no line crosses one, and
+ * outside every box's group, because a link inside a focusable group is
+ * announced as part of it.
+ * @param placement the measured drawing
+ * @returns the pins as SVG, or nothing for a graph no question acts on
+ */
+export function drawPins(placement: Placement): string {
+  const { nodeWidth, nodeHeight } = placement;
+  const onBoxes = placement.nodes.map((node) =>
+    drawAskPins(node.pins, {
+      // towards the right corner, since a down flow's arrow leaves the middle
+      x: node.x + nodeWidth - pinsWidth(node.pins.length) / 2 - PIN_INSET,
+      y: node.y + nodeHeight,
+    }),
+  );
+  const onArrows = placement.edges.map((edge) =>
+    drawAskPins(edge.pins, edge.pinsAt),
+  );
+
+  return [...onBoxes, ...onArrows].join("");
+}
+
+/**
  * draws one edge as a polyline with its kind's arrowhead
  * @param edge the routed edge
  * @param slug the diagram's document-unique marker prefix
@@ -116,7 +145,7 @@ export function drawTextList(placement: Placement): string {
         `<li>${escapeHtml(edge.from.label)} -&gt; ${escapeHtml(edge.to.label)}: ${escapeHtml(edge.label ?? KIND_NOTE[edge.kind])}</li>`,
     )
     .join("");
-  return `<div class="sr-only"><p>${placement.nodes.length} nodes:</p><ul>${nodes}</ul><p>${placement.edges.length} connections:</p><ul>${edges}</ul></div>`;
+  return `<div class="sr-only dg-text"><p>${placement.nodes.length} nodes:</p><ul>${nodes}</ul><p>${placement.edges.length} connections:</p><ul>${edges}</ul></div>`;
 }
 
 /**

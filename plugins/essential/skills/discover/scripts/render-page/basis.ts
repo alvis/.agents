@@ -2,7 +2,10 @@ import { RenderError } from "./error.ts";
 import { answersOf, labelsOf, recommendedOf, responseOf } from "./question.ts";
 import { questionsIn } from "./reply.ts";
 import { OPTION_KEYS } from "./runtime/option-key.ts";
+import { COMPARISONS, DRAWINGS } from "./types/picture.ts";
+import { walkBlocks } from "./walk.ts";
 import {
+  optionalString,
   requireFilledArray,
   requireObject,
   requireOneOf,
@@ -10,7 +13,7 @@ import {
 } from "./validate.ts";
 
 import type { PlacedQuestion } from "./reply.ts";
-import type { Dependency, PageData, Section, Undo } from "./types.ts";
+import type { Block, Dependency, PageData, Section, Undo } from "./types.ts";
 import type { Question } from "./vocabulary.ts";
 
 /**
@@ -377,4 +380,77 @@ export function checkBasis(
     after: after && { id: after.id, ref: after.ref },
     dependency: dependencyOf(block, path, board),
   };
+}
+
+/**
+ * says whether blocks draw anything, however deep they hold it
+ * @param blocks the blocks
+ * @param at JSON path of `blocks`
+ * @returns whether a drawing is among them
+ */
+function drawsSomething(blocks: Block[] | undefined, at: string): boolean {
+  return walkBlocks(blocks, at).some(
+    ({ block }) =>
+      block?.type !== "variants" && DRAWINGS.some((type) => type === block?.type),
+  );
+}
+
+/**
+ * refuses blocks inside a question that ask a question of their own.
+ *
+ * a card reads its answer from every control it holds, so one question inside
+ * another would answer for both.
+ * @param blocks the blocks
+ * @param at JSON path of `blocks`
+ */
+export function requireNoQuestion(blocks: Block[], at: string): void {
+  const [held] = questionsIn(blocks, at);
+  if (held)
+    throw new RenderError(
+      `${held.path}: ${held.block.ref} is asked inside another question, which would mix their answers; place it after that question instead`,
+    );
+}
+
+/**
+ * refuses a comparison of described answers that shows the reader nothing.
+ *
+ * prose describes each answer alone and leaves the comparing to the reader, so
+ * a question whose answers need describing also needs one picture of them side
+ * by side, or a written reason why no picture would help.
+ * @param block the question
+ * @param path JSON path of `block`, named verbatim by any refusal
+ */
+export function requirePicture(block: Question, path: string): void {
+  if (block.type === "quiz" || block.type === "observations") return;
+
+  const reason = optionalString(block.noPicture, `${path}.noPicture`);
+  if (block.picture !== undefined) {
+    if (reason !== undefined)
+      throw new RenderError(
+        `${path}: carries both a picture and a reason for having none`,
+      );
+    requireOneOf(
+      requireObject<{ type: unknown }>(block.picture, `${path}.picture`).type,
+      [...COMPARISONS, ...DRAWINGS],
+      `${path}.picture.type`,
+    );
+    const { picture } = block;
+    if (picture.type === "variants")
+      for (const [index, item] of (picture.items ?? []).entries()) {
+        const at = `${path}.picture.items[${index}]`;
+        if (!drawsSomething(item?.blocks, `${at}.blocks`))
+          throw new RenderError(
+            `${at}: draws nothing; panels of words or tables leave the comparing to the reader, so give each panel a drawing, or use a comparison picture`,
+          );
+        requireNoQuestion(item.blocks, `${at}.blocks`);
+      }
+
+    return;
+  }
+  if (reason !== undefined || block.type !== "choice") return;
+
+  if (block.choices.some(({ summary, pros, cons }) => summary ?? pros ?? cons))
+    throw new RenderError(
+      `${path}: choice ${block.ref} describes its answers but shows no picture of them side by side; add a "picture", or say in "noPicture" why one would not help`,
+    );
 }

@@ -23,6 +23,7 @@ import type { CodeExcerpt } from "./code.ts";
 import type { DiffPair } from "./diff.ts";
 import type { Rich } from "./inline.ts";
 import type { LedgerGroup } from "./ledger.ts";
+import type { Comparison, DRAWINGS } from "./picture.ts";
 import type { QuestionBlock } from "./question.ts";
 
 /** one alternative of a `variants` block, drawn as a panel of its own. */
@@ -293,4 +294,18 @@ export type Block =
    */
   | { type: "probe"; id: string; label: string; items: string[] }
   /** every question the reader answers, which the reply reads back */
-  | QuestionBlock;
+  | (QuestionBlock & QuestionDisplay);
+
+/** the blocks an author may bring as a question's picture. */
+export type Drawing = Extract<Block, { type: (typeof DRAWINGS)[number] }>;
+
+/** one picture showing every answer to a question. */
+export type Picture = Comparison | Drawing;
+
+/** what a question may show beside its answers, made of blocks itself. */
+export interface QuestionDisplay {
+  /** one picture showing every answer against the others */
+  picture?: Picture;
+  /** evidence only some readers need, folded away inside the card */
+  background?: Block[];
+}

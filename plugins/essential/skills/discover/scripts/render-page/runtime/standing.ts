@@ -47,18 +47,43 @@ export function glyph(kind: keyof typeof GLYPH): string {
 }
 
 /**
- * chooses the glyph a question is shown with
+ * chooses what a question is shown with
  * @param line the question as it stands
  * @returns its mark while it is open, and its state once it is not
  */
-export function glyphOf(line: AnswerLine): string {
+function kindOf(line: AnswerLine): keyof typeof GLYPH {
   const disposition = dispositionOf(line);
 
-  return glyph(
-    disposition === "suggested" || disposition === "unanswered"
-      ? line.mark
-      : disposition,
-  );
+  return disposition === "suggested" || disposition === "unanswered"
+    ? line.mark
+    : disposition;
+}
+
+/**
+ * chooses the glyph a question is shown with
+ * @param line the question as it stands
+ * @returns the glyph as SVG
+ */
+export function glyphOf(line: AnswerLine): string {
+  return glyph(kindOf(line));
+}
+
+/**
+ * draws the shapes of a question's glyph alone, for a drawing that places them itself
+ * @param line the question as it stands
+ * @returns the shapes as SVG, on a square of 16
+ */
+export function shapeOf(line: AnswerLine): string {
+  return GLYPH[kindOf(line)];
+}
+
+/**
+ * names a question and says where it stands, for a link that shows only its code
+ * @param line the question as it stands
+ * @returns its code, its label and its state
+ */
+export function citedStanding(line: AnswerLine): string {
+  return `${line.ref}: ${line.label}. ${standingOf(line)}`;
 }
 
 /**
