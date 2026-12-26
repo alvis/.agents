@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decideRawAccess, splitCommand } from "./state-guard-access.ts";
+import { decideRawAccess } from "./state-guard-access.ts";
 import { claudePayload, codexPayload, grokPayload } from "./state-guard-test-support.ts";
 
 import type { HookPayload } from "./state-guard.ts";
@@ -131,6 +131,42 @@ describe("fn:decideRawAccess", () => {
       ["the caller-record directory", "ls /tmp/essential-state-callers-501"],
       ["the approval-record directory", "rm -f $TMPDIR/essential-plan-approval-501/records/*"],
       ["an unterminated quote naming state", "cat '~/.agents/states/x.mdcx"],
+      ["a directory held in a variable", `W=${states}/works/fix-auth; cat $W/state.mdcx`],
+      ["a cd into a variable's directory", `export W=${states}/works/fix-auth && cd "$W" && cat state.mdcx`],
+      ["a variable given two values", `W=/work/app; W=${states}/works/fix-auth; cat $W/state.mdcx`],
+      ["a variable set by a loop", `for W in a b; do cat $W/state.mdcx; done`],
+      ["a variable holding an array", `W=(${states}/works/fix-auth); cat $W/state.mdcx`],
+      ["a stream directory passed on in a variable", `W=${states}/works/fix-auth; cp -r $W /tmp/x`],
+      ["an unknown variable under the states directory", "cat ~/.agents/states/$REPO/overview.txt.*"],
+      ["an unknown directory under .agents", "cat ~/.agents/$DIR/overview"],
+      ["a substitution inside double quotes", `echo "$(cat ${doc})"`],
+      ["a substitution in backticks", `echo \`cat ${doc}\``],
+      ["a substitution after a followed cd", `cd ${states}/works/fix-auth && echo "$(cat state.mdcx)"`],
+      ["a search in a loop's body", "for x in a; do grep -rn phase ~; done"],
+      ["a recursive search of $PWD", "rg phase $PWD", `${states}/works`],
+      ["a here-document run by a shell", `bash <<'EOF'\ncat ${doc}\nEOF`],
+      ["a substitution in an unquoted here-document", `cat <<EOF\n$(cat ${doc})\nEOF`],
+      ["a here-document an interpreter runs", `python3 - <<'EOF'\nprint(open('${doc}').read())\nEOF`],
+      ["a script written and run in one command", `cat > /tmp/x.py <<'EOF'\nopen('${doc}')\nEOF\npython3 /tmp/x.py`],
+      ["a script run beside a document", `cd ${states}/works/fix-auth && python3 - <<'EOF'\nopen('state.mdcx')\nEOF`],
+      ["a command after a here-document", `cat > /tmp/x <<'EOF'\nit's text\nEOF\ncat ${doc}`],
+      ["a document in a stream's artifacts", `cat ${states}/works/fix-auth/artifacts/state.mdcx`],
+      ["a stream glob in a repository named spec", "cat ~/.agents/states/github.com/acme/spec/works/*/state*"],
+      ["a search of a project whose name starts with a dot", "rg phase ~/.agents/states/github.com/acme/.agents"],
+      ["a search of a host's directory", "rg phase ~/.agents/states/github.com"],
+      ["Python code naming a document through a variable", `W=${states}/works/fix-auth; python3 -c "print(open('$W/state.mdcx').read())"`],
+      ["Python code naming a document through an unknown variable", `python3 -c "print(open('$W/state.mdcx').read())"`],
+      ["Node code naming a document", `node -e "console.log(require('fs').readFileSync('${doc}', 'utf8'))"`],
+      ["a shell's script argument with a variable", `W=${states}/works/fix-auth; bash -c "cat $W/state.mdcx"`],
+      ["a loop in a shell's script argument", `bash -lc 'for f in plan state; do head -5 ${states}/works/fix-auth/$f.mdcx; done'`],
+      ["a shell's script argument behind xargs", `W=${states}/works; ls $W | xargs -I {} sh -c "head -5 $W/{}/plan.mdcx"`],
+      ["a shell's script argument behind find", `W=${states}/works/fix-auth; find plugins -exec sh -c "cat $W/state.mdcx" \\;`],
+      ["a shell's script argument behind timeout", `W=${states}/works/fix-auth; timeout 10 bash -c "cat $W/state.mdcx"`],
+      ["Python code behind uv", `W=${states}/works/fix-auth; uv run python -c "print(open('$W/state.mdcx').read())"`],
+      ["TypeScript code behind npx", `W=${states}/works/fix-auth; npx tsx -e "read('$W/state.mdcx')"`],
+      ["a script given to eval", `W=${states}/works/fix-auth; eval "cat $W/state.mdcx"`],
+      ["a script written and run by its own path", `cat > /tmp/x.sh <<'EOF'\ncat ${doc}\nEOF\nchmod +x /tmp/x.sh && /tmp/x.sh`],
+      ["a script written and sourced", `cat > /tmp/x.sh <<'EOF'\ncat ${doc}\nEOF\nsource /tmp/x.sh`],
     ])("should refuse %s", (_, command, cwd?: string) => {
       expect(shell(command, cwd)).toMatch(/state_(?:read|find|update)|only the hooks write/);
     });
@@ -145,6 +181,28 @@ describe("fn:decideRawAccess", () => {
       ["qmd on the docs collection", 'qmd --index index query $\'lex: x\' -c "$PREFIX-docs" --no-rerank -n 10'],
       ["a find in the repository", "find plugins -name '*.ts'"],
       ["a variable that names no state", "echo $PATH"],
+      ["a here-document holding an apostrophe and a state path", `cat > /tmp/note.md <<'EOF'\nit's in ~/.agents/states/x/state.mdcx\nEOF`],
+      ["a commit message from a here-document", `git commit -m "$(cat <<'EOF'\nfix: don't refuse .mdcx prose (see ~/.agents/states)\nEOF\n)"`],
+      ["a script that edits an MDCX fixture", `python3 - <<'EOF'\np = 'spec/state.mdcx'\nEOF`],
+      ["a script that reads an artifact", `python3 - <<'EOF'\nopen('${states}/works/fix-auth/artifacts/a.json')\nEOF`],
+      ["a comment holding an apostrophe", "# the state's .mdcx files\nls plugins"],
+      ["a recursive search after a cd into a literal variable", "W=/work/other; cd $W && grep -rn phase src"],
+      ["a cd with a redirect", "cd /work/other 2>/dev/null; grep -rn phase src"],
+      ["a cd through a wildcard outside state", "cd /work/node_modules/pkg@*/lib && grep -rn phase ."],
+      ["a repository's own .agents directory", "S=/work/scratch; cat $S/theriety/.agents/README.md"],
+      ["an unknown file under a repository's .agents", "cat /work/.agents/$FILE"],
+      ["an awk program in single quotes", "awk '/states/{print $1\".mdcx\"}' notes.txt"],
+      ["prose with a variable", 'echo "found $COUNT .mdcx files in states"'],
+      ["an unknown file among artifacts", `cat ${states}/works/fix-auth/artifacts/$NAME.md`],
+      ["a glob of another kind", `cat ${states}/works/fix-auth/*.json`],
+      ["a name printed from a variable", `W=${states}/works/fix-auth; echo "$W"; mkdir -p $W/artifacts`],
+      ["a search for a pattern after an unknown cd", "cd $DIR; grep -rn phase /work/app/src"],
+      ["the lease script on a stream directory", `/plugins/essential/scripts/state-lease ensure --work-dir ${states}/works/fix-auth --session 1`],
+      ["code that reads an artifact", `W=${states}/works/fix-auth; python3 -c "print(open('$W/artifacts/a.json').read())"`],
+      ["code that names no state", `node -e "console.log('it is $COUNT')"`],
+      ["a shell's script argument on the repository", "bash -c 'rg phase plugins && cat README.md'"],
+      ["code behind a runner that names no state", "find plugins -name '*.ts' -exec sh -c 'wc -l \"$1\"' _ {} \\;"],
+      ["a script written and not run", `cat > /tmp/x.sh <<'EOF'\ncat ${doc}\nEOF\nchmod +x /tmp/x.sh`],
     ])("should let %s through", (_, command) => {
       expect(shell(command)).toBeUndefined();
     });
@@ -165,21 +223,5 @@ describe("fn:decideRawAccess", () => {
 
   it("should ignore a tool it does not govern", () => {
     expect(decideRawAccess(claudePayload("WebFetch", { url: doc }), { home })).toEqual({ decision: "ignore" });
-  });
-});
-
-describe("fn:splitCommand", () => {
-  it.each([
-    ["a && b; c | d", [["a"], ["b"], ["c"], ["d"]]],
-    ["echo 'x; y' \"z\\\"w\"", [["echo", "x; y", 'z"w']]],
-    ["cat a\\ b", [["cat", "a b"]]],
-    ["echo x > f", [["echo", "x", "f"]]],
-    ["a \\\n b", [["a", "b"]]],
-  ])("should split %j", (command, segments) => {
-    expect(splitCommand(command)).toEqual(segments);
-  });
-
-  it("should throw on an unterminated quote", () => {
-    expect(() => splitCommand("cat 'x")).toThrow("unterminated");
   });
 });
