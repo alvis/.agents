@@ -1,0 +1,58 @@
+<section class="hero">
+  <div class="shell hero-grid">
+    <div class="hero-copy">
+      <p class="eyebrow">Release checklists that run</p>
+      <h1 class="hero-title">Ship when the list says so, not when someone remembers.</h1>
+      <p class="lede">Cairnfile reads the checklist already in your repository and turns it into one small script: it passes when every item is done and names the ones still open.</p>
+      <p class="hero-note">14 days free. No card. Works offline.</p>
+      <div class="hero-actions">
+        <a class="button button-primary" href="/signup">Start free trial</a>
+        <a class="button button-secondary" href="/docs/quickstart">Read the quickstart</a>
+      </div>
+    </div>
+    <figure class="hero-art" aria-hidden="true">
+      <svg viewBox="0 0 320 240" focusable="false">
+        <rect class="art-panel" x="8" y="8" width="304" height="224" rx="16" />
+        <circle class="art-dot" cx="32" cy="32" r="5" />
+        <circle class="art-dot" cx="48" cy="32" r="5" />
+        <circle class="art-dot" cx="64" cy="32" r="5" />
+        <text class="art-code" x="28" y="76">$ sh cairn-check.sh</text>
+        <text class="art-open" x="28" y="104">○ Tag pushed</text>
+        <text class="art-code" x="28" y="132">cairn: not ready</text>
+        <text class="art-code" x="28" y="176">$ sh cairn-check.sh</text>
+        <text class="art-done" x="28" y="204">cairn: ready</text>
+        <ellipse class="art-stone" cx="268" cy="208" rx="30" ry="12" />
+        <ellipse class="art-stone" cx="268" cy="186" rx="22" ry="10" />
+        <ellipse class="art-stone" cx="268" cy="168" rx="14" ry="8" />
+      </svg>
+    </figure>
+  </div>
+</section>
+
+<section class="band">
+  <div class="shell">
+    <h2 class="section-title">How it works</h2>
+    <ol class="steps-grid">
+      <li class="step-card">
+        <h3 class="card-title">Keep your list</h3>
+        <p>Write release items as a Markdown task list, the way you already do.</p>
+      </li>
+      <li class="step-card">
+        <h3 class="card-title">Point Cairnfile at it</h3>
+        <p>One small <code>cairn.toml</code> names the project and the list.</p>
+      </li>
+      <li class="step-card">
+        <h3 class="card-title">Gate the release</h3>
+        <p>Run the check locally or in CI. Open items fail it, by name.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band band-quiet">
+  <div class="shell closing">
+    <h2 class="section-title">Try it in a folder you can throw away</h2>
+    <p>The quickstart takes five steps and needs nothing installed.</p>
+    <a class="button button-secondary" href="/docs/quickstart">Open the quickstart</a>
+  </div>
+</section>
