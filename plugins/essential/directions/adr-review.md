@@ -1,8 +1,18 @@
 # Review architecture decision records
 
 <purpose>
-Read this when checking durable architecture decision record (ADR) integrity or inspecting decision history.
+Read this when finding the architecture decision records (ADRs) that govern a change, checking durable ADR integrity, or inspecting decision history.
 </purpose>
+
+## Find the governing records
+
+<governing>
+1. Follow every record the repository lists as binding all work, usually in its `AGENTS.md`, whatever a search returns.
+2. Find the others by meaning, through the qmd `docs` collection under [local retrieval](../references/local-retrieval.md): one query for each behavior the work changes, with a `vec:` line that describes it and a `lex:` line for its exact terms. Never search records or their index with `rg`, because it misses a rule that is worded differently from the search.
+3. Leave out hits under `decisions/superseded/`. Open each remaining hit, and every record that its status says replaces part of it.
+4. Read each record the workspace itself adds or edits; the qmd index holds only the default branch.
+5. When qmd is unavailable, or a rephrased query still returns nothing relevant, read the architecture index whole and choose from it.
+</governing>
 
 ## Check integrity
 
