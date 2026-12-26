@@ -42,6 +42,15 @@ describe("creative request patterns", () => {
     "Make a musical starring my cat",
     "Make a short musical where two rabbits argue",
     "create a musical number for the finale",
+    "Make a product demo for our invoicing app",
+    "Script a 90 second demo video for our product page",
+    "Record a demo of our app with me on camera",
+    "Help me rehearse my demo for Thursday",
+    "Prepare a live demo for the conference",
+    "Our sales demo runs long, fix it",
+    "The demo is boring, viewers leave after ten seconds",
+    "Build an interactive demo visitors can click through",
+    "Suggest lines for my teleprompter",
   ])("should match the request: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(true);
   });
@@ -72,6 +81,15 @@ describe("creative request patterns", () => {
     "fix the bug where characters turn invisible after respawn",
     "my dog runs away every morning",
     "make a list of musical instruments",
+    "seed the demo data",
+    "Add a demo page for the date picker",
+    "create a live demo component in Storybook",
+    "Deploy the demo environment",
+    "Fix the demo account login",
+    "Prepare the demo data for staging",
+    "refactor demo.ts",
+    "write a class that records demo sessions",
+    "build a teleprompter component",
   ])("should leave the software request alone: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(false);
   });
