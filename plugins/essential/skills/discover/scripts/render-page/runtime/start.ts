@@ -1,14 +1,19 @@
 import {
   answerText,
+  clearField,
   defaultsOf,
   readField,
   recommendedOf,
   verdictWordsOf,
   writeField,
+  writeRecommended,
 } from "./answer.ts";
+import { attributeOf } from "./attribute.ts";
 import { installBulkApprove } from "./bulk.ts";
+import { installCards } from "./card.ts";
 import { installChips } from "./chips.ts";
 import { installCopy } from "./copy.ts";
+import { ruledOutBy } from "./depend.ts";
 import { installMermaid } from "./diagram.ts";
 import { installDiagramDetail } from "./detail.ts";
 import { installDrawer } from "./drawer.ts";
@@ -23,6 +28,7 @@ import { rowsOf } from "./note-view.ts";
 import { installNotes } from "./notes.ts";
 import { installOutline } from "./outline.ts";
 import { domPassages } from "./passage-dom.ts";
+import { installStances } from "./principle.ts";
 import { installProbes } from "./probe.ts";
 import { installQuiz } from "./quiz.ts";
 import { installReplyDialog } from "./reply-dialog.ts";
@@ -34,7 +40,7 @@ import { installScheme } from "./theme.ts";
 import { installVerdicts } from "./verdict.ts";
 
 import type { ProbeOrder } from "./probe.ts";
-import type { AnswerLine } from "./reply.ts";
+import type { AnswerLine, Mark } from "./reply.ts";
 import type { SavedState } from "./store.ts";
 
 /**
@@ -108,6 +114,9 @@ export function start(): void {
   /** redraws the bulk-approve offer; set once the drawer's controls exist */
   let repaintBulk: (() => void) | undefined;
 
+  /** redraws every card's row and foot; set once the cards are wired */
+  let paintCards: ((lines: AnswerLine[]) => void) | undefined;
+
   /**
    * rescores the merge gate; absent on every board that holds no gate.
    *
@@ -126,22 +135,41 @@ export function start(): void {
    */
   function refresh(persist: boolean): void {
     const answers: Record<string, ReturnType<typeof readField>> = {};
-    const lines: AnswerLine[] = fields.map((field, index) => {
+    const values = fields.map((field, index) => {
       const state = readField(field);
       answers[ids[index]] = state;
 
-      return {
+      return answerText(state, verdictWordsOf(field));
+    });
+    // a follow-up left at its default already says what the reply will print,
+    // so whatever rests on it can be settled from that
+    const ruledOut = ruledOutBy(
+      fields,
+      values.map((value, index) =>
+        !value && defaultsOf(fields[index])
+          ? verdictWordsOf(fields[index]).approve
+          : value,
+      ),
+    );
+    const lines: AnswerLine[] = fields.map(
+      (field, index) => ({
         ref: field.dataset.questionRef ?? "",
         label: field.dataset.questionLabel ?? "",
-        value: answerText(state, verdictWordsOf(field)),
+        value: values[index],
         response: field.dataset.responseKind === "follow-up" ? "follow-up" : "decision",
         recommended: recommendedOf(field),
         touched: touched.has(ids[index]),
         defaults: defaultsOf(field),
-      } as const;
-    });
+        mark: attributeOf(field, "data-question-mark") as Mark,
+        section: attributeOf(field.closest("[data-section]"), "data-section-id"),
+        ruledOut: ruledOut[index],
+      }),
+    );
 
     const orders = readProbes?.() ?? [];
+    // before the reply is written, because a principle says what agreeing did
+    // from the same answers the reply lists under it
+    stances.paint(lines);
     paintSummary(
       targets,
       lines,
@@ -149,11 +177,13 @@ export function start(): void {
       ids,
       rowsOf(saved, sectionLabels, sectionTitles),
       orders,
+      stances.read(),
     );
     // the bar's chips carry the same dispositions the drawer's rows do, drawn
     // from the same lines, so the two can never disagree about a question
     paintChips?.(lines);
     paintOutline?.(lines);
+    paintCards?.(lines);
     // the offer has to shrink as the reader answers, or it keeps promising to
     // fill gaps that are no longer there
     repaintBulk?.();
@@ -173,11 +203,41 @@ export function start(): void {
         orders: Object.fromEntries(
           orders.filter(({ moved }) => moved).map(({ id, keys }) => [id, keys]),
         ),
+        stances: saved.stances,
       });
   }
 
   /**
-   * records that the reader has touched a question, ignoring a restore
+   * gives a question the board's own answer, as one the reader settled
+   * @param field the question
+   */
+  function accept(field: HTMLElement): void {
+    writeRecommended(field);
+    touched.add(attributeOf(field, "data-question-id"));
+  }
+
+  /**
+   * opens a question again, so it reads as one nobody has settled
+   * @param field the question
+   */
+  function clear(field: HTMLElement): void {
+    clearField(field);
+    touched.delete(attributeOf(field, "data-question-id"));
+  }
+
+  const stances = installStances({
+    fields,
+    stances: saved.stances,
+    accept,
+    clear,
+    refresh: () => refresh(true),
+  });
+
+  /**
+   * records that the reader answered a question themselves, ignoring a restore.
+   *
+   * from here the answer is theirs, so a principle that once filled it in may
+   * no longer take it back.
    * @param field the question the event reached, if any
    */
   function markTouched(field: HTMLElement | null): void {
@@ -185,6 +245,7 @@ export function start(): void {
 
     const id = field.dataset.questionId;
     if (id) touched.add(id);
+    stances.release(field);
   }
 
   /**
@@ -243,10 +304,23 @@ export function start(): void {
       document.querySelector<HTMLDialogElement>("[data-reply-dialog]")!,
       drawerRoot.querySelector<HTMLElement>("[data-reply-open]")!,
     );
-    installCopy(
-      drawerRoot.querySelector<HTMLElement>("[data-copy]")!,
-      targets.reply,
-    );
+    installCopy(drawerRoot.querySelector<HTMLElement>("[data-copy]")!, targets.reply);
+    paintCards = installCards({
+      fields,
+      accept: (field) => {
+        accept(field);
+        stances.release(field);
+      },
+      clear: (field) => {
+        clear(field);
+        stances.release(field);
+      },
+      say: (field, words) => {
+        writeField(field, { kind: "note", value: words });
+        markTouched(field);
+      },
+      refresh: () => refresh(true),
+    });
   }
   repaintBulk = installBulkApprove(
     drawerRoot.querySelector<HTMLElement>("[data-approve-rest]")!,

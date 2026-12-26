@@ -306,7 +306,11 @@
           "ref": "D1",
           "label": "Step 6 ownership",
           "ask": "Approve the plan on the condition that step 6 is not scheduled until search platform has accepted it, and steps 1–5 proceed regardless?",
-          "placeholder": "If you would rather hold the whole plan until step 6 has an owner, say so."
+          "placeholder": "If you would rather hold the whole plan until step 6 has an owner, say so.",
+          "undo": {
+            "how": "easy",
+            "why": "It approves steps 1 to 5 only. Step 6 still needs its owner before anything irreversible happens."
+          }
         },
         {
           "type": "checklist",

@@ -17,6 +17,7 @@ export const STATE_WORD: Record<Disposition, string> = {
   answered: "answered",
   suggested: "open",
   unanswered: "open",
+  unneeded: "not needed",
 };
 
 /** where a section stands: something left to settle, all of it settled, or nothing asked. */

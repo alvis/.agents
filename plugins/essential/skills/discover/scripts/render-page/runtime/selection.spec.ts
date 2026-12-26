@@ -276,6 +276,21 @@ describe("fn:readSelection", () => {
     expect(readSelection()?.card).toStrictEqual({ ref: "P04", label: "Step order" });
   });
 
+  it("should name the question whose own name is selected", () => {
+    // the name sits in the card's row, outside the question that carries its ref
+    const held = new StubElement("span");
+    const card = new StubElement("details", { "data-ask": "boundary" }, [
+      new StubElement("summary", {}, [held]),
+      new StubElement("fieldset", {
+        "data-question": "", "data-question-ref": "C1", "data-question-label": "Execution boundary",
+      }),
+    ]);
+    new StubElement("section", { "data-section": "", "data-section-id": "plan" }, [card]);
+    openPage().select("Execution boundary", held);
+
+    expect(readSelection()?.card).toStrictEqual({ ref: "C1", label: "Execution boundary" });
+  });
+
   it("should name a card that carries a label but no ref", () => {
     const { select } = openPage();
     const held = new StubElement("p");

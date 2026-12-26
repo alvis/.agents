@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { presentAs, StubElement } from "../../dom-support.ts";
 import {
   answerText,
+  clearField,
   defaultsOf,
   readField,
   recommendedOf,
   verdictWordsOf,
   writeField,
+  writeRecommended,
 } from "./answer.ts";
 
 import type { SavedAnswer } from "./store.ts";
@@ -291,5 +293,50 @@ describe("fn:recommendedOf", () => {
     expect(recommendedOf(field("decision", [verdict("approve")]))).toStrictEqual([
       "Approve",
     ]);
+  });
+});
+
+describe("fn:writeRecommended", () => {
+  it("should approve a decision and keep the note begun on it", () => {
+    const question = field("decision", [
+      verdict("approve"),
+      verdict("change", true),
+      new StubElement("div", { "data-verdict-note": "" }, [textarea("hold the flag")]),
+    ]);
+
+    writeRecommended(question);
+
+    expect(readField(question)).toStrictEqual({ kind: "decision", verdict: "approve", note: "hold the flag" });
+  });
+});
+
+describe("fn:clearField", () => {
+  it("should open a decision again and keep the note typed on it", () => {
+    const question = field("decision", [
+      verdict("approve", true),
+      verdict("change"),
+      new StubElement("div", { "data-verdict-note": "" }, [textarea("hold the flag")]),
+    ]);
+
+    clearField(question);
+
+    expect(readField(question)).toStrictEqual({ kind: "decision", verdict: "", note: "hold the flag" });
+    expect(answerText(readField(question))).toBe("");
+  });
+
+  it("should empty a checklist", () => {
+    const question = field("checklist", [input("a", true)]);
+
+    clearField(question);
+
+    expect(readField(question)).toStrictEqual({ kind: "checklist", values: [] });
+  });
+
+  it("should empty a note", () => {
+    const question = field("note", [textarea("typed")]);
+
+    clearField(question);
+
+    expect(readField(question)).toStrictEqual({ kind: "note", value: "" });
   });
 });

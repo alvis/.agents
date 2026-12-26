@@ -1,5 +1,7 @@
 import { clearNotes, countNotes, dropExcerpt, excerptsOf, putExcerpt, setNote } from "./annotation.ts";
+import { attributeOf } from "./attribute.ts";
 import { paintRows, rowsOf } from "./note-view.ts";
+import { collapse, truncate } from "./quote.ts";
 import { installSelection } from "./selection.ts";
 
 import type { NoteRequest, NoteResult } from "./note-dialog.ts";
@@ -132,6 +134,29 @@ export function installNotes(host: NotesHost): void {
 
   for (const section of sections) installSection(section, pending, editSection, editExcerpt);
 
+  // a note on a whole question is a note on what it asks: the same passage the
+  // reader could have selected, so it is kept, marked and replied to the same way
+  for (const button of document.querySelectorAll<HTMLElement>("[data-ask-note]")) {
+    const field = button.closest<HTMLElement>("[data-question]")!;
+    const ask = field.querySelector<HTMLElement>("[data-ask-words]")!;
+    const sectionId = attributeOf(button.closest("[data-section]"), "data-section-id");
+    const ref = attributeOf(field, "data-question-ref");
+    const label = attributeOf(field, "data-question-label");
+    button.hidden = false;
+    button.addEventListener("click", () => {
+      const quote = truncate(collapse(ask.textContent));
+      const held = excerptsOf(host.state, sectionId).find(
+        (excerpt) => excerpt.quote === quote && excerpt.card?.ref === ref,
+      );
+      const range = document.createRange();
+      range.selectNodeContents(ask);
+      void editExcerpt(sectionId, quote, held?.id ?? null, {
+        range,
+        card: { ref, label },
+      });
+    });
+  }
+
   // one delegated handler rather than one per row, because every repaint
   // replaces the rows and per-row listeners would have to be rebound each time
   for (const list of [host.panel, ...sections])
@@ -180,11 +205,19 @@ export function installNotes(host: NotesHost): void {
     };
 
     section.addEventListener("click", (event) => {
+      const target = event.target as HTMLElement | null;
+      const row = target?.closest("summary");
       // a drag that starts and ends on a mark raises a click as well, and
       // opening the editor then would take the selection being made
       const selection = window.getSelection();
-      if (selection && !selection.isCollapsed) return;
-      reopen((event as MouseEvent).target);
+      if (selection && !selection.isCollapsed) {
+        if (row?.contains(selection.anchorNode)) holdRow(event as MouseEvent, row);
+
+        return;
+      }
+      // let through, the press would also fold away the card or the disclosure
+      // whose name is marked
+      if (reopen(target) && row) event.preventDefault();
     });
     section.addEventListener("keydown", (event) => {
       const { key, target } = event as KeyboardEvent;
@@ -202,6 +235,21 @@ export function installNotes(host: NotesHost): void {
   });
 
   repaint();
+}
+
+/**
+ * keeps a card or a disclosure as it is while the reader selects its name.
+ *
+ * a drag across the name ends in a click on its row, which would fold what it
+ * names or open it over the card being read. A double press selects a word only
+ * after its first half has already moved the row, so it is left to end open. A
+ * key raises a click that counts no presses, and means the row itself.
+ * @param click the click that came with the selection
+ * @param row the row the selection was made in
+ */
+function holdRow(click: MouseEvent, row: HTMLElement): void {
+  const isOpen = (row.parentElement as HTMLDetailsElement).open;
+  if (click.detail === 1 || (click.detail > 1 && isOpen)) click.preventDefault();
 }
 
 /**

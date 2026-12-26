@@ -16,6 +16,7 @@ import type {
   QuizOption,
   ScalePoint,
 } from "./answer.ts";
+import type { QuestionBasis } from "./basis.ts";
 
 /**
  * how the reply reads a question's answer.
@@ -28,11 +29,16 @@ export type Response = "decision" | "follow-up";
 
 /** every question a section body can hold, whichever affordance it uses. */
 export type QuestionBlock =
+  | (SettledQuestion & QuestionBasis)
+  | ObservationsBlock
+  | QuizBlock;
+
+/** the questions the reader settles, each able to carry what it rests on. */
+type SettledQuestion =
   /**
    * a single-answer question; `id` names its radio group and must be unique.
-   * `recommendation` states which answer the page recommends and why —
-   * `questions.md` requires a material decision to explain the recommendation,
-   * and a `Recommended` badge states which without stating why
+   * The answer tagged `Recommended` is the board's, and `recommendation` says
+   * why
    */
   | {
       type: "choice";
@@ -43,7 +49,6 @@ export type QuestionBlock =
       label: string;
       ask: string;
       choices: Choice[];
-      recommendation?: string;
     }
   /**
    * a yes/no or single-option question, answered by pressing Approve or
@@ -80,6 +85,8 @@ export type QuestionBlock =
       label: string;
       ask: string;
       placeholder?: string;
+      /** a button that answers with these words, such as `Nothing remains` */
+      nothing?: string;
     }
   /**
    * a multi-select question; its answer is a set, joined by `", "`. A None
@@ -94,47 +101,11 @@ export type QuestionBlock =
       label: string;
       ask: string;
       options: Option[];
-    }
-  /**
-   * numbered cards the reader ticks where one lands, each naming what was
-   * seen, where, and what it costs
-   */
-  | {
-      type: "observations";
-      response?: Response;
-      id: string;
-      /** the citation code drawn on its chip and beside it, e.g. `O2` */
-      ref: string;
-      label: string;
-      ask: string;
-      items: Observation[];
-    }
-  /**
-   * a question with a right answer, asked of whoever is about to merge.
-   *
-   * it saves as a `choice` and reaches the reply like any other question; what
-   * it adds is `correct`, which nothing in the answer store reads. Only the
-   * `gate` block reads it: a wrong answer is never reported to the disposition
-   * machinery as a disagreement, because the reader was not being asked what
-   * they preferred.
-   */
-  | {
-      type: "quiz";
-      response?: Response;
-      id: string;
-      /** the citation code drawn on its chip and beside it, e.g. `Q2` */
-      ref: string;
-      label: string;
-      ask: string;
       /**
-       * the id of the section that explains this, linked from a wrong answer.
-       *
-       * refused when the page holds no section by that name, because a
-       * link-back that scrolls nowhere is worse than none: it tells a reader
-       * who got the answer wrong that there is nothing more to read.
+       * what a ticked and an unticked option each lead to, drawn beside every
+       * option so the reader sees the effect of the list as they tick it
        */
-      explains: string;
-      options: QuizOption[];
+      effect?: { heading: string; ticked: string; unticked: string };
     }
   /** an ordered scale; its answer carries the chosen ordinal position */
   | {
@@ -147,3 +118,46 @@ export type QuestionBlock =
       ask: string;
       points: ScalePoint[];
     };
+
+/**
+ * numbered cards the reader ticks where one lands, each naming what was
+ * seen, where, and what it costs
+ */
+export type ObservationsBlock = {
+  type: "observations";
+  response?: Response;
+  id: string;
+  /** the citation code drawn on its chip and beside it, e.g. `O2` */
+  ref: string;
+  label: string;
+  ask: string;
+  items: Observation[];
+};
+
+/**
+ * a question with a right answer, asked of whoever is about to merge.
+ *
+ * it saves as a `choice` and reaches the reply like any other question; what
+ * it adds is `correct`, which nothing in the answer store reads. Only the
+ * `gate` block reads it: a wrong answer is never reported to the disposition
+ * machinery as a disagreement, because the reader was not being asked what
+ * they preferred.
+ */
+export type QuizBlock = {
+  type: "quiz";
+  response?: Response;
+  id: string;
+  /** the citation code drawn on its chip and beside it, e.g. `Q2` */
+  ref: string;
+  label: string;
+  ask: string;
+  /**
+   * the id of the section that explains this, linked from a wrong answer.
+   *
+   * refused when the page holds no section by that name, because a
+   * link-back that scrolls nowhere is worse than none: it tells a reader
+   * who got the answer wrong that there is nothing more to read.
+   */
+  explains: string;
+  options: QuizOption[];
+};

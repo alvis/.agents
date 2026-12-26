@@ -6,11 +6,11 @@
   "theme": {
     "accent": 22,
     "light": {
-      "--ui-paper": "oklch(0.982 0.006 76)",
+      "--ui-canvas": "oklch(0.982 0.006 76)",
       "--ui-raised": "oklch(0.995 0.004 76)"
     },
     "dark": {
-      "--ui-paper": "oklch(0.19 0.012 76)"
+      "--ui-canvas": "oklch(0.19 0.012 76)"
     }
   },
   "masthead": {
@@ -195,7 +195,7 @@
               "type": "code",
               "language": "json",
               "caption": "What this board declares",
-              "code": "{\n  \"theme\": {\n    \"accent\": 22,\n    \"light\": { \"--ui-paper\": \"oklch(0.982 0.006 76)\" },\n    \"dark\":  { \"--ui-paper\": \"oklch(0.19 0.012 76)\" }\n  }\n}",
+              "code": "{\n  \"theme\": {\n    \"accent\": 22,\n    \"light\": { \"--ui-canvas\": \"oklch(0.982 0.006 76)\" },\n    \"dark\":  { \"--ui-canvas\": \"oklch(0.19 0.012 76)\" }\n  }\n}",
               "highlight": [3]
             }
           ]
@@ -236,7 +236,11 @@
           "ref": "D1",
           "label": "Critical hue",
           "ask": "Move --ui-critical from 27 to 12 degrees so it separates from the accent for a deuteranopic reader, accepting that held orders will read slightly pinker?",
-          "placeholder": "If you would rather change the accent instead, say which way."
+          "placeholder": "If you would rather change the accent instead, say which way.",
+          "undo": {
+            "how": "easy",
+            "why": "It is one token in one file."
+          }
         }
       ]
     }

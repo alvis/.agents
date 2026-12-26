@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { presentAs, StubElement } from "../../dom-support.ts";
+import { CARD_CSS } from "../style/card.ts";
 import { DRAWER_CSS } from "../style/drawer.ts";
-import { QUESTION_CSS } from "../style/question.ts";
 import { ruleFor } from "../../test-support.ts";
 import { installChips } from "./chips.ts";
 
@@ -158,7 +158,7 @@ describe("fn:installChips", () => {
       const status = strip.children[0].getAttribute("data-status");
 
       expect(ruleFor(DRAWER_CSS, `.q-chip[data-status="${status}"]`)).toBe(
-        ruleFor(QUESTION_CSS, `.verdict[data-verdict="${verdict}"][aria-pressed="true"]`),
+        ruleFor(CARD_CSS, `.verdict[data-verdict="${verdict}"][aria-pressed="true"]`),
       );
     },
   );

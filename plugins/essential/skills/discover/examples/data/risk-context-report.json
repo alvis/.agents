@@ -338,7 +338,11 @@
               ]
             }
           ],
-          "recommendation": "Block on containment and lineage. Revocation is the one property we cannot add after the fact — if generated prose reaches a customer record and we cannot withdraw it, no later gate recovers that — and the two probes cost about two weeks against a risk that is otherwise permanent."
+          "recommendation": "Block on containment and lineage. Revocation is the one property we cannot add after the fact — if generated prose reaches a customer record and we cannot withdraw it, no later gate recovers that — and the two probes cost about two weeks against a risk that is otherwise permanent.",
+          "undo": {
+            "how": "easy",
+            "why": "A gate can be loosened on any day. Prose that has reached a customer record cannot be taken back."
+          }
         },
         {
           "type": "note",

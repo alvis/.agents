@@ -1,12 +1,12 @@
 import { collectClaims, formatCaveats, formatClaims } from "./claim.ts";
-import { defaultsOf, recommendedOf, responseOf } from "./question.ts";
+import { defaultsOf, markOf, recommendedOf, responseOf } from "./question.ts";
 import { dispositionOf, formatAnswers, summarise } from "./runtime/disposition.ts";
 import { fillReply, fillTemplate } from "./runtime/reply.ts";
 import { requireString } from "./validate.ts";
 import { QUESTION_TYPES } from "./vocabulary.ts";
 import { walkBlocks } from "./walk.ts";
 
-import type { Disposition } from "./runtime/disposition.ts";
+import type { Disposition, PrincipleLine } from "./runtime/disposition.ts";
 import type { AnswerLine } from "./runtime/reply.ts";
 import type { Block, PageData, Section } from "./types.ts";
 import type { Question } from "./vocabulary.ts";
@@ -48,7 +48,9 @@ export interface PlacedQuestion {
  * @returns true for every question type, whatever it holds
  */
 function isQuestion(block: Block): block is Question {
-  return QUESTION_TYPES.some((type) => type === block.type);
+  // a board is read for its questions before each block is checked, so one that
+  // is not an object still gets the refusal that names it
+  return QUESTION_TYPES.some((type) => type === block?.type);
 }
 
 /**
@@ -87,9 +89,10 @@ export function questionsOf(sections: Section[]): Question[] {
  * the same line and the same disposition rather than from two models of it.
  * @param block the question
  * @param at where the question sits, for a refusal to name
+ * @param section the id of the section that asks it
  * @returns the line, unanswered and untouched
  */
-export function freshLine(block: Question, at: string): AnswerLine {
+export function freshLine(block: Question, at: string, section = ""): AnswerLine {
   return {
     ref: block.ref,
     label: block.label,
@@ -98,6 +101,10 @@ export function freshLine(block: Question, at: string): AnswerLine {
     recommended: recommendedOf(block, at),
     touched: false,
     defaults: block.type === "decision" && defaultsOf(block, at),
+    mark: markOf(block),
+    section,
+    // nothing is answered yet, so nothing has ruled anything out
+    ruledOut: "",
   };
 }
 
@@ -105,6 +112,8 @@ export function freshLine(block: Question, at: string): AnswerLine {
 export interface Ask {
   /** the question block, as the author wrote it */
   question: Question;
+  /** the answer line a fresh page holds for it */
+  line: AnswerLine;
   /** where it stands on a fresh page, by the same reading the reply uses */
   disposition: Disposition;
 }
@@ -113,13 +122,15 @@ export interface Ask {
  * lists the questions a list of blocks asks, each with where it stands.
  * @param blocks the blocks to search, nested ones included
  * @param at JSON path of `blocks`
+ * @param section the id of the section that asks them
  * @returns the questions in reading order, with their fresh dispositions
  */
-export function asksIn(blocks: Block[], at: string): Ask[] {
-  return questionsIn(blocks, at).map(({ block, path }) => ({
-    question: block,
-    disposition: dispositionOf(freshLine(block, path)),
-  }));
+export function asksIn(blocks: Block[], at: string, section = ""): Ask[] {
+  return questionsIn(blocks, at).map(({ block, path }) => {
+    const line = freshLine(block, path, section);
+
+    return { question: block, line, disposition: dispositionOf(line) };
+  });
 }
 
 /**
@@ -144,6 +155,32 @@ export function replyTemplate(data: PageData): string {
   });
 }
 
+/** the heading over the questions of a section that states no principle. */
+export const UNCOVERED = "Not covered by a principle";
+
+/**
+ * lists the principles a board states, then the sections that ask outside one.
+ *
+ * empty on a board that states none, which is what tells the reply to group by
+ * where each answer stands instead.
+ * @param sections the page's sections
+ * @returns each principle in reading order, no side taken on any
+ */
+export function principlesOf(sections: Section[]): PrincipleLine[] {
+  const stated = sections.filter(({ principle }) => principle);
+  if (!stated.length) return [];
+
+  return [...stated, ...sections.filter(({ principle }) => !principle)].map(
+    (section, index) => ({
+      section: section.id,
+      title: section.principle ? section.title : `${UNCOVERED}: ${section.title}`,
+      number: section.principle ? index + 1 : undefined,
+      stance: "",
+      reason: "",
+    }),
+  );
+}
+
 /**
  * fills the reply template with the unanswered state a fresh page opens in
  * @param data the parsed presentation data
@@ -154,15 +191,17 @@ export function renderReply(data: PageData): string {
   // the same grouping the runtime writes, from the same function, so a reader
   // with scripting off is not handed a differently shaped reply from one with
   // it on — and so the two can never drift apart as the grouping changes
-  const lines: AnswerLine[] = questionsOf(data.sections).map((block, index) =>
-    freshLine(block, `question[${index}]`),
+  const lines: AnswerLine[] = data.sections.flatMap((section, index) =>
+    asksIn(section.blocks, `sections[${index}].blocks`, section.id).map(
+      ({ line }) => line,
+    ),
   );
 
   // a fresh page holds no notes, and leaving the marker unfilled would print
   // the literal {{notes}} to a reader with scripting off
   return fillReply(replyTemplate(data), {
     summary: summarise(lines, 0),
-    answers: formatAnswers(lines),
+    answers: formatAnswers(lines, [], principlesOf(data.sections)),
     notes: [],
   });
 }

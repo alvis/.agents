@@ -29,8 +29,13 @@ export interface Passages {
 /** the elements whose own whitespace a mark may not sit in. */
 const STRUCTURAL = "table, thead, tbody, tfoot, tr, ul, ol, dl";
 
-/** the elements whose text cannot carry a mark, and so is never counted. */
-const UNMARKABLE = "svg, script, style, textarea";
+/**
+ * the elements whose text cannot carry a mark, and so is never counted.
+ *
+ * a live element rewrites its own words as the reader answers, so counting it
+ * would move every offset saved after it.
+ */
+const UNMARKABLE = "svg, script, style, textarea, [data-live]";
 
 /**
  * finds the body of a section, which is all a passage is ever measured against.

@@ -252,7 +252,11 @@
               "pros": ["The only option that could change the number rather than nudge it"],
               "cons": ["Not reversible", "Commits a quarter against a hypothesis nothing here has tested"]
             }
-          ]
+          ],
+          "undo": {
+            "how": "easy",
+            "why": "Each half ships on its own and can be reverted on its own."
+          }
         },
         {
           "type": "note",

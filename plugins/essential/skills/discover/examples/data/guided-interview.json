@@ -1,565 +1,307 @@
 {
   "kind": "guided-interview",
-  "id": "guided-interview-invoice-finalization-v1",
+  "id": "guided-interview-invoice-finalization-v2",
   "action": "Guided interview",
-  "title": "Invoice finalization — the contract this interview settles",
+  "title": "Invoice finalization API",
   "masthead": {
-    "eyebrow": "Guided interview · invoice finalization API",
+    "eyebrow": "Guided interview",
     "headline": "Eleven answers decide the API contract, not the implementation.",
-    "lede": "Each question below changes what the endpoint may promise. Nothing is locked until you answer; every untouched recommendation stays marked unresolved in the single reply.",
+    "lede": "Each question changes what the endpoint may promise. Nothing is locked until you answer, and a recommendation you leave alone stays marked open in the reply.",
     "meta": [
-      {
-        "label": "Trigger",
-        "value": "p95 at 18s, peak 74s"
-      },
-      {
-        "label": "Scope",
-        "value": "Finalize + deliver invoice"
-      },
-      {
-        "label": "Questions",
-        "value": "11 across 5 sections"
-      },
-      {
-        "label": "Next owner",
-        "value": "LLM coder"
-      }
+      { "label": "Finalizing takes", "value": "18 s for 95 of 100 invoices, 74 s at worst" },
+      { "label": "Scope", "value": "Finalize and deliver one invoice" },
+      { "label": "Next owner", "value": "LLM coder" }
     ]
   },
   "sections": [
     {
-      "id": "execution",
-      "eyebrow": "Architecture",
-      "label": "Execution",
-      "title": "May finalization finish after the request returns?",
+      "id": "visible",
+      "label": "Failures are visible",
+      "title": "Slow work fails where someone can see it",
+      "lede": "Finalizing has reached 74 seconds. Whatever takes that long will sometimes fail, and the caller has to be able to tell.",
+      "principle": { "against": { "question": "execution-boundary", "options": ["Complete in request"] } },
       "blocks": [
-        {
-          "type": "prose",
-          "text": "A synchronous answer removes the queue, the job record, the progress UI, the replay controls, and the on-call path. An asynchronous answer creates all five. The current p95 is 18 seconds; PDF rendering has reached 74 seconds on 400-line invoices."
-        },
         {
           "type": "choice",
           "id": "execution-boundary",
           "ref": "C1",
           "label": "Execution boundary",
-          "ask": "What experience should the API promise once the invoice is submitted?",
+          "ask": "What should the API promise once an invoice is submitted?",
+          "case": "Finalizing takes 18 s for 95 of 100 invoices and has reached 74 s on a 400-line one. Answering inside the request avoids five new parts: a queue, a job record, a progress screen, replay controls and an on-call path.",
           "choices": [
             {
               "value": "Accept, then finalize",
-              "summary": "Return a job ID, expose progress, and notify when the immutable invoice is ready.",
-              "tags": [
-                "Architectural",
-                "Recommended"
-              ],
-              "pros": [
-                "Invoice size stops being a correctness risk.",
-                "Progress and failure become things the caller can see."
-              ],
-              "cons": [
-                "The caller must poll or subscribe rather than read one response."
-              ]
+              "summary": "Return a job ID, show progress, and notify when the invoice is ready.",
+              "tags": ["Architectural", "Recommended"],
+              "pros": ["Invoice size stops being a correctness risk, and the caller can see progress and failure."],
+              "cons": ["The caller must poll or subscribe."]
             },
             {
               "value": "Complete in request",
-              "summary": "Simpler state model, but large invoices can exceed the gateway limit.",
-              "tags": [
-                "Pragmatic"
-              ],
-              "pros": [
-                "One request, one answer, no job state to model."
-              ],
-              "cons": [
-                "A large invoice times out at the gateway, and the caller cannot tell a timeout from a failure."
-              ]
+              "summary": "One request, one answer.",
+              "tags": ["Pragmatic"],
+              "pros": ["No job state to model."],
+              "cons": ["A large invoice times out, and the caller can't tell a timeout from a failure."]
             },
             {
               "value": "Split the boundary",
-              "summary": "Commit accounting now; render the PDF and send email later.",
-              "tags": [
-                "Pragmatic"
-              ],
-              "pros": [
-                "The money is correct the moment the request returns."
-              ],
-              "cons": [
-                "Two success states to explain, and a window where the invoice exists but is not deliverable."
-              ]
+              "summary": "Post the accounting now; the PDF and email follow.",
+              "tags": ["Pragmatic"],
+              "pros": ["The money is correct when the request returns."],
+              "cons": ["Two kinds of success to explain."]
             }
           ],
-          "recommendation": "Accept, then finalize. It is the only option where a large invoice fails visibly instead of timing out at the gateway, and finalization is already slow enough that the caller cannot be held for it."
+          "recommendation": "The caller never waits on a large invoice, and hears once, when everything is ready or has failed.",
+          "yourCall": "It adds five parts to build and run. The principle alone does not justify that cost.",
+          "undo": { "how": "hard", "why": "Callers build against the shape of the response." }
         },
         {
           "type": "scale",
           "id": "latency-tolerance",
           "ref": "S2",
-          "label": "Tolerated wait before the caller gets an ID",
-          "ask": "How long may the synchronous part of finalization take before the caller is handed a job ID?",
+          "label": "Wait before an ID",
+          "ask": "How long may the caller wait before it gets a job ID?",
+          "case": "Whatever runs before the ID is handed over is work the caller can still lose to a timeout.",
+          "follows": true,
+          "onlyIf": { "question": "execution-boundary", "answer": "Accept, then finalize" },
           "points": [
-            {
-              "value": "200ms",
-              "label": "200 ms — nothing but validation"
-            },
-            {
-              "value": "1s",
-              "label": "1 second"
-            },
-            {
-              "value": "5s",
-              "label": "5 seconds"
-            },
-            {
-              "value": "30s",
-              "label": "30 seconds — today's typical"
-            },
-            {
-              "value": "no-limit",
-              "label": "No limit — finish inline"
-            }
-          ]
-        },
-        {
-          "type": "callout",
-          "title": "Why this question is first",
-          "text": "Deferring this answer blocks the API response contract and the storage model. Every question below assumes work may be retried."
+            { "value": "200ms", "label": "200 ms, only checking the request", "amount": 1, "recommended": true },
+            { "value": "1s", "label": "1 second", "amount": 3 },
+            { "value": "5s", "label": "5 seconds", "amount": 9 },
+            { "value": "30s", "label": "30 seconds, enough for 95 of 100 invoices", "amount": 50 },
+            { "value": "no-limit", "label": "No limit, finish inside the request", "amount": 100 }
+          ],
+          "recommendation": "Nothing that can fail slowly runs before the caller has something to ask about.",
+          "undo": { "how": "easy", "why": "It is one time limit, and callers see only a faster or slower answer." }
         }
       ]
     },
     {
-      "id": "identity",
-      "eyebrow": "Data contract",
-      "label": "Identity",
-      "title": "What makes two attempts the same business action?",
+      "id": "once",
+      "label": "Nothing happens twice",
+      "title": "No customer is charged or told twice",
+      "lede": "One press of Finalize means one invoice, however many times the request or the worker runs.",
+      "principle": { "against": { "question": "idempotency-identity", "options": ["Server job ID"] } },
       "blocks": [
-        {
-          "type": "table",
-          "columns": [
-            "View",
-            "What it sees",
-            "What it implies"
-          ],
-          "rows": [
-            [
-              {
-                "text": "Request view"
-              },
-              {
-                "text": "One click, one submission: a user presses Finalize once and expects one invoice."
-              },
-              {
-                "text": "Deduplicate on user intent",
-                "verdict": "good"
-              }
-            ],
-            [
-              {
-                "text": "System reality"
-              },
-              {
-                "text": "Three repeatable effects: persist ledger entry, reserve invoice number, deliver email."
-              },
-              {
-                "text": "Each effect needs its own checkpoint",
-                "verdict": "mixed"
-              }
-            ],
-            [
-              {
-                "text": "Naive retry"
-              },
-              {
-                "text": "A retried worker re-runs all three effects from the top."
-              },
-              {
-                "text": "Duplicate invoice numbers and duplicate email",
-                "verdict": "bad"
-              }
-            ]
-          ]
-        },
         {
           "type": "choice",
           "id": "idempotency-identity",
           "ref": "C3",
-          "label": "Idempotency identity",
-          "ask": "Which stable identity should suppress duplicate effects?",
+          "label": "What identifies a duplicate",
+          "ask": "Which identity should stop the same invoice being finalized twice?",
+          "case": "A retried worker runs every effect again from the top. Something stable has to say “this is the same press of the button”.",
           "choices": [
             {
               "value": "Client finalization key",
-              "summary": "Survives request and worker retries; one key owns every effect.",
-              "tags": [
-                "Architectural",
-                "Recommended"
-              ],
-              "pros": [
-                "One identity covers the request retry and the worker retry alike.",
-                "The client can retry safely without asking whether the first attempt landed."
-              ],
-              "cons": [
-                "Every caller must generate and persist the key, which is a client-side contract to police."
-              ]
+              "summary": "One key per press, sent with every retry.",
+              "tags": ["Architectural", "Recommended"],
+              "pros": ["Covers request and worker retries alike."],
+              "cons": ["Every caller must create and keep the key."]
             },
             {
               "value": "Invoice + revision",
-              "summary": "Rejects stale retries but makes every edit a new operation.",
-              "tags": [
-                "Pragmatic"
-              ],
-              "pros": [
-                "Derived from data we already hold, so no client change is needed."
-              ],
-              "cons": [
-                "An edit during a retry window becomes a second operation rather than a duplicate."
-              ]
+              "summary": "Built from data we already hold.",
+              "tags": ["Pragmatic"],
+              "pros": ["No client change."],
+              "cons": ["An edit during a retry becomes a second operation."]
             },
             {
               "value": "Server job ID",
-              "summary": "Deduplicates workers, not duplicate submissions before a job exists.",
-              "tags": [
-                "Workaround"
-              ],
-              "pros": [
-                "Entirely server-side; nothing to coordinate with callers."
-              ],
-              "cons": [
-                "Cannot suppress the duplicate that matters most — two submissions before any job exists."
-              ]
+              "summary": "Created when the job starts.",
+              "tags": ["Workaround"],
+              "pros": ["Nothing to agree with callers."],
+              "cons": ["Can't stop two submissions made before a job exists."]
             }
           ],
-          "recommendation": "The client finalization key. It is the only one of the three that suppresses a duplicate submitted before any job exists, which is the case that actually double-charges a customer."
+          "recommendation": "It stops all four kinds of duplicate, including a retry after someone edits the invoice.",
+          "yourCall": "It asks every caller to change what it sends, and the principle does not say who should bear that.",
+          "undo": { "how": "hard", "why": "Every client has to change what it sends." }
         },
         {
           "type": "checklist",
           "id": "guarded-effects",
           "ref": "K4",
-          "label": "Effects the identity must guard",
-          "ask": "Which effects must be suppressed on a retry that carries the same identity?",
+          "label": "Effects to guard",
+          "ask": "Which effects must be skipped on a retry?",
+          "case": "Tick an effect to guard it, and see what the second attempt then does.",
+          "follows": true,
+          "effect": { "heading": "On the second attempt", "ticked": "Skipped", "unticked": "Runs again" },
           "options": [
-            {
-              "value": "Ledger entry",
-              "summary": "Double-posting corrupts the accounting period."
-            },
-            {
-              "value": "Invoice number reservation",
-              "summary": "A gap or a duplicate is externally visible and auditable."
-            },
-            {
-              "value": "Customer email",
-              "summary": "A second copy is visible to the customer and cannot be recalled."
-            },
-            {
-              "value": "PDF render",
-              "summary": "Idempotent by content hash; re-rendering costs money, not correctness."
-            },
-            {
-              "value": "Webhook to the billing partner",
-              "summary": "The partner deduplicates, but only within its own window."
-            }
-          ]
+            { "value": "Ledger entry", "summary": "Posting twice corrupts the accounting period.", "recommended": true },
+            { "value": "Invoice number", "summary": "A gap or a duplicate is visible to auditors.", "recommended": true },
+            { "value": "Customer email", "summary": "A second copy can't be recalled.", "recommended": true },
+            { "value": "Partner webhook", "summary": "The partner removes duplicates, but only within its own window.", "recommended": true },
+            { "value": "PDF render", "summary": "Same content, same file. Repeating it costs money only." }
+          ],
+          "recommendation": "These four reach a customer, an auditor or a partner. A repeated PDF does not.",
+          "undo": { "how": "easy", "why": "Each effect is guarded on its own, so one can join or leave the list later." }
         }
       ]
     },
     {
-      "id": "recovery",
-      "eyebrow": "Recovery",
-      "label": "Recovery",
-      "title": "How much history must operators be able to replay?",
+      "id": "evidence",
+      "label": "Keep evidence, not payloads",
+      "title": "Keep the evidence and drop the payload",
+      "lede": "The law asks for proof of what was billed. It does not ask us to keep the customer details needed to run the job again.",
+      "principle": { "against": { "question": "retention-window", "options": ["Full-period replay"] } },
       "blocks": [
-        {
-          "type": "steps",
-          "items": [
-            {
-              "title": "Attempt recorded",
-              "text": "Persist the input hash and the effect checkpoints before execution begins.",
-              "state": "done"
-            },
-            {
-              "title": "Partial failure",
-              "text": "Email can fail after accounting and the invoice-number reservation have already succeeded.",
-              "state": "current"
-            },
-            {
-              "title": "Operator replay",
-              "text": "Resume only the unfinished effects, under the same idempotency identity.",
-              "state": "todo"
-            }
-          ]
-        },
         {
           "type": "choice",
           "id": "retention-window",
           "ref": "C5",
           "label": "Replay retention",
-          "ask": "How long should the input and effect ledger remain replayable?",
+          "ask": "How long should a failed job stay replayable?",
+          "case": "Replaying needs the payload: the full input, customer details included. Proving what happened needs only the ledger and the outcome of each effect.",
+          "follows": true,
+          "unless": { "question": "execution-boundary", "answer": "Complete in request" },
           "choices": [
             {
               "value": "30-day replay, 7-year audit",
-              "summary": "Separates the executable payload's retention from the financial evidence.",
-              "tags": [
-                "Ideal",
-                "Recommended"
-              ],
-              "pros": [
-                "Keeps the audit obligation without keeping the sensitive payload that satisfies no rule.",
-                "Thirty days covers every replay we have actually needed."
-              ],
-              "cons": [
-                "Two retention policies to implement and to keep honest."
-              ]
+              "summary": "Two lifetimes for two kinds of data.",
+              "tags": ["Ideal", "Recommended"],
+              "pros": ["Meets the audit rule without holding sensitive input. 30 days has covered every replay needed so far."],
+              "cons": ["Two retention policies to maintain."]
             },
             {
               "value": "Full-period replay",
-              "summary": "Maximum recoverability with a much larger sensitive-data surface.",
-              "tags": [
-                "Pragmatic"
-              ],
-              "pros": [
-                "Any invoice in the audit window can be reconstructed exactly."
-              ],
-              "cons": [
-                "Seven years of executable payloads is a breach surface with no matching obligation."
-              ]
+              "summary": "Keep everything for seven years.",
+              "tags": ["Pragmatic"],
+              "pros": ["Any invoice can be rebuilt exactly."],
+              "cons": ["Seven years of sensitive input that no rule asks for."]
             },
             {
               "value": "Automatic retry only",
-              "summary": "Lowest operator surface; unresolved partial failures require engineering.",
-              "tags": [
-                "Workaround"
-              ],
-              "pros": [
-                "Nothing sensitive is retained beyond the retry window."
-              ],
-              "cons": [
-                "Every unresolved partial failure escalates to an engineer, permanently."
-              ]
+              "summary": "Nothing replayable after the retry window.",
+              "tags": ["Workaround"],
+              "pros": ["Nothing sensitive is kept."],
+              "cons": ["Every unresolved failure goes to an engineer."]
             }
           ],
-          "recommendation": "Thirty-day replay with a seven-year audit trail. The long window is a legal obligation on the financial evidence, not on the executable payload, and keeping the payload for seven years buys a breach surface that no regulation asks for."
+          "recommendation": "The seven-year duty covers the financial evidence, not the payload. A replay needed after more than 30 days would change this.",
+          "undo": { "how": "easy", "why": "The period can change at any time for invoices from then on." }
         },
         {
           "type": "scale",
-          "id": "replay-autonomy",
+          "id": "operator-autonomy",
           "ref": "S6",
-          "label": "Operator autonomy on replay",
-          "ask": "How much may an operator replay without an engineer present?",
+          "label": "Operator replay",
+          "ask": "How much may an operator replay without an engineer?",
+          "case": "Each level includes the ones below it. Only the last can charge or tell a customer twice, because it repeats effects that already finished.",
+          "unless": { "question": "execution-boundary", "answer": "Complete in request" },
           "points": [
-            {
-              "value": "none",
-              "label": "Nothing — engineering only"
-            },
-            {
-              "value": "read",
-              "label": "Inspect the ledger"
-            },
-            {
-              "value": "resume",
-              "label": "Resume unfinished effects"
-            },
-            {
-              "value": "rerun",
-              "label": "Re-run any effect"
-            }
-          ]
+            { "value": "none", "label": "Nothing, engineers do all of it", "includes": [] },
+            { "value": "inspect", "label": "Inspect", "includes": ["See the ledger"] },
+            { "value": "resume", "label": "Resume", "includes": ["See the ledger", "Finish what failed"], "recommended": true },
+            { "value": "rerun", "label": "Run again", "includes": ["See the ledger", "Finish what failed", "Repeat any effect"] }
+          ],
+          "recommendation": "Resuming finishes a stuck invoice and cannot repeat anything a customer has already seen.",
+          "yourCall": "How far to trust operators is a judgement about the team, not about the data.",
+          "undo": { "how": "easy", "why": "It is a permission, and it can be widened or narrowed for each operator." }
         }
       ]
     },
     {
-      "id": "ownership",
-      "eyebrow": "Operations",
-      "label": "Ownership",
-      "title": "Who owns a job that is moving but producing the wrong outcome?",
+      "id": "alerts",
+      "label": "Alert who can fix it",
+      "title": "Alert the people who can fix it, and only for something that matters",
+      "lede": "A full queue and a wrong invoice are different incidents. A latency number means something only when a consequence is attached to it.",
+      "principle": {
+        "against": { "question": "incident-ownership", "options": ["Billing owns everything", "Platform owns everything"] }
+      },
       "blocks": [
-        {
-          "type": "prose",
-          "text": "Queue health and invoice correctness are different incidents with different responders. Naming one owner for both means the queue's symptoms page the team that cannot read the ledger."
-        },
         {
           "type": "choice",
           "id": "incident-ownership",
           "ref": "C7",
           "label": "Incident ownership",
-          "ask": "Who is paged when the queue is healthy but the invoices are wrong?",
+          "ask": "Who is alerted when the queue is healthy but the invoices are wrong?",
+          "case": "With one owner for both, either queue trouble goes to a team that can't fix a queue, or wrong invoices go to a team that can't judge them.",
+          "unless": { "question": "execution-boundary", "answer": "Complete in request" },
           "choices": [
             {
               "value": "Split by consequence",
-              "summary": "Billing owns stuck or incorrect invoices; platform owns queue saturation and delivery availability.",
-              "tags": [
-                "Architectural",
-                "Recommended"
-              ],
-              "pros": [
-                "Each page reaches the team that can actually fix that symptom."
-              ],
-              "cons": [
-                "The handoff between the two owners has to be written down, or an incident falls between them."
-              ]
+              "summary": "Billing owns wrong or stuck invoices; platform owns the queue.",
+              "tags": ["Architectural", "Recommended"],
+              "pros": ["Each alert reaches a team that can act."],
+              "cons": ["The handoff must be written down."]
             },
             {
               "value": "Billing owns everything",
-              "summary": "One accountable owner, including queue-level symptoms.",
-              "tags": [
-                "Pragmatic"
-              ],
-              "pros": [
-                "No handoff to negotiate and no ambiguity about who is accountable."
-              ],
-              "cons": [
-                "Billing is paged for queue saturation it has neither the access nor the expertise to resolve."
-              ]
+              "summary": "One accountable owner.",
+              "tags": ["Pragmatic"],
+              "pros": ["No handoff to negotiate."],
+              "cons": ["Billing is alerted about queues it can't fix."]
             },
             {
               "value": "Platform owns everything",
-              "summary": "Centralizes operations, but detaches invoice correctness from its domain owner.",
-              "tags": [
-                "Workaround"
-              ],
-              "pros": [
-                "One on-call rota to staff, with the infrastructure access already in place."
-              ],
-              "cons": [
-                "The team paged for a wrong invoice is the one team that cannot judge whether it is wrong."
-              ]
+              "summary": "One on-call rota.",
+              "tags": ["Workaround"],
+              "pros": ["Infrastructure access is already in place."],
+              "cons": ["The team alerted can't tell if an invoice is wrong."]
             }
           ],
-          "recommendation": "Split by consequence. A healthy queue carrying wrong invoices is a billing problem wearing a platform symptom, and only billing can tell that the number is wrong — so pick the split and pay for it by writing the handoff down explicitly."
+          "recommendation": "Only billing can tell that a number is wrong, and only platform can clear a queue.",
+          "yourCall": "It binds two teams, and neither has agreed yet.",
+          "undo": { "how": "easy", "why": "Change where the alerts are sent." }
         },
         {
           "type": "note",
           "id": "runbook-handoff",
           "ref": "N8",
           "label": "Runbook handoff",
-          "ask": "Where does the handoff between those two owners have to be explicit, and who writes it down?",
-          "placeholder": "e.g. platform escalates to billing once the queue drains but the ledger still shows unfinished effects"
-        }
-      ]
-    },
-    {
-      "id": "failure",
-      "eyebrow": "Incident policy",
-      "label": "Failure",
-      "title": "When does delayed work become an incident?",
-      "blocks": [
-        {
-          "type": "callout",
-          "title": "Consequence before threshold",
-          "text": "A latency number is meaningful only when it is tied to a user or operational consequence. If the team cannot name the consequence, preserve the threshold as unresolved rather than inventing a latency target."
+          "ask": "Where does the handoff between the two teams happen, and who writes it down?",
+          "onlyIf": { "question": "incident-ownership", "answer": "Split by consequence" },
+          "placeholder": "For example: platform hands over to billing once the queue drains but the ledger still shows unfinished effects"
         },
         {
           "type": "note",
-          "id": "page-worthy-consequence",
+          "id": "first-page",
           "ref": "N9",
-          "label": "First page-worthy consequence",
-          "ask": "Describe the first consequence that should page an operator.",
-          "placeholder": "e.g. a customer has been charged but has no invoice document twenty minutes later"
+          "label": "First thing worth an alert",
+          "ask": "What is the first consequence that should alert someone?",
+          "case": "If nobody can name the consequence, leave this open. An invented latency target is worse than an open question.",
+          "placeholder": "For example: a customer has been charged but has no invoice twenty minutes later"
         },
         {
           "type": "checklist",
-          "id": "paging-signals",
+          "id": "alert-signals",
           "ref": "K10",
-          "label": "Signals that may page",
-          "ask": "Which signals are allowed to page, once the consequence above is named?",
+          "label": "Signals that may alert",
+          "ask": "Which signals may raise an alert, once that consequence is named?",
+          "follows": true,
+          "after": "first-page",
           "options": [
-            {
-              "value": "Unfinished effects past the promised window"
-            },
-            {
-              "value": "Invoice-number reservation without a ledger entry"
-            },
-            {
-              "value": "Queue depth alone",
-              "summary": "A symptom, not a consequence — page only if it predicts one."
-            },
-            {
-              "value": "Email delivery failure rate"
-            },
-            {
-              "value": "Replay attempts exceeding a threshold"
-            }
-          ]
-        },
-        {
-          "type": "note",
-          "id": "unresolved-threshold",
-          "ref": "N11",
-          "label": "Anything this interview cannot settle",
-          "ask": "What still has to be measured or decided elsewhere before the contract can be written?",
-          "placeholder": "leave blank if nothing remains"
+            { "value": "Unfinished effects past the promised window", "summary": "The caller was promised a result and has none.", "recommended": true },
+            { "value": "Invoice number reserved without a ledger entry", "summary": "The books and the invoice disagree.", "recommended": true },
+            { "value": "Queue depth alone", "summary": "A symptom. Alert only if it predicts a consequence." },
+            { "value": "Email delivery failure rate", "summary": "Worth a chart. One failed email is already an unfinished effect." },
+            { "value": "Replay attempts above a threshold", "summary": "Shows operators are busy, not that a customer is affected." }
+          ],
+          "recommendation": "Both name something a customer or an auditor would notice. The other three only predict it.",
+          "undo": { "how": "easy", "why": "Adding or removing an alert takes one line of configuration." }
         }
       ]
     },
     {
-      "id": "synthesis",
-      "eyebrow": "Synthesis",
-      "label": "Synthesis",
-      "title": "Read the contract these answers create together",
+      "id": "outside",
+      "label": "What this board can't settle",
+      "title": "What this board can't settle",
+      "lede": "Anything that has to be measured or decided elsewhere before the contract can be written.",
       "blocks": [
         {
-          "type": "prose",
-          "text": "The rows below show the contract created by the recommended path. Your confirmed overrides and untouched recommendations are carried separately in the reply, so the coder can tell a decision from a default."
-        },
-        {
-          "type": "table",
-          "columns": [
-            "Decision radius",
-            "Emerging contract",
-            "Implementation consequence"
-          ],
-          "rows": [
-            [
-              {
-                "text": "Execution"
-              },
-              {
-                "text": "Submission and completion are separate states."
-              },
-              {
-                "text": "Job resource, progress query, completion notification"
-              }
-            ],
-            [
-              {
-                "text": "Effect identity"
-              },
-              {
-                "text": "One user intent owns every retried effect."
-              },
-              {
-                "text": "Persist the idempotency key and per-effect checkpoints"
-              }
-            ],
-            [
-              {
-                "text": "Recovery"
-              },
-              {
-                "text": "Replay data and audit evidence have different lifetimes."
-              },
-              {
-                "text": "Expiring payload plus a durable outcome ledger"
-              }
-            ],
-            [
-              {
-                "text": "Ownership"
-              },
-              {
-                "text": "Business and infrastructure incidents route separately."
-              },
-              {
-                "text": "Two alert classes with an explicit runbook handoff"
-              }
-            ]
-          ]
-        },
-        {
-          "type": "callout",
-          "title": "Knowledge gate",
-          "text": "The reply is ready only when the page-worthy consequence is explicit. Until then it ships as an open question, not as a latency target nobody agreed to."
+          "type": "note",
+          "id": "open-measurement",
+          "ref": "N11",
+          "label": "Measured or decided elsewhere",
+          "ask": "What still has to be measured or decided elsewhere?",
+          "nothing": "Nothing remains",
+          "placeholder": "For example: the real gateway limit has to be measured"
         }
       ]
     }
   ],
   "reply": {
     "heading": "Generated reply",
-    "template": "Guided interview — invoice finalization\n\nAnswers, in the order the page asks them:\n\n{{summary}}\n\n{{answers}}\n\nAnything under “Not yet marked” is an open question, not a default. Do not resolve it by picking the recommended option."
+    "template": "# Guided interview: invoice finalization\n\n{{summary}}\n\n{{answers}}\n\n## Notes\n\n{{notes}}\n\nIf N9 is still open, publish the alert rule as an open question rather than inventing a latency number."
   }
 }

@@ -1,13 +1,15 @@
 import { ANNOTATION_CSS } from "./style/annotation.ts";
 import { BLOCK_CSS } from "./style/block.ts";
+import { CARD_CSS } from "./style/card.ts";
 import { CONTENT_CSS } from "./style/content.ts";
 import { DRAWER_CSS } from "./style/drawer.ts";
 import { INLINE_CSS } from "./style/inline.ts";
 import { LAYOUT_CSS } from "./style/layout.ts";
 import { NOTE_CSS } from "./style/note.ts";
-import { QUESTION_CSS } from "./style/question.ts";
+import { PROBE_CSS } from "./style/probe.ts";
 import { REPLY_CSS } from "./style/reply.ts";
 import { RESET_CSS } from "./style/reset.ts";
+import { SPINE_CSS } from "./style/spine.ts";
 import { TOKEN_CSS } from "./style/token.ts";
 
 /**
@@ -22,8 +24,10 @@ export const PAGE_CSS = [
   BLOCK_CSS,
   CONTENT_CSS,
   INLINE_CSS,
-  QUESTION_CSS,
+  CARD_CSS,
+  PROBE_CSS,
   DRAWER_CSS,
+  SPINE_CSS,
   NOTE_CSS,
   REPLY_CSS,
   ANNOTATION_CSS,

@@ -253,7 +253,11 @@
               "pros": ["No team has to change anything"],
               "cons": ["The mapping is a permanent artefact somebody has to own", "Cross-team escalation becomes ambiguous again"]
             }
-          ]
+          ],
+          "undo": {
+            "how": "easy",
+            "why": "The definition can be revised after one release."
+          }
         }
       ]
     }

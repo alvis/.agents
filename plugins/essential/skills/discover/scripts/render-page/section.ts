@@ -1,9 +1,10 @@
+import { opposedBy, requireBearing } from "./basis.ts";
 import { renderBlock } from "./block.ts";
 import { RenderError } from "./error.ts";
 import { escapeHtml } from "./escape.ts";
 import { requireFreshId } from "./id.ts";
 import { renderInline } from "./inline.ts";
-import { asksIn, opensWithQuestions } from "./reply.ts";
+import { UNCOVERED, asksIn, opensWithQuestions } from "./reply.ts";
 import { STATE_WORD } from "./runtime/outline.ts";
 import {
   optionalString,
@@ -15,7 +16,7 @@ import { QUESTION_TYPES } from "./vocabulary.ts";
 
 import type { PageContext } from "./context.ts";
 import type { Ask } from "./reply.ts";
-import type { Block, Section } from "./types.ts";
+import type { Block, QuestionBasis, Section } from "./types.ts";
 import type { Question } from "./vocabulary.ts";
 
 /** the questions that ask the reader to settle something rather than say it. */
@@ -39,16 +40,21 @@ const CASELESS_TYPES: readonly Block["type"][] = [...QUESTION_TYPES, "gate", "pr
 export function renderSection(section: Section, index: number, page: PageContext): string {
   const at = `sections[${index}]`;
   requireObject<Section>(section, at);
-  const number = String(index + 1).padStart(2, "0");
   const id = requireFreshId(section.id, at, "section", page.ids);
-  const eyebrow = optionalString(section.eyebrow, `${at}.eyebrow`);
   const label = escapeHtml(requireString(section.label, `${at}.label`));
   const title = escapeHtml(requireString(section.title, `${at}.title`));
+  const kicker = kickerOf(section, index, at, page);
   const body = requireArray<Block>(section.blocks, `${at}.blocks`)
     .map((block, position) =>
       renderBlock(block, `${at}.blocks[${position}]`, page),
     )
     .join("");
+  // a principle the reader is asked to agree with has to say why it holds, and
+  // that is what its lede is
+  if (section.principle && section.lede === undefined)
+    throw new RenderError(
+      `${at}.lede: a principle says why it holds in its lede, received undefined`,
+    );
   const lede =
     section.lede === undefined
       ? ""
@@ -64,8 +70,62 @@ export function renderSection(section: Section, index: number, page: PageContext
   const asks = opensWithQuestions(section.blocks, `${at}.blocks`)
     ? ""
     : renderAsks(asksIn(section.blocks, `${at}.blocks`));
+  const stance = section.principle ? renderStance(section, at, page) : "";
 
-  return `<section class="section" id="s-${escapeHtml(id)}" data-section data-section-id="${escapeHtml(id)}" data-section-label="${label}" data-section-title="${title}"><div class="section-heading"><p class="section-no">${number}${eyebrow ? ` · ${escapeHtml(eyebrow)}` : ""}</p><h2>${title}</h2>${noteControl(label)}</div>${lede}${asks}<div class="section-body" data-section-body>${body}</div><ul class="note-list" data-note-list aria-label="Notes on ${label}"></ul></section>`;
+  return `<section class="section" id="s-${escapeHtml(id)}" data-section data-section-id="${escapeHtml(id)}" data-section-label="${label}" data-section-title="${title}"${section.principle ? ` data-principle="${page.asked.principles.indexOf(section) + 1}"` : ""}><div class="section-heading"><p class="section-no">${kicker}</p><h2>${title}</h2>${noteControl(label)}</div>${lede}${stance}${asks}<div class="section-body" data-section-body>${body}</div><ul class="note-list" data-note-list aria-label="Notes on ${label}"></ul></section>`;
+}
+
+/**
+ * writes the line above a section's heading.
+ *
+ * on a board that states principles it says which one this is, or that these
+ * questions belong to none, so a reader deep in a long board always knows
+ * which idea they are answering under. Elsewhere it is the section's number.
+ * The section's own eyebrow follows whichever it is.
+ * @param section the section
+ * @param index the section's zero-based position
+ * @param at JSON path of `section`
+ * @param page what the section is rendered into
+ * @returns the line, escaped
+ */
+function kickerOf(
+  section: Section,
+  index: number,
+  at: string,
+  page: PageContext,
+): string {
+  const eyebrow = optionalString(section.eyebrow, `${at}.eyebrow`);
+  const own = eyebrow ? ` · ${escapeHtml(eyebrow)}` : "";
+  const { principles, questions } = page.asked;
+  const place = principles.indexOf(section);
+  if (place >= 0) return `Principle ${place + 1} of ${principles.length}${own}`;
+  const asks = [...questions.values()].some(
+    (held) => held.section === section && held.block.response !== "follow-up",
+  );
+  if (principles.length && asks) return `${UNCOVERED}${own}`;
+
+  return `${String(index + 1).padStart(2, "0")}${own}`;
+}
+
+/**
+ * draws what a principle argues against, and where the reader takes a side.
+ *
+ * the answers it argues against come first: a principle nobody could disagree
+ * with settles nothing, and naming what it rules out is how a reader tells.
+ * The buttons ship hidden because only the runtime makes them do anything.
+ * @param section the section stating the principle
+ * @param at JSON path of `section`
+ * @param page what the section is rendered into
+ * @returns the line and the controls as HTML
+ */
+function renderStance(section: Section, at: string, page: PageContext): string {
+  requireBearing(section, at, page.asked);
+  const { id, ref, options, answers } = opposedBy(section, at, page.asked);
+  const named = options
+    .map(({ place, value }) => `${place ? `${place}, ` : ""}“${escapeHtml(value)}”`)
+    .join("; ");
+
+  return `<p class="principle-against">Argues against <a href="#qs-${escapeHtml(id)}">${escapeHtml(ref)}</a> ${named}</p><div class="principle-act" data-stance data-against="${escapeHtml(id)}" data-against-answers="${escapeHtml(JSON.stringify(answers))}" hidden><button type="button" class="btn" data-agree aria-pressed="false">Agree</button><button type="button" class="btn quiet" data-disagree aria-pressed="false">Disagree</button><small data-stance-note></small></div><textarea class="principle-reason" data-stance-reason aria-label="Why you disagree with this principle" placeholder="What is wrong with this principle? Its questions stay open." hidden></textarea>`;
 }
 
 /**
@@ -74,8 +134,8 @@ export function renderSection(section: Section, index: number, page: PageContext
  *
  * a board is read cold, by someone who has seen none of the session, the
  * sources or the files it was written from, so a question has to arrive after
- * its case — a section lede, or a visible block ahead of it. A closed
- * disclosure counts only for what it holds itself: opening it to reach a
+ * its case: its own `case`, a section lede, or a visible block ahead of it. A
+ * closed disclosure counts only for what it holds itself: opening it to reach a
  * question shows its case too, but a reader who never opens it sees nothing
  * of it, so context there cannot be the only case for a question outside it.
  * An open disclosure and a `variants` panel are on screen, and count for what
@@ -89,9 +149,13 @@ function requireCaseStated(blocks: Block[], at: string, stated: boolean): boolea
   let seen = stated;
   for (const [index, block] of blocks.entries()) {
     const path = `${at}[${index}]`;
-    if (SETTLING_TYPES.includes(block.type) && !seen)
+    if (
+      SETTLING_TYPES.includes(block.type) &&
+      !seen &&
+      (block as QuestionBasis).case === undefined
+    )
       throw new RenderError(
-        `${path}: ${block.type} ${(block as Question).ref} asks the reader to settle something the board has not explained; give its section a lede, or put the context it rests on ahead of it in a block the reader sees without opening a closed disclosure or ledger row`,
+        `${path}: ${block.type} ${(block as Question).ref} asks the reader to settle something the board has not explained; give it a "case" or its section a lede, or put the context it rests on ahead of it in a block the reader sees without opening a closed disclosure or ledger row`,
       );
     if (block.type === "disclosure") {
       const inside = requireCaseStated(block.blocks, `${path}.blocks`, seen);

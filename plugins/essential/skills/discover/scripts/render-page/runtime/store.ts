@@ -66,7 +66,16 @@ export function saveState(
     Object.entries(state.orders).filter(([, keys]) => keys.length > 0),
   );
 
+  // stepping back from a principle keeps its reason, and one with neither a side
+  // nor a reason says nothing
+  const stances = Object.fromEntries(
+    Object.entries(state.stances).filter(
+      ([, { stance, reason }]) => stance || reason.trim() !== "",
+    ),
+  );
+
   const held =
+    Object.keys(stances).length ||
     Object.keys(answers).length ||
     state.touched.length ||
     Object.keys(annotations).length ||
@@ -87,6 +96,7 @@ export function saveState(
       annotations,
       excerpts,
       orders,
+      stances,
     }),
   );
 }
@@ -145,4 +155,4 @@ export function safeStore(): Store {
 }
 
 export { SCHEMA, emptyState, storageKey } from "./store-state.ts";
-export type { Anchor, Card, SavedAnswer, SavedExcerpt, SavedState, Store } from "./store-state.ts";
+export type { Anchor, Card, SavedAnswer, SavedExcerpt, SavedStance, SavedState, Store } from "./store-state.ts";

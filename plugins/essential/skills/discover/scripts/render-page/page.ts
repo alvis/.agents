@@ -1,3 +1,4 @@
+import { readAsked, requirePrinciples } from "./basis.ts";
 import { usesMermaid } from "./block/mermaid.ts";
 import { renderMetrics } from "./block/metric.ts";
 import { COPY_ICONS } from "./copy.ts";
@@ -39,8 +40,10 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   // one page-wide set per kind: a duplicate id is refused wherever the second
   // one sits, and a section may still share an authored name with a question
   const id = requireString(data.id, "id");
+  const asked = readAsked(data);
   const page: PageContext = {
     ids: freshIds(),
+    asked,
     files: assets.files ?? {},
     id,
     // read through the same walk the files are, so a quiz behind a disclosure
@@ -58,6 +61,9 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   const sections = requireArray<Section>(data.sections, "sections")
     .map((section, index) => renderSection(section, index, page))
     .join("");
+  // after the sections, so a malformed question is refused for what is wrong
+  // with it before the board is refused for how many it holds
+  requirePrinciples(asked);
   const sources = renderSources(data.sources, "sources");
   // a board that asks nothing carries no reply, and so no count to announce,
   // no reply to show, and nothing to copy. Drawing those controls anyway would

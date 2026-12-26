@@ -202,7 +202,11 @@
               "pros": ["Never loses data quietly"],
               "cons": ["Turns a retention boundary into an outage", "Will be worked around under pressure"]
             }
-          ]
+          ],
+          "undo": {
+            "how": "hard",
+            "why": "Every consumer has to handle the new error, and taking it away breaks them a second time."
+          }
         }
       ]
     }
