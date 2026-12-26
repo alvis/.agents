@@ -16,6 +16,16 @@ const isMatched = (prompt: string): boolean =>
 
 describe("creative request patterns", () => {
   it.each([
+    "Cut this interview down to two minutes",
+    "Edit my talking head video for LinkedIn",
+    "Trim the screen recording and add captions",
+    "Remove the ums and long pauses from my recording",
+    "Turn the webinar into five short clips",
+    "Pull highlights from yesterday's podcast episode",
+    "This cut feels jumpy, can you fix it?",
+    "The video feels slow in the middle",
+    "Add subtitles to my launch video",
+    "Hide the jump cuts with b-roll",
     "write me a birthday song for my dad",
     "I need a song for our wedding",
     "Turn this poem into a song",
@@ -47,6 +57,18 @@ describe("creative request patterns", () => {
   });
 
   it.each([
+    "Edit the video upload form",
+    "Trim whitespace from the recordings column",
+    "Cut the build time of the video service's backend",
+    "Remove silences from the audio parser output",
+    "Get the highlights of the interviews table",
+    "Make the talks page show clips",
+    "The edit page feels slow",
+    "The video player looks choppy on Safari",
+    "Add captions support to the video component",
+    "Cut a release branch",
+    "Shorten the function in edit.ts",
+    "Edit the paragraph about our recent talks",
     "create a song list component in React",
     "Write a function that returns all songs by artist",
     "Write a query to list songs",
