@@ -11,7 +11,7 @@ export const REPLY_CSS = `
 .reply-dialog:modal{position:fixed; width:min(52rem,calc(100vw - 2rem)); max-height:min(82vh,44rem); margin:auto; overflow:auto}
 .reply-dialog::backdrop{background:rgba(20,20,19,.44)}
 .reply-head{display:flex; flex-wrap:wrap; gap:.5rem 1rem; align-items:baseline}
-.reply-head h3{flex:1 1 auto; margin:0; font:700 .72rem/1.2 var(--font-mono); letter-spacing:.11em; text-transform:uppercase; color:var(--ui-faint)}
+.reply-head h3{flex:1 1 auto; margin:0; font:600 .8125rem/1.2 var(--font-body); color:var(--ui-faint)}
 /* nothing closes a panel that is simply part of the page, and a control that
    does nothing is worse than no control */
 .reply-dialog:not(:modal) .reply-close{display:none}

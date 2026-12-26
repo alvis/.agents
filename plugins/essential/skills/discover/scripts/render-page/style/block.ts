@@ -6,7 +6,7 @@ export const BLOCK_CSS = `
 .metric{padding:.7rem 1rem .2rem; border-left:1px solid var(--ui-border)}
 /* 30rem: below it the 13rem cells plus the 1rem bleed collapse to one column on phones, where a divider has nothing to separate, so each cell takes a top rule instead */
 @media (max-width:30rem){.metric+.metric{border-top:1px solid var(--ui-border)}}
-.metric dt{margin:0; font:650 .72rem/1.2 var(--font-mono); letter-spacing:.1em; text-transform:uppercase; color:var(--ui-faint)}
+.metric dt{margin:0; font:600 .8125rem/1.2 var(--font-body); color:var(--ui-faint)}
 .metric dd{margin:.35rem 0 0; font-size:1.5rem; font-weight:500; letter-spacing:-.02em}
 
 /* positioned so overflow-x can clip the absolutely-positioned .sr-only labels:
@@ -27,7 +27,7 @@ table.diff tr.is-same td{color:var(--ui-muted)}
 .diff-figure{margin:0; display:grid; gap:.5rem}
 .diff-figure figcaption{font-weight:650}
 th,td{padding:.8rem 1rem; text-align:left; border-bottom:1px solid var(--ui-border); vertical-align:top}
-th{font:700 .74rem/1.2 var(--font-mono); letter-spacing:.09em; text-transform:uppercase; color:var(--ui-faint)}
+th{font:600 .8125rem/1.2 var(--font-body); color:var(--ui-faint)}
 thead th{border-bottom-color:var(--ui-ink)}
 tbody tr:last-child :is(td,th){border-bottom-color:var(--ui-ink)}
 /* the glyph is decorative ::before content, so it reaches no screen reader;
@@ -38,7 +38,7 @@ td[data-verdict="good"]{color:var(--ui-positive-ink)} td[data-verdict="good"]::b
 td[data-verdict="mixed"]{color:var(--ui-amber-ink)} td[data-verdict="mixed"]::before{content:"~"}
 td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::before{content:"!"}
 
-.callout{max-width:70ch; padding:.1rem 0 .1rem 1rem; border-left:2px solid var(--tone-edge,var(--ui-accent))}
+.callout{max-width:70ch; padding:.1rem 0 .1rem 1rem; border-left:2px solid var(--tone-edge,var(--ui-border-strong))}
 .callout h3{margin:0 0 .4rem; font-size:1rem; letter-spacing:-.01em}
 .callout p{margin:0; color:var(--ui-muted)}
 
@@ -49,14 +49,14 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .step-marker{display:flex; align-items:center; justify-content:center; width:2.4rem; height:2.4rem; border:2px dashed var(--ui-border-strong); border-radius:50%; background:var(--ui-raised); font:700 .82rem/1 var(--font-mono); color:var(--ui-muted)}
 .step-marker::before{content:counter(step,decimal-leading-zero)}
 .step[data-step-state="done"] .step-marker{border-style:solid; border-color:var(--ui-positive); background:var(--ui-positive-soft); color:var(--ui-positive-ink)}
-.step[data-step-state="current"] .step-marker{border-style:double; border-width:4px; border-color:var(--ui-accent); background:var(--ui-accent-soft); color:var(--ui-accent-ink)}
+.step[data-step-state="current"] .step-marker{border-style:double; border-width:4px; border-color:var(--ui-ink); background:var(--ui-surface); color:var(--ui-ink)}
 .step-head{margin:0; display:flex; flex-wrap:wrap; gap:.3rem .7rem; align-items:baseline}
 .step-title{font-size:1.02rem; letter-spacing:-.01em}
-.step-state{flex:none; font:700 .72rem/1.6 var(--font-mono); letter-spacing:.09em; text-transform:uppercase; color:var(--ui-faint)}
+.step-state{flex:none; font:600 .8125rem/1.6 var(--font-body); text-transform:capitalize; color:var(--ui-faint)}
 .step-state::before{margin-right:.3rem}
 .step[data-step-state="done"] .step-state{color:var(--ui-positive-ink)}
 .step[data-step-state="done"] .step-state::before{content:"\\2713"}
-.step[data-step-state="current"] .step-state{color:var(--ui-accent-ink)}
+.step[data-step-state="current"] .step-state{color:var(--ui-ink)}
 .step[data-step-state="current"] .step-state::before{content:"\\25B8"}
 .step[data-step-state="todo"] .step-state::before{content:"\\25CB"}
 .step p{margin:.25rem 0 0; color:var(--ui-muted)}
@@ -74,14 +74,14 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .finding-head{margin:0; display:flex; flex-wrap:wrap; gap:.35rem .6rem; align-items:baseline}
 /* the severity is a label rather than a chip, as the callout's tone is: the
    " · " is what separates it from the title once no fill sits behind it */
-.finding-severity{flex:none; font:700 .72rem/1.6 var(--font-mono); letter-spacing:.1em; text-transform:uppercase}
+.finding-severity{flex:none; font:600 .8125rem/1.6 var(--font-body); text-transform:capitalize}
 .finding-severity::before{margin-right:.35rem}
 .finding-severity::after{content:" · "; white-space:pre; color:var(--ui-faint)}
 .finding-title{margin:0; font-family:var(--font-display); font-size:1.08rem; font-weight:560; letter-spacing:-.015em}
 .finding-text{margin:.4rem 0 0; max-width:70ch; color:var(--ui-muted)}
 .finding-meta{margin:.6rem 0 0; display:grid; gap:.3rem}
 .finding-meta div{display:flex; flex-wrap:wrap; gap:.15rem .5rem}
-.finding-meta dt{margin:0; flex:none; font:700 .72rem/1.7 var(--font-mono); letter-spacing:.09em; text-transform:uppercase; color:var(--ui-faint)}
+.finding-meta dt{margin:0; flex:none; font:600 .8125rem/1.7 var(--font-body); color:var(--ui-faint)}
 .finding-meta dd{margin:0; font-size:.88rem; color:var(--ui-muted)}
 .finding[data-severity="critical"]{border-left-style:double; border-left-color:var(--ui-critical)}
 .finding[data-severity="critical"] .finding-severity{color:var(--ui-critical-ink)}
@@ -89,8 +89,8 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .finding[data-severity="elevated"]{border-left-style:solid; border-left-color:var(--ui-amber)}
 .finding[data-severity="elevated"] .finding-severity{color:var(--ui-amber-ink)}
 .finding[data-severity="elevated"] .finding-severity::before{content:"!"}
-.finding[data-severity="watch"]{border-left-style:dashed; border-left-color:var(--ui-accent)}
-.finding[data-severity="watch"] .finding-severity{color:var(--ui-accent-ink)}
+.finding[data-severity="watch"]{border-left-style:dashed; border-left-color:var(--ui-border-strong)}
+.finding[data-severity="watch"] .finding-severity{color:var(--ui-muted)}
 .finding[data-severity="watch"] .finding-severity::before{content:"~"}
 .finding[data-severity="clear"]{border-left-style:dotted; border-left-color:var(--ui-positive)}
 .finding[data-severity="clear"] .finding-severity{color:var(--ui-positive-ink)}
@@ -110,11 +110,11 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .board-card{padding:.85rem .95rem; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-surface); color:var(--ui-ink); text-decoration:none}
 .board-card:hover{border-color:var(--ui-border-strong); background:var(--ui-raised)}
 .board-card:focus-visible{outline:2px solid var(--ui-focus); outline-offset:3px}
-.board-card[aria-current="page"]{border-color:var(--ui-accent); background:var(--ui-accent-soft)}
+.board-card[aria-current="page"]{border-color:var(--ui-ink); background:var(--ui-surface)}
 .board-card-name{display:block; font:700 1rem/1.35 var(--font-display)}
 .board-card:hover .board-card-name{text-decoration:underline}
 /* the card the reader is already on links nowhere useful, so it says so in
    words rather than only in colour */
-.board-card[aria-current="page"] .board-card-name::after{content:" — you are here"; color:var(--ui-accent-ink); font:600 .78rem/1.4 var(--font-body)}
+.board-card[aria-current="page"] .board-card-name::after{content:" — you are here"; color:var(--ui-ink); font:600 .78rem/1.4 var(--font-body)}
 .board-card-blurb{display:block; margin:.35rem 0 0; color:var(--ui-muted); font:.86rem/1.55 var(--font-body)}
 `.trim();

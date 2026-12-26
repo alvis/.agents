@@ -269,6 +269,8 @@ export interface Board {
   reply: () => string;
   /** what the browser would keep for the next visit, by storage key */
   kept: Record<string, string>;
+  /** prints the page, and lists what stands open on the paper */
+  print: () => PageElement[];
   /** moves the window across the width the index changes at */
   resize: (wide: boolean) => void;
   /**
@@ -276,8 +278,15 @@ export interface Board {
    * @param element what holds the words
    */
   select: (element: PageElement) => void;
+  /** how far the page has scrolled itself, in px, jumps to an element aside */
+  scrolled: () => number;
   /** runs what the page put off for a moment */
   settle: () => void;
+  /**
+   * scrolls a section to where the page takes it as the one being read
+   * @param id the section
+   */
+  reach: (id: string) => void;
 }
 
 /**
@@ -293,9 +302,11 @@ export function openBoard(
   { wide = true, kept = {} }: Setting = {},
 ): Board {
   const inDocument = new Listeners();
+  const inWindow = new Listeners();
   const width = Object.assign(new Listeners(), { matches: wide });
   const deferred: (() => void)[] = [];
   let selected: PageElement | null = null;
+  let scrolled = 0;
   const root = readMarkup(renderPage(data, assets), inDocument);
   const body = root.querySelector("body")!;
 
@@ -310,10 +321,11 @@ export function openBoard(
     querySelectorAll: (selector: string) => root.querySelectorAll(selector),
   });
   vi.stubGlobal("window", {
-    addEventListener: () => undefined,
+    addEventListener: inWindow.addEventListener,
     getSelection: () => selected && { anchorNode: selected, isCollapsed: false },
     innerHeight: 900,
     matchMedia: () => width,
+    scrollBy: ({ top }: { top: number }) => (scrolled += top),
   });
   vi.stubGlobal("location", { hash: "" });
   vi.stubGlobal("localStorage", {
@@ -321,7 +333,16 @@ export function openBoard(
     removeItem: (key: string) => delete kept[key],
     setItem: (key: string, value: string) => (kept[key] = value),
   });
-  vi.stubGlobal("IntersectionObserver", class { observe(): void {} });
+  const watching: ((entries: unknown[]) => void)[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(notify: (entries: unknown[]) => void) {
+        watching.push(notify);
+      }
+      observe(): void {}
+    },
+  );
   vi.stubGlobal("setTimeout", (run: () => void) => deferred.push(run));
   start();
 
@@ -338,11 +359,23 @@ export function openBoard(
     },
     key: (key, target = body as PageElement) => target.dispatch("keydown", { key }),
     kept,
+    print: () => {
+      inWindow.tell("beforeprint");
+      const printed = all("details").filter(({ open }) => open);
+      inWindow.tell("afterprint");
+
+      return printed;
+    },
+    reach: (id) => {
+      for (const notify of watching)
+        notify([{ isIntersecting: true, target: root.querySelector(`#s-${id}`) }]);
+    },
     reply: () => root.querySelector("[data-reply]")!.textContent,
     resize: (next) => {
       width.matches = next;
       width.tell("change");
     },
+    scrolled: () => scrolled,
     select: (element) => {
       selected = element;
       element.closest("summary")!.click();

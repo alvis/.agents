@@ -9,7 +9,7 @@
  * needs no second block.
  */
 export const DEVIATION_CSS = `
-.deviation-heading{margin:0 0 .8rem; font:700 .72rem/1.2 var(--font-mono); letter-spacing:.1em; text-transform:uppercase; color:var(--ui-faint)}
+.deviation-heading{margin:0 0 .8rem; font:600 .8125rem/1.2 var(--font-body); color:var(--ui-faint)}
 /* numbered, because the count is part of what the block reports: one departure
    and nine departures are different changes to be asked to merge */
 /* a ruled list, as the observations are: an ink rule opens and closes the set
@@ -30,13 +30,13 @@ export const DEVIATION_CSS = `
    that carries the colour; the label words are what survive greyscale */
 .deviation-side{padding:.1rem 0 .1rem 1rem; border-left:2px solid var(--ui-border-strong)}
 .deviation-side[data-side="found"]{border-left-color:var(--ui-amber)}
-.deviation-label{margin:0 0 .35rem; font:700 .72rem/1.5 var(--font-mono); letter-spacing:.1em; text-transform:uppercase; color:var(--ui-faint)}
+.deviation-label{margin:0 0 .35rem; font:600 .8125rem/1.5 var(--font-body); color:var(--ui-faint)}
 .deviation-side[data-side="found"] .deviation-label{color:var(--ui-amber-ink)}
 .deviation-body{color:var(--ui-muted); font-size:.92rem}
 /* a list rather than a third column: the choice answers a different question
    from the two above it, and a third column would invite a comparison */
 .deviation-outcome{display:grid; gap:.15rem .9rem; margin:.85rem 0 0; padding-top:.8rem; border-top:1px dashed var(--ui-border-strong)}
-.deviation-outcome dt{color:var(--ui-faint); font:700 .72rem/1.5 var(--font-mono); letter-spacing:.1em; text-transform:uppercase}
+.deviation-outcome dt{color:var(--ui-faint); font:600 .8125rem/1.5 var(--font-body)}
 .deviation-outcome dd{margin:0 0 .5rem; color:var(--ui-ink)}
 .deviation-outcome dd:last-of-type{margin-bottom:0}
 @media (min-width:34rem){

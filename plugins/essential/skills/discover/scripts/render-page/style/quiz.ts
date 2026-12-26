@@ -17,7 +17,7 @@ export const QUIZ_CSS = `
 /* the verdict and the rationale are both hidden until this option is the one
    chosen, so reading either is never a way of finding the answer without
    giving one, and no unanswered question ships a verdict nobody reached */
-.quiz-mark{grid-column:3; display:none; font:700 .72rem/1.55 var(--font-mono); letter-spacing:.1em; text-transform:uppercase}
+.quiz-mark{grid-column:3; display:none; font:600 .8125rem/1.55 var(--font-body); text-transform:capitalize}
 .quiz-because{grid-column:3; display:none; margin-top:.15rem; color:var(--ui-muted); font-size:.86rem}
 .quiz-option:has(input:checked) .quiz-mark,
 .quiz-option:has(input:checked) .quiz-because{display:block}
@@ -32,7 +32,7 @@ export const QUIZ_CSS = `
 
 .gate{margin-top:1rem; padding:1.1rem 1.2rem; border:1px solid var(--ui-border-strong); border-radius:var(--radius-card); background:var(--ui-surface)}
 .gate-title{margin:0; font-family:var(--font-display); font-size:1.05rem; font-weight:560; letter-spacing:-.01em}
-.gate-progress{margin:.4rem 0 .8rem; font:700 .74rem/1.6 var(--font-mono); letter-spacing:.06em; color:var(--ui-faint); font-variant-numeric:tabular-nums}
+.gate-progress{margin:.4rem 0 .8rem; font:700 .78rem/1.6 var(--font-mono); letter-spacing:.06em; color:var(--ui-faint); font-variant-numeric:tabular-nums}
 .gate-verdict{color:var(--ui-muted)}
 /* the state is a border and a word, never a colour alone: the two verdicts say
    opposite things and a reader in greyscale has to be able to tell which */
@@ -43,5 +43,5 @@ export const QUIZ_CSS = `
 .gate-misses{display:grid; gap:.4rem; margin:.8rem 0 0; padding:0; list-style:none}
 .gate-misses:empty{display:none}
 .gate-miss{padding:.5rem .7rem; border:1px solid var(--ui-critical); border-radius:var(--radius-control); background:var(--ui-canvas); font-size:.9rem}
-.gate-miss a{color:var(--ui-accent-ink)}
+.gate-miss a{color:var(--ui-link)}
 `;
