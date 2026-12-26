@@ -6,6 +6,7 @@ import {
   readFile,
   mkdtemp,
   rm,
+  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,8 +21,9 @@ const scripts = join(
   import.meta.dirname,
   "..",
   "skills",
-  "storybook",
+  "review",
   "scripts",
+  "storybook",
 );
 
 function runScript(
@@ -105,6 +107,40 @@ describe("storybook script injection paths", () => {
     }
   }, 20_000);
 
+  it("should ground a screenshot with the state's prompt from the bundled template", async () => {
+    const root = await mkdtemp(join(tmpdir(), "storybook-ground-"));
+    try {
+      const environment = await createStorybookCommandEnvironment(root);
+      const claude = join(root, "bin", "claude");
+      await writeFile(
+        claude,
+        `#!/bin/sh\nprintf '%s\\n' "$*" > "${join(root, "prompt.log")}"\nprintf 'ISSUES: none\\n'\n`,
+      );
+      await chmod(claude, 0o755);
+      const image = join(root, "default.png");
+      await writeFile(image, "");
+
+      const result = runScript(
+        "ground.sh",
+        ["--image", image, "--state", "default"],
+        environment,
+        root,
+      );
+      const prompt = await readFile(join(root, "prompt.log"), "utf8");
+
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        state: "default",
+        issues: [],
+        raw: "ISSUES: none",
+      });
+      expect(prompt).toContain(`Image: ${image}`);
+      expect(prompt.split(`Image: ${image}`)[0]?.trim()).not.toBe("");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("should degrade to an empty list when the shared story injection is unavailable", async () => {
     const root = await mkdtemp(join(tmpdir(), "storybook-missing-injection-"));
     try {
@@ -112,8 +148,9 @@ describe("storybook script injection paths", () => {
         root,
         "plugin",
         "skills",
-        "storybook",
+        "review",
         "scripts",
+        "storybook",
         "list-stories.sh",
       );
       await mkdir(join(copiedScript, ".."), { recursive: true });

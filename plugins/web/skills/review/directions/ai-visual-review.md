@@ -1,7 +1,7 @@
 # Phase 3 -- AI Visual Review (Detail)
 
 <purpose>
-Loaded by `SKILL.md` Step 3. Fills in AI verdicts for findings the CLI marked `needs_ai_review`, and resolves cross-origin expansion questions.
+Loaded by [the audit action](audit.md) step 4. Fills in AI verdicts for findings the CLI marked `needs_ai_review`, and resolves cross-origin expansion questions.
 
 **Step Configuration**:
 

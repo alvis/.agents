@@ -1,8 +1,8 @@
-# 🧭 Audit Skill Architecture
+# 🧭 Audit Action Architecture
 
 ## 🎯 Purpose
 
-`plugins/web/skills/audit` is a hybrid audit system:
+The `audit` action of `web:review` is a hybrid audit system:
 
 - A TypeScript CLI running on Bun owns crawl planning, browser control, interaction replay, deduplication, report shaping, and JSON emission.
 - Injected browser-side JavaScript owns the actual DOM/CSS/layout audits.
@@ -634,7 +634,7 @@ These are meant to be stable wire-contract objects, not mutable runtime accumula
 `buildFindingFromIssue()` maps JS issue objects into typed findings:
 
 - For AI routing, the current typed-finding adapter maps `critical` to `p0`, `high` to `p1`, and every remaining input to `p2`.
-- Canonical Markdown rendering reads the raw report severity and maps `critical|high|medium|low` to `P0|P1|P2|P3`; `info` remains advisory, as specified by `../templates/output.md`.
+- Canonical Markdown rendering reads the raw report severity and maps `critical|high|medium|low` to `P0|P1|P2|P3`; `info` remains advisory, as specified by `../templates/audit-output.md`.
 - evidence fields are normalized
 - recommendations are synthesized from issue payloads
 
@@ -735,7 +735,7 @@ Several parts of the type system or skill design exist ahead of the current impl
 - `copyCrop()` exists in `emit.ts`, but the current CLI path does not capture or copy crop assets.
 - `navigation-audit.js` is implemented but not wired into injection or aggregation.
 
-These are important because the skill-level narrative in [`SKILL.md`](../SKILL.md) describes a fuller human-review workflow than the current CLI code alone performs.
+These are important because the action narrative in [`audit.md`](../directions/audit.md) describes a fuller human-review workflow than the current CLI code alone performs.
 
 ## 🧠 Design Intent
 

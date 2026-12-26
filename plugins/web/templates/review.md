@@ -1,4 +1,4 @@
-# Canonical web-audit review template
+# Canonical web review template
 
 <report>
 

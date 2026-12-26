@@ -12,14 +12,14 @@ argument-hint: "[prompt, instruction, or reference image for style analysis]"
 <purpose>
 Set `WEB_IMAGINE_SKILL_DIR` to the absolute directory containing this loaded `SKILL.md` before invoking its script.
 
-Generate or edit images for the current project — website assets, game assets, UI mockups, product mockups, wireframes, logos, photorealistic images, infographics. Defaults to **Google Gemini** (`gemini-3.1-flash-image-preview`), with **OpenAI** (`gpt-image-1.5`) via `--provider openai` and **Recraft** (`recraftv4`) via `--provider recraft`. Prefer the bundled CLI for deterministic, reproducible runs. `design` owns web design decisions; `audit` owns visual audits.
+Generate or edit images for the current project — website assets, game assets, UI mockups, product mockups, wireframes, logos, photorealistic images, infographics. Defaults to **Google Gemini** (`gemini-3.1-flash-image-preview`), with **OpenAI** (`gpt-image-1.5`) via `--provider openai` and **Recraft** (`recraftv4`) via `--provider recraft`. Prefer the bundled CLI for deterministic, reproducible runs. `design` owns web design decisions; `review` owns visual audits.
 </purpose>
 
 ## Boundaries
 
 <boundaries>
 - Use for: generating new images (concept art, product shots, covers, website heroes); editing existing images (inpainting, masked edits, lighting or weather transformations, background replacement, object removal, compositing, transparent background); style-guided generation or editing from a reference image (`--reference`); batch runs; crafting or refining a structured image prompt without producing an image; analyzing or extracting a reusable visual style from a reference image.
-- Do not use for: web design direction or page layout decisions (`design`) and visual quality audits (`audit`).
+- Do not use for: web design direction or page layout decisions (`design`) and visual quality audits (`review`).
 
 <IMPORTANT>
 Never modify `scripts/image-gen.ts` or files under `scripts/providers/`. If something is missing, ask the user before doing anything else. Never ask the user to paste an API key in chat — ask them to set it locally and confirm when ready.
