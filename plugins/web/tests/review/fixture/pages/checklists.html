@@ -1,0 +1,18 @@
+<div class="shell doc">
+  <nav class="breadcrumbs" aria-label="Breadcrumb">
+    <ol>
+      <li><a href="/docs">Docs</a></li>
+      <li><span aria-current="page">Writing checklists</span></li>
+    </ol>
+  </nav>
+  <h1 class="doc-title">Writing checklists</h1>
+  <p class="lede">Cairnfile reads a Markdown task list. A line that starts with <code>- [ ]</code> is an open item; <code>- [x]</code> is done. Everything else is ignored, so headings and notes can sit between items.</p>
+  <pre class="output"><samp>## Before tagging
+- [x] Changelog updated
+- [ ] Version bumped
+
+Ask Dana before bumping a major version.
+- [ ] Tag pushed</samp></pre>
+  <p>That list has two open items. Items may start with <code>-</code>, <code>*</code> or <code>+</code>, and nested items count the same as top-level ones. Numbered items are not read.</p>
+  <p>Next: <a href="/docs/config">tell Cairnfile where the list lives</a>.</p>
+</div>
