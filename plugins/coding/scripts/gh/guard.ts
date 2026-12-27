@@ -29,7 +29,7 @@ export type CommandForm = "both" | "gh" | "drop-in";
 export type Harness = "claude" | "codex" | "grok";
 
 // shell keywords and launchers that run the command after them, so a gh command behind one still runs
-const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
+export const LAUNCHERS = ["do", "then", "else", "elif", "time", "xargs", "nohup", "exec", "sudo", "doas", "env", "command", "builtin", "nice", "timeout", "rtk", "proxy", "!", "{"];
 // a leading shell assignment such as `FOO=1`, which still leaves the command at the command position
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 // text the shell expands after a guard has read the command, so a word holding it names nothing the guard can check

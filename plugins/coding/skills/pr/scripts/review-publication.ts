@@ -16,16 +16,21 @@ import {
 } from "../../../scripts/gh/checks.ts";
 import { detectRoute } from "../../../scripts/gh/detect.ts";
 import {
+  ASSIGNMENT,
+  asksForHelp,
   hookEnvelope,
   hookHarness,
+  LAUNCHERS,
   parseShellWords,
-  splitShellSegments,
+  SHELL_COMMAND_FLAG,
   unwrapCommand,
 } from "../../../scripts/gh/guard.ts";
 import { REVIEW_LANGUAGE_PATTERN } from "../../../scripts/gh/review-language.ts";
+import { readShellScript, UNKNOWN } from "../../../scripts/gh/shell.ts";
 import { listReviewThreads, threadResolutionRequest } from "../../../scripts/gh/threads.ts";
 
-import type { GuardDecision, ShellSegment } from "../../../scripts/gh/guard.ts";
+import type { GuardDecision } from "../../../scripts/gh/guard.ts";
+import type { ResolvedWord, ShellCommand, ShellScript } from "../../../scripts/gh/shell.ts";
 
 type JsonObject = Record<string, unknown>;
 type PublicationKind =
@@ -353,8 +358,8 @@ const STATUS_TEXT: Readonly<Record<StatusAssessment["status"], string>> = {
 // a shell variable once quotes are removed: `$NAME`, `${NAME}`, or a
 // single-level `${NAME…}` parameter form
 const SHELL_VARIABLE = String.raw`\$(?:\w+|\{[^}]*\})`;
-// an id slot holds the digits or a shell variable that expands to them
-const PROTECTED_ID = String.raw`(?:\d+|${SHELL_VARIABLE})`;
+// an id slot holds the digits, or shell variables that expand to them or to the rest of them
+const PROTECTED_ID = String.raw`(?:\d+|\d*(?:${SHELL_VARIABLE})+)`;
 // the {owner}/{repo} slot holds two segments or one shell variable standing for
 // both, such as `$GITHUB_REPOSITORY`
 const PROTECTED_REPOSITORY = String.raw`(?:[^/]+/[^/]+|${SHELL_VARIABLE})`;
@@ -363,6 +368,20 @@ const PROTECTED_REST_PATTERN = new RegExp(
     .replace("REPOSITORY", PROTECTED_REPOSITORY)
     .replaceAll("ID", PROTECTED_ID),
 );
+// a route that becomes a protected one when each unknown segment takes the
+// right value, such as `repos/o/r/pulls/1/$KIND`
+const POSSIBLE_REST_PATTERN = new RegExp(
+  String.raw`^(?:repos/REPOSITORY|repositories/ID)/(?:pulls|ANY)/(?:ID/(?:(?:comments|ANY)(?:/ID/(?:replies|ANY))?|(?:reviews|ANY)(?:/ID(?:/(?:events|dismissals|ANY))?)?|ccr/comments/ID/(?:(?:un)?resolve|ANY))|(?:comments|reviews|ANY)/ID)(?:\?.*)?$`
+    .replace("REPOSITORY", PROTECTED_REPOSITORY)
+    .replaceAll("ID", PROTECTED_ID)
+    .replaceAll("ANY", String.raw`[^/?]*${SHELL_VARIABLE}[^/?]*`),
+);
+// a character no route holds, left where the reader took a value for another one than the shell does
+const UNREADABLE_PATH_PATTERN = /[^\w./:{}$@~-]/;
+/** the path segments that name a review, a review comment or an action on one */
+const REVIEW_RESOURCES = new Set(["comments", "reviews", "replies", "events", "dismissals", "ccr", "resolve", "unresolve"]);
+// a path the server resolves to another one than it spells
+const IRREGULAR_PATH_PATTERN = /\/\.{0,2}\/|%[\da-f]{2}/i;
 // issue comments (addComment, updateIssueComment, deleteIssueComment) are
 // deliberately unguarded so issue triage can publish; a pull-request target is
 // accepted and writes its conversation comments (see review-publishing.md,
@@ -372,6 +391,19 @@ const PROTECTED_GRAPHQL_PATTERN =
 // each word named gh is classified as a possible gh invocation, and each may
 // scan the rest of the command; a command with more is refused, not classified
 const MAX_GH_CANDIDATES = 8;
+const UNCLASSIFIABLE_WRITE =
+  "the command shows a GitHub write but could not be classified safely";
+// text that writes when a gh call takes it as its unknown arguments
+const WRITE_ARGUMENT_PATTERN =
+  /\bpr\s+(?:comment|review)\b|\bmutation\b|\b(?:POST|PATCH|PUT|DELETE)\b|-[fF][\s="']*\w+=|--(?:(?:raw-)?field|input|body(?:-file)?|approve|request-changes)\b/;
+// text that sends a request body or names a writing method in a shell call,
+// a client library or an argument list
+const WRITE_REQUEST_PATTERN =
+  /\b(?:POST|PATCH|PUT|DELETE)\b|(?:^| )(?:-X|--method|--request)[ =]*(?!GET\b)\S|\bmethod[ =:]+(?:post|patch|put|delete)\b|\.(?:post|patch|put|delete)\(|(?:^| )-[fF] ?(?:[rbfuRBFU]{1,2} )?\w+=|(?:^| )--(?:raw-field|field|input)\b|\bRequest\([^)]{0,200}\bdata\b/;
+const TRANSFER_BODY_PATTERN = / (?:-d|-F|--(?:data|json|form|post|body))/;
+// a protected route, or one whose last part a template fills in
+const REVIEW_ROUTE_PATTERN =
+  /\bpulls\/(?:comments|reviews)\b|\bpulls\/.{1,60}?\/(?:comments|reviews|ccr)\b|\bpulls\/[^ /]+\/[^ /]*[${%]/;
 
 const modulePath = fileURLToPath(import.meta.url);
 const defaultPluginRoot = resolve(dirname(modulePath), "../../..");
@@ -501,53 +533,29 @@ export function classifyReviewPublicationCommand(
   const expectedScript = normalize(
     resolve(pluginRoot, "skills/pr/scripts/review-publication.ts"),
   );
-  if (
-    /\$\(|`|[<>]\(/.test(command) &&
-    looksLikeReviewWrite(command)
-  ) {
-    return {
-      decision: "deny",
-      reason:
-        "Review publication blocked: shell substitution is not a supported GitHub write route.",
-    };
-  }
-  let words: readonly string[];
+  const isSuspect = looksLikeReviewWrite(command);
+  let words: readonly string[] | null;
   try {
     words = unwrapCommand(parseShellWords(command));
   } catch {
-    if (!looksLikeReviewWrite(command))
-      return { decision: "ignore", reason: "unrelated command" };
-    const compoundWrite = classifyCompoundCommand(command);
-    return compoundWrite === null
-      ? { decision: "ignore", reason: "unrelated command" }
-      : {
-          decision: "deny",
-          reason: `Review publication blocked: ${compoundWrite}.`,
-        };
+    words = null;
   }
-  if (looksLikeReviewWrite(command)) {
-    try {
-      splitShellSegments(command);
-    } catch {
-      return {
-        decision: "deny",
-        reason:
-          "Review publication blocked: the supported GitHub write command could not be classified safely.",
-      };
-    }
-  }
-  if (isCanonicalPublisher(words, expectedScript)) {
-    return {
-      decision: "allow",
-      reason:
-        "Review publication is delegated to the revision-bound canonical publisher.",
-    };
-  }
-  const protectedWrite = classifyProtectedGitHubWrite(words);
+  // a compound command is read only when its text names a review route
+  const protectedWrite =
+    isSuspect || words?.some((word) => isGh(word) || basename(word) === PR_COMMENT_SCRIPT)
+      ? classifyShellText(command, isSuspect)
+      : null;
   if (protectedWrite !== null) {
     return {
       decision: "deny",
       reason: `Review publication blocked before GitHub write: ${protectedWrite}. Use coding:pr's canonical review-publication approval and publisher.`,
+    };
+  }
+  if (words !== null && isCanonicalPublisher(words, expectedScript)) {
+    return {
+      decision: "allow",
+      reason:
+        "Review publication is delegated to the revision-bound canonical publisher.",
     };
   }
   return { decision: "ignore", reason: "unrelated command" };
@@ -2731,14 +2739,65 @@ function assertSameTarget(
   }
 }
 
-function classifyProtectedGitHubWrite(words: readonly string[]): string | null {
+/**
+ * classifies every command a shell text runs, resolving the values it assigns
+ * @param text shell text, whole or nested in another command
+ * @param isSuspect whether the whole command names a review route, so an unknown part may be a review write
+ * @returns the denial reason, or null when nothing in it shows a protected write
+ */
+function classifyShellText(text: string, isSuspect: boolean): string | null {
+  let script: ShellScript;
+  try {
+    script = readShellScript(text);
+  } catch {
+    return isSuspect && (WRITE_ARGUMENT_PATTERN.test(text) || mentionsReviewWrite(text)) ? UNCLASSIFIABLE_WRITE : null;
+  }
+  let isMentioned = false;
+  for (const command of script.commands) {
+    for (const resolved of script.resolve(command.words)) {
+      const words = fillPlaceholders(resolved);
+      const texts = words.map((word) => word.text);
+      const nested = nestedShellText(texts);
+      const denial =
+        classifyProtectedGitHubWrite(words, text, isSuspect) ??
+        (nested === null ? null : classifyShellText(nested, isSuspect));
+      if (denial !== null) return denial;
+      isMentioned ||= nested === null && !isGhCall(texts) && mentionsReviewWrite(texts.join(" "));
+    }
+    if (command.input === null) continue;
+    for (const [input] of script.resolve([command.input])) {
+      if (!feedsShell(command, input!.text)) {
+        isMentioned ||= mentionsReviewWrite(input!.text);
+        continue;
+      }
+      const denial = classifyShellText(input!.text, isSuspect);
+      if (denial !== null) return denial;
+    }
+  }
+
+  return isSuspect && isMentioned ? classifyMentionedWrite(script) : null;
+}
+
+/**
+ * classifies one simple command, whose words may hold values known only at run time
+ * @param words the command's words
+ * @param text the shell text it stands in
+ * @param isSuspect whether the whole command names a review route
+ * @returns the denial reason, or null when these words make no protected write
+ */
+function classifyProtectedGitHubWrite(
+  words: readonly ResolvedWord[],
+  text: string,
+  isSuspect: boolean,
+): string | null {
   // gh-pr-comment.ts posts plain comments and refuses verdict language itself;
   // an inline verdict is refused here too, before the command runs. The
   // drop-in check only adds that denial: the gh check below always runs, so
   // a word that merely names the drop-in never exempts a gh write
-  const prComment = findPrCommentScript(words);
+  const texts = words.map((word) => word.text);
+  const prComment = findPrCommentScript(texts);
   if (prComment !== -1) {
-    const bodies = words.slice(prComment + 1).flatMap((word, index, rest) => {
+    const bodies = texts.slice(prComment + 1).flatMap((word, index, rest) => {
       const inline = /^(?:--body|-b)=(.*)$/su.exec(word);
       if (inline) return [inline[1]!];
       return word === "--body" || word === "-b" ? [rest[index + 1] ?? ""] : [];
@@ -2752,13 +2811,22 @@ function classifyProtectedGitHubWrite(words: readonly string[]): string | null {
   // must never mask a denial from a later one. Each candidate may scan to the
   // end of the command, so past a small count the command is refused instead
   // of classified, keeping the work linear in its length
+  const program = programIndex(texts);
   const candidates = words.flatMap((word, index) =>
-    basename(word).toLowerCase() === "gh" ? [index] : [],
+    isGh(word.text) || (isSuspect && index === program && word.hasUnknown) ? [index] : [],
   );
   if (candidates.length > MAX_GH_CANDIDATES)
     return "too many words named gh to classify a potential review write safely";
   for (const index of candidates) {
-    const denial = classifyGhInvocation(words, index + 1);
+    // without a placeholder, xargs appends what it reads to the arguments shown
+    const launchers = texts.slice(0, index);
+    const isExtended = launchers.some((word) => basename(word) === "xargs") && !launchers.some((word) => /^-[IiJ]/.test(word));
+    const denial = classifyGhInvocation(
+      isExtended ? [...words, { text: UNKNOWN, hasUnknown: true, isOpen: true }] : words,
+      index + 1,
+      isSuspect && WRITE_ARGUMENT_PATTERN.test(text),
+      isSuspect,
+    );
     if (denial !== null) return denial;
   }
   return null;
@@ -2768,15 +2836,19 @@ function classifyProtectedGitHubWrite(words: readonly string[]): string | null {
  * classifies one gh invocation for a protected review write
  * @param words words of one simple command
  * @param start index of the first word after the word named gh
+ * @param showsWrite whether the text around it holds arguments that would write
+ * @param isSuspect whether the whole command names a review route
  * @returns the denial reason, or null when these words make no protected write
  */
 function classifyGhInvocation(
-  words: readonly string[],
+  words: readonly ResolvedWord[],
   start: number,
+  showsWrite: boolean,
+  isSuspect: boolean,
 ): string | null {
   let position = start;
-  while (words[position]?.startsWith("-")) {
-    const option = words[position++]!;
+  while (words[position]?.text.startsWith("-")) {
+    const option = words[position++]!.text;
     if (["-R", "--repo", "--hostname"].includes(option)) {
       if (words[position++] === undefined)
         return "incomplete gh global option on a potential review write";
@@ -2791,69 +2863,81 @@ function classifyGhInvocation(
     }
     return "unsupported gh global option on a potential review write";
   }
-  if (
-    words[position] === "pr" &&
-    ["comment", "review"].includes(words[position + 1] ?? "")
-  ) {
-    return `raw gh pr ${words[position + 1]} bypasses the approved payload`;
+  const group = words[position];
+  if (group?.hasUnknown) return showsWrite ? UNCLASSIFIABLE_WRITE : null;
+  if (group?.text === "pr") {
+    const subcommand = words[position + 1];
+    if (subcommand?.hasUnknown) return isSuspect ? UNCLASSIFIABLE_WRITE : null;
+
+    return ["comment", "review"].includes(subcommand?.text ?? "") &&
+      !asksForHelp(words.slice(position + 2).map((word) => word.text))
+      ? `raw gh pr ${subcommand!.text} bypasses the approved payload`
+      : null;
   }
-  if (words[position] !== "api") return null;
+  if (group?.text !== "api") return null;
   const parsed = parseApiArguments(words, position + 1);
-  const endpoint = parsed.endpoint;
+  const { endpoint } = parsed;
+  const isGraphQl = endpoint?.text === "graphql" || endpoint?.text.startsWith("graphql?") === true;
+  const isProtected = endpoint !== undefined && PROTECTED_REST_PATTERN.test(endpoint.text);
   if (parsed.ambiguous) {
-    return endpoint === "graphql" ||
-      (endpoint !== undefined && PROTECTED_REST_PATTERN.test(endpoint)) ||
-      parsed.hasPayload ||
-      parsed.method !== "GET"
+    return isGraphQl || isProtected || parsed.hasPayload || parsed.method !== "GET"
       ? "ambiguous gh api command cannot be classified safely"
       : null;
   }
-  if (endpoint === "graphql" || endpoint?.startsWith("graphql?") === true) {
-    return classifyGraphQlWrite(parsed);
-  }
-  if (endpoint === undefined || !PROTECTED_REST_PATTERN.test(endpoint))
-    return null;
-  return parsed.method === "GET"
-    ? null
-    : `raw gh api ${parsed.method} targets a protected PR review/comment endpoint`;
+  const path = endpoint?.text.split("?", 1)[0] ?? "";
+  const isPossible =
+    isSuspect &&
+    (endpoint === undefined ||
+      endpoint.text === UNKNOWN ||
+      IRREGULAR_PATH_PATTERN.test(path) ||
+      UNREADABLE_PATH_PATTERN.test(path) ||
+      namesReviewResource(path) ||
+      (endpoint.hasUnknown && POSSIBLE_REST_PATTERN.test(endpoint.text)));
+  if (parsed.isOpen && showsWrite && (isGraphQl || isProtected || isPossible)) return UNCLASSIFIABLE_WRITE;
+  if (isGraphQl) return classifyGraphQlWrite(parsed, isSuspect);
+  if (parsed.method === "GET") return null;
+  if (isProtected)
+    return `raw gh api ${parsed.method} targets a protected PR review/comment endpoint`;
+
+  return isPossible ? UNCLASSIFIABLE_WRITE : null;
+}
+
+/** whether a path below `pulls`, or one whose start is unknown, names or may name a review resource outside an issue */
+function namesReviewResource(path: string): boolean {
+  const segments = path.split("/");
+  const isStartUnknown = path.startsWith("$");
+  const start = isStartUnknown ? 0 : segments.indexOf("pulls");
+  if (start === -1 || segments.includes("issues")) return false;
+
+  return (isStartUnknown && segments.at(-1) === UNKNOWN) || segments.slice(start + 1).some((segment) => REVIEW_RESOURCES.has(segment));
 }
 
 /**
  * locates the gh-pr-comment.ts drop-in when it is the command being run
- * @param words unwrapped words of one simple command
+ * @param words words of one simple command
  * @returns the script's index when it runs directly or as the script `bun` or `bun run` runs, otherwise -1
  */
 function findPrCommentScript(words: readonly string[]): number {
-  // leading `NAME=value` assignments and redirections (`>file`, `2> file`,
-  // `&>file`, `<file`) precede the command word without being it
-  let commandIndex = 0;
-  for (;;) {
-    const word = words[commandIndex] ?? "";
-    if (/^[A-Za-z_]\w*=/.test(word)) {
-      commandIndex += 1;
-      continue;
-    }
-    const redirection = /^(?:\d*|&)(?:<>|<&|>&|>>|>\||<|>)/.exec(word);
-    if (redirection === null) break;
-    commandIndex += word === redirection[0] ? 2 : 1;
-  }
+  const commandIndex = programIndex(words);
   const command = words[commandIndex] ?? "";
   const scriptIndex =
     basename(command) === "bun"
       ? commandIndex + (words[commandIndex + 1] === "run" ? 2 : 1)
       : commandIndex;
-  return basename(words[scriptIndex] ?? "") === "gh-pr-comment.ts"
+  return basename(words[scriptIndex] ?? "") === PR_COMMENT_SCRIPT
     ? scriptIndex
     : -1;
 }
 
 interface ParsedApiArguments {
   readonly ambiguous: boolean;
-  readonly endpoint: string | undefined;
+  readonly endpoint: ResolvedWord | undefined;
   readonly hasInput: boolean;
   readonly hasPayload: boolean;
+  /** whether an unknown word may add flags or fields to those parsed */
+  readonly isOpen: boolean;
   readonly method: string;
-  readonly queryValues: readonly string[];
+  readonly queryValues: readonly ResolvedWord[];
 }
 
 /**
@@ -2863,7 +2947,7 @@ interface ParsedApiArguments {
  * @returns the endpoint, method, payload, and whether the call is ambiguous
  */
 function parseApiArguments(
-  arguments_: readonly string[],
+  arguments_: readonly ResolvedWord[],
   start: number,
 ): ParsedApiArguments {
   const valueOptions: Readonly<Record<string, string>> = {
@@ -2887,18 +2971,19 @@ function parseApiArguments(
     q: "jq",
     t: "template",
   };
-  let endpoint: string | undefined;
+  let endpoint: ResolvedWord | undefined;
   let ambiguous = false;
+  let isOpen = false;
   let hasInput = false;
   let hasPayload = false;
   let afterOptions = false;
   const methods: string[] = [];
-  const queryValues: string[] = [];
-  const acceptValue = (kind: string, value: string): void => {
+  const queryValues: ResolvedWord[] = [];
+  const acceptValue = (kind: string, value: string, hasUnknown: boolean): void => {
     if (kind === "method") methods.push(value.toUpperCase());
     if (kind === "field") {
       hasPayload = true;
-      queryValues.push(value);
+      queryValues.push({ text: value, hasUnknown, isOpen: false });
     }
     if (kind === "input") {
       hasInput = true;
@@ -2906,7 +2991,12 @@ function parseApiArguments(
     }
   };
   for (let index = start; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
+    const word = arguments_[index]!;
+    const argument = word.text;
+    if (word.isOpen && argument === UNKNOWN) {
+      isOpen = true;
+      continue;
+    }
     if (argument === "--" && !afterOptions) {
       afterOptions = true;
       continue;
@@ -2917,9 +3007,9 @@ function parseApiArguments(
       const kind = valueOptions[option];
       if (kind !== undefined) {
         const value =
-          equal === -1 ? arguments_[++index] : argument.slice(equal + 1);
+          equal === -1 ? arguments_[++index]?.text : argument.slice(equal + 1);
         if (value === undefined) ambiguous = true;
-        else acceptValue(kind, value);
+        else acceptValue(kind, value, arguments_[index]!.hasUnknown);
       } else if (
         ![
           "--allow-escape-sequences",
@@ -2948,12 +3038,12 @@ function parseApiArguments(
         const attached = cluster.slice(position + 1);
         const value =
           attached === ""
-            ? arguments_[++index]
+            ? arguments_[++index]?.text
             : attached.startsWith("=")
               ? attached.slice(1)
               : attached;
         if (value === undefined) ambiguous = true;
-        else acceptValue(kind, value);
+        else acceptValue(kind, value, arguments_[index]!.hasUnknown);
         break;
       }
       continue;
@@ -2962,10 +3052,13 @@ function parseApiArguments(
       ambiguous = true;
       continue;
     }
-    endpoint = argument
-      .replace(/^https?:\/\/[^/]+\//i, "")
-      .replace(/^\//, "")
-      .replace(/^api\/(?:v3\/)?/, "");
+    endpoint = {
+      ...word,
+      text: argument
+        .replace(/^https?:\/\/[^/]+\//i, "")
+        .replace(/^\//, "")
+        .replace(/^api\/(?:v3\/)?/, ""),
+    };
   }
   if (methods.length > 1) ambiguous = true;
   return {
@@ -2973,26 +3066,30 @@ function parseApiArguments(
     endpoint,
     hasInput,
     hasPayload,
+    isOpen,
     method: methods[0] ?? (hasPayload ? "POST" : "GET"),
     queryValues,
   };
 }
 
-function classifyGraphQlWrite(parsed: ParsedApiArguments): string | null {
+function classifyGraphQlWrite(parsed: ParsedApiArguments, isSuspect: boolean): string | null {
   if (parsed.hasInput) {
     return "file/stdin GraphQL input is an ambiguous mutable review-write route";
   }
-  const query = parsed.queryValues
-    .filter((value) => value.startsWith("query="))
-    .map((value) => value.slice("query=".length))
-    .join("\n");
-  if (parsed.queryValues.some((value) => /^query=@/.test(value))) {
+  const queries = parsed.queryValues.filter((value) => value.text.startsWith("query="));
+  if (queries.some((value) => value.text.startsWith("query=@"))) {
     return "file-backed GraphQL query is an ambiguous mutable review-write route";
   }
-  if (/\bmutation\b/.test(query) && PROTECTED_GRAPHQL_PATTERN.test(query)) {
+  const query = queries.map((value) => value.text.slice("query=".length)).join("\n");
+  const isMutation = /\bmutation\b/.test(query);
+  if (isMutation && PROTECTED_GRAPHQL_PATTERN.test(query)) {
     return "raw gh api GraphQL mutation changes PR review/comment state";
   }
-  return null;
+  // only the query's own text proves a read, so an unknown one stays refused
+  const isRead = !isMutation && /^\s*(?:query\b|fragment\b|\{)/.test(query);
+  return isSuspect && !isRead && queries.some((value) => value.hasUnknown)
+    ? UNCLASSIFIABLE_WRITE
+    : null;
 }
 
 function isCanonicalPublisher(
@@ -3020,6 +3117,15 @@ function isCanonicalPublisher(
   );
 }
 
+/** shells that run the text they are given */
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+
+/** commands that run another command once for each item, put in place of a placeholder */
+const PLACEHOLDER_COMMANDS = new Set(["xargs", "find", "parallel"]);
+
+/** the drop-in that posts a plain pull-request comment */
+const PR_COMMENT_SCRIPT = "gh-pr-comment.ts";
+
 /** commands that only search text, so write-shaped text in their arguments is a pattern, not a call */
 const TEXT_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rg"]);
 
@@ -3027,47 +3133,119 @@ const TEXT_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rg"]);
 const TEXT_FILTERS = new Set(["head", "tail", "wc", "uniq", "cut", "tr", "nl", "cat"]);
 
 /** commands that run nothing and read no command text, safe beside a search */
-const INERT_COMMANDS = new Set(["cd", "ls", "pwd"]);
+const INERT_COMMANDS = new Set(["cd", "ls", "pwd", "echo", "printf"]);
+
+/** version-control subcommands that record, search or send text, each with the flags that would run it or write it to a file */
+const TEXT_RECORDERS: Readonly<Record<string, { subcommands: ReadonlySet<string>; runner: RegExp }>> = {
+  git: {
+    subcommands: new Set(["add", "commit", "diff", "grep", "log", "push", "show", "status", "tag"]),
+    runner: /^(?:-[A-Za-z]*O|--(?:op|out|ex|rec))/,
+  },
+  jj: {
+    subcommands: new Set(["commit", "desc", "describe", "diff", "git", "log", "new", "show", "split", "squash", "st", "status"]),
+    runner: /^--(?:conf|tool)/,
+  },
+};
+
+/** a sed script that only prints the lines it selects */
+const PRINTING_SED_SCRIPT = /^(?:[\d$]+(?:,[\d$]+)?|\/[^/]*\/(?:,\/[^/]*\/)?)p$/;
 
 /**
- * classifies a compound command whose text looks like a review write, segment by segment,
- * so a text search for write-shaped words beside other commands is not mistaken for a write;
- * every segment must be a bare text search, a text filter or an inert command, because any
- * other segment could assemble the write from variables, loops or positional parameters
- * @param command exact command string supplied to the shell tool
- * @returns the denial reason, or null when no segment can reach a review write
+ * classifies a script in which only data, such as a search pattern or a string,
+ * spells a review write; every command must be a text search, a text filter, an
+ * inert command, a version-control command that keeps text, or a gh call already
+ * found to write nothing, because any other could run that text
+ * @param script the script, none of whose commands makes the write itself
+ * @returns the denial reason, or null when no command can run the text
  */
-function classifyCompoundCommand(command: string): string | null {
-  const unclassifiable = "the supported GitHub write command could not be classified safely";
-  let segments: readonly ShellSegment[];
-  try {
-    segments = splitShellSegments(command);
-  } catch {
-    return unclassifiable;
-  }
-  for (const segment of segments) {
-    let words: readonly string[];
-    let unwrapped: readonly string[];
-    try {
-      words = parseShellWords(segment.text);
-      unwrapped = unwrapCommand(words);
-    } catch {
-      return unclassifiable;
-    }
-    if (words.length === 0) continue;
-    const protectedWrite = classifyProtectedGitHubWrite(unwrapped);
-    if (protectedWrite !== null) return `${protectedWrite}; use coding:pr's canonical review-publication approval and publisher`;
-    if (segment.redirectsOutput) return "an output redirection could carry the review write to a file";
-    const program = words[0]!;
+function classifyMentionedWrite(script: ShellScript): string | null {
+  for (const command of script.commands) {
+    if (command.outputs.length > 0) return "an output redirection could carry the review write to a file";
+    const texts = script.resolve(command.words)[0]!.map((word) => word.text);
+    // `xargs` adds arguments that are not shown, so it is no mere prefix
+    const words = texts.slice(texts.findIndex((word) => word === "xargs" || !LAUNCHERS.includes(word)));
+    const program = words[0];
+    if (program === undefined || isGhCall(words) || TEXT_FILTERS.has(program)) continue;
     if (TEXT_SEARCHERS.has(program)) {
       if (words.some((word) => word.startsWith("--pre"))) return `${program} --pre could run the review write`;
       continue;
     }
-    if (TEXT_FILTERS.has(program)) continue;
-    if (INERT_COMMANDS.has(program) && !segment.piped) continue;
-    return unclassifiable;
+    if (INERT_COMMANDS.has(program) && !command.isPiped) continue;
+    if (keepsText(words)) continue;
+    return UNCLASSIFIABLE_WRITE;
   }
   return null;
+}
+
+/** whether a version-control or sed command only records, searches or prints the text it is given */
+function keepsText(words: readonly string[]): boolean {
+  const [program, ...rest] = words;
+  if (program === "sed") return rest[0] === "-n" && PRINTING_SED_SCRIPT.test(rest[1] ?? "") && !rest.slice(2).some((word) => word.startsWith("-"));
+  const recorder = Object.hasOwn(TEXT_RECORDERS, program!) ? TEXT_RECORDERS[program!]! : null;
+  const subcommand = rest.find((word, index) => word !== "--no-pager" && !["-C", "-R"].includes(word) && !["-C", "-R"].includes(rest[index - 1]!)) ?? "";
+
+  return recorder !== null && recorder.subcommands.has(subcommand) && !rest.some((word) => recorder.runner.test(word));
+}
+
+/**
+ * reports whether text spells a protected write, as a shell line, an argument
+ * list or a request of a client library
+ * @param text the text of a string, a file or a non-gh command
+ * @returns whether running it could write
+ */
+function mentionsReviewWrite(text: string): boolean {
+  const spelled = text.replace(/[\s"'`,\\[\]]+/g, " ");
+
+  return (
+    /(?:\b|-\w*O)[Gg][Hh]\b.{0,60}?\bpr (?:comment|review)\b/.test(spelled) ||
+    (/\bmutation\b/.test(spelled) && PROTECTED_GRAPHQL_PATTERN.test(spelled)) ||
+    (REVIEW_ROUTE_PATTERN.test(spelled) &&
+      (WRITE_REQUEST_PATTERN.test(spelled) || (/\b(?:curl|wget)\b/.test(spelled) && TRANSFER_BODY_PATTERN.test(spelled))))
+  );
+}
+
+/** marks the placeholder that `xargs`, `find` or `parallel` replaces with each item it reads */
+function fillPlaceholders(words: readonly ResolvedWord[]): readonly ResolvedWord[] {
+  if (!words.some(({ text }) => PLACEHOLDER_COMMANDS.has(basename(text)))) return words;
+  const flag = words.findIndex(({ text }) => /^-[IJ]/.test(text));
+  const placeholder = (flag === -1 ? "" : words[flag]!.text.slice(2) || words[flag + 1]?.text) || "{}";
+
+  return words.map((word) =>
+    word.text.includes(placeholder) ? { ...word, text: word.text.replaceAll(placeholder, UNKNOWN), hasUnknown: true } : word);
+}
+
+/** the text a command hands to a shell to run, or null when it hands none */
+function nestedShellText(words: readonly string[]): string | null {
+  if (words[programIndex(words)] === "eval") return words.slice(programIndex(words) + 1).join(" ");
+  const shell = words.findIndex((word) => SHELLS.has(basename(word)));
+  const flag = shell === -1 ? -1 : words.findIndex((word, index) => index > shell && SHELL_COMMAND_FLAG.test(word));
+
+  return flag === -1 ? null : (words[flag + 1] ?? null);
+}
+
+/** whether a command's heredoc is a shell script, by its reader, its target file or its first line */
+function feedsShell(command: ShellCommand, input: string): boolean {
+  return (
+    command.words.some((word) => SHELLS.has(basename(word.join("")))) ||
+    command.outputs.some((target) => /\.(?:ba|z)?sh$/.test(target.join(""))) ||
+    /^#!.*\b(?:ba|z)?sh\b/.test(input)
+  );
+}
+
+/** the index of the word a simple command runs, behind its assignments and launchers */
+function programIndex(words: readonly string[]): number {
+  return words.findIndex((word) => !ASSIGNMENT.test(word) && !LAUNCHERS.includes(basename(word)) && !/^[-\d]/.test(word));
+}
+
+/** whether a simple command runs gh itself and cannot run its own arguments, as an alias or an extension would */
+function isGhCall(words: readonly string[]): boolean {
+  const program = programIndex(words);
+
+  return isGh(words[program] ?? "") && !["alias", "extension", "codespace", "cs"].includes(words[program + 1] ?? "");
+}
+
+function isGh(word: string): boolean {
+  return basename(word).toLowerCase() === "gh";
 }
 
 function looksLikeReviewWrite(command: string): boolean {
