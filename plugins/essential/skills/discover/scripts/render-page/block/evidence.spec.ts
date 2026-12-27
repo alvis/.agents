@@ -114,7 +114,7 @@ describe("the provenance of a table row", () => {
     // the class, not the bare word: data-row-provenance on the <tr> carries
     // it too, so a looser pattern would count the row marker as a pill
     expect(drawn.match(/class="provenance row-provenance"/g)).toHaveLength(1);
-    expect(drawn).toContain('B<span class="provenance row-provenance"');
+    expect(drawn).toContain('B <span class="provenance row-provenance"');
   });
 
   it("should keep a verdict cell's assistive label alongside the pill", () => {

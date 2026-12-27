@@ -38,7 +38,7 @@ export function renderSources(sources: unknown, path: string): string {
       const cite = ref
         ? `<span class="source-id">[${escapeHtml(ref)}]</span>`
         : "";
-      const pill = level ? provenancePill({ level }, "source-standing") : "";
+      const pill = level ? ` ${provenancePill({ level })}` : "";
       return `<li class="source">${label}${cite}${pill}</li>`;
     })
     .join("");

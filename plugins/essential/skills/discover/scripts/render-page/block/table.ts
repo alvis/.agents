@@ -113,7 +113,9 @@ export function renderTable(
           `${path}.rows[${r}]: required ${columns.length} cells to match columns, received ${cells.length}`,
         );
       // the pill rides the last cell rather than a column of its own, so a
-      // row that makes a provenance claim stays as wide as one that does not
+      // row that makes a provenance claim stays as wide as one that does not. A
+      // space parts them rather than a margin, which would indent a pill that
+      // drops to a line of its own
       const last = cells.length - 1;
       return `<tr${provenance ? ` data-row-provenance="${provenance.level}"` : ""}>${cells
         .map((cell, c) => {
@@ -121,7 +123,7 @@ export function renderTable(
           requireObject<Cell>(cell, at);
           const pill =
             provenance && c === last
-              ? provenancePill(provenance, "row-provenance")
+              ? ` ${provenancePill(provenance, "row-provenance")}`
               : "";
           const text = `${renderInline(cell.text, `${at}.text`)}${pill}`;
           if (cell.verdict === undefined) return `<td>${text}</td>`;

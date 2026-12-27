@@ -13,7 +13,7 @@
  * choice without being restated.
  */
 export const CODE_CSS = `
-.code{--t-comment:var(--ui-faint); --t-punct:var(--ui-muted); --t-keyword:var(--ui-ink);
+.code{--t-comment:var(--ui-faint); --t-punct:var(--ui-muted); --t-keyword:var(--ui-tag-ideal-ink);
   --t-string:var(--ui-positive-ink); --t-number:var(--ui-amber-ink); --t-function:var(--ui-accent-ink);
   --t-name:var(--ui-ink); --t-tag:var(--ui-muted)}
 .code .t-comment,.code .t-prolog,.code .t-doctype,.code .t-cdata{color:var(--t-comment); font-style:italic}
@@ -30,13 +30,13 @@ export const CODE_CSS = `
 
 /* no radius on the run itself: a selection is drawn as one piece a line, and a
    rounded edge on every cut would notch the run wherever colour changed under
-   it. The underline is what makes the run read as picked rather than merely
-   shaded, which matters most where a marked line is already shaded */
-.code-pick{background:var(--ui-surface); box-shadow:inset 0 -2px 0 var(--ui-ink)}
-.code-pick-mark{margin-left:.1em; padding:0 .3em; border-radius:.7em; background:var(--ui-ink);
-  color:var(--ui-canvas); font:700 .8125rem/1.4 var(--font-body); vertical-align:.45em}
+   it. The run is underlined and never shaded, because a reader's own note is
+   both, in the same blue */
+.code-pick{box-shadow:inset 0 -2px 0 var(--ui-accent)}
+.code-pick-mark{margin-left:.1em; padding:0 .3em; border-radius:.7em; background:var(--ui-accent-ink);
+  color:var(--ui-accent-soft); font:700 .8125rem/1.4 var(--font-body); vertical-align:.45em}
 .code-notes{margin:0; padding-left:1.6rem; display:grid; gap:.4rem; font-size:.9rem; color:var(--ui-muted)}
-.code-notes li::marker{color:var(--ui-ink); font-weight:700}
+.code-notes li::marker{color:var(--ui-accent-ink); font-weight:700}
 .code-note-body{color:var(--ui-ink)}
 
 .code-path{margin:0 0 -.2rem; display:flex; align-items:baseline; justify-content:space-between; gap:.75rem}

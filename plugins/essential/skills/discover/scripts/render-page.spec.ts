@@ -527,7 +527,7 @@ describe("fn:renderPage", () => {
     );
 
     expect(html).toContain(
-      '<span class="tradeoffs" id="qo-c-0"><span class="tradeoff" data-tradeoff="pros"><span class="tradeoff-label">Get</span><span class="tradeoff-item">Cheap to reverse</span><span class="tradeoff-item">No new vendor</span></span><span class="tradeoff" data-tradeoff="cons"><span class="tradeoff-label">Pay</span><span class="tradeoff-item">Slower first release</span></span></span>',
+      '<span class="tradeoffs" id="qo-c-0"><span class="tradeoff" data-tradeoff="pros"><span class="tradeoff-label">Pros</span><span class="tradeoff-item">Cheap to reverse</span><span class="tradeoff-item">No new vendor</span></span><span class="tradeoff" data-tradeoff="cons"><span class="tradeoff-label">Cons</span><span class="tradeoff-item">Slower first release</span></span></span>',
     );
     // <label> admits phrasing content only, so a <ul> here is invalid HTML.
     // It would still parse as a child of the label rather than being moved,
@@ -595,7 +595,7 @@ describe("fn:renderPage", () => {
     // value and tags share one title row, the recommendation first among the
     // tags whatever order they were listed in; the rest follows it
     expect(second).toContain(
-      '<span class="choice-body"><span class="choice-head"><strong>second</strong><span class="tags" id="qo-c-1-tags"><span class="recommended">Recommended</span><span class="tag">Pragmatic</span></span></span><small id="qo-c-1-summary">Reversible.</small><span class="tradeoffs" id="qo-c-1">',
+      '<span class="choice-body"><span class="choice-head"><strong>second</strong><span class="tags" id="qo-c-1-tags"><span class="tag" data-tag="Recommended">Recommended</span><span class="tag" data-tag="Pragmatic">Pragmatic</span></span></span><small id="qo-c-1-summary">Reversible.</small><span class="tradeoffs" id="qo-c-1">',
     );
     // the radio is still named by its value alone and described by every
     // other word on the card, in reading order
@@ -604,7 +604,7 @@ describe("fn:renderPage", () => {
       "qo-c-1-summary qo-c-1 qo-c-1-tags",
     );
     expect(announcedDescription(html, second)).toBe(
-      "Reversible. Get Undo in a sprint Pay Adapter stays Recommended Pragmatic",
+      "Reversible. Pros Undo in a sprint Cons Adapter stays Recommended Pragmatic",
     );
     // a summary alone still earns both attributes, and the description reaches it
     expect(announcedName(first).join(" ")).toBe("first");
@@ -624,13 +624,13 @@ describe("fn:renderPage", () => {
       name: "trade-offs only",
       choice: { value: "v", pros: ["fast"] },
       describedBy: "qo-c-0",
-      description: "Get fast",
+      description: "Pros fast",
     },
     {
       name: "a summary and cons",
       choice: { value: "v", summary: "Short.", cons: ["slow"] },
       describedBy: "qo-c-0-summary qo-c-0",
-      description: "Short. Pay slow",
+      description: "Short. Cons slow",
     },
   ])(
     "should describe an option carrying $name by exactly what it has",
@@ -681,7 +681,7 @@ describe("fn:renderPage", () => {
 
       expect(targets).toHaveLength(3);
       for (const target of targets) expect(label).toContain(` id="${target}"`);
-      expect(announcedDescription(html, label)).toBe("Short. Get fast Ideal");
+      expect(announcedDescription(html, label)).toBe("Short. Pros fast Ideal");
     }
   });
 
@@ -1872,15 +1872,13 @@ describe("theming", () => {
     expect(html).toContain("--ui-canvas:#05040a");
   });
 
-  it("should set only the recommendation apart among a choice's tags", () => {
-    // colour on the page says where an answer stands, and the recommendation is
-    // the only tag an answer is measured against
-    const html = markupOf(render(choicePage({ value: "a", tags: [...CHOICE_TAGS] })));
+  it("should draw each choice tag in a colour of its own", () => {
+    const html = render(choicePage({ value: "a", tags: [...CHOICE_TAGS] }));
+    const words = [...markupOf(html).matchAll(/data-tag="(\w+)"/gu)].map(([, word]) => word);
+    const rules = words.map((word) => ruleFor(stylesheet(html), `.tag[data-tag="${word}"]`));
 
-    expect([...html.matchAll(/class="recommended">(\w+)</gu)].map(([, word]) => word)).toEqual([
-      "Recommended",
-    ]);
-    expect(html.match(/class="tag"/gu)).toHaveLength(CHOICE_TAGS.length - 1);
+    expect(new Set(words)).toEqual(new Set(CHOICE_TAGS));
+    expect(new Set(rules).size).toBe(CHOICE_TAGS.length);
   });
 
   it("should refuse a bad theme by its JSON path, like every other field", () => {

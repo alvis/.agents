@@ -17,7 +17,7 @@ export const DIAGRAM_CSS = `
 .dg-parts{display:grid; margin:.35rem 0 0; padding:0; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-raised); list-style:none}
 .dg-parts > li{padding:.75rem .9rem}
 .dg-parts > li + li{border-top:1px solid var(--ui-border)}
-.dg-parts > li.is-active{background:var(--ui-surface); box-shadow:inset 3px 0 var(--ui-ink)}
+.dg-parts > li.is-active{background:var(--ui-accent-soft); box-shadow:inset 3px 0 var(--ui-accent)}
 .dg-parts p{display:flex; flex-wrap:wrap; gap:.35rem .5rem; align-items:center; margin:0}
 .dg-parts .dg-part-note{display:block; color:var(--ui-muted); font-size:.875rem}
 .dg-part-role{color:var(--ui-faint); font-size:.8125rem}
@@ -32,30 +32,31 @@ export const DIAGRAM_CSS = `
 .dg-edge-label{font:.8125rem/1 var(--font-body); fill:var(--ui-muted); paint-order:stroke; stroke:var(--ui-raised); stroke-width:3px; stroke-linejoin:round}
 
 /* role reaches the reader as tag, then stroke pattern, then stroke weight, and
-   never as colour: on a board that asks something, colour in a diagram is a
-   question's state. The tag alone is injective. */
+   only then colour: blue does the work, green holds the record, amber does not
+   last. The tag alone is injective. */
 .dg-box{fill:var(--ui-canvas); stroke:var(--ui-border-strong); stroke-width:1.5}
 .dg-node-client .dg-box{stroke:var(--ui-faint); stroke-dasharray:5 4}
-.dg-node-edge .dg-box{stroke:var(--ui-ink); stroke-dasharray:5 4}
+.dg-node-edge .dg-box{stroke:var(--ui-accent); stroke-dasharray:5 4}
 .dg-node-domain .dg-box{stroke:var(--ui-border-strong)}
-.dg-node-engine .dg-box{stroke:var(--ui-ink); stroke-width:2.75}
-.dg-node-source .dg-box{stroke:var(--ui-ink); stroke-width:2}
-.dg-node-derived .dg-box{stroke:var(--ui-ink); stroke-width:1}
-.dg-node-ephemeral .dg-box{stroke:var(--ui-ink); stroke-dasharray:1.5 3.5}
-.dg-box-inner{fill:none; stroke:var(--ui-ink); stroke-width:1}
-/* emphasis sets the fill and nothing else, so the role's dash and weight are
-   still there under it. The fill is ink mixed into the canvas because the
-   surface token is within 1.1:1 of the canvas and reads as no fill at all; a
+.dg-node-engine .dg-box{stroke:var(--ui-accent); stroke-width:2.75}
+.dg-node-source .dg-box{stroke:var(--ui-positive); stroke-width:2}
+.dg-node-derived .dg-box{stroke:var(--ui-positive); stroke-width:1}
+.dg-node-ephemeral .dg-box{stroke:var(--ui-amber); stroke-dasharray:1.5 3.5}
+.dg-box-inner{fill:none; stroke:var(--ui-positive); stroke-width:1}
+/* emphasis sets fill and stroke colour and nothing else, so the role's dash and
+   weight, which carry the role without colour, are still there under it. The
+   fill is the accent mixed into the canvas because the soft accent token is
+   within 1.1:1 of the canvas in the light scheme and reads as no fill at all; a
    mix follows the scheme because both of its inputs do. The first declaration
    is what a browser without color-mix keeps */
-.dg-node.is-emphasis .dg-box{fill:var(--ui-surface); fill:color-mix(in srgb, var(--ui-ink) 14%, var(--ui-canvas)); stroke:var(--ui-ink)}
+.dg-node.is-emphasis .dg-box{fill:var(--ui-accent-soft); fill:color-mix(in srgb, var(--ui-accent) 22%, var(--ui-canvas)); stroke:var(--ui-accent-ink)}
 /* the tag is the one channel that carries the role without colour, and the
    faint ink it has elsewhere falls to about 3:1 on a tinted ground */
 .dg-node.is-emphasis .dg-tag{fill:var(--ui-muted)}
 /* lit inverts the colours, as a lit pin does, so a box that is lit never looks
    like a box that is emphasised: one is a filled ground, the other a dark one */
-.dg-node.is-active .dg-box{fill:var(--ui-ink); stroke:var(--ui-ink)}
-.dg-node.is-active .dg-label,.dg-node.is-active .dg-tag{fill:var(--ui-canvas)}
+.dg-node.is-active .dg-box{fill:var(--ui-accent-ink); stroke:var(--ui-accent-ink)}
+.dg-node.is-active .dg-label,.dg-node.is-active .dg-tag{fill:var(--ui-accent-soft)}
 /* the ring in the canvas colour keeps the badge apart from the box it sits on,
    lit or not */
 .dg-step rect{fill:var(--ui-ink); stroke:var(--ui-canvas); stroke-width:1.5}
@@ -65,23 +66,23 @@ export const DIAGRAM_CSS = `
 .dg-node:focus-visible .dg-box{stroke:var(--ui-focus); stroke-width:3; stroke-dasharray:none}
 
 .dg-edge{fill:none; stroke-width:1.9}
-.dg-edge-flow{stroke:var(--ui-muted)}
-.dg-edge-fanout{stroke:var(--ui-muted); stroke-dasharray:5 4}
-.dg-edge-derive{stroke:var(--ui-muted); stroke-dasharray:2 3}
+.dg-edge-flow{stroke:var(--ui-accent)}
+.dg-edge-fanout{stroke:var(--ui-amber); stroke-dasharray:5 4}
+.dg-edge-derive{stroke:var(--ui-positive); stroke-dasharray:2 3}
 /* last, so a long-range edge reads as long-range whatever it carries; its
    arrowhead still says which kind it is */
 .dg-edge-around{stroke-dasharray:9 5}
-.dg-head-flow{fill:var(--ui-muted)}
-.dg-head-fanout{fill:none; stroke:var(--ui-muted); stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
-.dg-head-derive{fill:var(--ui-muted)}
+.dg-head-flow{fill:var(--ui-accent)}
+.dg-head-fanout{fill:none; stroke:var(--ui-amber); stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+.dg-head-derive{fill:var(--ui-positive)}
 
 .diagram-legend{display:flex; flex-wrap:wrap; gap:.5rem 1.35rem; color:var(--ui-muted); font-size:.82rem}
 .dg-key{display:inline-flex; gap:.5rem; align-items:center}
 .dg-key-tag{color:var(--ui-ink); font-weight:600}
 .dg-key-line{width:1.5rem; border-top:2px solid}
-.dg-key-flow{color:var(--ui-muted)}
-.dg-key-fanout{color:var(--ui-muted); border-top-style:dashed}
-.dg-key-derive{color:var(--ui-muted); border-top-style:dotted}
+.dg-key-flow{color:var(--ui-accent)}
+.dg-key-fanout{color:var(--ui-amber); border-top-style:dashed}
+.dg-key-derive{color:var(--ui-positive); border-top-style:dotted}
 .dg-key-around{color:var(--ui-muted); border-top-style:dashed}
 
 /* a file tree is text, so it inherits the mono face and the reader's own size

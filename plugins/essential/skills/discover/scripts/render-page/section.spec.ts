@@ -155,7 +155,7 @@ describe("where a question's picture stands", () => {
     expect(asking(DRAWN)).toContain('<div class="ask-grid"><div>');
   });
 
-  it("should stand under them when it is panels, which compare side by side", () => {
+  it("should take a row of its own when it is panels, which compare side by side", () => {
     const panels = {
       type: "variants",
       items: ["B-tree", "LSM"].map((label) => ({ label, blocks: [DRAWN] })),

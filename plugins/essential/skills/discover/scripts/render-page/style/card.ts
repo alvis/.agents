@@ -2,7 +2,7 @@
 export const CARD_CSS = `
 /* shut, a question is one row of a list; open, it is the one raised surface on
    the page, so a reader always knows which question they are in */
-.ask{border-top:1px solid var(--ui-border); scroll-margin-top:1rem}
+.ask{container:ask/inline-size; border-top:1px solid var(--ui-border); scroll-margin-top:1rem}
 .ask + .ask{margin-top:-1.4rem}
 /* the label takes the room it needs and the state what is left, down to the
    8rem that still shows a couple of its words */
@@ -40,11 +40,21 @@ export const CARD_CSS = `
 .ask-case{max-width:74ch; margin:0; padding-top:.5rem; color:var(--ui-muted)}
 .ask-depends{margin:0; padding-top:.6rem; color:var(--ui-muted); font-size:.9rem}
 .ask-depends a{color:var(--ui-link); font-weight:600}
-/* 5 to 7: an option's text needs about 24rem to keep its lines near 45
-   characters, and a picture comparing three of them needs the rest */
-.ask-grid{display:grid; grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:1.25rem; align-items:start}
+/* in one column the picture leads, so the answers are read by someone who has
+   seen them compared; the reading flow has the keyboard and a screen reader
+   follow, where the browser knows it */
+.ask-grid{display:grid; grid-template-columns:minmax(0,1fr); align-items:start; reading-flow:grid-order}
 .ask-grid > *{min-width:0}
-.ask-grid.is-stacked{grid-template-columns:minmax(0,1fr); gap:0}
+.ask-picture{order:-1}
+/* 5 to 7: an option's text needs about 24rem to keep its lines near 45
+   characters, and a picture comparing three of them needs the rest. In a card
+   under 50rem, as beside the index on a small laptop, the option falls below 30
+   characters a line. 68rem: a page without an index gives its card that much
+   sooner, and waits so that every board changes over on a wide page only */
+@media (width > 68rem){@container ask (width >= 50rem){
+  .ask-grid:not(.is-stacked){grid-template-columns:minmax(0,5fr) minmax(0,7fr); gap:1.25rem}
+  .ask-grid:not(.is-stacked) > .ask-picture{order:0}
+}}
 .ask-no-picture{margin:.9rem 0 0; color:var(--ui-muted); font-size:.9rem}
 
 .choices{display:grid; gap:.5rem; margin-top:1.1rem}
@@ -53,20 +63,33 @@ export const CARD_CSS = `
 .choice input,.scale-point input,.tick input{width:1.05rem; height:1.05rem; margin:.2rem 0 0; accent-color:var(--ui-ink)}
 .key{display:inline-grid; flex:none; place-items:center; width:1.5rem; height:1.5rem; border-radius:.4rem; background:var(--ui-surface); color:var(--ui-ink); font:700 .8125rem/1 var(--font-mono)}
 .choice-body{min-width:0}
-.choice-head{display:flex; flex-wrap:wrap; gap:.1rem .55rem; align-items:baseline}
-.choice-head strong{font-weight:600}
+.choice-head{display:flex; flex-wrap:wrap; gap:.25rem .4rem; align-items:baseline}
+.choice-head strong{margin-right:.15rem; font-weight:600}
+.choice-head + small{margin-top:.15rem}
 .choice small,.tick small{display:block; color:var(--ui-muted); font-size:.92rem; line-height:1.45}
-.tags{display:contents}
-/* ink rather than green: green is an answer that agreed, and an option nobody
-   has pressed is not one yet */
-.recommended{padding:.05rem .45rem; border:1px solid var(--ui-control); border-radius:9999px; color:var(--ui-ink); font-size:.8125rem; font-weight:600; white-space:nowrap}
-.tag{color:var(--ui-faint); font-size:.8125rem}
-/* a label admits only phrasing content, so these are spans laid out as the two
-   lines a reader compares every option by: what it gets them, what it costs */
-.tradeoffs{display:grid; gap:.2rem; margin-top:.4rem; font-size:.875rem; line-height:1.45}
-.tradeoff{display:grid; grid-template-columns:2rem minmax(0,1fr); gap:.1rem .5rem}
-.tradeoff-label{color:var(--ui-faint)}
-.tradeoff-item{grid-column:2}
+/* one group, so tags that do not fit beside the name drop below it together */
+.tags{display:inline-flex; flex-wrap:wrap; gap:.25rem .4rem}
+/* one hue per tag, so a reader scanning ten options finds every Hotfix by
+   colour; the word says the same without it. A pill is never mistaken for an
+   answer given, because an answer fills its whole card */
+.tag{padding:.05rem .5rem; border:1px solid var(--ui-control); border-radius:9999px; font-size:.8125rem; font-weight:600; white-space:nowrap}
+.tag[data-tag="Architectural"]{border-color:var(--ui-tag-architectural); background:var(--ui-tag-architectural-soft); color:var(--ui-tag-architectural-ink)}
+.tag[data-tag="Ideal"]{border-color:var(--ui-tag-ideal); background:var(--ui-tag-ideal-soft); color:var(--ui-tag-ideal-ink)}
+.tag[data-tag="Recommended"]{border-color:var(--ui-positive); background:var(--ui-positive-soft); color:var(--ui-positive-ink)}
+.tag[data-tag="Pragmatic"]{border-color:var(--ui-tag-pragmatic); background:var(--ui-tag-pragmatic-soft); color:var(--ui-tag-pragmatic-ink)}
+.tag[data-tag="Hotfix"]{border-color:var(--ui-critical); background:var(--ui-critical-soft); color:var(--ui-critical-ink)}
+.tag[data-tag="Workaround"]{border-color:var(--ui-amber); background:var(--ui-amber-soft); color:var(--ui-amber-ink)}
+/* a label admits only phrasing content, so these are spans laid out as two
+   columns a reader weighs against each other. 14rem keeps about 30 characters
+   on a line; an option with less room than two of those, as beside a picture
+   or on a phone, stacks them */
+.tradeoffs{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr)); gap:.4rem 1.5rem; margin-top:.5rem; font-size:.875rem; line-height:1.45}
+.tradeoff{display:grid; gap:.15rem; align-content:start; min-width:0}
+.tradeoff-label{color:var(--ui-faint); font-size:.8125rem; font-weight:600}
+.tradeoff-item{position:relative; padding-left:.95rem; color:var(--ui-muted); overflow-wrap:break-word}
+/* the sign's alternative text is empty, since the column's own word is read */
+.tradeoff-item::before{content:"+" / ""; position:absolute; left:0; font-family:var(--font-mono); font-weight:700}
+.tradeoff[data-tradeoff="cons"] .tradeoff-item::before{content:"\\2212" / ""}
 
 /* the answer wears the tone of what giving it means: green for going with the
    board, amber for going against it, and the plain one where the board
@@ -85,6 +108,7 @@ export const CARD_CSS = `
 .scale-top{display:flex; gap:.5rem; align-items:center}
 .scale-top input{margin:0}
 .scale-label{font-size:.92rem; font-weight:600; line-height:1.35}
+.scale-point > .tag{align-self:start}
 .scale-bar{height:.5rem; min-width:2px; border-radius:3px; background:var(--ui-ink)}
 .scale-steps{display:flex; flex-direction:column-reverse; gap:3px; min-height:5.5rem}
 .scale-steps span{padding:.2rem .5rem; border-radius:4px; background:var(--ui-surface); box-shadow:inset 0 0 0 1px var(--ui-border-strong); font-size:.8125rem; line-height:1.3}
@@ -137,9 +161,6 @@ textarea::placeholder{color:var(--ui-faint); opacity:1}
 .btn.quiet:hover{background:var(--ui-surface)}
 .btn[hidden]{display:none}
 
-/* 68rem: beside a 18.5rem index the card is then under 46rem, and a picture in
-   seven twelfths of it falls below the 26rem its longest row needs */
-@media (max-width:68rem){.ask-grid{grid-template-columns:minmax(0,1fr); gap:0}}
 /* 44rem: a phone, or a window as narrow as one */
 @media (max-width:44rem){
   /* on its own line, where a separator would lead rather than separate */

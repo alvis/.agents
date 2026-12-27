@@ -43,7 +43,7 @@ export const LEDGER_CSS = `
 .ledger-detail{margin:0 .6rem; padding:.55rem 0 .65rem; border-top:1px dashed var(--ui-border)}
 
 .ledger-entry[data-tone="neutral"]{--row-edge:var(--ui-border-strong); --row-wash:var(--ui-surface); --row-ink:var(--ui-muted)}
-.ledger-entry[data-tone="busy"]{--row-edge:var(--ui-ink); --row-wash:var(--ui-surface); --row-ink:var(--ui-ink)}
+.ledger-entry[data-tone="busy"]{--row-edge:var(--ui-accent); --row-wash:var(--ui-accent-soft); --row-ink:var(--ui-accent-ink)}
 .ledger-entry[data-tone="good"]{--row-edge:var(--ui-positive); --row-wash:var(--ui-positive-soft); --row-ink:var(--ui-positive-ink)}
 .ledger-entry[data-tone="bad"]{--row-edge:var(--ui-critical); --row-wash:var(--ui-critical-soft); --row-ink:var(--ui-critical-ink)}
 `;

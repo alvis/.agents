@@ -12,8 +12,8 @@ The definitive checklist for every board the discover skill generates. **Floor**
 ## B. Theming (floor)
 
 - [ ] Colours **only** via `--ui-*` tokens, each defined for light and dark, under [the theme contract](../directions/presentation.md#shared-theme-contract)
-- [ ] Green, amber, and red kept for where an answer stands; no decoration in those hues
-- [ ] A hue per board on a companion set, away from those three; none on a single board
+- [ ] Colour only where the theme contract gives it a meaning; no decoration
+- [ ] A hue per board on a companion set, away from green, amber, and red; none on a single board
 - [ ] 4.5:1 text contrast in both schemes, the floor WCAG 1.4.3 sets, wherever `theme` overrides a token
 
 ## C. Interactive response capture (floor — the template's core value)

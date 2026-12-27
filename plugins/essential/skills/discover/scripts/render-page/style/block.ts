@@ -38,7 +38,7 @@ td[data-verdict="good"]{color:var(--ui-positive-ink)} td[data-verdict="good"]::b
 td[data-verdict="mixed"]{color:var(--ui-amber-ink)} td[data-verdict="mixed"]::before{content:"~"}
 td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::before{content:"!"}
 
-.callout{max-width:70ch; padding:.1rem 0 .1rem 1rem; border-left:2px solid var(--tone-edge,var(--ui-border-strong))}
+.callout{max-width:70ch; padding:.1rem 0 .1rem 1rem; border-left:2px solid var(--tone-edge,var(--ui-accent))}
 .callout h3{margin:0 0 .4rem; font-size:1rem; letter-spacing:-.01em}
 .callout p{margin:0; color:var(--ui-muted)}
 
@@ -49,14 +49,14 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .step-marker{display:flex; align-items:center; justify-content:center; width:2.4rem; height:2.4rem; border:2px dashed var(--ui-border-strong); border-radius:50%; background:var(--ui-raised); font:700 .82rem/1 var(--font-mono); color:var(--ui-muted)}
 .step-marker::before{content:counter(step,decimal-leading-zero)}
 .step[data-step-state="done"] .step-marker{border-style:solid; border-color:var(--ui-positive); background:var(--ui-positive-soft); color:var(--ui-positive-ink)}
-.step[data-step-state="current"] .step-marker{border-style:double; border-width:4px; border-color:var(--ui-ink); background:var(--ui-surface); color:var(--ui-ink)}
+.step[data-step-state="current"] .step-marker{border-style:double; border-width:4px; border-color:var(--ui-accent); background:var(--ui-accent-soft); color:var(--ui-accent-ink)}
 .step-head{margin:0; display:flex; flex-wrap:wrap; gap:.3rem .7rem; align-items:baseline}
 .step-title{font-size:1.02rem; letter-spacing:-.01em}
 .step-state{flex:none; font:600 .8125rem/1.6 var(--font-body); text-transform:capitalize; color:var(--ui-faint)}
 .step-state::before{margin-right:.3rem}
 .step[data-step-state="done"] .step-state{color:var(--ui-positive-ink)}
 .step[data-step-state="done"] .step-state::before{content:"\\2713"}
-.step[data-step-state="current"] .step-state{color:var(--ui-ink)}
+.step[data-step-state="current"] .step-state{color:var(--ui-accent-ink)}
 .step[data-step-state="current"] .step-state::before{content:"\\25B8"}
 .step[data-step-state="todo"] .step-state::before{content:"\\25CB"}
 .step p{margin:.25rem 0 0; color:var(--ui-muted)}
@@ -89,8 +89,8 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .finding[data-severity="elevated"]{border-left-style:solid; border-left-color:var(--ui-amber)}
 .finding[data-severity="elevated"] .finding-severity{color:var(--ui-amber-ink)}
 .finding[data-severity="elevated"] .finding-severity::before{content:"!"}
-.finding[data-severity="watch"]{border-left-style:dashed; border-left-color:var(--ui-border-strong)}
-.finding[data-severity="watch"] .finding-severity{color:var(--ui-muted)}
+.finding[data-severity="watch"]{border-left-style:dashed; border-left-color:var(--ui-accent)}
+.finding[data-severity="watch"] .finding-severity{color:var(--ui-accent-ink)}
 .finding[data-severity="watch"] .finding-severity::before{content:"~"}
 .finding[data-severity="clear"]{border-left-style:dotted; border-left-color:var(--ui-positive)}
 .finding[data-severity="clear"] .finding-severity{color:var(--ui-positive-ink)}
@@ -110,11 +110,11 @@ td[data-verdict="bad"]{color:var(--ui-critical-ink)} td[data-verdict="bad"]::bef
 .board-card{padding:.85rem .95rem; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-surface); color:var(--ui-ink); text-decoration:none}
 .board-card:hover{border-color:var(--ui-border-strong); background:var(--ui-raised)}
 .board-card:focus-visible{outline:2px solid var(--ui-focus); outline-offset:3px}
-.board-card[aria-current="page"]{border-color:var(--ui-ink); background:var(--ui-surface)}
+.board-card[aria-current="page"]{border-color:var(--ui-accent); background:var(--ui-accent-soft)}
 .board-card-name{display:block; font:700 1rem/1.35 var(--font-display)}
 .board-card:hover .board-card-name{text-decoration:underline}
 /* the card the reader is already on links nowhere useful, so it says so in
    words rather than only in colour */
-.board-card[aria-current="page"] .board-card-name::after{content:" — you are here"; color:var(--ui-ink); font:600 .78rem/1.4 var(--font-body)}
+.board-card[aria-current="page"] .board-card-name::after{content:" — you are here"; color:var(--ui-accent-ink); font:600 .78rem/1.4 var(--font-body)}
 .board-card-blurb{display:block; margin:.35rem 0 0; color:var(--ui-muted); font:.86rem/1.55 var(--font-body)}
 `.trim();

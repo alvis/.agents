@@ -32,14 +32,14 @@ export const CONTENT_CSS = `
 .meter-row{display:grid; grid-template-columns:minmax(6rem,10rem) 1fr auto; gap:.5rem .8rem; align-items:center}
 .meter-label{font-size:.9rem; color:var(--ui-muted)}
 .meter{height:.55rem; border-radius:9999px; background:var(--ui-surface); box-shadow:inset 0 0 0 1px var(--ui-border)}
-.meter i{display:block; width:var(--fill); height:100%; border-radius:inherit; background:var(--ui-ink)}
+.meter i{display:block; width:var(--fill); height:100%; border-radius:inherit; background:var(--ui-accent)}
 /* tabular figures so a column of readings lines up digit under digit */
 .meter-value{font:700 .8rem/1 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--ui-ink)}
 .meter-note{grid-column:2/-1; font-size:.82rem; color:var(--ui-faint)}
 
 .owners{margin:0; padding:0; list-style:none; display:flex; flex-wrap:wrap; gap:.45rem}
 .owner-chip{display:inline-flex; align-items:center; gap:.45rem; padding:.3rem .7rem .3rem .35rem; border:1px solid var(--ui-border); border-radius:9999px; background:var(--ui-raised); font-size:.85rem}
-.owner-initials{display:grid; place-items:center; width:1.6rem; height:1.6rem; border-radius:50%; background:var(--ui-surface); color:var(--ui-ink); font:700 .78rem/1 var(--font-mono)}
+.owner-initials{display:grid; place-items:center; width:1.6rem; height:1.6rem; border-radius:50%; background:var(--ui-accent-soft); color:var(--ui-accent-ink); font:700 .78rem/1 var(--font-mono)}
 .owner-meta{color:var(--ui-faint)}
 
 /* the rating is the pill's own text, so these colours repeat a claim the row
@@ -65,7 +65,7 @@ export const CONTENT_CSS = `
 /* the dot is decoration: every state is also spelled out in .moment-state */
 .timeline li::before{content:""; position:absolute; left:-1.45rem; top:.45rem; width:.6rem; height:.6rem; border:2px solid var(--ui-border-strong); border-radius:50%; background:var(--ui-canvas)}
 .timeline li[data-state="done"]::before{border-color:var(--ui-positive); background:var(--ui-positive)}
-.timeline li[data-state="active"]::before{border-color:var(--ui-ink); background:var(--ui-surface)}
+.timeline li[data-state="active"]::before{border-color:var(--ui-accent); background:var(--ui-accent-soft)}
 .moment-when{flex:none; min-width:4.5rem; font:700 .78rem/1.6 var(--font-mono); letter-spacing:.05em; color:var(--ui-faint)}
 /* the classification is a chip on the row rather than a second dot: the dot
    already carries progress, and one marker cannot honestly carry both. Only a
@@ -73,7 +73,7 @@ export const CONTENT_CSS = `
    still lays out exactly as it did */
 .moment-kind{flex:none; padding:.05rem .45rem; border:1px solid var(--ui-border); border-radius:var(--radius-chip); font:600 .8125rem/1.6 var(--font-body); text-transform:capitalize; color:var(--ui-faint); background:var(--ui-raised)}
 .timeline li[data-kind] .moment-title{flex:1 1 14rem; min-width:0}
-.timeline li[data-kind="discovery"] .moment-kind{border-color:var(--ui-border-strong); color:var(--ui-ink); background:var(--ui-surface)}
+.timeline li[data-kind="discovery"] .moment-kind{border-color:var(--ui-accent); color:var(--ui-accent-ink); background:var(--ui-accent-soft)}
 .timeline li[data-kind="deviation"] .moment-kind{border-color:var(--ui-amber); color:var(--ui-amber-ink); background:var(--ui-amber-soft)}
 .timeline li[data-kind="todo"] .moment-kind{border-color:var(--ui-critical); color:var(--ui-critical-ink); background:var(--ui-critical-soft)}
 .moment-state{flex:none; font:600 .8125rem/1.7 var(--font-body); text-transform:capitalize; color:var(--ui-faint)}
@@ -157,11 +157,10 @@ export const CONTENT_CSS = `
 .finding-id{padding:.05em .4em; border:1px solid var(--ui-border-strong); border-radius:var(--radius-chip); font:700 .78rem/1.4 var(--font-mono); color:var(--ui-muted)}
 /* a row's provenance rides the last cell, so the row stays as wide as one
    making no claim at all */
-.row-provenance{margin-left:.4rem; white-space:nowrap}
+.row-provenance{white-space:nowrap}
 .sources{margin:2.4rem 0 0; padding-top:1.2rem; border-top:1px solid var(--ui-border)}
 .sources h2{margin:0 0 .7rem; font-size:1rem}
 .source-list{margin:0; padding-left:1.3rem; display:flex; flex-direction:column; gap:.4rem}
 .source{font-size:.88rem; color:var(--ui-muted)}
 .source .source-id{margin-left:.4rem; font-family:var(--font-mono); font-weight:700}
-.source-standing{margin-left:.5rem}
 `.trim();

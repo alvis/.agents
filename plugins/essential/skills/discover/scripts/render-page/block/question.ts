@@ -1,5 +1,5 @@
 import { renderScale } from "./scale.ts";
-import { renderTags } from "./tag.ts";
+import { drawTag, renderTags } from "./tag.ts";
 import { renderTradeoff } from "./tradeoff.ts";
 import { letterOf } from "../basis.ts";
 import { acceptButton, renderCard } from "../card.ts";
@@ -83,7 +83,7 @@ function drawChoices(
       // never draw the same one
       const detailId = `qo-${escapeHtml(id)}-${index}`;
       const tags = renderTags(choice.tags, `${detailId}-tags`, at);
-      const tradeoffs = `${renderTradeoff(choice.pros, "pros", "Get", `${at}.pros`)}${renderTradeoff(choice.cons, "cons", "Pay", `${at}.cons`)}`;
+      const tradeoffs = `${renderTradeoff(choice.pros, "pros", "Pros", `${at}.pros`)}${renderTradeoff(choice.cons, "cons", "Cons", `${at}.cons`)}`;
       const describedBy = [
         summary ? `${detailId}-summary` : "",
         tradeoffs ? detailId : "",
@@ -170,7 +170,7 @@ function drawChecklist(
   const rows = readOptions(block, path)
     .map(
       ({ value, summary, recommended }, index) =>
-        `<label class="tick"><input type="checkbox" name="${escapeHtml(id)}" value="${escapeHtml(value)}"${recommended ? " data-recommended" : ""} />${keyChip(letterOf(index))}<strong>${escapeHtml(value)}${recommended ? ' <span class="recommended">Recommended</span>' : ""}</strong><small>${escapeHtml(summary ?? "")}</small>${NONE.test(value) ? "" : outcome}</label>`,
+        `<label class="tick"><input type="checkbox" name="${escapeHtml(id)}" value="${escapeHtml(value)}"${recommended ? " data-recommended" : ""} />${keyChip(letterOf(index))}<strong>${escapeHtml(value)}${recommended ? ` ${drawTag("Recommended")}` : ""}</strong><small>${escapeHtml(summary ?? "")}</small>${NONE.test(value) ? "" : outcome}</label>`,
     )
     .join("");
   const head = words
