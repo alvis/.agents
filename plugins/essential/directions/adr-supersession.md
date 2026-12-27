@@ -18,6 +18,7 @@ Follow this when a later durable architecture decision record (ADR) changes an a
    Include exactly one of each required field in the shown order. Every successor uses `../../<successor-domain>/adr-<n>-<slug>.md`, including successors in the same domain. When several ADRs replace the choice, list their distinct links on the same Superseded by line, separated by commas. Optionally include `> superseded-by: adr-<n>[, adr-<n>...]` at most once in this prepended header; its unique identities must match the linked successors exactly. The non-empty change summary must explicitly state whether the change is partial or complete.
 
 4. Reconcile the [effective-record index](adr-authoring.md#maintain-the-index), removing the moved record and adding its successors.
+5. [Explain the change on a board](adr-authoring.md#explain-every-change-on-a-board), covering the archived record and every successor.
 
 Do not edit the old ADR into the new decision. The archive header is the only permitted addition to its historical body. Verify the result through [ADR review](adr-review.md).
 </purpose>

@@ -615,6 +615,7 @@ Every refusal names the problem *and* the JSON path it is at, so an author never
 - `follows` outside a principle, on a follow-up, with no recommended answer or more than one, on an answer that is not easy to undo or that the principle argues against, or beside `yourCall`
 - an `onlyIf`, `unless` or `after` naming a question that does not come earlier or an answer it does not offer, or a question carrying both `onlyIf` and `unless`
 - a `choice` with described answers and neither `picture` nor `noPicture`, a question with both, a `variants` picture with a panel that draws nothing, or a question inside another's `picture` or `background`
+- a `decision-explainer` section whose question has an ADR `ref` (`ADR-<n>`, or `A<n>` from ADR-100) and that holds no drawing or a second ADR
 - a comparison picture that leaves out an answer, names one the question does not offer, or sits on a question other than a `choice` or a `scale`
 - an `asks` naming no question on the board
 - a `choice` or `decision` reached before its case: it has no `case`, its section has no `lede`, and no block other than a question, `gate`, `probe`, or `ledger` comes before it where the reader sees it. An open `disclosure` and a `variants` panel count for what follows them; a closed `disclosure` counts only for the questions it holds, because a reader who never opens it sees none of it. The rule is [a board stands alone](../presentation.md#a-board-stands-alone)

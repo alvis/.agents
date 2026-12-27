@@ -5,6 +5,7 @@ import { RenderError } from "./error.ts";
 import { renderPage } from "./page.ts";
 
 import type { Block, PageData, Section } from "./types.ts";
+import type { PageKind } from "./types/page.ts";
 
 const assets = await buildAssets();
 
@@ -57,11 +58,12 @@ function principle(blocks: Block[], overrides: Partial<Section> = {}): Section {
 /**
  * renders a board of the given sections
  * @param sections the board's sections, in reading order
+ * @param kind the board's presentation kind
  * @returns the page as HTML
  */
-function html(sections: Section[]): string {
+function html(sections: Section[], kind: PageKind = "guided-interview"): string {
   const data: PageData = {
-    kind: "guided-interview",
+    kind,
     id: "fixture",
     action: "Interview",
     title: "Fixture",
@@ -76,11 +78,12 @@ function html(sections: Section[]): string {
 /**
  * reads why a board is refused
  * @param sections the board's sections
+ * @param kind the board's presentation kind
  * @returns the refusal, or a note that there was none
  */
-function refusal(sections: Section[]): string {
+function refusal(sections: Section[], kind?: PageKind): string {
   try {
-    html(sections);
+    html(sections, kind);
   } catch (error) {
     if (error instanceof RenderError) return error.message;
     throw error;
@@ -390,6 +393,56 @@ describe("described answers", () => {
 
   it("should leave answers that need no describing alone", () => {
     expect(refusal([section("s", [choice("C1")])])).toBe("rendered");
+  });
+});
+
+describe("an ADR explained on a decision explainer", () => {
+  const drawing: Block = {
+    type: "diagram",
+    title: "Lookup",
+    nodes: [{ id: "a", label: "A", layer: 0 }, { id: "b", label: "B", layer: 1 }],
+    edges: [{ from: "a", to: "b", label: "asks" }],
+  };
+
+  /**
+   * builds the follow-up that ends a decision's section
+   * @param ref the decision's citation code
+   * @returns the question
+   */
+  function followUp(ref: string): Block {
+    return { type: "decision", response: "follow-up", default: "approve", id: ref, ref, label: ref, ask: "More?" } as Block;
+  }
+
+  it.each(["ADR-7", "A100"])("should refuse %s with no drawing in its section", (ref) => {
+    const table = { type: "table", columns: ["A"], rows: [[{ text: "one" }]] } as Block;
+
+    expect(refusal([section("s", [table, followUp(ref)])], "decision-explainer")).toContain(
+      `sections[0].blocks: ${ref}`,
+    );
+  });
+
+  it("should not count another section's drawing", () => {
+    const sections = [section("a", [drawing, followUp("ADR-7")]), section("b", [followUp("ADR-8")])];
+
+    expect(refusal(sections, "decision-explainer")).toContain("sections[1].blocks: ADR-8");
+  });
+
+  it("should not share a section, where one drawing would serve both", () => {
+    expect(refusal([section("s", [drawing, followUp("ADR-7"), followUp("ADR-8")])], "decision-explainer")).toContain(
+      "sections[0].blocks: ADR-7, ADR-8",
+    );
+  });
+
+  it("should be accepted with a drawing in its section", () => {
+    expect(refusal([section("s", [drawing, followUp("ADR-7")])], "decision-explainer")).toBe("rendered");
+  });
+
+  it.each(["L1", "A1"])("should leave local decision %s alone", (ref) => {
+    expect(refusal([section("s", [followUp(ref)])], "decision-explainer")).toBe("rendered");
+  });
+
+  it("should leave other kinds of board alone", () => {
+    expect(refusal([section("s", [followUp("ADR-7")])])).toBe("rendered");
   });
 });
 

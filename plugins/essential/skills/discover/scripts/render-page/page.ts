@@ -1,4 +1,4 @@
-import { readAsked, requirePrinciples } from "./basis.ts";
+import { readAsked, requireAdrDrawings, requirePrinciples } from "./basis.ts";
 import { usesMermaid } from "./block/mermaid.ts";
 import { renderMetrics } from "./block/metric.ts";
 import { partsCss } from "./diagram/parts.ts";
@@ -68,6 +68,7 @@ export function renderPage(data: PageData, assets: PageAssets): string {
   // after the sections, so a malformed question is refused for what is wrong
   // with it before the board is refused for how many it holds
   requirePrinciples(asked);
+  requireAdrDrawings(data);
   const map = data.map === undefined ? "" : renderMap(data.map, page);
   const sources = renderSources(data.sources, "sources");
   // a board that asks nothing carries no reply, and so no count to announce,

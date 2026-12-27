@@ -96,6 +96,18 @@
           ]
         },
         {
+          "type": "mermaid",
+          "title": "Before: ADR-1 searches one marketplace",
+          "source": "flowchart LR\n  H[Company hook asks for essential] --> S[Search the company's marketplace]\n  S --> F[Not found, hook stops]",
+          "alt": "Under ADR-1, a company plugin's hook asking for essential searches only the company's own marketplace, finds nothing, and stops."
+        },
+        {
+          "type": "mermaid",
+          "title": "After: ADR-2 follows the manifest (new path in bold)",
+          "source": "flowchart LR\n  H[Company hook asks for essential] --> D{Manifest names a marketplace?}\n  D -->|no| O[Search the company's marketplace]\n  D ==>|yes, new| N[Search the named marketplace]\n  N ==> E[Essential found, hook runs]",
+          "alt": "Under ADR-2, the lookup first checks whether the plugin's manifest names a marketplace. If not, it searches the company's marketplace as before. If so, which is the new path, it searches the named marketplace, finds Essential, and the hook runs."
+        },
+        {
           "type": "diff",
           "title": "What the decision was, and what it becomes",
           "pairs": [
