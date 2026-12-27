@@ -451,7 +451,7 @@ stack:
         link: <url>
         started_at: <timestamp>
         completed_at: <timestamp or null>
-        wall_time_seconds: <completedAt-startedAt or null>
+        wall_time_s: <completedAt-startedAt or null>
 blocker: <configuration/provider blocker or null>
 unresolved: [<remaining blocker>]
 action: terminal_green | terminal_red | not_run | wait | blocked

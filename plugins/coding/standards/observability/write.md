@@ -96,7 +96,7 @@ Always include traceability fields in log metadata:
 action.log.info("Processing invoice completed", {
   operation: "billing:process-invoice",
   invoiceId,
-  durationMs,
+  durationMS,
 });
 ```
 

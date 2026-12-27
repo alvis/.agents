@@ -40,7 +40,7 @@ enum OrderStatus { Pending, Shipped, Delivered }
 // UPPER_SNAKE_CASE for exported global constants
 export const MAX_RETRY_ATTEMPTS = 3;
 export const API_BASE_URL = "https://api.example.com";
-export const CACHE_TTL_SECONDS = 3600;
+export const CACHE_TTL = 3600;
 ```
 
 ## Edge Cases

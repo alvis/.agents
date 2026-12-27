@@ -9,7 +9,7 @@ Use profiling evidence before introducing optimization complexity. Do not optimi
 ```typescript
 // ✅ GOOD: profile-driven optimization
 const profile = benchmark("invoice-build", () => buildInvoiceSummary(params));
-if (profile.p95Ms > 150) optimizeInvoiceSummary();
+if (profile.p95MS > 150) optimizeInvoiceSummary();
 ```
 
 ## Avoid Premature Caching

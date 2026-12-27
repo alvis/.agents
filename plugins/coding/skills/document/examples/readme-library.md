@@ -75,11 +75,11 @@ Compose with `@scope/circuit-breaker` to short-circuit once a downstream is know
 import { createCircuitBreaker, OpenError } from '@scope/circuit-breaker';
 import { createRetryPolicy, retry } from '@scope/retry';
 
-const breaker = createCircuitBreaker({ threshold: 5, resetMs: 30_000 });
+const breaker = createCircuitBreaker({ threshold: 5, resetMS: 30_000 });
 
 const policy = createRetryPolicy()
   .maxAttempts(6)
-  .maxElapsedMs(10_000)
+  .maxElapsedMS(10_000)
   .classify((error) => (error instanceof OpenError ? 'fatal' : 'retryable'))
   .build();
 
@@ -131,14 +131,14 @@ const data = await retry(() => fetchJson('/api/health'));
 
 **Returns:**
 
-- `PolicyBuilder`: Exposes `maxAttempts(n)`, `maxElapsedMs(ms)`, `classify(fn)`, `delay(strategy)`, `build()`
+- `PolicyBuilder`: Exposes `maxAttempts(n)`, `maxElapsedMS(ms)`, `classify(fn)`, `delay(strategy)`, `build()`
 
 **Builder methods (chainable; each returns `PolicyBuilder`):**
 
 | Method | Purpose |
 | --- | --- |
 | `.maxAttempts(n: number)` | cap on total attempts before `RetryError` with reason `'max-attempts'` |
-| `.maxElapsedMs(ms: number)` | wall-clock cap before `RetryError` with reason `'max-elapsed'` |
+| `.maxElapsedMS(ms: number)` | wall-clock cap before `RetryError` with reason `'max-elapsed'` |
 | `.classify(fn: Classifier)` | override verdict mapping; replaces the default classifier entirely |
 | `.delay(strategy: DelayStrategy)` | override wait computation; built-ins include `exponential`, `decorrelatedJitter` |
 | `.circuitBreaker(opts)` | optional integration with `@scope/circuit-breaker`; classifies `OpenError` as fatal |
@@ -151,7 +151,7 @@ import { createRetryPolicy } from '@scope/retry';
 
 const policy = createRetryPolicy()
   .maxAttempts(4)
-  .maxElapsedMs(5_000)
+  .maxElapsedMS(5_000)
   .build();
 ```
 
@@ -164,7 +164,7 @@ const policy = createRetryPolicy()
 
 **Fields:**
 
-- `attempts` (`AttemptRecord[]`): One record per attempt with `index`, `error`, `durationMs`
+- `attempts` (`AttemptRecord[]`): One record per attempt with `index`, `error`, `durationMS`
 - `lastError` (`unknown`): Shortcut to `attempts[attempts.length - 1].error`
 - `reason` (`'max-attempts' | 'max-elapsed' | 'fatal'`): Why the loop stopped
 

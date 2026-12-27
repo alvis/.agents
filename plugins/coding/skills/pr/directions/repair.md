@@ -29,7 +29,7 @@ Before any decision or repair writes, read the absolute `state.md` path injected
    checks_run:
      - command: <exact command>
        status: <integer exit status>
-       duration_seconds: <elapsed seconds>
+       duration_s: <elapsed seconds>
    unresolved: [<blocker>]
    ```
 

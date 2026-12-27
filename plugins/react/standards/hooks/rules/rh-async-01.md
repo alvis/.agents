@@ -56,7 +56,7 @@ export function useApiData<T>(endpoint: string) {
 
 ## Edge Cases
 
-- Polling hooks may add `lastUpdated` and `intervalMs` while preserving the base shape
+- Polling hooks may add `lastUpdated` and `intervalMS` while preserving the base shape
 - Mutation hooks may use `{ mutate, isPending, error }` to mirror common libraries
 
 ## Related

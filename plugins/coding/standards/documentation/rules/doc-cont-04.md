@@ -53,7 +53,7 @@ interface ApiClientConfig {
   /** base URL for all API requests */
   baseUrl: string;
 
-  /** request timeout in milliseconds (default: 5000) */
+  /** request timeout in seconds (default: 5) */
   timeout?: number;
 
   /** maximum number of retry attempts (default: 3) */

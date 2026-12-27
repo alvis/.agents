@@ -56,7 +56,7 @@ Neither is right. Retry is a _primitive_, not a framework — but the primitive 
 - **Full-jitter backoff** by default (AWS Architecture Blog — avoids thundering herd).
 - **Typed retry predicates** — `retryIf: (err: FetchError) => err.status === 503`.
 - **Deterministic mode** for tests — inject a fake clock and RNG.
-- **Instrumented** — `onRetry(attempt, error, delayMs)` hook for logs and metrics.
+- **Instrumented** — `onRetry(attempt, error, delayMS)` hook for logs and metrics.
 - **ESM + CJS + `.d.ts`** — works everywhere, no build config required.
 
 ---
@@ -81,8 +81,8 @@ import { createRetryer } from '@scope/retry';
 const retryGithub = createRetryer({
   attempts: 6,
   backoff: 'exponential',
-  minDelay: 250,
-  maxDelay: 10_000,
+  minDelayMS: 250,
+  maxDelayMS: 10_000,
   retryIf: (err) => err instanceof Response && err.status >= 500,
 });
 
@@ -109,8 +109,8 @@ const result = await retry(
     signal: controller.signal,
     backoff: (attempt, error) =>
       typeof error?.retryAfter === 'number' ? error.retryAfter : 2 ** attempt * 100,
-    onRetry: (attempt, error, delayMs) => {
-      logger.warn({ attempt, delayMs, err: error }, 'retrying job fetch');
+    onRetry: (attempt, error, delayMS) => {
+      logger.warn({ attempt, delayMS, err: error }, 'retrying job fetch');
     },
   },
 );
@@ -134,16 +134,16 @@ function retry<T>(
 
 **Options**
 
-| Option     | Type                                                | Default         | Notes                                           |
-| ---------- | --------------------------------------------------- | --------------- | ----------------------------------------------- |
-| `attempts` | `number`                                            | `3`             | Total tries including the first.                |
-| `backoff`  | `'exponential' \| 'linear' \| 'constant' \| Fn`     | `'exponential'` | Or `(attempt, error) => delayMs`.               |
-| `minDelay` | `number`                                            | `100`           | ms — floor after jitter.                        |
-| `maxDelay` | `number`                                            | `30_000`        | ms — cap per attempt.                           |
-| `jitter`   | `'full' \| 'equal' \| 'none'`                       | `'full'`        | Full jitter recommended.                        |
-| `retryIf`  | `(err: unknown) => boolean`                         | retry all       | Return `false` to abort immediately.            |
-| `signal`   | `AbortSignal`                                       | —               | Cancels pending delays and in-flight `fn`.      |
-| `onRetry`  | `(attempt, error, delayMs) => void`                 | —               | Fired before each retry (not before first try). |
+| Option       | Type                                                | Default         | Notes                                           |
+| ------------ | --------------------------------------------------- | --------------- | ----------------------------------------------- |
+| `attempts`   | `number`                                            | `3`             | Total tries including the first.                |
+| `backoff`    | `'exponential' \| 'linear' \| 'constant' \| Fn`     | `'exponential'` | Or `(attempt, error) => delayMS`.               |
+| `minDelayMS` | `number`                                            | `100`           | Floor after jitter.                             |
+| `maxDelayMS` | `number`                                            | `30_000`        | Cap per attempt.                                |
+| `jitter`     | `'full' \| 'equal' \| 'none'`                       | `'full'`        | Full jitter recommended.                        |
+| `retryIf`    | `(err: unknown) => boolean`                         | retry all       | Return `false` to abort immediately.            |
+| `signal`     | `AbortSignal`                                       | —               | Cancels pending delays and in-flight `fn`.      |
+| `onRetry`    | `(attempt, error, delayMS) => void`                 | —               | Fired before each retry (not before first try). |
 
 </details>
 
@@ -153,7 +153,7 @@ function retry<T>(
 Returns a reusable `retry` pre-bound to shared defaults. Per-call options override.
 
 ```ts
-const retryer = createRetryer({ attempts: 5, minDelay: 500 });
+const retryer = createRetryer({ attempts: 5, minDelayMS: 500 });
 await retryer(fetchUser); // uses attempts: 5
 await retryer(fetchUser, { attempts: 2 }); // override to 2
 ```
@@ -169,7 +169,7 @@ Thrown when all attempts fail. Wraps the final error and exposes the full histor
 class RetryError extends Error {
   readonly attempts: number;
   readonly cause: unknown; // last error thrown by fn
-  readonly history: { attempt: number; error: unknown; delayMs: number }[];
+  readonly history: { attempt: number; error: unknown; delayMS: number }[];
 }
 ```
 
@@ -243,7 +243,7 @@ Pass `backoff` as a function and you own the delay. Jitter is just `delay * Math
 
 - **`fn` must be idempotent.** Retrying non-idempotent HTTP verbs (POST without idempotency keys) can duplicate side effects.
 - **Don't retry 4xx**. The default `retryIf` retries everything; narrow it for REST APIs: `retryIf: (e) => e.status >= 500 || e.code === 'ECONNRESET'`.
-- **`maxDelay` caps per-attempt, not total**. For a hard deadline use `signal` with a `setTimeout(abort, N)`.
+- **`maxDelayMS` caps per-attempt, not total**. For a hard deadline use `signal` with a `setTimeout(abort, N)`.
 
 ---
 
@@ -269,7 +269,7 @@ Pass `backoff` as a function and you own the delay. Jitter is just `delay * Math
 
 **Retries never happen — `attempts` seems ignored.** Check `retryIf`. If it returns `false` for your error shape, retry aborts immediately. Log the error inside `retryIf` to verify.
 
-**Delays feel too short or too long.** Full jitter means the actual delay is uniformly distributed in `[minDelay, base * 2 ** attempt]`. Bump `minDelay` for a floor, or switch to `jitter: 'equal'` for tighter distribution.
+**Delays feel too short or too long.** Full jitter means the actual delay is uniformly distributed in `[minDelayMS, base * 2 ** attempt]`. Bump `minDelayMS` for a floor, or switch to `jitter: 'equal'` for tighter distribution.
 
 **TypeScript complains about `ctx.signal` being `AbortSignal | undefined`.** Upgrade to `@scope/retry` ≥ 2.0 — we made it non-optional. On older versions, non-null-assert after narrowing.
 

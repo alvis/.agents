@@ -22,10 +22,10 @@ The four concepts below are the entire vocabulary of the package. If a contribut
 
 | Concept | Role | Defined In |
 | --- | --- | --- |
-| `Attempt` | a single invocation record; holds `index`, `error`, `durationMs`, `startedAt` | `src/engine/attempt.ts` |
+| `Attempt` | a single invocation record; holds `index`, `error`, `durationMS`, `startedAt` | `src/engine/attempt.ts` |
 | `Classifier` | pure function mapping a thrown value to a `Verdict` of `retryable \| fatal \| abort` | `src/classify/classifier.ts` |
 | `DelayStrategy` | pure function returning the wait in ms before attempt `n + 1` | `src/delay/strategy.ts` |
-| `Policy` | frozen bundle of `maxAttempts`, `maxElapsedMs`, classifier, delay strategy | `src/policy/policy.ts` |
+| `Policy` | frozen bundle of `maxAttempts`, `maxElapsedMS`, classifier, delay strategy | `src/policy/policy.ts` |
 
 ---
 
@@ -85,10 +85,10 @@ classDiagram
     }
     class Policy {
         +maxAttempts: number
-        +maxElapsedMs: number
+        +maxElapsedMS: number
         +classifier: Classifier
         +delay: DelayStrategy
-        +shouldContinue(attempts, elapsed) boolean
+        +shouldContinue(attempts, elapsedMS) boolean
     }
     class Classifier {
         <<interface>>
@@ -132,7 +132,7 @@ sequenceDiagram
     Op-->>Engine: throw NetworkError
     Engine->>Classifier: classify(error)
     Classifier-->>Engine: 'retryable'
-    Engine->>Policy: shouldContinue(1, elapsed)
+    Engine->>Policy: shouldContinue(1, elapsedMS)
     Policy-->>Engine: true
     Engine->>Delay: nextDelay(1)
     Delay-->>Engine: 120 ms

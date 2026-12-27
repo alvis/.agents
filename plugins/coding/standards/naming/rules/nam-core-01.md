@@ -43,7 +43,7 @@ const onOrderStatusChange = (status: OrderStatus) => refreshDashboard(status);
 | `data` | `userData`, `responseData`, `formData`, `userProfileData` |
 | `temp` | `temporaryCache`, `temporaryResult`, `bufferData` |
 | `err` | `error`, `validationError`, `authError` |
-| `timeout` | `timeoutMs`, `requestTimeout`, `connectionTimeout` |
+| `delay` | `retryDelayMS`, `debounceDelayMS`, `restartDelayS` |
 | `u`, `usr` | `user` |
 
 ### Common Anti-Patterns

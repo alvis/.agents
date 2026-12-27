@@ -28,7 +28,7 @@ Measure one candidate with the approved command, returning a trustworthy numeric
 </goal>
 
 <requirements>
-- Run `eval.programmatic.command` with `timeout_s` and capture stdout, stderr, and exit code.
+- Run `eval.programmatic.command` with `timeout` and capture stdout, stderr, and exit code.
 - Accept stdout only when it parses to exactly one number on `metric.scale`.
 - Retry one harness error once, then return both attempts and the disqualification reason.
 - Return the parsed score or `disqualified: harness_error` for persistence in `scores.yaml`.
@@ -53,7 +53,7 @@ Path: <absolute run_dir>
 </context>
 ```
 
-1. Run the command with the brief's `timeout_s`. Capture stdout and exit code.
+1. Run the command with the brief's `timeout`. Capture stdout and exit code.
 2. **stdout must parse to exactly one number** on the metric's scale. Strip whitespace; a single trailing newline is fine; anything else — multiple numbers, prose, empty output, non-zero exit — is a harness error.
 3. On harness error, retry ONCE (same command, same worktree). Transient flakes get one chance; a second failure is signal, not noise.
 4. Non-numeric or erroring after the retry → `disqualified: harness_error`, with the captured stdout/stderr excerpt recorded as the raw entry's `reasoning`.

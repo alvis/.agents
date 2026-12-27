@@ -75,7 +75,7 @@ Use each rule's Tool Coverage to distinguish mechanical checks from semantic rev
 | `PYT-PARM-01` | Public function has boolean positional arguments, or ≥3 parameters without `*` keyword-only separator. | ruff:FBT001,FBT002 (partial) | `def deploy(service, dry_run=False, verbose=False)` |
 | `PYT-PARM-02` | Self-explanatory single-argument utility omits the `/` positional-only marker. | standard-only | `def slugify(text: str) -> str` (no `/`) |
 | `PYT-PARM-03` | Mutable default argument (`=[]`, `={}`, `=datetime.now()`, etc.). | ruff:B006,B008 | `def append(history: list = [])` |
-| `PYT-PARM-04` | Function signature has more than five parameters. | ruff:PLR0913 | Seven-parameter `def deploy(service, version, environment, dry_run, verbose, max_retries, timeout_seconds)` |
+| `PYT-PARM-04` | Function signature has more than five parameters. | ruff:PLR0913 | Seven-parameter `def deploy(service, version, environment, dry_run, verbose, max_retries, timeout)` |
 | `PYT-ASYNC-01` | `asyncio.gather` used for fan-out instead of `asyncio.TaskGroup`. | standard-only | `await asyncio.gather(*tasks)` |
 | `PYT-ASYNC-02` | Blocking I/O (`requests`, `time.sleep`, sync file/DB) called inside a coroutine. | ruff:ASYNC210,ASYNC212,ASYNC220,ASYNC221,ASYNC222,ASYNC230,ASYNC240,ASYNC250,ASYNC251 (partial) | `async def fetch(): return requests.get(url).json()` |
 | `PYT-ASYNC-03` | `asyncio.CancelledError` caught without re-raise. | standard-only | `except asyncio.CancelledError: await sink.flush()` (no `raise`) |

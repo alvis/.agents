@@ -21,13 +21,13 @@ useEffect(() => {
 }, []);
 
 // ✅ GOOD: debounce value with cleanup
-export function useDebounce<T>(value: T, delay: number): T {
+export function useDebounce<T>(value: T, delayMS: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value);
 
   useEffect(() => {
-    const handler = setTimeout(() => setDebouncedValue(value), delay);
+    const handler = setTimeout(() => setDebouncedValue(value), delayMS);
     return () => clearTimeout(handler);
-  }, [value, delay]);
+  }, [value, delayMS]);
 
   return debouncedValue;
 }

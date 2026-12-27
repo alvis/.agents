@@ -6,7 +6,7 @@ Contract:
 
 - **Frontmatter is the machine surface.** Agents parse the YAML; the prose body exists for the human and for generator context. A field missing from the frontmatter does not exist, no matter what the prose says.
 - **MANDATORY fields must be unambiguous before launch.** Step 1 validates a pre-filled brief against the checklist below; Step 2's interview exit-criteria enforce the same checklist for interactive runs.
-- **Rounds are the primary budget unit.** Token spend is not measurable mid-run, so `budget.max_rounds` is MANDATORY and `budget.max_wall_clock_min` is an optional secondary bound.
+- **Rounds are the primary budget unit.** Token spend is not measurable mid-run, so `budget.max_rounds` is MANDATORY and `budget.max_wall_clock_m` is an optional secondary bound.
 - **Amendments are append-only.** Every extend/pivot decision from Step 6 lands as a dated entry; nothing above it is rewritten.
 
 ## Template
@@ -24,7 +24,7 @@ eval:
   backend: programmatic|judges|human   # MANDATORY
   programmatic:                   # MANDATORY iff backend=programmatic
     command: ''                   # prints exactly one number on stdout
-    timeout_s: 600
+    timeout: 600
     setup_command: ''             # optional, run once per worktree
   judges:                         # MANDATORY iff backend=judges
     count: 3                      # min 3, odd
@@ -52,7 +52,7 @@ evolution:
 fanout: { initial: 5, min: 4, max: 8 }
 budget:
   max_rounds: 6                   # MANDATORY (primary budget unit)
-  max_wall_clock_min: null
+  max_wall_clock_m: null
 plateau: { rounds: 3, epsilon: '' }   # MANDATORY — epsilon = min meaningful improvement
 execution:
   code_execution: false           # MANDATORY in code mode — explicit user grant
@@ -105,6 +105,6 @@ Step 1 (pre-filled brief validation) and Step 2 (interview exit-criteria) both g
 6. `target.threshold` — a number on `metric.scale`, coherent with `metric.direction`.
 7. `constraints` — a list where every entry is checkable (a refuter could rule violation yes/no), or the explicit `['none declared']`. An empty list is invalid.
 8. `search_space.framing_directions` — >=3 distinct directions, each with a rationale subsection in the body.
-9. `budget.max_rounds` — numeric. `max_wall_clock_min` optional.
+9. `budget.max_rounds` — numeric. `max_wall_clock_m` optional.
 10. `plateau.rounds` and `plateau.epsilon` — numeric; epsilon is the minimum improvement on `metric.scale` that counts as progress.
 11. Code mode only (`artifact_type: code` or any candidate must run code): `execution.code_execution` explicitly `true` (user-granted, never defaulted), and `search_space.mutable_paths` / `immutable_paths` declared. The eval command or script is auto-appended to `immutable_paths` regardless of what the user lists.

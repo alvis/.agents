@@ -9,7 +9,7 @@ Record duration and threshold signals for expensive operations. Use threshold-ba
 ```typescript
 action.log.info("invoice generation completed", {
   accountId,
-  durationMs,
+  durationMS,
   itemCount,
 });
 ```
@@ -21,12 +21,12 @@ const startTime = performance.now();
 
 try {
   const result = await processData();
-  const duration = performance.now() - startTime;
+  const durationMS = performance.now() - startTime;
 
-  if (duration > 5000) {
+  if (durationMS > 5000) {
     action.log.warn("Slow processing detected", {
-      duration,
-      threshold: 5000,
+      durationMS,
+      thresholdMS: 5000,
     });
   }
 
@@ -34,7 +34,7 @@ try {
 } catch (error) {
   action.log.error("Processing failed", {
     error: error.message,
-    duration: performance.now() - startTime,
+    durationMS: performance.now() - startTime,
   });
   throw error;
 }

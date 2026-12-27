@@ -8,5 +8,5 @@ export const RULE = lineRule({
   order: 170,
   appliesTo: sourceFiles,
   ruleRefs: ["NAM-CORE-04"],
-  pattern: /\b(?:const|let|var)\s+(?:timeout|delay|duration|interval)\b/,
+  pattern: /\b(?:const|let|var)\s+(?:delay|duration|interval)\b/,
 });

@@ -14,7 +14,7 @@ from enum import Enum
 
 # module-level constants — UPPER_SNAKE
 MAX_RETRIES: int = 3
-DEFAULT_TIMEOUT_SECONDS: float = 30.0
+DEFAULT_TIMEOUT: float = 30.0
 API_BASE_URL: str = "https://api.example.com"
 
 # enum members — UPPER_SNAKE (PEP 8)

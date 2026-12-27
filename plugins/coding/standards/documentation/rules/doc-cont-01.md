@@ -8,7 +8,7 @@ Write comments only for non-obvious intent: business-rule rationale, constraints
 
 ```typescript
 // keep 5-minute cache to protect the upstream rate limit during burst traffic
-cache.set(cacheKey, payload, { ttlSeconds: 300 });
+cache.set(cacheKey, payload, { ttl: 300 });
 ```
 
 ```typescript

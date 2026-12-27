@@ -20,7 +20,7 @@ class DeployRequest:
     dry_run: bool = False
     verbose: bool = False
     max_retries: int = 3
-    timeout_seconds: int = 30
+    timeout: int = 30
 
 def deploy(request: DeployRequest) -> DeployResult:
     ...
@@ -42,7 +42,7 @@ def deploy(
     dry_run: bool,
     verbose: bool,
     max_retries: int,
-    timeout_seconds: int,
+    timeout: int,
 ) -> DeployResult:
     ...
 ```

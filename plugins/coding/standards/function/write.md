@@ -67,7 +67,7 @@ const query = {
 
 // good — guard justified; downstream uses `'timeout' in overrides`
 const merged = {
-  timeout: 5000,
+  timeout: 5,
   ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
 };
 ```
