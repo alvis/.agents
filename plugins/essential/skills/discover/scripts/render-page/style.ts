@@ -7,6 +7,7 @@ import { DRAWER_CSS } from "./style/drawer.ts";
 import { INLINE_CSS } from "./style/inline.ts";
 import { LAYOUT_CSS } from "./style/layout.ts";
 import { NOTE_CSS } from "./style/note.ts";
+import { PRINT_CSS } from "./style/print.ts";
 import { PROBE_CSS } from "./style/probe.ts";
 import { REPLY_CSS } from "./style/reply.ts";
 import { RESET_CSS } from "./style/reset.ts";
@@ -35,4 +36,5 @@ export const PAGE_CSS = [
   REPLY_CSS,
   ANNOTATION_CSS,
   TOUCH_CSS,
+  PRINT_CSS,
 ].join("\n\n");
