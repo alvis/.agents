@@ -5,10 +5,9 @@ import type { Rich } from "../types/inline.ts";
 /**
  * how a node participates in the system.
  *
- * the role reaches the reader through three channels and never colour, which a
- * diagram keeps for where a question stands: the tag drawn inside the node,
- * the only channel that is injective, then the box's stroke pattern and its
- * stroke weight.
+ * the role reaches the reader through four channels: the tag drawn inside the
+ * node, the only one that is injective, then the box's stroke pattern, its
+ * stroke weight, and last its colour.
  */
 export type NodeRole =
   | "client"

@@ -160,6 +160,38 @@ describe("which of a card's words can carry a note", () => {
   });
 });
 
+describe("the mark on an answer the board recommends", () => {
+  it.each([
+    {
+      kind: "checklist",
+      block: {
+        ...CHECKLIST,
+        undo: DECISION.undo,
+        options: [{ value: "Lint" }, { value: "Tests", recommended: true }],
+      },
+      before: "Tests",
+    },
+    {
+      kind: "scale",
+      block: {
+        type: "scale",
+        id: "s",
+        ref: "S1",
+        label: "L",
+        ask: "A?",
+        undo: DECISION.undo,
+        points: [{ value: "1 s" }, { value: "5 s", recommended: true }],
+      },
+      before: "5 s",
+    },
+  ])("should tag that answer alone on a $kind", ({ block, before }) => {
+    const [ahead, ...rest] = html(block).split('<span class="tag" data-tag="Recommended">');
+
+    expect(rest).toHaveLength(1);
+    expect(ahead!.replace(/<[^>]*>/g, " ").trim().endsWith(before)).toBe(true);
+  });
+});
+
 describe("fn:renderBlock checklist", () => {
   it("should offer None last, so wanting none of them is an answer", () => {
     const drawn = html({ ...CHECKLIST, options: [{ value: "a" }, { value: "b" }] });

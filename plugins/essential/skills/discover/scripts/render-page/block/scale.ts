@@ -1,3 +1,4 @@
+import { drawTag } from "./tag.ts";
 import { keyChip } from "../comparison/frame.ts";
 import { escapeHtml } from "../escape.ts";
 import { scaleAnswer } from "../question.ts";
@@ -57,7 +58,7 @@ export function renderScale(
       const answer = escapeHtml(scaleAnswer(index, points));
       const key = String(index + 1);
 
-      return `<label class="scale-point" data-key="${key}"><span class="scale-top"><input type="radio" name="${escapeHtml(id)}" value="${escapeHtml(value)}" data-answer="${answer}" aria-label="${answer}"${point.recommended ? " data-recommended" : ""} />${keyChip(key)}</span>${drawMeasure(point, at)}<span class="scale-label">${escapeHtml(label)}</span>${point.recommended ? '<span class="recommended">Recommended</span>' : ""}</label>`;
+      return `<label class="scale-point" data-key="${key}"><span class="scale-top"><input type="radio" name="${escapeHtml(id)}" value="${escapeHtml(value)}" data-answer="${answer}" aria-label="${answer}"${point.recommended ? " data-recommended" : ""} />${keyChip(key)}</span>${drawMeasure(point, at)}<span class="scale-label">${escapeHtml(label)}</span>${point.recommended ? drawTag("Recommended") : ""}</label>`;
     })
     .join("");
 

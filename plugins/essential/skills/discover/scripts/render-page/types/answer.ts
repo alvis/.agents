@@ -31,7 +31,7 @@ export interface Choice {
   summary?: string;
   /**
    * every applicable tag from `questions.md`'s vocabulary, drawn as badges
-   * beside the answer text in the order given
+   * beside the answer text: `Recommended` first, the rest in the order given
    */
   tags?: Tag[];
   /** what choosing this answer buys, one clause per entry */

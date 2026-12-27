@@ -399,7 +399,7 @@ The questions are `choice`, `note`, `checklist`, `scale`, `decision`, `observati
 | `yourCall` | why the reader has to judge this one; never beside `follows` |
 | `onlyIf`, `unless` | `{ "question": "…", "answer": "…" }`: the question matters only with, or only without, that answer to an earlier question. `answer` is a `choice` or `scale` answer by its `value`, or a `decision`'s approve words. Once it stops mattering the question reads "not needed" and is no longer counted; it stays on the page. When the earlier question itself stops mattering, one that is `onlyIf` its answer stops too, and one that is `unless` it still matters |
 | `after` | the `id` of an earlier question to answer first. While that one has no answer, agreeing with the principle leaves this one open, and it stays the reader's to answer afterwards |
-| `picture` | one picture showing every answer against the others: a [comparison picture](#comparison-pictures), or a `diagram`, `svg`, `image`, `embed` or `mermaid` block that does, or a `variants` block with one of those in every panel. It stands beside the answers, and `variants` under them so that its panels can stand side by side |
+| `picture` | one picture showing every answer against the others: a [comparison picture](#comparison-pictures), or a `diagram`, `svg`, `image`, `embed` or `mermaid` block that does, or a `variants` block with one of those in every panel. It stands beside the answers where the page and the card are wide enough, and above them where they are not. `variants` always stand above, so that their panels can stand side by side |
 | `noPicture` | why no picture would help, in one sentence, drawn on the card as "No picture: …" |
 | `background` | blocks only some readers need, folded away inside the card; never a question |
 
@@ -407,7 +407,7 @@ A `choice` whose answers carry a `summary`, `pros` or `cons` needs `picture` or 
 
 #### Comparison pictures
 
-A picture drawn from data beside the answers of a `choice` or a `scale`. Each has a `title`, names answers by their `value`, and marks the one the reader picks. `gates` draws every answer itself; the others need a row for each. `caption` says what to take from the picture.
+A picture drawn from data for the answers of a `choice` or a `scale`. Each has a `title`, names answers by their `value`, and marks the one the reader picks. `gates` draws every answer itself; the others need a row for each. `caption` says what to take from the picture.
 
 | `type` | Use when the answers differ in | Fields beyond `title` and `caption` |
 | --- | --- | --- |
@@ -477,7 +477,7 @@ A single-answer question.
 }
 ```
 
-`tags` come from a closed vocabulary — `Architectural`, `Ideal`, `Recommended`, `Pragmatic`, `Hotfix`, `Workaround` — and a tag outside it is refused rather than drawn, because an unrecognised word in a badge reads as an endorsement the page never made. Only `Recommended` is outlined, since it is the one the reader's answer is compared against. `summary`, `pros` and `cons` are plain text.
+`tags` come from a closed vocabulary — `Architectural`, `Ideal`, `Recommended`, `Pragmatic`, `Hotfix`, `Workaround` — and a tag outside it is refused rather than drawn, because an unrecognised word in a badge reads as an endorsement the page never made. Each tag has a colour of its own, and `Recommended` comes first whatever order they were listed in. `pros` and `cons` are drawn side by side, and stack where the option is too narrow for both. `summary`, `pros` and `cons` are plain text.
 
 A material decision must explain its recommendation: the badge says which without saying why, and `recommendation` says why, under the answers. The options keep their authored order, and letters and shortcuts follow it.
 
