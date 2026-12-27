@@ -232,6 +232,34 @@ describe("abbreviation allowlist", () => {
   });
 });
 
+describe("unit suffix", () => {
+  it("should report durations without a unit while accepting suffixed and settled names", async () => {
+    const root = temporaryRoot();
+    writeFileSync(
+      resolve(root, "input.ts"),
+      [
+        "timeout",
+        "ttl",
+        "timeoutMS",
+        "retryDelayS",
+        "delay",
+        "duration",
+        "interval",
+      ]
+        .map((name) => `const ${name} = source;`)
+        .join("\n"),
+    );
+
+    const result = await capture([root, "--category", "unit-suffix"]);
+
+    expect(
+      [...result.stdout.matchAll(/^.+input\.ts:(\d+)  /gm)].map(
+        ([, lineNumber]) => Number(lineNumber),
+      ),
+    ).toEqual([5, 6, 7]);
+  });
+});
+
 describe("conditional object spread reports", () => {
   it("should report guarded object spreads without flagging direct properties or ordinary spreads", async () => {
     const root = temporaryRoot();

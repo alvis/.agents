@@ -10,7 +10,7 @@ One carve-out exists: a [staged-delivery](../../../directions/staged-delivery.md
 
 ```typescript
 // retry with backoff because partner API is not idempotent for charge requests
-await retryWithBackoff(chargePayment, { maxAttempts: 3, baseDelayMs: 250 });
+await retryWithBackoff(chargePayment, { maxAttempts: 3, baseDelayMS: 250 });
 ```
 
 ```typescript

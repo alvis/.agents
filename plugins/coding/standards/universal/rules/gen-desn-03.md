@@ -21,7 +21,7 @@ class UserService {
     const user = await this.repository.find(id);
     if (!user) throw new UserNotFoundError(`User ${id} not found`);
 
-    await this.cache.set(`user:${id}`, user, { ttlSeconds: 3600 });
+    await this.cache.set(`user:${id}`, user, { ttl: 3600 });
     return user;
   }
 }

@@ -148,7 +148,7 @@ Serialize the exact ordered workflow command/result set once as canonical JSON i
       "source": "<path and job/script>",
       "dependency_group": "<ordered dependency group>",
       "status": 0,
-      "duration_seconds": 0,
+      "duration_s": 0,
       "failure_evidence": null
     }
   ],

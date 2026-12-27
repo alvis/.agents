@@ -1,16 +1,22 @@
 export function configure(): void {
-  // violation: bare `timeout` hides its unit
-  const timeout = 5000;
-
   // violation: bare `delay` hides its unit
   const delay = 200;
 
-  // compliant: unit suffix makes the value unambiguous
-  const connectionTimeoutMs = 5000;
-  const retryDelaySeconds = 2;
+  // violation: bare `interval` hides its unit
+  const interval = 5000;
 
-  void timeout;
+  // compliant: unit suffix makes the value unambiguous
+  const connectionTimeoutMS = 5000;
+  const retryDelayS = 2;
+
+  // compliant: `timeout` and `ttl` are settled as seconds
+  const timeout = 5;
+  const ttl = 3600;
+
   void delay;
-  void connectionTimeoutMs;
-  void retryDelaySeconds;
+  void interval;
+  void connectionTimeoutMS;
+  void retryDelayS;
+  void timeout;
+  void ttl;
 }

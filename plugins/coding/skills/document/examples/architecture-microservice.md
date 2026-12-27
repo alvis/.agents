@@ -25,7 +25,7 @@ The six abstractions below are the entire vocabulary of the worker. Everything i
 | Concept | Role | Defined In |
 | --- | --- | --- |
 | `Job` | durable record of work to do; has `kind`, `payload`, `status`, `idempotencyKey` | `src/domain/job.ts` |
-| `Attempt` | one execution of a job; carries `startedAt`, `endedAt`, `error`, `durationMs` | `src/domain/attempt.ts` |
+| `Attempt` | one execution of a job; carries `startedAt`, `endedAt`, `error`, `durationMS` | `src/domain/attempt.ts` |
 | `Handler` | user-registered function that executes a specific `kind`; receives typed payload and `JobContext` | `src/domain/handler.ts` |
 | `JobAdapter` | port for durable storage; implementations talk to Postgres, MySQL, SQLite, or memory | `src/adapters/job-adapter.ts` |
 | `BrokerAdapter` | port for dispatch hints; Redis streams, RabbitMQ, or memory | `src/adapters/broker-adapter.ts` |
@@ -120,7 +120,7 @@ classDiagram
         -broker: BrokerAdapter
         -concurrency: number
         +start() Promise~void~
-        +drain(graceMs) Promise~void~
+        +drain(graceMS) Promise~void~
         +health() HealthReport
     }
     class JobService {
@@ -238,7 +238,7 @@ erDiagram
         datetime startedAt
         datetime endedAt
         string error
-        int durationMs
+        int durationMS
     }
     HANDLER {
         string kind PK
@@ -265,7 +265,7 @@ classDiagram
     class JobAdapter {
         <<interface>>
         +insert(job: NewJob) Promise~Job~
-        +leaseNext(workerId, visibilityMs) Promise~Job~
+        +leaseNext(workerId, visibilityMS) Promise~Job~
         +ack(id, result) Promise~void~
         +fail(id, error) Promise~void~
         +findById(id) Promise~Job~
@@ -303,7 +303,7 @@ classDiagram
 | --- | --- | --- | --- |
 | 1 | Ports & Adapters (Hexagonal) | isolate lifecycle rules from storage and broker concerns so the core tests stay I/O-free | `src/domain`, `src/adapters` |
 | 2 | Strategy | swap retry shape (`exponential`, `linear`, `fixed`) without touching the worker | `src/domain/retry-policy.ts` |
-| 3 | Circuit Breaker | stop hammering a broker that has been failing for `resetMs` so restart storms cannot form | `src/worker/broker-breaker.ts` |
+| 3 | Circuit Breaker | stop hammering a broker that has been failing for `resetMS` so restart storms cannot form | `src/worker/broker-breaker.ts` |
 | 4 | Registry | resolve `QUEUE_DB_URL` to the correct adapter and cache the instance for the process lifetime | `src/adapters/registry.ts` |
 | 5 | Lease | cooperative visibility timeout gives crashed workers' jobs back to the pool without global locks | `src/worker/lease.ts` |
 
@@ -328,7 +328,7 @@ The worker is explicitly designed to be extended by dropping a new adapter or ha
 | 1 | every `Job` is persisted before any broker notification fires | a broker crash between `notify` and `insert` would lose the job | transactional boundary in `JobService.enqueue` + integration test |
 | 2 | handlers run under at-least-once semantics; consumers must be idempotent | leases can expire under GC pauses and be re-delivered | documented in `JobContext`; `idempotencyKey` column + unique index |
 | 3 | lifecycle transitions only happen inside `JobService` | scattered state updates produce ghost states that are impossible to reason about | `JobAdapter` has no generic `setStatus` / `update` method; status transitions happen only via the specific verbs `insert`, `ack`, `fail`, `recordAttempt` |
-| 4 | drain never cancels in-flight handlers before `graceMs` elapses | cutting a running handler leaves the downstream in an unknown state | timer + `AbortSignal` wired in `Worker.drain` |
+| 4 | drain never cancels in-flight handlers before `graceMS` elapses | cutting a running handler leaves the downstream in an unknown state | timer + `AbortSignal` wired in `Worker.drain` |
 | 5 | adapter `ping()` is side-effect-free | `/health` is called frequently and must not perturb the system | contract test forbids writes during `ping()` |
 
 ### Concurrency & Back-pressure
@@ -358,7 +358,7 @@ Prometheus-compatible names; all metrics carry `kind`, `adapter`, and `workerId`
 
 ### Log fields
 
-Every log line emitted by the runtime is JSON with at least these keys: `jobId`, `kind`, `attempt`, `workerId`, `adapter`, `latencyMs`, `outcome`. The `outcome` field takes one of `succeeded | retrying | failed | dead_letter`.
+Every log line emitted by the runtime is JSON with at least these keys: `jobId`, `kind`, `attempt`, `workerId`, `adapter`, `latencyMS`, `outcome`. The `outcome` field takes one of `succeeded | retrying | failed | dead_letter`.
 
 ### Trace spans
 
@@ -405,7 +405,7 @@ block-beta
 **Scale properties:**
 - any replica can lease any job; the visibility lease prevents double-execution
 - adding replicas increases throughput until DB connection pool or broker becomes the bottleneck
-- rolling deploys drain each replica via `SIGTERM` → `Worker.drain(graceMs)` before terminating
+- rolling deploys drain each replica via `SIGTERM` → `Worker.drain(graceMS)` before terminating
 
 **Single-writer caveat:** the `@scope/adapter-sqlite` adapter serialises all writes through one file; running more than one replica against the same SQLite file will contend on the write lock. Use SQLite only for local development or single-replica deployments; use Postgres or MySQL for horizontal scale.
 

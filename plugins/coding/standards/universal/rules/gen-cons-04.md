@@ -26,14 +26,14 @@ if (options?.headers?.['Content-Type'] === undefined) {
 
 ```typescript
 // ✅ GOOD: nullish coalescing
-const timeout = options?.timeout ?? 3000;
+const timeout = options?.timeout ?? 30;
 
 // ❌ BAD: conditional assignment
 let timeout: number;
 if (options?.timeout !== undefined) {
   timeout = options.timeout;
 } else {
-  timeout = 3000;
+  timeout = 30;
 }
 ```
 

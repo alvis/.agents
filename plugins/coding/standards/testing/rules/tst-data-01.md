@@ -102,11 +102,11 @@ describe('cl:ScreenCapture', () => {
 ```typescript
 // ✅ CORRECT: per-test because constructor args vary
 it('should use custom config', () => {
-  const service = new Service({ timeout: 5000 });
+  const service = new Service({ timeout: 5 });
   // ...
 });
 it('should use default config', () => {
-  const service = new Service({ timeout: 30000 });
+  const service = new Service({ timeout: 30 });
   // ...
 });
 ```

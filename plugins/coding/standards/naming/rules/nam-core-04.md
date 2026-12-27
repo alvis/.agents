@@ -2,7 +2,11 @@
 
 ## Intent
 
-Durations and measured values MUST carry a unit suffix (`timeoutMs`, `intervalSeconds`, `sizeBytes`). Bare numeric names like `timeout` or `delay` hide the unit and invite conversion bugs.
+Durations and measured values MUST carry a unit suffix (`retryDelayMS`, `intervalS`, `sizeBytes`) unless the industry has settled on one unit for that name. A bare `delay` or `duration` hides its unit and invites conversion bugs. A bare `ttl` does not, because a TTL is in seconds everywhere.
+
+Two names have a settled unit, seconds: `ttl` and `timeout`, alone or as the last word of a longer name (`cacheTtl`, `requestTimeout`). In seconds they MUST NOT carry a suffix. In any other unit they MUST carry one (`timeoutMS`). Every other duration is ambiguous and needs its suffix.
+
+A time unit MUST use its short suffix: `NS`, `US`, `MS`, `S`, `M`, `H`, `D` or `W`, in lower case only where the name itself is snake_case. One spelling for each unit keeps the same value from being `delayMs` in one place and `delayMilliseconds` in another. `M` always means minutes. Months and years stay whole words, because their length varies and `M` is taken.
 
 A point in time MUST end in `At` or `Until`. The form records what the value promises, so a reader knows whether it holds an observed event, a planned one, or only the end of a wait or state:
 
@@ -18,21 +22,39 @@ Choose the form by what the value promises, not by whether the time has passed. 
 
 ```typescript
 // durations and measured values include unit suffixes
-const connectionTimeoutMs = 5000;
-const sessionDurationMinutes = 30;
+const retryDelayMS = 500;
+const sessionDurationM = 30;
 const maxFileSizeBytes = 10 * 1024 * 1024;
+
+// settled unit: always seconds, so no suffix
+const ttl = 3600;
+const connectionTimeout = 5;
 
 // recorded when the event happens; null until then
 const createdAt = new Date();
 let canceledAt: Date | null = null;
 
 // set ahead as a planned or computed time
-const expiresAt = new Date(Date.now() + ttlMs);
-const retriesAt = new Date(failedAt.getTime() + retryDelayMs);
+const expiresAt = new Date(Date.now() + ttl * 1000);
+const retriesAt = new Date(failedAt.getTime() + retryDelayMS);
 
 // set ahead as the end of a wait; delivery may come later
-const deferUntil = new Date(Date.now() + deferralMs);
+const deferUntil = new Date(Date.now() + deferralMS);
 ```
+
+### Time Unit Suffixes
+
+| Unit | camelCase, PascalCase | snake_case | Constant |
+|---|---|---|---|
+| Nanoseconds | `elapsedNS` | `elapsed_ns` | `CLOCK_STEP_NS` |
+| Microseconds | `latencyUS` | `latency_us` | `MAX_JITTER_US` |
+| Milliseconds | `retryDelayMS` | `retry_delay_ms` | `POLL_INTERVAL_MS` |
+| Seconds | `gracePeriodS` | `grace_period_s` | `HEARTBEAT_INTERVAL_S` |
+| Minutes | `sessionDurationM` | `session_duration_m` | `LOCKOUT_PERIOD_M` |
+| Hours | `reviewWindowH` | `review_window_h` | `BACKUP_INTERVAL_H` |
+| Days | `trialLengthD` | `trial_length_d` | `RETENTION_PERIOD_D` |
+| Weeks | `noticePeriodW` | `notice_period_w` | `ROTATION_INTERVAL_W` |
+| Seconds, settled name | `timeout`, `cacheTtl` | `timeout`, `cache_ttl` | `DEFAULT_TIMEOUT`, `CACHE_TTL` |
 
 ### Allowed Forms
 
@@ -55,15 +77,22 @@ const deferUntil = new Date(Date.now() + deferralMs);
 | `time`, `timestamp`, `startTime`, `lastModified` | `createdAt`, `startedAt`, `startsAt`, `updatedAt` | Name the event, then end in `At` |
 | `cancelledAt` | `canceledAt` | Use US spelling |
 | `updatesAt` beside `updatedAt` | `updatedAt` alone | Look-alike pairs on one record are misread |
-| `timeout`, `delay`, `duration` | `timeoutMs`, `retryDelaySeconds`, `durationMs` | A duration carries its unit |
+| `delay`, `interval`, `duration` | `retryDelayS`, `pollIntervalMS`, `durationMS` | No settled unit, so the name carries it |
+| `ttlS`, `timeoutS`, `CACHE_TTL_SECONDS` | `ttl`, `timeout`, `CACHE_TTL` | Seconds is the settled unit; a suffix repeats it |
+| `timeout` holding milliseconds | `timeout` in seconds, or `timeoutMS` | Without a suffix it promises seconds |
+| `delayMs`, `elapsedNanoseconds`, `sessionMinutes`, `RETENTION_DAYS` | `delayMS`, `elapsedNS`, `sessionDurationM`, `RETENTION_PERIOD_D` | A time unit uses its short suffix |
 
 ## Edge Cases
 
 - A planned/actual pair on one record is allowed when it tracks the same event (`startsAt` for the plan, `startedAt` for when it happened). Do not otherwise put look-alike pairs such as `updatesAt` and `updatedAt` on one record.
 - A vendor's own field names (Stripe's `cancel_at`, `trial_end`) appear only where its payload is unpacked, and are converted to these names there. Nothing past that point carries the vendor spelling.
+- A library's or platform's own duration name (Node's `mtimeMs`, the AWS provider's `visibilityTimeoutSeconds`) keeps its spelling where that API is called or read. So does a name whose form an outside convention fixes, such as a Prometheus metric (`queue_job_duration_seconds`).
+- Many JavaScript APIs take a `timeout` option in milliseconds. The option keeps its name, and the value passed to it is converted there (`{ timeout: requestTimeout * 1000 }`) or comes from a name that says so (`{ timeout: requestTimeoutMS }`).
+- A rate names what it counts and its period in words (`requestsPerMinute`, `bytesPerSecond`), because the period there is not the unit of a duration.
+- A value that carries its own unit takes no suffix, whether by its type (Rust's `Duration`, Python's `timedelta`, `Temporal.Duration`) or in its text (`"30s"`, CSS `200ms`).
 - Name one boundary once: do not put `validUntil` beside `expiresAt` for the same moment.
-- `*At` and `*Until` never name a duration; a span between two times is a duration with a unit (`gracePeriodSeconds`).
-- When existing code matches prior violation patterns such as ❌ `const timeout = 5000` or ❌ `expireAt`, refactor before adding new behavior.
+- `*At` and `*Until` never name a duration; a span between two times is a duration with a unit (`gracePeriodS`).
+- When existing code matches prior violation patterns such as ❌ `const delay = 5000` or ❌ `expireAt`, refactor before adding new behavior.
 
 ## Related
 

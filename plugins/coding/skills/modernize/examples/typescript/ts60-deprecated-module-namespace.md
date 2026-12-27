@@ -38,7 +38,7 @@ module MyApp.Utils {
 }
 
 // Usage
-const config: MyApp.Config = { apiUrl: "https://api.example.com", timeout: 5000 };
+const config: MyApp.Config = { apiUrl: "https://api.example.com", timeout: 5 };
 MyApp.initialize(config);
 ```
 
@@ -72,7 +72,7 @@ namespace MyApp.Utils {
 }
 
 // Usage unchanged
-const config: MyApp.Config = { apiUrl: "https://api.example.com", timeout: 5000 };
+const config: MyApp.Config = { apiUrl: "https://api.example.com", timeout: 5 };
 MyApp.initialize(config);
 ```
 

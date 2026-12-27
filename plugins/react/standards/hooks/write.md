@@ -93,13 +93,13 @@ export function useLocalStorage<T>(
 
 ```typescript
 // ✅ GOOD: debounce value with cleanup
-export function useDebounce<T>(value: T, delay: number): T {
+export function useDebounce<T>(value: T, delayMS: number): T {
   const [debouncedValue, setDebouncedValue] = useState<T>(value);
 
   useEffect(() => {
-    const handler = setTimeout(() => setDebouncedValue(value), delay);
+    const handler = setTimeout(() => setDebouncedValue(value), delayMS);
     return () => clearTimeout(handler);
-  }, [value, delay]);
+  }, [value, delayMS]);
 
   return debouncedValue;
 }
@@ -107,14 +107,14 @@ export function useDebounce<T>(value: T, delay: number): T {
 // ✅ GOOD: debounced callback with cancellation
 export function useDebouncedCallback<T extends (...args: any[]) => any>(
   callback: T,
-  delay: number
+  delayMS: number
 ): T {
   const timeoutRef = useRef<NodeJS.Timeout>();
 
   return useCallback(((...args) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = setTimeout(() => callback(...args), delay);
-  }) as T, [callback, delay]);
+    timeoutRef.current = setTimeout(() => callback(...args), delayMS);
+  }) as T, [callback, delayMS]);
 }
 ```
 

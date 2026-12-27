@@ -90,7 +90,7 @@ Use built-in default mechanisms instead of conditional overrides:
 const headers = { 'Content-Type': 'application/json', ...options?.headers };
 
 // nullish coalescing
-const timeout = options?.timeout ?? 3000;
+const timeout = options?.timeout ?? 30;
 
 // parameter defaults
 function connect(port = 3000): void { /* ... */ }

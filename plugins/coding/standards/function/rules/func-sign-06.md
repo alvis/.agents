@@ -46,7 +46,7 @@ Keep the conditional spread only when one of these consumer-specific contracts a
 3. **Spreading over defaults.** `{ ...defaults, ...overrides }` where `overrides.key === undefined` will **overwrite** the default with `undefined`. Guard the override:
    ```typescript
    const merged = {
-     timeout: 5000,
+     timeout: 5,
      ...(opts.timeout !== undefined ? { timeout: opts.timeout } : {}),
    };
    ```

@@ -42,14 +42,14 @@ action.log.error("Payment failed", {
 ```typescript
 const startTime = Date.now();
 const result = await slowOperation();
-const duration = Date.now() - startTime;
+const durationMS = Date.now() - startTime;
 
-if (duration > PERFORMANCE_THRESHOLD) {
+if (durationMS > PERFORMANCE_THRESHOLD_MS) {
   action.log.warn("Slow operation detected", {
     operation: "data:processing",
     meta: {
-      duration,
-      threshold: PERFORMANCE_THRESHOLD,
+      durationMS,
+      thresholdMS: PERFORMANCE_THRESHOLD_MS,
       recordCount: result.length,
     },
   });

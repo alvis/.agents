@@ -168,7 +168,7 @@ The admin HTTP surface is disabled by default and must be opted in via `worker.a
 | `POST` | `/jobs` | enqueue a new job (alternative to `JobClient.enqueue`) | `{ kind, payload, idempotencyKey?, runAt? }` | `201 { id, status }` |
 | `GET` | `/jobs/:id` | fetch the current state of a job including its attempt history | — | `200 { id, status, attempts[] }` |
 | `GET` | `/health` | liveness + readiness probe; checks adapter connectivity | — | `200 { status: 'ok' }` or `503 { status, failing[] }` |
-| `POST` | `/admin/drain` | stop pulling new jobs and drain in-flight handlers with the configured grace window | `{ graceMs?: number }` | `202 { draining: true }` |
+| `POST` | `/admin/drain` | stop pulling new jobs and drain in-flight handlers with the configured grace window | `{ graceMS?: number }` | `202 { draining: true }` |
 
 ### Core Functions
 

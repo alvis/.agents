@@ -110,7 +110,7 @@ flowchart TD
 | # | Rule | Why | Enforced By |
 | --- | --- | --- | --- |
 | 1 | Every API request and response passes through `Contract.validate` | Untyped payloads silently corrupt the queue and downstream runners | `Handler` pipeline |
-| 2 | A runner always returns within its `attemptPolicy.maxDurationMs` | Unbounded runners starve the queue and block other jobs | worker watchdog |
+| 2 | A runner always returns within its `attemptPolicy.maxDurationMS` | Unbounded runners starve the queue and block other jobs | worker watchdog |
 | 3 | Services never import from other services | Cross-service imports create hidden coupling and break independent deploys | `tools/lint-deps` |
 
 ---

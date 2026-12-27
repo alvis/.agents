@@ -11,7 +11,7 @@ action.log.info("processing refund", {
   requestId,
   orderId,
   userId,
-  latencyMs,
+  latencyMS,
 });
 ```
 

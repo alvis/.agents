@@ -31,6 +31,7 @@ const administrator = getAdminUser();            // not admin (not on allowlist)
 
 - When existing code matches prior violation patterns such as ❌ `const usr = getUser()` or ❌ `gUsr()`, refactor before adding new behavior.
 - Domain-standard acronyms like `HTTP`, `API`, `DB` follow casing rules from `NAM-CORE-02` but are not on the abbreviation allowlist -- use full words (`database`, not `db`).
+- The time unit suffixes of [NAM-CORE-04](nam-core-04.md) are allowed at the end of a duration's name.
 
 ## Related
 
