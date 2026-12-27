@@ -35,7 +35,7 @@ function keysOf(field: HTMLElement): string[] {
   );
 }
 
-/** what scrolls sideways, where an arrow key already moves the reader along. */
+/** what may scroll sideways, where an arrow key then moves the reader along. */
 const SCROLLERS =
   ".diagram-frame, .svg-frame, .image-drawing, .mermaid-canvas, .cmp-scroll, .table-wrap, .code, .tree, .math-display";
 
@@ -52,6 +52,22 @@ function isPressed(target: EventTarget | null): boolean {
 }
 
 /**
+ * tells whether a keystroke landed in a box that an arrow key scrolls
+ * @param target what the event reached
+ * @returns whether the box has more to show and scrolls to it
+ */
+function isScrollable(target: EventTarget | null): boolean {
+  const box = (target as Partial<HTMLElement> | null)?.closest?.(SCROLLERS);
+
+  // a pin at the edge of a drawing reaches past a frame that does not scroll
+  return (
+    !!box &&
+    box.scrollWidth > box.clientWidth &&
+    getComputedStyle(box).overflowX !== "visible"
+  );
+}
+
+/**
  * reads which way a key moves through the board.
  *
  * the letters move from anywhere. The arrows stand aside on a control or a
@@ -63,8 +79,7 @@ function stepOf(event: KeyboardEvent): number {
   const key = event.key.toLowerCase();
   if (key === "j") return 1;
   if (key === "k") return -1;
-  const target = event.target as Partial<HTMLElement> | null;
-  if (isPressed(event.target) || target?.closest?.(SCROLLERS)) return 0;
+  if (isPressed(event.target) || isScrollable(event.target)) return 0;
 
   return key === "arrowright" ? 1 : key === "arrowleft" ? -1 : 0;
 }
