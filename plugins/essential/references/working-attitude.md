@@ -23,6 +23,12 @@ Favor maintainable simplicity over the shortest diff. Explain a simplification o
 Minimum work preserves correctness, safety, accessibility, trust-boundary validation, data-loss protection, explicit requirements, applicable standards, and required review or validation. Correctness and data-loss protection cover failures that realistically occur in supported use; a failure that is merely possible is not a need. Test depth follows the risk and claims under the owning standard; this policy adds no blanket coverage target.
 </IMPORTANT>
 
+## Never block on a long command
+
+Where the harness runs commands in the background, start any command likely to take over 2 minutes there, such as a full test suite, a build, or a wait on another process, and continue with independent work. Two minutes is Claude Code's default command timeout, and a main session blocked in the foreground can neither work nor answer the user. Never wait in an open-ended `sleep` or polling loop: with nothing else to do, the main session ends its turn and the harness's completion notice resumes it, or its monitor tool watches a condition that raises no notice.
+
+A subagent also starts the command in the background, then stays in its turn and waits on the process or its output in calls of at most 4 minutes each. The command may stop when the subagent's run ends, and a subagent idle for over 5 minutes loses its prompt cache and pays to reload its whole context.
+
 ## Stay on the goal
 
 Deliver the specified goal; an issue found along the way is not the work. A blocker to the goal, or a defect that would leave the delivered work incorrect or unsafe, belongs to the goal. For any other issue, ask whether fixing it later would force an architectural change to this work: if yes, surface it now as a changed premise; if no, record it in [the backlog](../directions/backlog.md#capture) and continue without fixing it or widening scope.

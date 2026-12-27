@@ -3,7 +3,8 @@ set -euo pipefail
 
 # PreToolUse gate for subagent dispatch: enforces the first-prompt tag blocks
 # in directions/delegate.md, together with its message ceiling and
-# teammate-name format, and the stable-reference shape in references/naming.md. Presence and shape only.
+# teammate-name format, its rule that a launch names its model, and the
+# stable-reference shape in references/naming.md. Presence and shape only.
 # Compatible with bash 3.2+
 
 SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -13,8 +14,12 @@ source "$SCRIPTS_DIR/context.sh"
 
 MESSAGE_CEILING=4096
 
+# Set when a Claude Code launch names no model. Every refusal carries it, so a
+# caller with several faults fixes them in one retry.
+missing_model=""
+
 deny() {
-  output_pretooluse_decision "deny" "$1"
+  output_pretooluse_decision "deny" "${1:+$1 }${missing_model}"
 }
 
 # The reminder an allowed dispatch used to attach repeated a mandate already
@@ -24,6 +29,9 @@ deny() {
 # harness chain, so Grok keeps its allow envelope and an unresolved plugin root
 # still fails loud.
 allow() {
+  if [[ -n "$missing_model" ]]; then
+    deny ""
+  fi
   output_pretooluse_decision "allow" "dispatch blocks present"
 }
 
@@ -33,9 +41,22 @@ if ! printf '%s' "$input" | jq -e . >/dev/null 2>&1; then
   allow
 fi
 
+tool=$(printf '%s' "$input" | jq -r '.tool_name // ""')
+
 # Claude Code and Codex send snake_case tool_input; Grok Build sends camelCase
 # toolInput. Collapse once so every field read below is key-agnostic.
 input=$(printf '%s' "$input" | jq -c '(.tool_input // .toolInput)')
+
+# Only Claude Code's Agent tool, once named Task, takes a model alias and passes
+# the caller's model on when it is left out. A fork always runs on its caller's
+# model, and the other exempt agents are built in with a small model of their own.
+if [[ "$(resolve_harness || true)" == "claude" && ("$tool" == "Agent" || "$tool" == "Task") ]] &&
+  [[ -z "$(printf '%s' "$input" | jq -r '.model // ""')" ]]; then
+  case "$(printf '%s' "$input" | jq -r '.subagent_type // ""')" in
+    fork | web-fetch | claude-code-guide | statusline-setup) ;;
+    *) missing_model='name the model, because an omitted one inherits yours. Choose the tier first: Capable for ordinary work, searches, test runs and cold reads; Expert for hard judgment; Routine for fully specified mechanical steps; for independent review, one step above the author. essential:references/models.md gives the model of each tier.' ;;
+  esac
+fi
 
 name=$(printf '%s' "$input" | jq -r '.name // ""')
 

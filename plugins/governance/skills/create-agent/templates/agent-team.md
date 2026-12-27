@@ -20,9 +20,9 @@ The default warm core is `tech-lead`, `code-quality-critic`, `testing-evangelist
 
 ## Reusing a warm teammate
 
-A teammate loads its base context once and stays warm across tasks. Separate spawns do not share cached context.
+A teammate loads its base context once and keeps it across tasks. Separate spawns do not share cached context. Whether to reuse a living teammate or spawn a fresh one follows the reuse rule in `essential:directions/delegate.md`.
 
-- Reuse a living teammate by its `agent_id` when it has the right role, relevant folder/feature history, and enough measured room.
+- Reuse a living teammate by its `agent_id` when that rule favours it and it has the right role and enough measured room.
 - Retire a saturated teammate rather than topping it up; reuse is for warm-and-roomy peers.
 - If a subagent knows the best teammate and its `agent_id`, it messages that teammate directly. If the teammate is known but the ID is not, the main agent resolves the ID. Only when the subagent cannot identify the owner does it send the main agent the role, task, constraints, and relevant history so the main agent can select the best living match or spawn a new named teammate and return its ID.
 - Nested spawning is reserved for certainly one-off work whose single result ends the delegation. Such a call specifies `subagent_type`, omits a configured name, and does not create a standing teammate.

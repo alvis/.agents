@@ -646,6 +646,48 @@ describe("dispatch validator", () => {
     ));
   it("should exempt an unnamed nested spawn", () =>
     expectAllowed(runHook(dispatch, { prompt: "Find every caller of parseRefund across the repo.", subagent_type: "Explore" })));
+
+  describe("a launch's model", () => {
+    const search = { prompt: "Find every caller of parseRefund across the repo.", subagent_type: "Explore" };
+
+    /**
+     * runs the validator on a payload that names the tool, as a live harness does
+     * @param tool the tool's name
+     * @param toolInput the call's arguments
+     * @param variable the harness's plugin root variable
+     * @returns the decision
+     */
+    function launch(tool: string, toolInput: Record<string, unknown>, variable = "CLAUDE_PLUGIN_ROOT"): Envelope {
+      const completed = spawnSync("bash", ["-c", commandFor(dispatch)], {
+        encoding: "utf8",
+        env: harnessEnvironment(variable),
+        input: JSON.stringify({ tool_name: tool, tool_input: toolInput }),
+      });
+
+      expect(completed.status, completed.stderr).toBe(0);
+
+      return JSON.parse(completed.stdout) as Envelope;
+    }
+
+    it.each(["Agent", "Task"])("should deny a Claude Code %s call that names none", (tool) =>
+      expect(denialReason(launch(tool, search))).toContain("name the model"));
+
+    it("should allow a call that names one", () => expectAllowed(launch("Agent", { ...search, model: "any-model" })));
+
+    it.each(["fork", "web-fetch"])("should exempt %s, whose model is already settled", (subagent_type) =>
+      expectAllowed(launch("Agent", { ...search, subagent_type })));
+
+    it("should report a missing model beside another fault", () => {
+      const reason = denialReason(launch("Agent", { prompt: "Please fix the auth bug.", name: teammate }));
+
+      expect(reason).toContain("<goal>");
+      expect(reason).toContain("name the model");
+    });
+
+    it("should leave Codex's launch tool alone", () => expectAllowed(launch("spawn_agent", search, "PLUGIN_ROOT")));
+
+    it("should leave Grok Build's launch tool alone", () => expectGrokAllow(launch("spawn_subagent", search, "GROK_PLUGIN_ROOT")));
+  });
 });
 
 describe("fail-open behavior", () => {
