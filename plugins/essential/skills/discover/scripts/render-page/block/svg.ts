@@ -110,10 +110,8 @@ export function renderSvg(
   return [
     `<figure class="svg-figure" id="${slug}"${label}>`,
     title ? `<h3 class="diagram-title" id="${slug}-title">${escapeHtml(title)}</h3>` : "",
-    pinFrame(
-      `<div class="svg-frame" role="img" aria-label="${escapeHtml(alt)}">${markup}</div>`,
-      layer,
-    ),
+    // inside the frame, so a pin scrolls with a drawing wider than the page
+    `<div class="svg-frame">${pinFrame(`<div role="img" aria-label="${escapeHtml(alt)}">${markup}</div>`, layer)}</div>`,
     cards,
     `</figure>`,
   ].join("");

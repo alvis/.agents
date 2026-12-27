@@ -12,8 +12,9 @@ export const ANNOTATION_CSS = `
 }
 
 /* the frame is what a pin's percentage is a percentage OF, so it wraps the
-   picture alone; the cards are its sibling, and a pin can never land on one */
-.pin-frame{position:relative; display:block}
+   picture alone and is as wide as the picture, not as the column; the cards are
+   its sibling, and a pin can never land on one */
+.pin-frame{position:relative; width:fit-content}
 .pin-layer{position:absolute; inset:0; pointer-events:none}
 /* the number is the whole content of a pin, so it carries the contrast floor
    on its own at 12.8px. A fixed ink cannot: the accent is mid-lightness in one

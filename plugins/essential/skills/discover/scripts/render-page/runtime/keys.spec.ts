@@ -66,6 +66,25 @@ function fold(field: StubElement): StubElement {
   return new StubElement("details", {}, [field]);
 }
 
+/**
+ * puts a pin on a drawing whose frame has been laid out
+ * @param frame how much of the drawing the frame shows and holds, and its `overflow-x`
+ * @param frame.shown the width the frame shows
+ * @param frame.held the width of what the frame holds
+ * @param frame.overflowX what the frame does with the rest
+ * @returns the pin
+ */
+function pinIn(frame: { shown: number; held: number; overflowX: string }): StubElement {
+  const pin = new StubElement("button", { class: "pin" });
+  Object.assign(new StubElement("div", { class: "svg-frame" }, [pin]), {
+    clientWidth: frame.shown,
+    scrollWidth: frame.held,
+  });
+  vi.stubGlobal("getComputedStyle", () => ({ overflowX: frame.overflowX }));
+
+  return pin;
+}
+
 /** the page the keys were installed on. */
 interface Installed {
   /** the event types the installer listens for */
@@ -176,9 +195,22 @@ describe("fn:installKeys", () => {
     const { press } = install(fields);
     press("ArrowRight");
 
-    press("ArrowRight", { target: new StubElement("div", { class: "diagram-frame" }) });
+    press("ArrowRight", { target: pinIn({ shown: 335, held: 720, overflowX: "auto" }) });
 
     expect(fields[1]!.focused).toBe(false);
+  });
+
+  it.each([
+    { drawing: "fits its frame", shown: 720, held: 720, overflowX: "auto" },
+    { drawing: "has a pin past the edge of a frame that stays still", shown: 720, held: 735, overflowX: "visible" },
+  ])("should move on from a drawing that $drawing", (frame) => {
+    const fields = [choice("a"), choice("b")];
+    const { press } = install(fields);
+    press("ArrowRight");
+
+    press("ArrowRight", { target: pinIn(frame) });
+
+    expect(fields[1]!.focused).toBe(true);
   });
 
   it("should step over a question an earlier answer made unnecessary", () => {

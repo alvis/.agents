@@ -1,3 +1,10 @@
+/**
+ * a drawing whose file asks for a share of the page's width, or fixes neither
+ * its width nor its height. It takes its width from its frame, so a frame that
+ * shrank to it would leave both with none.
+ */
+const UNSIZED = `div[role="img"] > svg:is([width$="%"],:is(:not([width]),[width="auto"]):is(:not([height]),[height="auto"],[height$="%"]))`;
+
 /** the stylesheet the `diagram` block needs, appended to the page's own. */
 export const DIAGRAM_CSS = `
 .diagram{container:diagram/inline-size; display:flex; flex-direction:column; gap:.8rem; width:100%; min-width:0; margin:0}
@@ -7,9 +14,6 @@ export const DIAGRAM_CSS = `
    draws, swap it for the list of parts below */
 .diagram-frame{overflow-x:auto; padding:.4rem; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-raised)}
 .diagram-frame svg{display:block; max-width:100%; height:auto}
-/* a block wrapper inside a scroller takes the scroller's width, not the
-   drawing's, which would put every pin percentage against the wrong ruler */
-.diagram-frame > .pin-frame{width:max-content; max-width:100%}
 .diagram-caption{margin:0; max-width:75ch; color:var(--ui-muted); font-size:.875rem}
 
 .dg-fold{display:none}
@@ -120,11 +124,18 @@ export const DIAGRAM_CSS = `
 .svg-figure{display:flex; flex-direction:column; gap:.8rem; margin:0}
 /* the drawing inherits the page's ink, so a hand-authored SVG that sets no
    fill of its own follows the scheme instead of staying black in the dark */
-.svg-frame{width:fit-content; max-width:100%; overflow-x:auto; padding:.4rem; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-raised); color:var(--ui-ink)}
+.svg-frame{width:fit-content; max-width:100%; padding:.4rem; border:1px solid var(--ui-border); border-radius:var(--radius-card); background:var(--ui-raised); color:var(--ui-ink)}
 .svg-frame svg{display:block; max-width:100%; height:auto}
 /* 44rem: past here fitting the drawing shrinks its words below reading size, so
-   it keeps the size it was drawn at and the frame scrolls */
-@media (max-width:44rem){.svg-frame svg{max-width:none}}
+   it keeps the size it was drawn at and the frame scrolls. The margin is room
+   for a whole pin at the drawing's edge, which a frame that scrolls would cut */
+@media (max-width:44rem){
+.svg-frame{overflow-x:auto}
+.svg-frame svg{max-width:none}
+.svg-frame > .pin-frame{width:max-content; margin:1.25rem}
+}
+:is(.svg-frame,.pin-frame):has(${UNSIZED}){width:auto}
+:is(.svg-frame,.pin-frame) ${UNSIZED}{width:100%}
 
 .image-figure{display:flex; flex-direction:column; gap:.7rem; margin:0}
 /* align-self is what keeps a picture at its own size: the figure is a column

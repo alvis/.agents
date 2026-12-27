@@ -85,6 +85,20 @@ describe("images", () => {
   });
 });
 
+describe("drawings", () => {
+  // a pin scrolls with a drawing only from inside what scrolls, and is read out
+  // only from outside the picture's own name, which hides everything under it
+  it("should put its pins inside its frame, beside the picture and not in it", () => {
+    const out = html(
+      { type: "svg", src: "parts.svg", alt: "Parts", pins: [{ x: 50, y: 50, text: "The seam" }] },
+      withFile("parts.svg", `<svg viewBox="0 0 4 4"><path d="M0 0h4v4H0Z"/></svg>`),
+    );
+
+    expect(out).toContain('<div class="svg-frame"><div class="pin-frame"><div role="img" aria-label="Parts"><svg');
+    expect(out).toContain('</svg></div><div class="pin-layer"');
+  });
+});
+
 describe("embedded prototypes", () => {
   const document = "<html><body>hello</body></html>";
   const block = {
