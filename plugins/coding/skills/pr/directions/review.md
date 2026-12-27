@@ -20,7 +20,7 @@ Apply `coding:directions/review-evidence.md` to supplied independent source evid
 Read [inline-review.md](../templates/inline-review.md) and [overall-review.md](../templates/overall-review.md) before preparing the assessment. Follow their presentation and authoring instructions when recording findings, review reasoning, limitations, trust caps, and the substantive verdict in the structured assessment accepted by [review-publication.ts](../scripts/review-publication.ts). The executable renders those templates and enforces the publication contract. Use the size standard to choose reading order, never to suppress a finding.
 
 <IMPORTANT>
-Without valid independent source evidence, the first pass is exhaustive discovery over the complete pinned review unit: identify every independently actionable issue it can reveal. Do not stage a known concern for a later pass; later passes follow the impact mission in `coding:directions/review-evidence.md`, verifying affected fixes, dispositions, and regressions. Reuse the original independent reviewer; start fresh broad analysis only for recorded risk or unbounded impact.
+Without valid independent source evidence, the first pass is exhaustive discovery over the complete pinned review unit: identify every independently actionable issue it can reveal. Do not stage a known concern for a later pass; later passes follow the impact mission in `coding:directions/review-evidence.md`, verifying affected fixes, dispositions, and regressions. Keep or replace the independent reviewer as that direction says; start fresh broad analysis only for recorded risk or unbounded impact.
 </IMPORTANT>
 </directions>
 

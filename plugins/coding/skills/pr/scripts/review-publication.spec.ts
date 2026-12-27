@@ -11,12 +11,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import {
   CONTRACT_VERSION,
+  carryOverReview,
   createReviewPublicationReceipt,
   validateReviewPublicationReceipt,
 } from "./review-publication";
@@ -74,6 +75,25 @@ interface RunOptions {
     readonly name: "inline-review.md" | "overall-review.md";
     readonly content: string | null | ((source: string) => string);
   };
+}
+
+/** a review, and the revision its pull request moved to since */
+interface MovedReview {
+  readonly approval: ReviewPublicationReceipt;
+  readonly current: { readonly base_oid: string; readonly head_oid: string };
+  readonly repository: string;
+}
+
+/** what changed after the review; a null content deletes the file */
+interface Movement {
+  readonly base?: Readonly<Record<string, string | null>>;
+  readonly head?: Readonly<Record<string, string | null>>;
+  /** a file the new head makes executable */
+  readonly executable?: string;
+  /** whether the pull request stays on its old base commit while the base moves */
+  readonly isLeftBehind?: boolean;
+  /** what the review recorded instead of a complete pass */
+  readonly assessment?: Readonly<Record<string, unknown>>;
 }
 
 interface RunResult {
@@ -241,6 +261,11 @@ const reply = {
   operation: "reply-inline",
   thread_comment_id: null,
 } as const;
+const supplement = {
+  ...common,
+  kind: "review-supplement",
+  finding_ids: ["empty-input"],
+} as const;
 const receipt = createReviewPublicationReceipt(review);
 
 function approvedBody(
@@ -325,6 +350,180 @@ describe("T3 review relay", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.writes).toEqual([]);
+  });
+});
+
+describe.concurrent("cmd:review-publication form", () => {
+  it.each([
+    ["review", review],
+    ["review-supplement", supplement],
+    ["status", { ...common, kind: "status", status: "review-started" }],
+    ["discussion-reply", reply],
+  ])("should print a %s form that passes once it is filled in", async (kind, values) => {
+    const parent = kind === "review-supplement" ? receipt : undefined;
+
+    const result = await spawnCommand("bun", [scriptPath, "form", "--kind", kind], process.env);
+
+    expect(result.status, result.stderr).toBe(0);
+    const form = JSON.parse(result.stdout) as unknown;
+    expect(() => createReviewPublicationReceipt(form, parent)).toThrow("is not filled in");
+    expect(createReviewPublicationReceipt(fillForm(form, values), parent)).toEqual(
+      createReviewPublicationReceipt(values, parent),
+    );
+  });
+
+  it("should show the values a field accepts and the size of a list", async () => {
+    const result = await spawnCommand("bun", [scriptPath, "form", "--kind", "review"], process.env);
+
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      kind: "review",
+      semantic_approval: { approved: "<true>" },
+      assessment: {
+        findings: ["<0 or more of>", { priority: "<P0 | P1 | P2 | P3 | P4 | null; exactly one of priority and kind>" }],
+        standards: ["<1 or more of>", { result: "<not-applicable | passes | violates>" }],
+        tests: { execution: { evidence: "<text when executed or failed>", waiver: { reason: "<text when waived>" } } },
+      },
+    });
+  });
+
+  it("should refuse a review that leaves one field blank", () => {
+    const partial = { ...review, assessment: { ...review.assessment, summary: "<text>" } };
+
+    expect(() => createReviewPublicationReceipt(partial)).toThrow("review summary is not filled in");
+  });
+
+  it("should refuse an unknown kind", async () => {
+    const result = await spawnCommand("bun", [scriptPath, "form", "--kind", "verdict"], process.env);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("kind must be one of review, review-supplement, status, discussion-reply");
+  });
+});
+
+describe.concurrent("cmd:review-publication carry-over", () => {
+  it("should carry a review over to a rebased head whose changed files are identical", async () => {
+    await withMovedReview({ base: { "src/other.ts": "moved" } }, async ({ approval, current, repository }) => {
+      const approvalPath = join(repository, "approval.json");
+      writeFileSync(approvalPath, JSON.stringify(approval));
+
+      const result = await spawnCommand(
+        "bun",
+        [scriptPath, "carry-over", "--approval", approvalPath, "--head", current.head_oid, "--base", current.base_oid],
+        process.env,
+        repository,
+      );
+
+      expect(result.status, result.stderr).toBe(0);
+      const carried = validateReviewPublicationReceipt(JSON.parse(result.stdout));
+      expect(carried.parent_approval).toEqual(approval);
+      expect(carried.semantic_approval).toEqual(approval.semantic_approval);
+      expect(carried.binding).toMatchObject({
+        ...current,
+        reviewer_agent_id: approval.binding.reviewer_agent_id,
+        substantive_verdict: "PASS",
+        trust_caps: [],
+      });
+      expect(carried.approved_assessment).toMatchObject({
+        carry_over: {
+          reviewed_base_oid: approval.binding.base_oid,
+          reviewed_head_oid: approval.binding.head_oid,
+        },
+      });
+      const body = approvedBody(carried, "green");
+      expect(body).toContain(`Reviewed \`${approval.binding.head_oid.slice(0, 7)}\``);
+      expect(body).toContain(`Carried over to \`${current.head_oid.slice(0, 7)}\``);
+    });
+  });
+
+  it("should compare a second carry-over with the revision the reviewer read", async () => {
+    await withMovedReview({ base: { "src/other.ts": "moved" } }, ({ approval, current, repository }) => {
+      const next = commitFiles(repository, current.head_oid, { "src/other.ts": "from the pull request" });
+      const carried = carryOverReview(approval, current, repository);
+
+      const again = carryOverReview(carried, current, repository);
+
+      expect(again).toEqual(carried);
+      expect(() => carryOverReview(carried, { ...current, head_oid: next }, repository)).toThrow(
+        "src/other.ts: not changed by the pull request when it was reviewed",
+      );
+    });
+  });
+
+  it.each<[string, Movement, string]>([
+    ["a file has new content", { head: { "src/sequence.ts": "edited" } }, "src/sequence.ts: different content"],
+    ["a file has a new mode", { executable: "src/sequence.ts" }, "src/sequence.ts: different mode, 100755 instead of 100644"],
+    ["a file was added", { head: { "src/extra.ts": "new" } }, "src/extra.ts: not changed by the pull request when it was reviewed"],
+    ["a file was dropped", { head: { "src/added.ts": null } }, "src/added.ts: no longer changed by the pull request"],
+    ["the pull request was rebased onto a base that changed a file", { base: { "src/sequence.ts": "base" } }, "src/sequence.ts: changed on the base"],
+    [
+      "the base changed a file and the pull request was not rebased",
+      { base: { "src/sequence.ts": "base" }, isLeftBehind: true },
+      "src/sequence.ts: changed on the base",
+    ],
+    [
+      "the base changed a workflow",
+      { base: { ".github/workflows/ci.yml": "on: push" } },
+      ".github/workflows/ci.yml: changed on the base, which may change the expected checks",
+    ],
+    [
+      "the base changed a workflow and the pull request was not rebased",
+      { base: { ".github/workflows/ci.yml": "on: push" }, isLeftBehind: true },
+      ".github/workflows/ci.yml: changed on the base, which may change the expected checks",
+    ],
+    [
+      "the review carries a trust cap",
+      {
+        assessment: {
+          limitations: { entries: [{ path: "vendor", reason: "Generated." }], review_complete: false },
+          trust_caps: ["partial-review"],
+        },
+      },
+      "the trust caps partial-review name evidence that was missing",
+    ],
+  ])("should refuse to carry a review over when %s", async (_, movement, refusal) => {
+    await withMovedReview(movement, ({ approval, current, repository }) => {
+      expect(() => carryOverReview(approval, current, repository)).toThrow(refusal);
+    });
+  });
+
+  it("should refuse a revision whose commits are not in the repository", async () => {
+    await withMovedReview({}, ({ approval, current, repository }) => {
+      expect(() => carryOverReview(approval, { ...current, head_oid: changedOid }, repository)).toThrow("fetch every head and base commit first");
+    });
+  });
+
+  it("should refuse a carried-over record that no comparison issued or that changes the review", async () => {
+    await withMovedReview({ base: { "src/other.ts": "moved" } }, async ({ approval, current, repository }) => {
+      const carried = carryOverReview(approval, current, repository);
+      const assessment = carried.approved_assessment as unknown as typeof review;
+      const changed = { ...assessment, assessment: { ...assessment.assessment, summary: "Everything is verified." } };
+
+      const result = await runCommand(assessment, { action: "approve", parent: approval });
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("only carry-over records a carried-over review");
+      expect(() => createReviewPublicationReceipt(changed, approval)).toThrow("differs from its original approval");
+      expect(() => createReviewPublicationReceipt(assessment)).toThrow();
+    });
+  });
+
+  it("should publish a carried-over review with the CI state of the new head and no repeated inline comments", async () => {
+    await withMovedReview({ base: { "src/other.ts": "moved" } }, async ({ approval, current, repository }) => {
+      const carried = carryOverReview(approval, current, repository);
+
+      const result = await runCommand(carried, {
+        baseOid: current.base_oid,
+        checkRuns: checkRunPages({ ...runningRun, head_sha: current.head_oid }),
+        headOid: current.head_oid,
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.writes[0]!.body)).toMatchObject({
+        body: approvedBody(carried, "pending"),
+        comments: [],
+        commit_id: current.head_oid,
+      });
+    });
   });
 });
 
@@ -2732,13 +2931,82 @@ function threadPage(
   });
 }
 
+/** fills a blank form with the values of a valid assessment, which may use only the fields the form shows */
+function fillForm(form: unknown, values: unknown): unknown {
+  if (Array.isArray(form) && Array.isArray(values)) return values.map((value) => fillForm(form[1], value));
+  if (form === null || typeof form !== "object" || values === null || typeof values !== "object") return values;
+  const given = new Map(Object.entries(values));
+  const filled = Object.entries(form)
+    .filter(([name]) => given.has(name))
+    .map(([name, blank]) => [name, fillForm(blank, given.get(name))] as const);
+  expect(filled.map(([name]) => name).sort()).toEqual([...given.keys()].sort());
+
+  return Object.fromEntries(filled);
+}
+
+/** commits files on top of a commit, or as the first commit, and returns the new commit */
+function commitFiles(
+  repository: string,
+  parent: string | null,
+  files: Readonly<Record<string, string | null>>,
+  executable?: string,
+): string {
+  const git = (...arguments_: string[]): string => {
+    const completed = spawnSync("git", ["-C", repository, ...arguments_], { encoding: "utf8" });
+    expect(completed.status, completed.stderr).toBe(0);
+
+    return completed.stdout.trim();
+  };
+  if (parent === null) git("init", "--quiet");
+  else git("checkout", "--quiet", "--detach", parent);
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(repository, path);
+    mkdirSync(dirname(target), { recursive: true });
+    if (content === null) rmSync(target);
+    else writeFileSync(target, content);
+    git("add", "--all", "--", path);
+  }
+  if (executable !== undefined) git("update-index", "--chmod=+x", executable);
+  const identity = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false"];
+  git(...identity, "commit", "--quiet", "--allow-empty", "--no-verify", "--message", "test: fixture");
+
+  return git("rev-parse", "HEAD");
+}
+
+/** reviews a pull request in a temporary repository, moves it, and removes the repository after the check */
+async function withMovedReview(
+  { assessment, base = {}, executable, head = {}, isLeftBehind = false }: Movement,
+  check: (moved: MovedReview) => Promise<void> | void,
+): Promise<void> {
+  const repository = mkdtempSync(join(tmpdir(), "review-carry-over-spec-"));
+  try {
+    const changed = { "src/added.ts": "added", "src/sequence.ts": "reviewed" };
+    const reviewedBase = commitFiles(repository, null, {
+      ".github/workflows/ci.yml": "on: pull_request",
+      "src/other.ts": "other",
+      "src/sequence.ts": "original",
+    });
+    const reviewedHead = commitFiles(repository, reviewedBase, changed);
+    const currentBase = commitFiles(repository, reviewedBase, base);
+    const rebasedHead = commitFiles(repository, isLeftBehind ? reviewedBase : currentBase, changed, executable);
+    const currentHead = commitFiles(repository, rebasedHead, head);
+    const target = { ...review.target, base_oid: reviewedBase, head_oid: reviewedHead };
+    const approval = createReviewPublicationReceipt({ ...review, assessment: { ...review.assessment, ...assessment }, target });
+    await check({ approval, current: { base_oid: currentBase, head_oid: currentHead }, repository });
+  } finally {
+    rmSync(repository, { force: true, recursive: true });
+  }
+}
+
 /** runs a command to completion without blocking concurrent tests */
 async function spawnCommand(
   command: string,
   arguments_: readonly string[],
   env: NodeJS.ProcessEnv,
+  cwd?: string,
 ): Promise<{ status: number | null; stderr: string; stdout: string }> {
   const child = spawn(command, arguments_, {
+    cwd,
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -2798,8 +3066,7 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       "skills/pr/scripts/review-publication.ts",
     );
     if (options.templateMutation !== undefined) {
-      mkdirSync(join(root, "skills/pr/scripts"), { recursive: true });
-      cpSync(scriptPath, installedScript);
+      cpSync(import.meta.dirname, join(root, "skills/pr/scripts"), { recursive: true });
       cpSync(
         join(import.meta.dirname, "../../../scripts/gh"),
         join(root, "scripts/gh"),

@@ -3,13 +3,12 @@ import {
   cpSync,
   existsSync,
   mkdtempSync,
-  mkdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -732,8 +731,7 @@ describe("review publication shell guard", () => {
       try {
         const scripts = join(directory, "skills/pr/scripts");
         const templates = join(directory, "skills/pr/templates");
-        mkdirSync(scripts, { recursive: true });
-        cpSync(contractPath, join(scripts, "review-publication.ts"));
+        cpSync(dirname(contractPath), scripts, { recursive: true });
         cpSync(join(pluginRoot, "scripts/gh"), join(directory, "scripts/gh"), {
           recursive: true,
         });
