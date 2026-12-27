@@ -81,7 +81,7 @@ When a changed file contradicts an indexed hit, the changed file is the truth fo
 ## Search with `rg` when qmd is unavailable
 
 When `ensure` reports `unavailable` or `qmd` is not installed, search with `rg` over the same scopes:
-- the checkout's `README.md` and `docs/` for docs;
+- the checkout's `README.md` and `docs/` for docs, except architecture decision records, which [their own procedure](../directions/adr-review.md#find-the-governing-records) finds without `rg`;
 - the checkout for code;
 - `state_root` for the state collections.
 

@@ -14,7 +14,7 @@ Contracts load progressively: Claude Code and Codex inject the small `hooks/ALLA
 | `references/truth.md` | Once per work stream | Six kinds of truth, the five constitutional rules, validity, `capability_id` |
 | `directions/adr-authoring.md` | When creating, accepting, clarifying, or indexing an ADR | Identity, effective-record placement, authoring, clarification, and indexing |
 | `directions/adr-supersession.md` | When replacing an accepted architectural choice | Successor creation, archive placement, historical preservation, and index updates |
-| `directions/adr-review.md` | When checking ADR integrity or reading history | Integrity review and targeted archive inspection |
+| `directions/adr-review.md` | When finding the ADRs that govern a change, checking ADR integrity, or reading history | Search by meaning, records that bind all work, integrity review, and targeted archive inspection |
 | `templates/state/decisions/decision.mdcx` | When preparing a work-local decision | MDCX front matter, causal fields, and section placeholders |
 | `directions/backlog.md` | When work surfaces an issue outside its goal, and when that work lands | Capture, item and index format, adoption, after-landing triage, issue-text privacy |
 | `templates/state/backlogs/backlog.mdcx` | When recording a backlog item | MDCX front matter, history, and section placeholders |
