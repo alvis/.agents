@@ -80,6 +80,7 @@ Fields and rules live in [the JSON block catalogue](../directions/presentation/c
 | A board with enough questions to need principles states at least one, and every principle names an answer it argues against | `scripts/render-page/basis.ts`, spec'd in `basis.spec.ts` |
 | `follows` only on an easy-to-undo recommendation under a principle; `undo` on every recommended decision; dependencies only on earlier questions | `scripts/render-page/basis.ts`, spec'd in `basis.spec.ts` |
 | Described answers carry a picture or a written reason, and a comparison picture shows every answer | `scripts/render-page/basis.ts` and `scripts/render-page/picture.ts`, spec'd in `basis.spec.ts` and `picture.spec.ts` |
+| Every ADR on a decision explainer has a drawing in its own section | `scripts/render-page/basis.ts`, spec'd in `basis.spec.ts` |
 | Agreeing with a principle fills in only its open `follows` questions, never replaces an answer, and takes back only what it filled in | `scripts/render-page/runtime/principle.spec.ts` |
 | A principle a reader could reject, honest `follows` and `undo` labels, a `noPicture` reason that names what a picture would not show | the read that the skill's Verification requires; each is a judgement about meaning |
 | Every code defined, every item's case beside it, every group member listed, the background on the board | the read that the skill's Verification requires; no check reads it from the data, because a code and an ordinary word share a shape |

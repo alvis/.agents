@@ -21,7 +21,7 @@ Reached from the [decisions](../../decisions.md) mode, which owns which records 
    - a `tldr` whose lead states the choice in one line;
    - the kind and status in the section `eyebrow`, spelled as words — `ADR · human-approved · active`, `Local decision · AI-recorded · proposed — not yet agreed`, `… · superseded`, `ADR · proposed in this change · not yet agreed`, `ADR · archived by this change · replaced if it lands` — so the status survives greyscale and a screen reader;
    - the problem as a story: the concrete situation, and what breaks without the decision;
-   - the illustration the mode chose: `tree`, `code`, `mermaid` or `diagram`, or `table`;
+   - the illustration the mode chose, which for an ADR always includes its own [drawing](../../decisions.md);
    - the decision in plain words, then the alternatives it beat and why, in a `table` when there are more than two;
    - for a range record, what the decision was and what it becomes as a `diff` of paired passages, and an **Implications** `table` — area, what it must now do, the file that shows it, and observed or inference — as the mode traces them;
    - "What this means for you": the one or two things the reader now does, or must not do, because of it;

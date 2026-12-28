@@ -395,6 +395,35 @@ function drawsSomething(blocks: Block[] | undefined, at: string): boolean {
   );
 }
 
+/** the citation code a decision explainer gives an ADR: `ADR-7`, or `A100` where the chip runs out of room. */
+const ADR_REF = /^A(?:DR-\d+|\d{3,})$/;
+
+/**
+ * refuses a decision explainer that explains an ADR without a drawing of its own.
+ *
+ * whoever agrees to an ADR agrees to what it changes, so each one is shown in
+ * its own section rather than left to prose or to another record's drawing.
+ * @param data the board's data
+ */
+export function requireAdrDrawings(data: PageData): void {
+  if (data.kind !== "decision-explainer") return;
+
+  for (const [index, { blocks }] of data.sections.entries()) {
+    const at = `sections[${index}].blocks`;
+    const adrs = questionsIn(blocks, at)
+      .map(({ block }) => block.ref)
+      .filter((ref) => ADR_REF.test(ref));
+    if (adrs.length > 1)
+      throw new RenderError(
+        `${at}: ${adrs.join(", ")} share a section; give each its own, because each needs its own drawing`,
+      );
+    if (adrs.length && !drawsSomething(blocks, at))
+      throw new RenderError(
+        `${at}: ${adrs[0]} is explained without a drawing; add one of ${DRAWINGS.join(", ")} to its section, because a table, a tree or prose is not one`,
+      );
+  }
+}
+
 /**
  * refuses blocks inside a question that ask a question of their own.
  *
