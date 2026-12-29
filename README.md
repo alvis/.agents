@@ -115,7 +115,7 @@ The source and manually maintained projection boundaries are documented in [Harn
 A work stream is born, executes, and retires through one continuous discipline:
 
 1. **Bootstrap.** The main agent selects a stable Work ID from task context and existing charters, the resolver derives the state root from the repository remote, and a no-clobber bootstrap creates the charter (`goal.mdcx`), state (`state.mdcx`), focus pointer (`state/working.mdcx`), and journal.
-2. **Charter.** `goal.mdcx` owns the goal, scope, and numbered success criteria (`SC-1`…) with expected evidence — so status churn can never drift the definition of done. It also declares the stream's workspace anchors (a git worktree by default; media projects and asset stores for production work).
+2. **Charter.** `goal.mdcx` owns the goal, scope, and numbered success criteria (`SC-1`…) with expected evidence — so status churn can never drift the definition of done. It also declares the stream's workspace anchors, such as the [selected checkout](plugins/essential/directions/establish-work-stream.md#select-the-workspace) or production media projects and asset stores.
 3. **Lease.** The coordinator acquires the stream's on-disk lease before any state write. Two sessions can never both believe they own a stream; an expired lease yields only to an explicit, journaled takeover.
 4. **Specify and plan.** Specs carry provenance and approval binds to exact content; plans are typed task blocks with stable three-letter IDs, explicit dependency graphs, and per-task acceptance.
 5. **Execute.** Every status change is journaled first, then reconciled into the state documents ("append first, reconcile second"). Workers return evidence with their `capability_id`; only the lease holder writes state.
