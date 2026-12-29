@@ -1,0 +1,18 @@
+{
+  "name": "marketing",
+  "version": "1.0.0",
+  "description": "Product marketing: launches sized to the news, positioning and messaging, channels, launch copy, go/no-go checks, launch-day order, and results measured against a baseline",
+  "author": {
+    "name": "Alvis"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Marketing",
+    "shortDescription": "Product launches: positioning, message, channels, copy, launch day, and results.",
+    "longDescription": "Plan, write, run, and review product and feature launches: decide how big the news is, position it, write the message and copy, choose channels and dates, check readiness, and learn from the result.",
+    "developerName": "Alvis",
+    "category": "productivity",
+    "capabilities": ["Skills", "Hooks"],
+    "defaultPrompt": "Help me plan the launch of my product."
+  }
+}
