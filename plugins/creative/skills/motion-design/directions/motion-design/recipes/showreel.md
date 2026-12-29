@@ -3,7 +3,7 @@
 <purpose>
 Read from `directions/motion-design/concept.md` when the chosen recipe is on this shelf.
 
-The showreel shelf holds six recipes for 10 to 60 second pieces whose attraction is visible craft: SR1–SR4 show a maker's or studio's range, SR5 points that energy at a product, and SR6 tells a product's story as one interface that morphs through its real states. A showreel still carries one message; "every technique I know" is not one, so each recipe names what the range proves.
+The showreel shelf holds recipes for pieces whose attraction is visible craft, 10 to 60 seconds long except SR7: SR1–SR4 show a maker's or studio's range, SR5 points that energy at a product, SR6 tells a product's story as one interface that morphs through its real states, and SR7 has a narrator demonstrate a product in a world of its own for 60 to 90 seconds. A showreel still carries one message; "every technique I know" is not one, so each recipe names what the range proves.
 </purpose>
 
 ## Shelf rules
@@ -88,4 +88,22 @@ The showreel shelf holds six recipes for 10 to 60 second pieces whose attraction
 - Timing: on a 120 BPM grid, one state per bar (2 s), whose four beats carry the container morph, content in, the cursor action, and content out; 8–12 states fill 16–24 s before the loop return.
 - Fix: if a state reads as a cut, keep the shape's outline continuous across it and swap only the content inside.
 - Finish test: Played twice back to back, is the seam invisible, and can a fresh viewer say what the product does?
+</recipe>
+
+## SR7 · Narrated Product Demo
+
+<recipe>
+- Use when: a product, often a developer tool, needs its problem, use, and benefits explained by a voice, and has a good story but little to look at. Default 75 s, 16:9, played with sound on a README, landing page, or launch post.
+- Ingredients: the product running, with its real commands and output; one painful moment its users know; the workaround they try now; three to five true benefits; the logo or mascot; one next action that works today.
+- Truth first: run the product before writing, and try the next action exactly as a viewer would, because an install command that fails ruins the ending. Give every command, output line, name, and number one of three labels: ran here, from the documentation, or illustrative. When something cannot run, say so and show only what its source or documentation supports. Shorten real output by removing lines, never by rewriting them.
+- Method: the painful moment, already happening → the workaround, funny because it is worse → the reveal, on the music's biggest arrival → one command and what it does → the first result in the user's hands → each benefit as its own small scene, the quietest one just before the loudest → where to get it → the opening moment again, now harmless → name, tagline, and next action.
+- Timing: for 75 s, 0–7 s pain; 7–13 s workaround; 13–19 s reveal; 19–35 s command and first result; 35–62 s benefits; 62–69 s where to get it and the opening again; 69–75 s name and next action, held without speech so it can be read. The [narration](directions/motion-design/narration.md) sets the real times.
+- One physical gag per claim: turn each sentence into something that happens to an object. "It sleeps when idle" is the mascot nodding off under a countdown; "it keeps working" is a lid slammed shut while the work rolls on. A claim that only gets a caption is cut or given a gag.
+- World: build the hero, the place, and the palette from this product's own logo and idea, and give the product one object that stands for it in every scene. Changing the colours of an earlier film's world is not a new one. The logo as a solid character needs its back and sides designed, so look at it from behind before the full build.
+- Pace: something changes on nearly every beat, one bold background colour per scene, and giant words only on punchlines, one to three words each. When every line gets giant words, none is a punchline.
+- Sound: narration leads, with an instrumental under it and an effect on each visible hit.
+- Variations: [lit 3D toy world](references/styles.md) for abstract or command-line products; SR5's real screens for a product with a strong interface; R1 when the budget is 30 s or less.
+- Review page: show the draft with chapter buttons, the other voices, and a "What is real on screen" list carrying the three labels, so the user approves the claims together with the picture.
+- Fix: if it feels like a feature list with jokes, make each benefit answer the opening pain or the doubt the last one raised, and cut any benefit that only adds an "and". If the mascot only watches, give it the action.
+- Finish test: Can a fresh viewer say what goes wrong without the product, what it does about it, and where to get it? Can the owner stand behind every line on screen?
 </recipe>

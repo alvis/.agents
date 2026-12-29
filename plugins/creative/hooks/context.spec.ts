@@ -54,6 +54,8 @@ describe("creative request patterns", () => {
     "I want a short film about my grandmother",
     "Put these separately made shots together as one film",
     "Here is the brief.\nMake a film about the sea",
+    "Make a product demo video for my CLI",
+    "Create a narrated demo film of our app",
   ])("should match the request: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(true);
   });
@@ -86,6 +88,8 @@ describe("creative request patterns", () => {
     "make a list of musical instruments",
     "Open the project in Android Studio and shoot a screen video",
     "create a film rating dashboard",
+    "create a demo page for the product",
+    "add a demo mode to the video player",
     "create a Movie model in Django",
     "create a movie tracker in Go",
     "make a list of movies to watch",
