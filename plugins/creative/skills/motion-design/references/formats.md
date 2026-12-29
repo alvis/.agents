@@ -5,7 +5,7 @@ The catalogue the `motion-design` action suggests formats from. Formats marked *
 | Format | Typical purpose |
 | --- | --- |
 | Short reel / social short | Attention, entertainment, virality |
-| Product demo | Show a product, feature, workflow |
+| Product demo | Show a product, feature, workflow by animating its captured screens; a demo that is recorded, presented, or clicked through belongs to `creative:demo` |
 | Showreel / sizzle reel | Show a maker's, studio's, or product's range of craft |
 | UI morph / state film | One interface element morphs through a product's real states in a loop |
 | Explainer | Teach a concept or simplify something complex |
