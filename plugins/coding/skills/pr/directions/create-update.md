@@ -442,7 +442,7 @@ stack:
     state: green | pending | not_run | red
     expected_checks:
       - name: <workflow job or required status name>
-        source: <workflow path/job, branch protection, or ruleset>
+        source: <workflow path/job or ruleset>
     inaccessible_expected_sources: [<source and access error>]
     observed_checks:
       - name: <name>

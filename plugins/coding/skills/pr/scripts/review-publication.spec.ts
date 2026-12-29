@@ -41,8 +41,6 @@ interface RunOptions {
   statusesExit?: number;
   statusesBody?: string;
   statuses?: readonly Record<string, unknown>[];
-  protectionStatus?: 403 | 404;
-  branchProtected?: boolean;
   /** how the rules API refuses: `plan` as for a private repository on GitHub Free, `forbidden` as for a rate limit or missing permission */
   rulesRefusal?: "plan" | "forbidden";
   existingReview?: Record<string, unknown>;
@@ -137,7 +135,7 @@ function checkRunPages(...runs: readonly Record<string, unknown>[]): string {
 }
 const evidenceDigest = "a".repeat(64);
 const requiredPolicyDigest = createHash("sha256")
-  .update(JSON.stringify({ protection: null, rules: [] }))
+  .update(JSON.stringify({ rules: [] }))
   .digest("hex");
 const scriptPath = join(import.meta.dirname, "review-publication.ts");
 const common = {
@@ -1288,15 +1286,13 @@ describe.concurrent("cmd:review-publication", () => {
     },
   );
 
-  it("should treat a forbidden protection read on an unprotected branch as unprotected", async () => {
-    const result = await runCommand(receipt, {
-      protectionStatus: 403,
-      branchProtected: false,
-    });
+  it("should publish without requesting classic branch protection", async () => {
+    const result = await runCommand(receipt);
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "green"),
+    expect(result.records.flatMap((record) => record.arguments)).not.toContainEqual(
+      expect.stringContaining("/protection"),
     );
+    expect(result.writes).toHaveLength(1);
   });
 
   it("should treat a rules read refused by the repository's plan as no rules", async () => {
@@ -1309,16 +1305,6 @@ describe.concurrent("cmd:review-publication", () => {
 
   it("should refuse when a rules read is forbidden for a reason other than the plan", async () => {
     const result = await runCommand(receipt, { rulesRefusal: "forbidden" });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("required-check policy lookup failed");
-    expect(result.writes).toEqual([]);
-  });
-
-  it("should refuse when a protected branch's policy cannot be read", async () => {
-    const result = await runCommand(receipt, {
-      protectionStatus: 403,
-      branchProtected: true,
-    });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("required-check policy lookup failed");
     expect(result.writes).toEqual([]);
@@ -3042,9 +3028,7 @@ const body = isWrite ? readFileSync(0, "utf8") : "";
 appendFileSync(process.env.PUBLICATION_RECORD, JSON.stringify({arguments: args, body, operation: isWrite ? "write" : "read"}) + "\\n");
 if (isWrite) { process.stdout.write('{"id":91}\\n'); process.exit(0); }
 if (Number(process.env.PUBLICATION_METADATA_EXIT)) process.exit(Number(process.env.PUBLICATION_METADATA_EXIT));
-if (args.some(arg => arg.endsWith("/branches/main/protection"))) { process.stderr.write(process.env.PUBLICATION_PROTECTION_STATUS === "403" ? "Resource not accessible by integration (HTTP 403)" : "Branch not protected (HTTP 404)"); process.exit(1); }
-else if (args.some(arg => arg.endsWith("/branches/main"))) process.stdout.write(JSON.stringify({name: "main", protected: process.env.PUBLICATION_BRANCH_PROTECTED === "true"}));
-else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "plan") { process.stderr.write("gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"); process.exit(1); }
+if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "plan") { process.stderr.write("gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"); process.exit(1); }
 else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "forbidden") { process.stderr.write("gh: API rate limit exceeded for installation. (HTTP 403)"); process.exit(1); }
 else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
@@ -3132,8 +3116,6 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       PUBLICATION_STATUSES: JSON.stringify(options.statuses ?? []),
       PUBLICATION_STATUSES_EXIT: String(options.statusesExit ?? 0),
       PUBLICATION_STATUSES_BODY: options.statusesBody ?? "",
-      PUBLICATION_PROTECTION_STATUS: String(options.protectionStatus ?? 404),
-      PUBLICATION_BRANCH_PROTECTED: String(options.branchProtected ?? false),
       PUBLICATION_RULES_REFUSAL: options.rulesRefusal ?? "",
       PUBLICATION_WORKFLOW_RUN: JSON.stringify(
         options.workflowRun ?? {

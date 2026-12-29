@@ -903,7 +903,7 @@ export class GitHubReader implements Probe {
   }
 
   /**
-   * required check names from rulesets and classic branch protection, so a required check that has not started counts as pending instead of green by omission
+   * required check names from rulesets, so a required check that has not started counts as pending instead of green by omission
    * @param base - the PR's base branch
    * @returns the names
    */
@@ -920,18 +920,6 @@ export class GitHubReader implements Probe {
     } catch (error) {
       if (TRANSIENT.test((error as Error).message)) throw error;
       log(`could not read rulesets: ${(error as Error).message}`);
-    }
-    try {
-      const protection = await this.#call<{ contexts?: string[]; checks?: { context: string }[] } | null>(
-        `${this.#root}/branches/${branch}/protection/required_status_checks`,
-      );
-      for (const context of protection?.contexts ?? []) names.add(context);
-      for (const check of protection?.checks ?? []) names.add(check.context);
-    } catch (error) {
-      const message = (error as Error).message;
-      if (TRANSIENT.test(message)) throw error;
-      // 404 means the branch has no classic protection, which is normal
-      if (!message.includes("404")) log(`could not read branch protection: ${message}`);
     }
     return names;
   }
