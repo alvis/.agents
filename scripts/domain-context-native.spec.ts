@@ -27,6 +27,29 @@ interface HookParams {
 }
 
 describe("native domain context delivery", () => {
+  it.each([
+    ["UserPromptSubmit", { prompt: "Update README with the demo video. Create PR" }, true],
+    ["UserPromptSubmit", { prompt: "Proofread the presentation" }, false],
+    ["PreToolUse", { tool_name: "mcp__t3_code__pull_request_create" }, true],
+    ["PreToolUse", { tool_name: "mcp__t3_code__pull_request_update" }, true],
+    ["PreToolUse", { tool_name: "mcp__codex_apps__github_create_pull_request" }, true],
+  ] as const)("should route %s evidence %j through the coding policy", (event, input, expected) => {
+    const sandbox = createSandbox();
+    try {
+      copyFileSync(
+        resolve(import.meta.dirname, "../plugins/coding/hooks/context.json"),
+        join(sandbox.pluginRoot, "hooks/context.json"),
+      );
+      const context = runHook(sandbox, {
+        event,
+        input: { session_id: "coding", ...input },
+      });
+      expect(Boolean(context)).toBe(expected);
+    } finally {
+      rmSync(sandbox.root, { recursive: true, force: true });
+    }
+  });
+
   it("should retain both main payload receipts after the complete startup registration group", () => {
     const sandbox = createSandbox();
     try {
