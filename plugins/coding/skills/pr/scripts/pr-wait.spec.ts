@@ -244,6 +244,18 @@ describe("pr-wait reader", () => {
   }
 
   const root = "repos/o/r";
+
+  it("should discover pending required checks from rulesets alone", async () => {
+    const paths: string[] = [];
+    const call: ApiCall = async <T>(path: string): Promise<T> => {
+      paths.push(path);
+      return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "build" }] } }] as T;
+    };
+    const source = new GitHubReader({ repository, pr: 7, route: "rest", threads: false, call });
+    expect(await source.required("main")).toEqual(new Set(["build"]));
+    expect(paths).toEqual([`${root}/rules/branches/main`]);
+  });
+
   const open = {
     [`${root}/pulls/7`]: {
       html_url: "https://github.com/o/r/pull/7",

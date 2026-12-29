@@ -85,7 +85,7 @@ Inspect CI `env`, `secrets.*`, `vars.*`, and command-level references to supply 
 
 After a command fails, classify it as a missing-variable failure only when its captured output explicitly names a CI-declared variable it could not obtain. Validate those names against the selected workflow and command chain, then close the lease and ask for an explicit source and rerun, or approval for this exact target revision and exact lexically sorted name list. Missing tools, dependencies, authentication, and other errors remain ordinary failures; repair permitted setup and rerun, or report the blocker. Never infer skip approval from another flag, a declaration, or an earlier revision.
 
-Record expected hosted check/job names from the selected workflows at `TARGET_SHA` and required branch status checks or rulesets when accessible through `gh api`; record inaccessible sources instead of assuming they are empty.
+Record expected hosted check/job names from the selected workflows at `TARGET_SHA` and required checks from effective rulesets when accessible through `gh api`; record inaccessible sources instead of assuming they are empty.
 
 Dispatch one fresh small-model read-only tester. It MUST NOT edit, format, commit, or push. It first runs the discovered test and lint commands in CI order at the target revision with the required setup and available environment, continues through independent commands after failure, and returns under 1000 tokens. Assign a stable nonempty `dependency_group` to every command: commands whose prerequisites are coupled share a group, while independent commands use different groups. Keep setup and its dependent command in the same isolated invocation so `--clean` cannot discard their installed dependencies.
 
@@ -156,7 +156,7 @@ Serialize the exact ordered workflow command/result set once as canonical JSON i
     {
       "ref": "<TARGET_SHA>",
       "names": ["<workflow job or required status name>"],
-      "sources": ["<workflow path/job, branch protection, or ruleset>"],
+      "sources": ["<workflow path/job or ruleset>"],
       "inaccessible_sources": ["<source and access error>"]
     }
   ],
