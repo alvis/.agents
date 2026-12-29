@@ -42,6 +42,18 @@ describe("creative request patterns", () => {
     "Make a musical starring my cat",
     "Make a short musical where two rabbits argue",
     "create a musical number for the finale",
+    "Make an 18-second film with a character, a chart, and a song",
+    "produce the whole film from this brief",
+    "Join these five shots into one film",
+    "Use studio to run this film",
+    "Make a 30-second film for our app",
+    "Create a short film about our library",
+    "Make a film with a strong visual style",
+    "Make this script into a movie",
+    "Turn these three finished shots into one film",
+    "I want a short film about my grandmother",
+    "Put these separately made shots together as one film",
+    "Here is the brief.\nMake a film about the sea",
   ])("should match the request: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(true);
   });
@@ -72,6 +84,20 @@ describe("creative request patterns", () => {
     "fix the bug where characters turn invisible after respawn",
     "my dog runs away every morning",
     "make a list of musical instruments",
+    "Open the project in Android Studio and shoot a screen video",
+    "create a film rating dashboard",
+    "create a Movie model in Django",
+    "create a movie tracker in Go",
+    "make a list of movies to watch",
+    "we need a movie search page",
+    "put the clips in the video folder",
+    "combine the clips array into one video object",
+    "edit the clip path in the video element",
+    "Open the video project in Visual Studio",
+    "Set up Prisma Studio for the video table",
+    "make the movie list load faster",
+    "write a function that joins clips into a video",
+    "refactor the studio component that shows videos",
   ])("should leave the software request alone: %s", (prompt) => {
     expect(isMatched(prompt)).toBe(false);
   });

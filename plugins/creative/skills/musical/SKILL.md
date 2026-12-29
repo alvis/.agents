@@ -20,7 +20,7 @@ Load `creative:animation` before starting and follow it for bodies, movement, re
 </IMPORTANT>
 
 - Use for: characters who sing or dance to a song, alone or together, and repairs to such a piece.
-- Do not use for: a music video without performing characters, a lyric video, or a promo with a song, which belong to `creative:motion-design`; a song on its own, which `creative:music` owns and this skill calls; story structure, which `creative:storytelling` owns.
+- Do not use for: a music video without performing characters, a lyric video, or a promo with a song, which belong to `creative:motion-design`; a film in which the number is one shot among other skills' shots, which `creative:studio` leads and whose passed-on approvals count as the user's; a song on its own, which `creative:music` owns and this skill calls; story structure, which `creative:storytelling` owns.
 </boundaries>
 
 ## Inputs

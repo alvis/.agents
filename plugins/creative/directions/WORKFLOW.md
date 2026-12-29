@@ -1,16 +1,17 @@
 # Creative workflow
 
 <purpose>
-Read this before making a motion video, making or fitting music, animating a character, staging a musical number, recording production assets or renders, or recording feedback or approval.
+Read this before leading a film, making a motion video, making or fitting music, animating a character, staging a musical number, recording production assets or renders, or recording feedback or approval.
 </purpose>
 
 ## Actions
 
 <actions>
-Select by the requested action, not the subject noun. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, music to `creative:music`, character movement to `creative:animation`, and sung or danced numbers to `creative:musical`; every other action belongs to `creative:motion-design`.
+Select by the requested action, not the subject noun. A film whose whole shots come from different skills starts at `creative:studio`, which gives each shot to its owner. Story craft belongs to `creative:storytelling`, material capture to `creative:research`, music to `creative:music`, character movement to `creative:animation`, and sung or danced numbers to `creative:musical`; every other action belongs to `creative:motion-design`.
 
 | Action | Additional required instructions |
 | --- | --- |
+| Lead a film several skills make, join separately made shots into one film, or anything the user asks studio to run | `creative:studio`; read `essential:skills/discover/SKILL.md` for its boards |
 | Make a new motion video, reel, music video, greeting, explainer, or animated piece from a blank or partial idea | `motion-design`; read `essential:skills/discover/SKILL.md` for the interview and board |
 | Write or punch up a video's story, hook, script, or storyboard beats; diagnose why a piece loses viewers or shares | `creative:storytelling` |
 | Write, generate, measure, repair, or finish a song, jingle, lyrics, or score, with or without a picture | `creative:music` |
