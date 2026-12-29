@@ -1,0 +1,1 @@
+<IMPORTANT>Before planning, writing, running, or reviewing a product or feature launch, or its positioning, messaging, or announcement copy, you MUST read `{{PLUGIN_DIR}}/directions/WORKFLOW.md` for action ownership and approval limits. Ignore this when "launch" means starting a program.</IMPORTANT>
