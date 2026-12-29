@@ -35,15 +35,18 @@ The questions may share one harness prompt, but each unsettled item needs its ow
 ## Select the workspace
 
 <workspace>
-Before version-controlled work, perform only the read-only repository, tool, and current-location discovery needed to select its workspace. Honor a clear user instruction about where to conduct the work; do not relocate it or substitute another version-control arrangement. Continuing work may reuse its already selected isolated workspace. Otherwise use a separate jj workspace by default, including for small changes. Workspace selection does not require a durable work stream.
+Before version-controlled work, perform only the read-only repository, tool, and current-location discovery needed to select its workspace. Workspace selection does not require a durable work stream. Apply the first matching rule.
 
-When jj is absent or the repository is not functionally initialized, ask the user to choose before dependent planning, editing, or history work:
+1. Honor the user's explicit location or version-control arrangement. Do not relocate the work or substitute another arrangement.
+2. Continuing work may reuse its already selected isolated workspace.
+3. When a cloud session such as Codex Cloud or Claude Code on the web provides a checkout dedicated to the task, work there without prompting. Use jj only if the checkout is already a working jj workspace. Otherwise use Git. Skip jj installation and initialization, `jj workspace add`, and `git worktree add`.
+4. Otherwise default to a separate jj workspace, even for small changes. If jj is absent or the repository is not functionally initialized, ask the user to choose before dependent planning, editing, or history work.
 
-1. Install or initialize jj and use a separate jj workspace — Recommended.
-2. Use a Git worktree.
-3. Work in the current checkout.
+   - Install or initialize jj and use a separate jj workspace — Recommended.
+   - Use a Git worktree.
+   - Work in the current checkout.
 
-An explicit location or arrangement settles that choice. Never silently install or initialize jj, proceed with an unanswered required choice, or replace a selected Git worktree with a jj workspace. If the chosen arrangement cannot be used, report the concrete blocker and ask for a replacement choice.
+Never silently install or initialize jj, proceed with an unanswered required choice, or replace a selected Git worktree with a jj workspace. If the chosen arrangement cannot be used, report the concrete blocker and ask for a replacement choice.
 
 For a new isolated workspace, verify the intended base and preserve the current workspace's change before creation. By default, new workspaces live at `~/.workspaces/<project-root-folder-name>/<work-id>` for lifecycle work; bounded work uses a task-derived name without creating state. Apply [naming collisions](../references/naming.md) before creation, then edit only the new workspace's own working-copy change. Keep operational state centralized under [state resolution](../references/state.md). Retain the workspace after publication unless cleanup is separately authorized.
 
