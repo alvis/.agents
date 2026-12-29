@@ -89,6 +89,7 @@ Claude Code, Codex, and Grok Build are native targets. Grok Build 2.0 or later i
 | `creative:musical` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | 🔌 Requires the `creative:animation` tools, and the `creative:music` tools for the song. Source: [SKILL.md](plugins/creative/skills/musical/SKILL.md). |
 | `creative:research` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Capture 🔌 requires the HyperFrames CLI and Playwright, and web search when no URL is given; without them it records gaps. Source: [SKILL.md](plugins/creative/skills/research/SKILL.md). |
 | `creative:storytelling` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/creative/skills/storytelling/SKILL.md). |
+| `creative:studio` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | 🔌 Requires ffmpeg and Bun, and the tools of each skill it gives a shot to. Source: [SKILL.md](plugins/creative/skills/studio/SKILL.md). |
 | `essential:autoresearch` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/essential/skills/autoresearch/SKILL.md). |
 | `essential:deep-research` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/essential/skills/deep-research/SKILL.md). |
 | `essential:discover` skill | ✅ Native | ✅ Native | 🟡 Adapted | 🟡 Adapted | Source: [SKILL.md](plugins/essential/skills/discover/SKILL.md). |

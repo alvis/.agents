@@ -33,7 +33,7 @@ Get from an idea to one approved recording whose beats, words, and silences are 
 - **Optional**: mood, genre, language, voices, length, tempo, instruments, sections, moments the music must hit or leave room for, loudness target, and budget.
 - **Prerequisites**: `ffmpeg`; `npx hyperframes` for beats; for generation, an account and key with a provider in [tools](references/tools.md). ElevenLabs is the default because it accepts a plan section by section and can repair one section of a take it stored.
 
-When another skill calls this one, its brief fills these inputs and its requirements win over the defaults here. Ask the user only for what the brief leaves open.
+When another skill calls this one, its brief fills these inputs and its requirements win over the defaults here. Ask the user only for what the brief leaves open; approvals `creative:studio` passes on count as the user's.
 </inputs>
 
 ## Decide what leads
