@@ -1,15 +1,15 @@
 {
   "name": "creative",
   "version": "1.0.0",
-  "description": "Media and creative production lifecycle: whole-film production, motion-video creation, music, character animation, musical numbers, product demos, video storytelling, asset provenance, render manifests, and revision-bound review",
+  "description": "Media and creative production lifecycle: whole-film production, motion-video creation, video cutting, music, character animation, musical numbers, product demos, video storytelling, asset provenance, render manifests, and revision-bound review",
   "author": {
     "name": "Alvis"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "Creative",
-    "shortDescription": "Whole films, motion videos, music, character animation, musical numbers, product demos, video storytelling, media asset provenance, and review workflows.",
-    "longDescription": "Lead a film from brief to finished files across several skills, craft motion videos from a blank idea, make songs and scores with measured timing, animate characters that sing and dance, script and rehearse product demos, shape stories viewers finish and share, and manage creative-production assets, render manifests, provenance, and revision-bound review.",
+    "shortDescription": "Whole films, motion videos, video cutting, music, character animation, musical numbers, product demos, video storytelling, media asset provenance, and review workflows.",
+    "longDescription": "Lead a film from brief to finished files across several skills, craft motion videos from a blank idea, cut recorded footage into finished videos, make songs and scores with measured timing, animate characters that sing and dance, script and rehearse product demos, shape stories viewers finish and share, and manage creative-production assets, render manifests, provenance, and revision-bound review.",
     "developerName": "Alvis",
     "category": "productivity",
     "capabilities": ["Skills", "Hooks"],
