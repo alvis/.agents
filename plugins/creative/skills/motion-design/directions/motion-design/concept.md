@@ -22,7 +22,7 @@ Separate purpose (teach, entertain, express, inform, promote), structure (story,
 | A song, performance, or track | music video (V), sensory (MUS) | Musical form, expression, and recurrence | This music becomes a distinct experience through these images |
 | Testimony, evidence, or an interpretation | essay (X1–X2), mystery (DOC) | A voice, reasoning, or a perspective | A supported understanding, evidence kept apart from interpretation |
 | A poem, process, collection, or visual identity | essay (X3–X6), sensory (MUS) | Association, pattern, comparison, or sensory pleasure | The intended expression, satisfaction, or recognition |
-| A product, service, or event | promo (R), showreel (SR5–SR6) | A useful promise or a demonstration | Viewers understand the offer and the next action |
+| A product, service, or event | promo (R), showreel (SR5–SR7) | A useful promise or a demonstration | Viewers understand the offer and the next action |
 | A maker's, studio's, or model's craft | showreel (SR1–SR4) | Visible range and control, synced to the music | Viewers can say what the maker can do and what they stand for |
 | A person or an occasion | story devices (`creative:references/story-devices.md`), story (STO), comedy (COM) | Recognition and affection | The subject feels seen and the audience recognises them |
 </driver>

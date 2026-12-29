@@ -168,7 +168,7 @@ R1–R3, R5, and R7 in [promo-proof](directions/motion-design/recipes/promo-proo
 | R9 | Invitation Completes the Pattern | event or community offer, 20 s |
 | R10 | Mini-Song with a Visual Payoff | sung repeatable proposition, 15 or 30 s |
 
-## Showreel and product film (SR), 10–60 seconds
+## Showreel and product film (SR), 10–90 seconds
 
 In [showreel](directions/motion-design/recipes/showreel.md).
 
@@ -180,6 +180,7 @@ In [showreel](directions/motion-design/recipes/showreel.md).
 | SR4 | Identity Intro | a 10 s introduction of who the maker is |
 | SR5 | Product Showreel | a product shown with its real UI, three features, one metric, and a lockup |
 | SR6 | State Film (UI morph) | one interface element morphing through 8–12 real product states, looping |
+| SR7 | Narrated Product Demo | a product with a good story and little to look at, explained by a voice in a world of its own, 75 s |
 
 ## Song recipes (M)
 

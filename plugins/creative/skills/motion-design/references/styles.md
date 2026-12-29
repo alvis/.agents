@@ -9,6 +9,7 @@ The catalogue the `motion-design` action suggests style directions from. Each st
 | Flat vector | Solid shapes, no outlines, bold palette | Smooth eases, shape morphs, masked reveals | Explainers, products, clean brand work |
 | Cut-out paper collage | Torn paper, photo scraps, tape, visible shadows | Stop-motion stepping at 12 fps, pieces flutter in | Personal stories, scrapbooks, family |
 | Claymation look | Rounded forms, fingerprint texture, soft studio light (**3D**) | Squash and stretch, stepped frames, slight boil | Warm comedy, kids, characters |
+| Lit 3D toy world | Rounded glossy toys, soft shadows, one bold background colour per scene, thick 3D letters (**3D**) | Things drop, squash, and bounce; giant words land on punchlines; camera pushes in | Developer tools, abstract products, mascots |
 | Low-poly 3D | Faceted geometry, flat-shaded light (**3D**) | Slow orbit cameras, pieces assembling | Places, worlds, building things |
 | Isometric diorama | Tiny 2.5D world on a tilted grid | Camera glides between rooms, objects pop up | Houses, offices, journeys, systems |
 | Pixel art | 8- or 16-bit sprites, limited palette, chiptune pairing | Stepped motion, sprite cycles, level transitions | Developers, gamers, retro humour |

@@ -10,7 +10,7 @@ Read from `directions/motion-design.md` step 3 when the sound may change what le
 `creative:music` names the timing authority for what is fixed first; write it in the storyboard's `lead`. Its route then fits this workflow like this:
 
 - **Storyboard first**: the approved music plan is the song's brief, and the take is measured before any picture is built.
-- **Finished cut or final narration first**: give `creative:music` the cut or narration version, its hits, and the windows that must stay clear.
+- **Finished cut or final narration first**: a narration that does not exist yet is made and locked with [narration](directions/motion-design/narration.md); then give `creative:music` the cut or narration version, its hits, and the windows that must stay clear.
 - **A supplied song first**: HyperFrames' [music film type](https://github.com/heygen-com/hyperframes/blob/main/skills/hyperframes/references/types/music.md) builds on the recording's measured sections and beats. Direct the picture with [music video recipes](directions/motion-design/recipes/music-video.md).
 
 Never force a plot onto a track whose promise is performance or atmosphere.
@@ -19,7 +19,7 @@ Never force a plot onto a track whose promise is performance or atmosphere.
 ## Brief the music
 
 <brief>
-1. **Lock the grid** while finalizing the storyboard. Take the storyboard's tempo and adjust frame durations, not tempo, so every section boundary falls on a whole bar. Each section's time window comes from the frames it scores, so approving the storyboard approves the song's timing.
+1. **Lock the grid** while finalizing the storyboard. Take the storyboard's tempo and adjust frame durations, not tempo, so every section boundary falls on a whole bar. When narration leads, scene times stay with the voice, and each section changes on the bar nearest its scene's start. Each section's time window comes from the frames it scores, so approving the storyboard approves the song's timing.
 2. **Show the lyric versions** `creative:music` drafts for each sung section on the storyboard, so the user picks or mixes them there. The section whose first downbeat carries the biggest visual hit opens with the hook catchphrase.
 3. **Pass on** the approved music plan, the storyboard's sync points as planned hits, and the platform's delivery loudness when it publishes one.
 4. **Take back** the approved file and its measured timing map, write them into the timing data object, and replace every sync point's planned `bar.beat` with its measured beat or word time there before the picture is built, so the cut is built once on the take instead of refitted after it. Reshape the storyboard around a take only when the user prefers that take as it is, and approve the changed frames again before building.
