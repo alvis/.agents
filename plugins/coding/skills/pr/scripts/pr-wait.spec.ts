@@ -245,15 +245,16 @@ describe("pr-wait reader", () => {
 
   const root = "repos/o/r";
 
-  it("should discover pending required checks from rulesets alone", async () => {
+  it.each(["any-change", "green", "ready"] as const)("should read rules only for merge gates when watching until %s", async (until) => {
     const paths: string[] = [];
     const call: ApiCall = async <T>(path: string): Promise<T> => {
       paths.push(path);
       return [{ type: "required_status_checks", parameters: { required_status_checks: [{ context: "build" }] } }] as T;
     };
     const source = new GitHubReader({ repository, pr: 7, route: "rest", threads: false, call });
-    expect(await source.required("main")).toEqual(new Set(["build"]));
-    expect(paths).toEqual([`${root}/rules/branches/main`]);
+    const checks = await source.fetchRequiredChecks("main", until);
+    expect(checks).toEqual(new Set(until === "any-change" ? [] : ["build"]));
+    expect(paths).toEqual(until === "any-change" ? [] : [`${root}/rules/branches/main`]);
   });
 
   const open = {

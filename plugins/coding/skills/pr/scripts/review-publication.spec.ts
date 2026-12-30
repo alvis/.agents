@@ -41,8 +41,6 @@ interface RunOptions {
   statusesExit?: number;
   statusesBody?: string;
   statuses?: readonly Record<string, unknown>[];
-  /** how the rules API refuses: `plan` as for a private repository on GitHub Free, `forbidden` as for a rate limit or missing permission */
-  rulesRefusal?: "plan" | "forbidden";
   existingReview?: Record<string, unknown>;
   commentPages?: readonly (readonly Record<string, unknown>[])[];
   reviewAfterCi?: Record<string, unknown>;
@@ -52,9 +50,6 @@ interface RunOptions {
   workflowRun?: Record<string, unknown>;
   /** workflow runs by id; any other id gets `workflowRun` */
   workflowRuns?: Record<string, Record<string, unknown>>;
-  policyRules?: readonly unknown[];
-  policyRulePages?: readonly (readonly unknown[])[];
-  policyRulesAfterCi?: readonly unknown[];
   author?: string;
   baseOid?: string;
   baseRef?: string;
@@ -134,9 +129,6 @@ function checkRunPages(...runs: readonly Record<string, unknown>[]): string {
   return JSON.stringify([{ check_runs: runs }]);
 }
 const evidenceDigest = "a".repeat(64);
-const requiredPolicyDigest = createHash("sha256")
-  .update(JSON.stringify({ rules: [] }))
-  .digest("hex");
 const scriptPath = join(import.meta.dirname, "review-publication.ts");
 const common = {
   contract_version: CONTRACT_VERSION,
@@ -185,11 +177,9 @@ const review = {
   ...common,
   kind: "review",
   review_context: {
-    human_signoff_required: false,
     ci: {
       expected_checks: [{ name: "test", workflow: ".github/workflows/ci.yml" }],
       expected_sources_confirmed: true,
-      required_policy_sha256: requiredPolicyDigest,
     },
     review_evidence_sha256: evidenceDigest,
     zone: "green",
@@ -705,67 +695,6 @@ describe.concurrent("cmd:review-publication", () => {
     },
   );
 
-  it.each(["publish", "update"] as const)(
-    "should refuse %s when live required-check policy differs from approval",
-    async (action) => {
-      const result = await runCommand(receipt, {
-        action,
-        policyRules: [
-          {
-            type: "required_status_checks",
-            parameters: {
-              required_status_checks: [
-                { context: "new-required-check", integration_id: 7 },
-              ],
-            },
-          },
-        ],
-        existingReview: {
-          id: 91,
-          user: { login: "publisher" },
-          commit_id: headOid,
-          body: approvedBody(receipt, "pending"),
-          state: "COMMENTED",
-        },
-      });
-      expect(result.status).not.toBe(0);
-      expect(result.writes).toEqual([]);
-    },
-  );
-
-  it.each(["publish", "update"] as const)(
-    "should refuse %s when required policy changes while CI is queried",
-    async (action) => {
-      const result = await runCommand(receipt, {
-        action,
-        policyRulesAfterCi: [
-          {
-            type: "required_status_checks",
-            parameters: {
-              required_status_checks: [
-                { context: "new-required-check", integration_id: 7 },
-              ],
-            },
-          },
-        ],
-        existingReview: {
-          id: 91,
-          user: { login: "publisher" },
-          commit_id: headOid,
-          body: approvedBody(receipt, "pending"),
-          state: "COMMENTED",
-        },
-      });
-      expect(result.status).not.toBe(0);
-      expect(
-        result.records.some((record) =>
-          record.arguments.some((argument) => argument.includes("/check-runs?")),
-        ),
-      ).toBe(true);
-      expect(result.writes).toEqual([]);
-    },
-  );
-
   it("should bind an update lookup to the receipt PR rather than another PR owning the review", async () => {
     const differentPr = createReviewPublicationReceipt({
       ...review,
@@ -789,37 +718,6 @@ describe.concurrent("cmd:review-publication", () => {
     ).toBe(true);
     expect(result.writes).toEqual([]);
   });
-
-  it.each(["publish", "update"] as const)(
-    "should refuse %s when a later required-policy page differs",
-    async (action) => {
-      const result = await runCommand(receipt, {
-        action,
-        policyRulePages: [
-          [],
-          [
-            {
-              type: "required_status_checks",
-              parameters: {
-                required_status_checks: [
-                  { context: "page-two-check", integration_id: 7 },
-                ],
-              },
-            },
-          ],
-        ],
-        existingReview: {
-          id: 91,
-          user: { login: "publisher" },
-          commit_id: headOid,
-          body: approvedBody(receipt, "pending"),
-          state: "COMMENTED",
-        },
-      });
-      expect(result.status).not.toBe(0);
-      expect(result.writes).toEqual([]);
-    },
-  );
 
   it("should reject a tampered approved CI variant before accessing GitHub", async () => {
     const changed = {
@@ -971,44 +869,6 @@ describe.concurrent("cmd:review-publication", () => {
     expect(result.writes).toEqual([]);
   });
 
-  it("should mark a pass awaiting human approval without warning when CI is green", async () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      review_context: {
-        ...review.review_context,
-        human_signoff_required: true,
-        zone: "black",
-      },
-    });
-    const result = await runCommand(approval);
-    expect(result.status).toBe(0);
-    const payload = JSON.parse(result.writes[0]!.body);
-    expect(payload.body).toBe(approvedBody(approval, "green"));
-    expect(payload.body.split("\n")[2]).toBe(
-      "✅✋ Passed, awaiting human approval. Reviewed `1111111` — 2 files, +8/-1, black zone ⬛",
-    );
-    expect(reviewStructure(payload.body)).toEqual({
-      summary: "✅✋ Passed, awaiting human approval.",
-      alert: "NOTE",
-    });
-  });
-
-  it("should keep a trust-capped review a warning when human sign-off is also required", () => {
-    const approval = createReviewPublicationReceipt({
-      ...review,
-      assessment: { ...review.assessment, trust_caps: ["ci-red"] },
-      review_context: {
-        ...review.review_context,
-        human_signoff_required: true,
-      },
-    });
-
-    expect(reviewStructure(approvedBody(approval, "green"))).toEqual({
-      summary: "⚠️ Not fully verified.",
-      alert: "WARNING",
-    });
-  });
-
   it.each([
     { zone: "green", square: "🟩" },
     { zone: "yellow", square: "🟨" },
@@ -1020,6 +880,7 @@ describe.concurrent("cmd:review-publication", () => {
       review_context: { ...review.review_context, zone },
     });
 
+    expect(reviewStructure(approvedBody(approval, "green")).summary).toBe("✅ Passed.");
     expect(approvedBody(approval, "green").split("\n")[2]).toMatch(
       new RegExp(` ${zone} zone ${square}$`, "u"),
     );
@@ -1105,7 +966,6 @@ describe.concurrent("cmd:review-publication", () => {
           ...review.review_context,
           ci: {
             expected_sources_confirmed: true,
-            required_policy_sha256: requiredPolicyDigest,
             expected_checks: [{ name: "test", app_id: appId }],
           },
         },
@@ -1127,7 +987,6 @@ describe.concurrent("cmd:review-publication", () => {
         ...review.review_context,
         ci: {
           expected_sources_confirmed: true,
-          required_policy_sha256: requiredPolicyDigest,
           expected_checks: [{ name: "test", app_id: 7 }],
         },
       },
@@ -1149,7 +1008,6 @@ describe.concurrent("cmd:review-publication", () => {
             ...review.review_context,
             ci: {
               expected_sources_confirmed: true,
-              required_policy_sha256: requiredPolicyDigest,
               expected_checks: [{ name: "test", app_id }],
             },
           },
@@ -1286,28 +1144,24 @@ describe.concurrent("cmd:review-publication", () => {
     },
   );
 
-  it("should publish without requesting classic branch protection", async () => {
-    const result = await runCommand(receipt);
+  it.each([
+    { author: "publisher", endpoint: "issues/35/comments", event: null },
+    { author: "author", endpoint: "pulls/35/reviews", event: "COMMENT" },
+  ])("should publish a complete review for $author without reading merge policy", async ({ author, endpoint, event }) => {
+    const approval = createReviewPublicationReceipt({
+      ...review,
+      target: { ...common.target, pr_author_login: author },
+    });
+    const result = await runCommand(approval, { author });
+
     expect(result.status, result.stderr).toBe(0);
-    expect(result.records.flatMap((record) => record.arguments)).not.toContainEqual(
-      expect.stringContaining("/protection"),
-    );
+    expect(approval.binding).toMatchObject({ submitted_event: event, substantive_verdict: "PASS", trust_caps: [] });
     expect(result.writes).toHaveLength(1);
-  });
-
-  it("should treat a rules read refused by the repository's plan as no rules", async () => {
-    const result = await runCommand(receipt, { rulesRefusal: "plan" });
-    expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.writes[0]!.body).body).toBe(
-      approvedBody(receipt, "green"),
+    expect(result.writes[0]!.arguments).toContain("repos/example/project/" + endpoint);
+    expect(JSON.parse(result.writes[0]!.body).body).toBe(approvedBody(approval, "green"));
+    expect(result.records.flatMap((record) => record.arguments)).not.toContainEqual(
+      expect.stringMatching(/\/protection|\/rules\/branches\//),
     );
-  });
-
-  it("should refuse when a rules read is forbidden for a reason other than the plan", async () => {
-    const result = await runCommand(receipt, { rulesRefusal: "forbidden" });
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("required-check policy lookup failed");
-    expect(result.writes).toEqual([]);
   });
 
   it("should keep CI pending when workflows share a display name but have different paths", async () => {
@@ -1359,7 +1213,6 @@ describe.concurrent("cmd:review-publication", () => {
               { name: "test", link_prefix: "https://ci.example.com/jobs/1" },
             ],
             expected_sources_confirmed: true,
-            required_policy_sha256: requiredPolicyDigest,
           },
         },
       });
@@ -1383,7 +1236,6 @@ describe.concurrent("cmd:review-publication", () => {
             { name: "test", link_prefix: "https://ci.example.com/jobs/" },
           ],
           expected_sources_confirmed: true,
-          required_policy_sha256: requiredPolicyDigest,
         },
       },
     });
@@ -3028,9 +2880,7 @@ const body = isWrite ? readFileSync(0, "utf8") : "";
 appendFileSync(process.env.PUBLICATION_RECORD, JSON.stringify({arguments: args, body, operation: isWrite ? "write" : "read"}) + "\\n");
 if (isWrite) { process.stdout.write('{"id":91}\\n'); process.exit(0); }
 if (Number(process.env.PUBLICATION_METADATA_EXIT)) process.exit(Number(process.env.PUBLICATION_METADATA_EXIT));
-if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "plan") { process.stderr.write("gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)"); process.exit(1); }
-else if (args.some(arg => arg.includes("/rules/branches/main?")) && process.env.PUBLICATION_RULES_REFUSAL === "forbidden") { process.stderr.write("gh: API rate limit exceeded for installation. (HTTP 403)"); process.exit(1); }
-else if (args.some(arg => arg.includes("/rules/branches/main?"))) { const pages = JSON.parse(process.env.PUBLICATION_POLICY_RULES_AFTER_CI && readFileSync(process.env.PUBLICATION_RECORD, "utf8").includes('/check-runs?') ? process.env.PUBLICATION_POLICY_RULES_AFTER_CI : process.env.PUBLICATION_POLICY_RULES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
+if (args.some(arg => arg.includes("/rules/branches/") || arg.includes("/protection"))) { process.stderr.write("gh: Resource not accessible by integration (HTTP 403)"); process.exit(1); }
 else if (args.includes("user")) process.stdout.write(JSON.stringify({login: process.env.PUBLICATION_USER}));
 else if (args.some(arg => /actions\\/runs\\/[0-9]+$/.test(arg))) { const runs = JSON.parse(process.env.PUBLICATION_WORKFLOW_RUNS); const id = args.find(arg => /actions\\/runs\\/[0-9]+$/.test(arg)).split("/").at(-1); process.stdout.write(runs[id] ? JSON.stringify(runs[id]) : process.env.PUBLICATION_WORKFLOW_RUN); }
 else if (args.some(arg => arg.includes("/issues/35/comments?"))) { const pages = JSON.parse(process.env.PUBLICATION_COMMENT_PAGES); process.stdout.write(JSON.stringify(args.includes("--paginate") && args.includes("--slurp") ? pages : pages[0])); }
@@ -3116,7 +2966,6 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       PUBLICATION_STATUSES: JSON.stringify(options.statuses ?? []),
       PUBLICATION_STATUSES_EXIT: String(options.statusesExit ?? 0),
       PUBLICATION_STATUSES_BODY: options.statusesBody ?? "",
-      PUBLICATION_RULES_REFUSAL: options.rulesRefusal ?? "",
       PUBLICATION_WORKFLOW_RUN: JSON.stringify(
         options.workflowRun ?? {
           id: 12,
@@ -3141,12 +2990,6 @@ else process.stdout.write(process.env.PUBLICATION_METADATA_AFTER_CI && readFileS
       GH_ROUTE: options.route ?? "native",
       PUBLICATION_THREAD_METADATA:
         options.threadMetadata ?? threadPage([{ id: "PRRT_123", commentIds: [80, 81] }]),
-      PUBLICATION_POLICY_RULES: JSON.stringify(
-        options.policyRulePages ?? [options.policyRules ?? []],
-      ),
-      PUBLICATION_POLICY_RULES_AFTER_CI: options.policyRulesAfterCi
-        ? JSON.stringify([options.policyRulesAfterCi])
-        : "",
       PUBLICATION_METADATA_EXIT: String(options.metadataExit ?? 0),
       PUBLICATION_METADATA_AFTER_CI: options.metadataAfterCi ?? "",
       PUBLICATION_METADATA:

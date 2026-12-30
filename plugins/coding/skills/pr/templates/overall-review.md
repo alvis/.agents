@@ -95,7 +95,7 @@ Carried over to `{{current_sha_short}}` without a new review: every file this PR
 
 Notes for the sections where the guidance is not self-evident:
 
-- **Opening marker** — render `📌` on its own line, then a blank line and the review facts prefixed by the review's result: `❌ Changes requested.`, `❌ CI failed.`, or `❌ Changes requested, CI failed.` for a failure; `⏳ CI running.` while CI runs; `⏸️ CI not run.` when CI has [not run](../directions/create-update.md#poll-contract); `⚠️ Not fully verified.` for a passing review with a trust cap; `✅✋ Passed, awaiting human approval.` for an uncapped pass with green CI that still needs required human sign-off; or `✅ Passed.` after every recorded gate passes. A known failure takes precedence over a pending or not-run state and over any trust cap. End the line with the zone square: `🟩` green, `🟨` yellow, `🟥` red, `⬛` black. Preserve one space between `{{zone}}`, `zone`, and `{{zone_glyph}}`.
+- **Opening marker** — render `📌` on its own line, then a blank line and the review facts prefixed by the review's result: `❌ Changes requested.`, `❌ CI failed.`, or `❌ Changes requested, CI failed.` for a failure; `⏳ CI running.` while CI runs; `⏸️ CI not run.` when CI has [not run](../directions/create-update.md#poll-contract); `⚠️ Not fully verified.` for a passing review with a trust cap; or `✅ Passed.` for an uncapped pass with green CI. A known failure takes precedence over a pending or not-run state and over any trust cap. End the line with the zone square: `🟩` green, `🟨` yellow, `🟥` red, `⬛` black. Preserve one space between `{{zone}}`, `zone`, and `{{zone_glyph}}`.
 - **Section headings** — every `###` heading starts with its template emoji; use Title Case exactly as shown, preserving conjunctions and prepositions such as “and” and “to”; never emit an unprefixed review section.
 - **Opening paragraph** — lead with the judgement, not a summary of the diff the author already knows: "This gets the retry logic right and the shape is good; two things need to change before it merges." Name the zone when it is not green, and lead with it when it is black.
 - **Markers** — every bullet opens with the same marker as its inline comment, if any, per [review-tone.md](../directions/review-tone.md): a P0–P4 badge when the finding claims a consequence, a tag when it demands a process step, an emoji when it demands nothing. The body and the inline comment must not disagree about a finding's level.
@@ -111,7 +111,7 @@ Notes for the sections where the guidance is not self-evident:
 
 *Verdict* is the one section that is never dropped, and it carries its own heading so the closing alert is never read as part of the exclusion list above it. Close it with the verdict in one sentence.
 
-`{{verdict_alert}}` is not a free choice. Resolve it from the **substantive verdict**, live CI, and declared human sign-off requirement, never from the submitted event. On conversation reviews the publisher appends the independent verdict and any trust caps separately so the CI result cannot obscure them. First matching row wins:
+`{{verdict_alert}}` is not a free choice. Resolve it from the **substantive verdict**, live CI and review trust caps, never from the submitted event. On conversation reviews the publisher appends the independent verdict and any trust caps separately so the CI result cannot obscure them. First matching row wins:
 
 | Substantive verdict, and what happened to it | `{{verdict_alert}}` |
 |---|---|
@@ -119,6 +119,6 @@ Notes for the sections where the guidance is not self-evident:
 | Pending CI without a known failure | `WARNING` — explicitly say the review is waiting for CI |
 | CI not run without a known failure | `WARNING` — say no CI result exists: the expected checks were skipped, or no hosted check ran on the head at all |
 | Green CI and `PASS` with a review trust cap | `WARNING` — name the evidence gap |
-| Green CI and `PASS` without a cap | `NOTE` — say so plainly, name any required human sign-off still outstanding, and name anything to watch after merge |
+| Green CI and `PASS` without a cap | `NOTE` — state the review result and name anything to watch after merge |
 
 A trust cap makes the review evidence incomplete; report the limitation in the verdict while retaining any concrete findings.

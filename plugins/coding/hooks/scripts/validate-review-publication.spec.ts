@@ -770,13 +770,11 @@ describe("review publication shell guard", () => {
             pull_number: 35,
           },
           review_context: {
-            human_signoff_required: false,
             ci: {
               expected_checks: [
                 { name: "test", workflow: ".github/workflows/ci.yml" },
               ],
               expected_sources_confirmed: true,
-              required_policy_sha256: "a".repeat(64),
             },
             review_evidence_sha256: "a".repeat(64),
             zone: "green",
