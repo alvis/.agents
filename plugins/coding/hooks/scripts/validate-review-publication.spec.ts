@@ -176,6 +176,42 @@ describe("native review publication guard", () => {
     expect(hook.stdout).toBe("");
   });
 
+  const add = "mcp__codex_apps__github_add_comment_to_issue";
+  const edit = "mcp__codex_apps__github_update_issue_comment";
+
+  it.each([
+    [add, { pr_number: 35, comment: "## Source review · PASS" }],
+    [edit, { comment_id: 123, comment: "PR review: REQUEST_CHANGES" }],
+    [add, { pr_number: 35, comment: "**Independent verdict** · PASS" }],
+    [edit, { comment_id: 123, comment: "**Independent verdict** · REQUEST_CHANGES" }],
+    ["functions.exec", `await tools.${add}({comment: "**Source review** · PASS"})`],
+    ["functions.exec", { code: "const result = await tools." + add + "({pr_number:35, comment:`## Source review · PASS\nReviewed ${sha}`}); text(result)" }],
+    ["functions__exec", `await tools["${edit}"]?.({"comment":"### 🧾 Verdict"})`],
+  ])("should refuse a review verdict in an issue comment through %s", (tool_name, tool_input) => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
+    });
+
+    expect(hook.status).toBe(0);
+    expect(JSON.parse(hook.stdout).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining("review-publication.ts publish"),
+    });
+  });
+
+  it.each([
+    [add, { pr_number: 35, comment: "The deployment was approved." }],
+    [edit, { comment_id: 123, comment: "Tests passed." }],
+    ["functions.exec", `text("Source review · PASS"); await tools.${add}({comment: "Reproduced."})`],
+  ])("should preserve issue triage through %s", (tool_name, tool_input) => {
+    const hook = runHook({
+      input: JSON.stringify({ tool_name, tool_input }), roots: { PLUGIN_ROOT: pluginRoot },
+    });
+
+    expect(hook.status).toBe(0);
+    expect(hook.stdout).toBe("");
+  });
+
   it("should ignore unrelated native reads", () => {
     const hook = runHook({
       input: JSON.stringify({ tool_name: "mcp__t3_code__pull_request_read", tool_input: { number: 35 } }),
