@@ -25,7 +25,7 @@ import {
   SHELL_COMMAND_FLAG,
   unwrapCommand,
 } from "../../../scripts/gh/guard.ts";
-import { REVIEW_LANGUAGE_PATTERN } from "../../../scripts/gh/review-language.ts";
+import { REVIEW_LANGUAGE_PATTERN, REVIEW_VERDICT_PATTERN } from "../../../scripts/gh/review-language.ts";
 import { readShellScript, UNKNOWN } from "../../../scripts/gh/shell.ts";
 import { listReviewThreads, threadResolutionRequest } from "../../../scripts/gh/threads.ts";
 import {
@@ -48,6 +48,8 @@ import {
   text,
 } from "./fields.ts";
 import { compareSurfaces } from "./pr-surface.ts";
+
+import type { MemberExpression } from "acorn";
 
 import type { GuardDecision } from "../../../scripts/gh/guard.ts";
 import type { ResolvedWord, ShellCommand, ShellScript } from "../../../scripts/gh/shell.ts";
@@ -3019,8 +3021,9 @@ function relayIndex(call: JsonObject): string {
 }
 
 const REVIEW_TOOL = /^(?:.+__)?pull_request_(review|respond)$/u;
+const GITHUB_ISSUE_COMMENT_TOOL = /^mcp__.+__github_(?:add_comment_to_issue|update_issue_comment)$/u;
 const GITHUB_REVIEW_TOOL = /^mcp__.+__github_(?:add_review_to_pr|dismiss_pull_request_review|reply_to_review_comment|update_review_comment|(?:un)?resolve_review_thread)$/u;
-const RELAY_HELP = "Use coding:pr directions/review-publishing.md. Obtain independent approval, run review-publication.ts t3 --approval FILE and relay its exact overall body, inline comments and target or classified reply.";
+const RELAY_HELP = "Use coding:pr directions/review-publishing.md. For your own PR use review-publication.ts publish --approval FILE. For T3 use review-publication.ts t3 --approval FILE and relay the exact approved call.";
 
 function guardRelay(name: string, input: unknown): void {
   const action = REVIEW_TOOL.exec(name)?.[1];
@@ -3040,7 +3043,11 @@ function guardRelay(name: string, input: unknown): void {
   process.stdout.write(hookEnvelope({ decision: "allow", reason: "Exact approved T3 review publication." }));
 }
 
-/** detects literal review tool access without evaluating wrapper code */
+/**
+ * detects literal review tool access and checks visible issue comment bodies
+ * @param source JavaScript supplied to the wrapper
+ * @returns whether the wrapper references a dedicated review tool
+ */
 function accessesReviewTool(source: string): boolean {
   // load the parser only for possible review wrappers so shell guards need no packages
   if (!/pull_request_|github_|\\[ux]/u.test(source)) return false;
@@ -3049,14 +3056,22 @@ function accessesReviewTool(source: string): boolean {
   const tree = parse(source, { ecmaVersion: "latest", sourceType: "module" });
   let found = false;
   simple(tree, {
-    MemberExpression({ object, property, computed }) {
-      if (object.type !== "Identifier" || object.name !== "tools") return;
-      let name: unknown;
-      if (!computed && property.type === "Identifier") name = property.name;
-      if (computed && property.type === "Literal") name = property.value;
-      if (computed && property.type === "TemplateLiteral" && property.expressions.length === 0)
-        name = property.quasis[0]?.value.cooked;
-      if (typeof name === "string" && (REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name))) found = true;
+    MemberExpression(member) {
+      const name = getWrapperToolName(member);
+      if (REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name)) found = true;
+    },
+    CallExpression({ callee, arguments: [input] }) {
+      if (callee.type !== "MemberExpression" || !GITHUB_ISSUE_COMMENT_TOOL.test(getWrapperToolName(callee))) return;
+      if (input?.type !== "ObjectExpression") return;
+      for (const field of input.properties) {
+        if (field.type !== "Property") continue;
+        const { key, value } = field;
+        if (!(key.type === "Identifier" && !field.computed && key.name === "comment") &&
+            !(key.type === "Literal" && key.value === "comment")) continue;
+        if (value.type === "Literal") guardIssueComment(value.value);
+        if (value.type === "TemplateLiteral")
+          for (const part of value.quasis) guardIssueComment(part.value.cooked);
+      }
     },
   });
   return found;
@@ -3080,11 +3095,14 @@ function runGuard(): void {
     const name = String(envelope.tool_name ?? envelope.toolName ?? "");
     const raw = envelope.tool_input ?? envelope.toolInput;
     const wrapper = name === "functions.exec" || name === "functions__exec";
-    if (wrapper || REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name)) {
+    const isIssueComment = GITHUB_ISSUE_COMMENT_TOOL.test(name);
+    if (wrapper || isIssueComment || REVIEW_TOOL.test(name) || GITHUB_REVIEW_TOOL.test(name)) {
       try {
         if (wrapper) return guardWrapper(raw);
         const input = objectValue(raw, "review tool input");
-        return guardRelay(name, hookHarness() === "grok" && input.tool_name === name ? input.tool_input : input);
+        const args = hookHarness() === "grok" && input.tool_name === name ? input.tool_input : input;
+        if (isIssueComment) return guardIssueComment(objectValue(args, "issue comment arguments").comment);
+        return guardRelay(name, args);
       } catch (error) {
         throw new Error(`${RELAY_HELP} ${(error as Error).message}`);
       }
@@ -3112,6 +3130,30 @@ function runGuard(): void {
   const decision = classifyReviewPublicationCommand(command, pluginRoot);
   if (decision.decision !== "ignore")
     process.stdout.write(hookEnvelope(decision));
+}
+
+/**
+ * checks an issue comment that GitHub could deliver to a PR conversation
+ * @param comment connector comment body or a visible template segment
+ * @throws {Error} when the text contains an explicit review verdict
+ */
+function guardIssueComment(comment: unknown): void {
+  if (typeof comment === "string" && REVIEW_VERDICT_PATTERN.test(comment))
+    throw new Error("Report the blocker without posting a verdict if approval is unavailable.");
+}
+
+/**
+ * reads a literal tool name without evaluating the wrapper
+ * @param member property access in the wrapper syntax tree
+ * @returns the static name on tools or an empty string for other expressions
+ */
+function getWrapperToolName({ object, property, computed }: MemberExpression): string {
+  if (object.type !== "Identifier" || object.name !== "tools") return "";
+  if (!computed && property.type === "Identifier") return property.name;
+  if (computed && property.type === "Literal" && typeof property.value === "string") return property.value;
+  if (computed && property.type === "TemplateLiteral" && property.expressions.length === 0)
+    return property.quasis[0]?.value.cooked ?? "";
+  return "";
 }
 
 function printUsage(): never {
