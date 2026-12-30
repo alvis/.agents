@@ -46,8 +46,8 @@ Accept the delivery owner's companion review receipt as internal context, not a 
 
 <IMPORTANT>
 - Ownership is singular: `coding:commit` owns direct history mutations; its `--reorder` workflow owns reshaping/reparenting when a root cause belongs in a lower PR outside the current PR; the core publication phase below owns batch push, restack, and PR-base mechanics. The parent alone dispatches the scoped fixer, accepts its edits, and performs commit, push, and restack mutations; the poller remains read-only.
-- Before every push, apply the [non-code classification](../../../directions/validation.md#classify-non-code-changes); for mechanically applicable surfaces unless the caller explicitly supplied `--no-verify`, run the applicable `pull_request` test and lint tasks through read-only `jj run` at exact revision anchors. Run the selected tip first as a canary, then every selected PR surface bottom-up through the tip. Follow [verify.md](verify.md) for isolated tooling/dependency setup and CI environment supply. Attempt the exact command before treating an unavailable variable as a failure. Only captured failure evidence naming a missing CI-declared variable may open the per-surface exception: ask for an explicit source and rerun or approval of that exact revision and lexically sorted name list. Never infer approval from another flag or caller, invent an empty value, or push after any other unresolved local failure.
-- `--no-verify` skips only this invocation's local revision-bound parity gate and must be recorded with every skipped bookmark and PR. It never skips hosted CI, review, publication checks, or authoring checks and is never implied by `--publish-only`, a commit-time flag, or missing secrets.
+- Prefer running checks locally first for faster feedback and easier diagnosis with local data and logs. Local checks are advisory. Always run every expected hosted CI check on the current PR head, regardless of what ran locally or how it turned out.
+- `--no-verify` skips only this invocation's local checks. Record each skipped bookmark and PR. It never skips hosted CI, review, publication checks or authoring checks.
 - `--no-review` skips only the AI PR review loop for `ACTION=create`. It does not skip local verification, hosted CI, PR authoring, or publication checks. Only the user's own words opt a PR out of review or readiness. Never offer draft or ready state, or skipping review, to the user as a publication choice: every PR except an incident-authorized hotfix opens draft and leaves it only through [step 6](#6-promote-verified-surfaces-and-add-human-tasks), after the review loop passes or on the user's own words asking for an unreviewed creation to be ready. Never infer `--no-review` or keep-draft from `--no-verify`, a reviewer's absence, an earlier independent review, which the loop reuses as evidence, a request to open “draft” PRs, which names the state every PR starts in, or a prior request. A brief, state file, or summary that records either opt-out quotes the user's words; an unquoted record is an inference and does not carry forward.
 - Internal `--publish-only` returns after leased pushes, metadata updates, and head/base verification. Its verified review-loop or red-CI-repair parent retains CI convergence and either review convergence or the explicit unreviewed-create decision; it is never a direct-caller option.
 - Fix root causes. MUST NOT weaken a correct test, alter a valid expectation, add ignores/suppressions, or delete checks merely to pass. Edit a test only when captured failure evidence proves the test itself is the root cause.
@@ -66,7 +66,7 @@ Accept the delivery owner's companion review receipt as internal context, not a 
 | `<commit-ref>` | Publish a resolvable jj change ID/revset/bookmark or git branch/SHA and its selected stack. Any jj revset (`@`, `@-`, a change id) or git ref (`HEAD`, `HEAD~1`, a SHA) also selects the commit to author from; behavior is deterministic given the ref. |
 | `--branch-prefix <name>` | Override the derived stack bookmark prefix. A prefix other than a resolved stream's `<type>/<work-id>` publishes a branch that will not resolve back to its work state — expected for a branch predating that convention, deliberate otherwise. |
 | `--remote <name>` | Select the named push remote explicitly; remote names are treated as values even when they begin with `-`. |
-| `--no-verify` | Explicitly skip the local revision-bound test/lint gate for this publication only. Record every skipped bookmark and PR; hosted CI and all other publication gates remain mandatory. |
+| `--no-verify` | Skip local tests and lint for this invocation only. All expected hosted checks still run. |
 | `--no-review` | For `ACTION=create` only, skip the automatic AI PR review loop only when the user's own words ask to create without AI review, under the [opt-out rule](#boundaries); a calling agent's flag alone does not qualify. Keep every resulting PR draft and omit reviewer tasks even after green CI. Reject it for `ACTION=update`; a later ordinary update runs the loop. |
 | `--max-iteration <count>` | Set the maximum number of attempted independent review or targeted verification passes, counting the rounds the change already had. Reject before mutation unless `<count>` is an ASCII decimal integer greater than zero; the default is `3`. |
 | `--dry-run` | Print the test, publication, and monitoring plan without agents or local/remote mutations. |
@@ -87,7 +87,7 @@ Accept the delivery owner's companion review receipt as internal context, not a 
   fi
   ```
 
-  Anything else selects the fully supported Git path. Authoring PR text alone needs neither. For surfaces requiring mechanical validation unless `--no-verify` is explicit, local CI parity additionally requires jj 0.44 or newer and exact target resolution so every task can run through `jj run`; follow the shared jj guide and `coding:sync-tool` instead of substituting a Git runner.
+  Anything else selects the fully supported Git path. Authoring PR text alone needs neither. Exact local CI parity requires jj 0.44 or newer and exact target resolution. If unavailable, report the limitation and continue publication on the selected path.
 </inputs>
 
 ## State gate
@@ -140,7 +140,7 @@ Carry the selected identities and their resolving/partial/related disposition in
 
 With `--dry-run`, print the exact plan after this read-only coverage step, including issue identities, lookup/skip decisions, dispositions, proposed association changes, and unresolved coverage. Stop before any write, including link changes.
 
-### 2. Classify local validation and verify applicable exact CI parity before publication
+### 2. Run feasible local checks for early feedback
 
 After stack discovery, resolve each selected head and its intended PR base to immutable revision IDs. Encode them in `SELECTED_STACK_JSON` as objects with `head` and `base` fields plus the discovered `bookmark` and PR identity, ordered bottom-up; a standalone target has one object. Derive the canary target from that map: the last selected head is the target revision and the first selected head's base is the target base revision. The tip's immediate PR base is not the selected canary base.
 
@@ -163,33 +163,23 @@ printf 'TARGET_KIND=%s\nTARGET_SHA=%s\nTARGET_BASE=%s\n' \
   "$TARGET_KIND" "$TARGET_SHA" "$TARGET_BASE"
 ```
 
-Classify every selected immutable head/base surface, including the integrated stack canary, under [non-code validation](../../../directions/validation.md#classify-non-code-changes) before mechanical setup. Retain a matching `not_applicable_non_code` record for each qualifying surface. Other surfaces require the parity action below unless explicitly waived; a mixed stack cannot borrow a non-code classification from one layer. Surfaces without code proceed without local tests, dependency installs, tester dispatches, or test worktrees.
+Apply the [non-code classification](../../../directions/validation.md#classify-non-code-changes) to each head/base pair. Record `not_applicable_non_code` for qualifying changes or `skipped_by_user` for an explicit `--no-verify`. Neither affects hosted CI.
 
-With `--no-verify`, record `local_verification: skipped_by_user` with the exact ordered bookmark, PR, head, and base map, then continue to publication. Do not create a parity receipt, treat the skip as a missing-secret approval, or reuse the skip after this invocation.
-
-For a canary requiring mechanical validation, invoke the public parity action with the three bound inputs:
+Otherwise start with the integrated tip. Follow [verify.md](verify.md) for isolated setup and read-only execution at the exact revisions:
 
 ```text
 coding:pr verify --target "$TARGET_SHA" --base "$TARGET_BASE" --kind "$TARGET_KIND"
 ```
 
-For a standalone surface, that successful canary is the complete local gate. For a stack, a successful canary proves the integrated tip first; next, rebind `TARGET_SHA` and `TARGET_BASE` to each object's `head` and immediate `base`, set `TARGET_KIND=standalone`, and classify each surface before invoking the same public action for surfaces requiring mechanical validation, bottom-up through the tip. The tip is deliberately run again against its immediate PR base so both the integrated stack and every independently publishable PR surface have exact evidence.
+For a stack, also check each PR bottom-up against its immediate base with `TARGET_KIND=standalone`. Run as much as possible locally, continuing independent checks after a failure. Use the earliest failing change and local logs to diagnose defects. Fix confirmed defects through the normal repair workflow and refresh evidence for changed revisions.
 
-If the canary is red, do not push or repair it immediately. Run the same action bottom-up until the first red surface. The first failure is the earliest broken bookmark/PR even when a later commit masks that failure at the tip; retain its command output and the verifier's diagnosis. Stop the traversal there, fix the root cause in that owning change through `coding:commit` and the shared `jj edit` route when applicable, then restart stack discovery and the entire tip-first gate. If the canary is green but a bottom-up surface is red, apply the same earliest-surface rule. Never test higher surfaces after the first bottom-up failure because their inputs will be invalidated by the repair.
-
-For every successful mechanical action, capture its complete `CI_PARITY_RECEIPT_JSON`, its canonical `CI_PARITY_EXPECTED_WORKFLOW_COMMAND_RESULTS_JSON`, and its canonical `CI_PARITY_EXPECTED_MISSING_SECRET_NAMES_JSON`; bind the receipt to the surface's bookmark and PR identity. Consume each receipt immediately and replay the same gate for the complete ordered receipt set before every entry or re-entry to publication:
-
-```bash
-source "${CODING_PR_SKILL_DIR}/../../scripts/validate-ci-parity-receipt.sh"
-```
-
-A rewrite, base-map change, bookmark/PR identity change, classification change, or command/result-set change invalidates the complete classification/receipt set and restarts discovery before this step.
+Report what passed, failed, timed out or could not run. For access problems, list the affected checks and missing permissions, resources or variable names without exposing values. Offer to retry if the user restores access. Ask before using new credentials or permissions. Continue publication, review and hosted CI while that choice is open.
 
 ### 3. Publish bottom-up
 
-Before every entry or re-entry to this phase, either confirm the invocation's explicit `--no-verify` record still matches the complete selected stack or rerun the receipt gate above against every current mechanically applicable bound surface in the ordered receipt set, and recheck non-code classification records for every exempt surface. On a missing-secret exception path, each approval's `sha` equals that surface's exact `TARGET_SHA` and its `names` equal the verifier's exact lexically sorted missing-secret names. A SHA-only approval or any name/order mismatch, like a missing applicable parity receipt or non-code classification record, returns to step 2 before a remote mutation. For each rebound surface, its `sha` equals the exact `TARGET_SHA`; its sorted names and complete receipt remain inseparable from that target.
+Proceed without waiting for local checks, a passing receipt or a waiver. A failed, incomplete or unavailable local run never blocks a push, draft, update or review. Keep all authorization, review and hosted CI requirements in force.
 
-Require a saved, clean, linear chain to the selected `ROOT_BASE`/`DESTINATION` at authoritative `$REMOTE`, standalone green changes, conventional descriptions per [commit-message standard](../../../standards/commit/write.md), no selected change already merged at `$REMOTE`, and a derived or supplied branch prefix. If needed, invoke `coding:commit --reorder`; for merged history follow [merged.md](../../commit/directions/merged.md).
+Require a saved, clean, linear chain to the selected `ROOT_BASE`/`DESTINATION` at authoritative `$REMOTE`, independently reviewable changes, conventional descriptions per [commit-message standard](../../../standards/commit/write.md), no selected change already merged at `$REMOTE`, and a derived or supplied branch prefix. If needed, invoke `coding:commit --reorder`; for merged history follow [merged.md](../../commit/directions/merged.md).
 
 Bottom-up, preserve a change's existing bookmark when the caller selected that branch, it heads an open PR, or the stack already has explicit bookmarks: include that exact head in publication. A bare `<branch-prefix>` head blocks its own `NN-` children, so a stream growing into a stack renames it — local ref and forge alike, since either blocks the child — before pushing the rest, per Essential's naming contract. Only for an unbookmarked new change/stack: a lone change takes `BOOKMARK=<branch-prefix>`, a stack indexes `NN` from `01` to `99` into `BOOKMARK=<prefix>/NN-<scope>`, kebab-case scope ≤30 characters; `<branch-prefix>` is `--branch-prefix`, else the resolved stream's branch, else as derived; record the mode first.
 
@@ -411,6 +401,8 @@ If the loop returns `action: review_exhausted`, record the unresolved findings a
 
 ### 5. Consume monitored CI
 
+Determine the full set of expected checks from hosted workflows, the PR event and applicable repository rules for each current head and base. Always run that entire set, even when local checks passed, failed, timed out, were skipped or could not start. Local results never satisfy or narrow hosted requirements. Follow draft-gated jobs through readiness and confirm every expected check passes before landing. A missing or skipped expected check is never a pass.
+
 [monitor.md](monitor.md) owns the watcher from PR creation through landing, its pause for user decisions, comment batching, persistence, and stopping. Keep the same watched set across review, repair, green CI, and readiness. Each CI wake dispatches one read-only poller for the affected publication set, with the stack, exact head/base map, discovered expected checks, and posted reviews' receipt paths/IDs. The poller follows the contract below and returns bounded evidence; the publication parent performs guarded pending-review updates and any authorized repair. A monitoring capability blocker does not erase publication or current-check evidence; report it separately and never claim future coverage.
 
 #### Poll contract
@@ -603,9 +595,9 @@ Compose deterministic `title\n\nbody` for a commit, an optional base, and an opt
 <closeout>
 - For each surface, report known issue identities, whether search ran or was skipped and why, lookup failures or coverage limits, selected issue dispositions, and added/preserved/removed/failed Development links with read-back evidence. No issue was created implicitly; lookup ran only when identity was unknown and search was permitted. A published PR with unverified required links is partial completion, never a fully successful association.
 - The title matches the Conventional Commits regex, or is a [`direction-review` draft](../../../directions/staged-delivery.md#build-the-draft)'s `wip` title derived from a subject that does, and the rendered body passes [scan-pr-message.ts](../scripts/scan-pr-message.ts). Every emitted body has behavioral Goal and Requirements sections and emoji-prefixed headings with no `[ Optional ]` authoring markers; a repo template is verbatim, or the bundled default has no placeholder or dropped-section stub. The same head OID, head branch, base/empty-tree OID, template, thresholds, and placeholder map yield byte-identical `title\n\nbody` without timestamps or random IDs.
-- Every non-code surface has a current classification record and no local mechanical run. For other surfaces unless `--no-verify` was explicitly recorded, the applicable `pull_request` test and lint tasks passed through read-only `jj run` first at the exact selected tip and then at every selected PR head bottom-up, with revision-bound sources and results. The missing-variable per-surface exception records the user's explicit approval for that exact revision and the verifier's exact lexically sorted missing-secret names. A `--no-verify` run instead reports every skipped bookmark, PR, head, and base; hosted CI remains mandatory.
+- Report local results and limitations for each revision separately from hosted CI. Confirm that all expected hosted checks ran and passed on the current head before landing, or document the evidence for no hosted checks by design.
 - Every head was pushed under a lease — one explicit affected-bookmark `jj git push` on the jj path, `git push --force-with-lease` on the git path; each new PR started as a draft, uses the authored title/body, and has the intended stack base. The default review loop verifies passing surfaces are ready for review; an explicitly unreviewed creation remains draft without reviewer tasks.
 - By default, review convergence produced a substantive `PASS` on each final head, including required replies and repair heads; or the configured review maximum was exhausted, the CI state and missing passing AI review are reported, and the user was asked how to proceed. With `--no-review`, report the explicit opt-out and no review verdict for each PR; never describe green CI alone as a passing AI review.
 
-- Report success only after the final poll observes every PR green. Include the stack map, resolved commit refs, the template used per change (repo path or bundled default), local results, review passes, replies, repair commits, push/restack actions, per-PR check states, CI wall times, and any blocker (with its authoring exit code where relevant). Return every local project path created or materially rewritten during repair as `generated_files`. Keep any state-root work Markdown within `essential:references/output-manifest.md`.
+- Report success only after the final poll confirms every PR is green or has no hosted checks by design. Include the stack map, resolved commit refs, the template used per change (repo path or bundled default), local results, review passes, replies, repair commits, push/restack actions, per-PR check states, CI wall times, and any blocker (with its authoring exit code where relevant). Return every local project path created or materially rewritten during repair as `generated_files`. Keep any state-root work Markdown within `essential:references/output-manifest.md`.
 </closeout>
