@@ -457,6 +457,8 @@ export function createGitHubApi(
     get: async (path) => executeGitHubCommand(["--hostname", hostname, path]),
     list: async (path) => {
       const pages = await paginated(path);
+      if (pages.length === 0)
+        throw new Error(`GitHub list for ${path} returned no pages`);
       return pages.flatMap((page, index) => {
         if (!Array.isArray(page))
           throw new Error(
@@ -612,15 +614,10 @@ async function resolveFallbackAccounts(
   if (owner.type === "User") return [owner.login];
   if (owner.type !== "Organization")
     throw new Error(`unsupported repository owner type: ${owner.type}`);
-  const owners = readAccountLogins(
+  return readAccountLogins(
     await github.list(`orgs/${owner.login}/members?role=admin`),
     "organization owner",
   );
-  if (owners.length === 0)
-    throw new Error(
-      `organization ${owner.login} has no discoverable owner accounts`,
-    );
-  return owners;
 }
 
 function readRepositoryOwner(repositoryMetadata: Record<string, unknown>): {

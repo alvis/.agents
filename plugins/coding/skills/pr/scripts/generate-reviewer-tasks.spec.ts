@@ -275,7 +275,7 @@ describe("fn:generateReviewerTasks", () => {
     ["an unsafe team organization login", { pages: [{ teams: [{ organization: { login: "bad org" }, slug: "core" }], users: [] }] }, "assigned team 1 organization login is invalid"],
     ["an unsafe assigned team slug", { pages: [{ teams: [{ slug: "bad/team" }], users: [] }] }, "assigned team 1 slug is invalid"],
     ["an unassigned repository with an unsupported owner type", { pages: [{ teams: [], users: [] }], repository: { owner: { login: "acme", type: "Enterprise" } } }, "unsupported repository owner type: Enterprise"],
-    ["an organization with no discoverable owners", { admins: [], pages: [{ teams: [], users: [] }] }, "organization acme has no discoverable owner accounts"],
+    ["an invalid organization owner", { admins: [{}], pages: [{ teams: [], users: [] }] }, "organization owner login is missing"],
     ["a truncated commit list", { pull: pullRequest({ commits: 3 }) }, "PR acme/widget#7 commit list is incomplete: expected 3, received 2"],
     ["a PR with no commits", { commits: [], pull: pullRequest({ commits: 0 }) }, "PR acme/widget#7 has no GitHub-mapped commit author accounts"],
     ["a non-object commit", { commits: ["a"], pull: pullRequest({ commits: 1 }) }, "pull request commit is invalid"],
@@ -599,6 +599,13 @@ describe("fn:createGitHubApi", () => {
     );
   });
 
+  it("should distinguish an empty owner page from a missing response", async () => {
+    const path = "orgs/acme/members?role=admin";
+
+    await expect(createLiveGitHubApi("github.com", () => [[]]).list(path)).resolves.toEqual([]);
+    await expect(createLiveGitHubApi("github.com", () => []).list(path)).rejects.toThrow();
+  });
+
   it("should reject a non-array list page", async () => {
     const github = createLiveGitHubApi("github.com", () => [[], {}]);
 
@@ -622,6 +629,23 @@ describe("cmd:reviewer-tasks", () => {
     const result = await runReviewerTasksCli([...dryArgs, "--black-zone"], createGitHubApi());
 
     expect(result.block).toBe(managed([review("@assigned"), review("@author"), approve("@author"), verifyBlackZone()]));
+  });
+
+  it("should keep both tasks for the sole author when no reviewers or organization owners are visible", async () => {
+    const github = createGitHubApi({
+      admins: [],
+      commits: [{ author: { login: "author" }, sha: "a".repeat(40) }],
+      pages: [{ teams: [], users: [] }],
+      pull: pullRequest({ commits: 1 }),
+    });
+
+    const result = await runReviewerTasksCli(applyArgs, github);
+
+    const expectedBlock = managed([review("@author"), approve("@author")]);
+    expect(result.block).toBe(expectedBlock);
+    expect(github.patch).toHaveBeenCalledWith("repos/acme/widget/pulls/7", {
+      body: upsertReviewerTaskBlock(body, expectedBlock),
+    });
   });
 
   it("should update the unchanged ready PR body", async () => {
