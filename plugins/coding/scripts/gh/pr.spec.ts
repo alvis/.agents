@@ -87,8 +87,7 @@ const assessment = {
   },
   target: { base_oid: base, base_ref: "main", head_oid: head, host: "github.com", owner: "example", pr_author_login: "author", pull_number: 7, repo: "project" },
   review_context: {
-    human_signoff_required: false,
-    ci: { expected_checks: [{ name: "test", workflow: ".github/workflows/ci.yml" }], expected_sources_confirmed: true, required_policy_sha256: evidence },
+    ci: { expected_checks: [{ name: "test", workflow: ".github/workflows/ci.yml" }], expected_sources_confirmed: true },
     review_evidence_sha256: evidence,
     zone: "green",
   },

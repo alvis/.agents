@@ -143,18 +143,15 @@ The parent closes only the exact helper-issued lease when `REVIEW_TREE_OWNED` is
 
 ### Discover CI sources
 
-For each pinned PR surface, inspect workflow definitions at its reviewed head and the required checks and review requirements in effective rulesets for the base branch before setting `expected_sources_confirmed`. A create/update parent may pass its saved configuration evidence in the capsule; verify its source and pinned head/base before reuse. A standalone review performs the same read-only discovery here. The following commands are permitted for that purpose:
+Use the reviewed head's workflow files and live checks to assess CI. Leave branch protection, rulesets, approval requirements and merge eligibility to [landing](landing.md). Access to those settings has no bearing on review completeness, verdict or publication. A create/update parent may pass its saved configuration evidence in the capsule; verify its source and pinned head/base before reuse. A standalone review performs the same read-only discovery here. The following commands are permitted for that purpose:
 
 ```bash
 git -C "$REVIEW_DIR" ls-tree -r --name-only "$HEAD_OID" -- .github/workflows  # select .yml and .yaml paths for this head
 git -C "$REVIEW_DIR" show "$HEAD_OID:$WORKFLOW_PATH"  # each workflow path
-BRANCH=$(jq -rn --arg ref "$BASE_REF" '$ref | @uri')
-gh api --hostname "$HOST" --paginate --slurp "repos/$OWNER/$REPO/rules/branches/$BRANCH?per_page=100"
 bun run "$REVIEW_PUBLICATION" checks --host "$HOST" --owner "$OWNER" --repo "$REPO" --head "$HEAD_OID"
-bun run "$REVIEW_PUBLICATION" policy-hash --host "$HOST" --owner "$OWNER" --repo "$REPO" --base-ref "$BASE_REF"
 ```
 
-The checks command reads the head's check runs and commit statuses over REST, so it needs no GraphQL access, and lists only the newest run of each check under the poll contract's newest-run rule, the same runs the publisher decides on; classify its JSON under the shared [CI poll contract](create-update.md#poll-contract). GitHub enforces classic branch protection at merge. Review publication reads effective rulesets without requiring administration access. A private repository on GitHub Free can hold no rulesets, so its rulesets read refuses with HTTP 403 and an "Upgrade to GitHub Pro" notice; that refusal proves no rulesets apply, as `policy-hash` reads the same refusal of the branch-rules endpoint, while any other 403 leaves the rulesets an inaccessible source. Applicable ruleset `pull_request` rules supply approving-review and code-owner requirements. Set `human_signoff_required` when those rules or the PR's human verification handoff require it. Set it false only after confirming those requirements absent. If a workflow or ruleset source is inaccessible, leave `expected_sources_confirmed` false and report the concrete blocker rather than guessing the human sign-off value. Record each expected name with the workflow, provider link prefix, or configured required-check app ID described by [review-publishing.md](review-publishing.md). A required check that has not yet reported remains pending; its configuration still supplies its source identity.
+The checks command reports the newest check runs and commit statuses over REST. Classify them under the [CI poll contract](create-update.md#poll-contract). Record each expected check and its source under [review-publishing.md](review-publishing.md). Set `expected_sources_confirmed` only after verifying the workflow sources. An expected check that has yet to report stays pending.
 
 ### Read the existing discussion
 
@@ -276,7 +273,7 @@ COMMENT_BODY=$(jq -rs --arg host "$HOST" --arg owner "$OWNER" \
 
 Iterate every ID in `MATCHING_COMMENT_IDS` internally and compare its complete `COMMENT_BODY` before deciding the finding is a duplicate. Emit only the decision for the current finding; the retained file remains the complete authority.
 
-A replacement conversation review must retain all still-applicable findings. Add only newly evidenced findings after a push. Revalidate affected evidence and required checks at the current revision; a new SHA or reviewer alone does not reopen settled findings. Stop under `CRV-PRIO-02` once required checks pass and evidenced defects are resolved.
+A replacement conversation review must retain all still-applicable findings. Add only newly evidenced findings after a push. Revalidate affected evidence and review checks at the current revision. A new SHA or reviewer alone does not reopen settled findings. Stop under `CRV-PRIO-02` once review checks pass and evidenced defects are resolved.
 
 ### Publish the review
 

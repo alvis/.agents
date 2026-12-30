@@ -180,7 +180,7 @@ interface PublishOptions {
   readonly executable?: string;
 }
 
-export const CONTRACT_VERSION = "coding-pr-review-publication/v5" as const;
+export const CONTRACT_VERSION = "coding-pr-review-publication/v6" as const;
 export const RECEIPT_VERSION = 4 as const;
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
@@ -554,10 +554,7 @@ export function publishReviewPublication(
   validateLiveDiscussionTarget(validated, executable);
   const ciVariant =
     validated.kind === "review" ? readLiveCiVariant(validated, executable) : null;
-  if (ciVariant !== null) {
-    assertLiveReviewTarget(validated, executable);
-    assertLiveRequiredPolicy(validated, executable);
-  }
+  if (ciVariant !== null) assertLiveReviewTarget(validated, executable);
   const variant = ciVariant === null ? null : validated.ci_variants?.[ciVariant];
   if (ciVariant !== null && variant === undefined) {
     throw new Error("approved CI review variant is missing");
@@ -682,7 +679,6 @@ export function updateReviewPublication(
       } as Partial<Record<CiVariant, string>>)[ciVariant],
     })}\n`;
   assertLiveReviewTarget(validated, executable);
-  assertLiveRequiredPolicy(validated, executable);
   const afterPollReview = readPosted();
   if (
     positiveInteger(afterPollReview.id, "live review ID") !== reviewId ||
@@ -757,63 +753,6 @@ function assertLiveReviewTarget(
   }
 }
 
-function readLiveRequiredPolicyHash(
-  executable: string,
-  target: Pick<PublicationTarget, "host" | "owner" | "repo" | "base_ref">,
-): string {
-  const branch = encodeURIComponent(target.base_ref);
-  const root = `repos/${target.owner}/${target.repo}`;
-  const rulePages = arrayValue(
-    readBranchRulePages(
-      executable,
-      target.host,
-      `${root}/rules/branches/${branch}?per_page=100`,
-    ),
-    "effective branch rule pages",
-  );
-  const rules = rulePages.flatMap((page) => arrayValue(page, "effective branch rules"));
-  return hashJson({
-    rules: [...rules].sort((left, right) =>
-      canonicalJson(left).localeCompare(canonicalJson(right))),
-  });
-}
-
-function assertLiveRequiredPolicy(
-  receipt: ReviewPublicationReceipt,
-  executable: string,
-): void {
-  const assessment = receipt.approved_assessment as ReviewPublicationAssessment;
-  if (readLiveRequiredPolicyHash(executable, assessment.target) !==
-      assessment.review_context.ci.required_policy_sha256)
-    throw new Error("CI lookup refused: required-check policy changed after review approval");
-}
-
-function readBranchRulePages(
-  executable: string,
-  host: string,
-  endpoint: string,
-): unknown {
-  const arguments_ = ["api", "--hostname", host, "--method", "GET", "--paginate", "--slurp", endpoint];
-  const completed = spawnSync(executable, arguments_, { encoding: "utf8" });
-  if (completed.status !== 0) {
-    // GitHub Free offers no branch rules on a private repository, so its
-    // rules API refuses with an upgrade notice where no rule can exist
-    if (
-      completed.stderr.includes("(HTTP 403)") &&
-      completed.stderr.includes("Upgrade to GitHub Pro")
-    )
-      return [];
-    throw new Error(
-      `required-check policy lookup failed: ${completed.stderr.trim() || completed.stdout.trim() || `exit ${completed.status}`}`,
-    );
-  }
-  try {
-    return JSON.parse(completed.stdout) as unknown;
-  } catch {
-    throw new Error("required-check policy lookup returned malformed JSON");
-  }
-}
-
 /** the CI state a reported variant stands for */
 function ciStateOf(variant: CiVariant): CiState {
   return variant === "no_checks" ? "not_run" : variant;
@@ -827,7 +766,6 @@ function readLiveCiVariant(
   const target = receipt.approved_assessment.target;
   const context = (receipt.approved_assessment as ReviewPublicationAssessment)
     .review_context.ci;
-  assertLiveRequiredPolicy(receipt, executable);
   const runs = readLiveCheckRuns(executable, target);
   const checks = readLiveCiChecks(executable, target, runs);
   let pending = false;
@@ -1440,9 +1378,7 @@ const ASSESSMENTS = {
             true,
             "expected CI sources must be confirmed before review approval",
           ),
-          required_policy_sha256: matching("required-check policy digest", SHA256_PATTERN),
         }),
-        human_signoff_required: flag("human sign-off requirement"),
         review_evidence_sha256: matching("review evidence digest", SHA256_PATTERN),
         zone: oneOf("review zone", ["black", "green", "red", "yellow"]),
       }),
@@ -1970,8 +1906,6 @@ function renderOverallReview(
   const pending = !failed && ciVariant === "pending";
   const notRun = !failed && (ciVariant === "not_run" || ciVariant === "no_checks");
   const capped = !failed && !pending && !notRun && hasCap;
-  const awaitingHuman =
-    !failed && !pending && !notRun && !hasCap && input.review_context.human_signoff_required;
   const zoneGlyph = {
     black: "⬛",
     green: "🟩",
@@ -1987,9 +1921,6 @@ function renderOverallReview(
       green: "Hosted CI passed.",
     } satisfies Record<CiVariant, string>
   )[ciVariant];
-  const humanSentence = input.review_context.human_signoff_required
-    ? " Human reviewer sign-off is still required."
-    : "";
   return renderTemplate(
     templates.overall,
     {
@@ -2024,10 +1955,8 @@ function renderOverallReview(
             ? "⏸️ CI not run."
             : capped
               ? "⚠️ Not fully verified."
-              : awaitingHuman
-                ? "✅✋ Passed, awaiting human approval."
-                : "✅ Passed.",
-      verdict_sentence: `${assessment.verdict_sentence} ${ciSentence}${humanSentence}`,
+              : "✅ Passed.",
+      verdict_sentence: `${assessment.verdict_sentence} ${ciSentence}`,
       zone: input.review_context.zone,
       zone_glyph: zoneGlyph[input.review_context.zone],
     },
@@ -3196,7 +3125,6 @@ function printUsage(): never {
       "  review-publication.ts validate --approval FILE",
       "  review-publication.ts publish --approval FILE [--dry-run]",
       "  review-publication.ts update --approval FILE --review-id N [--dry-run]",
-      "  review-publication.ts policy-hash --host HOST --owner OWNER --repo REPO --base-ref REF",
       "  review-publication.ts checks --host HOST --owner OWNER --repo REPO --head OID",
       "  review-publication.ts guard",
       "",
@@ -3216,26 +3144,6 @@ function main(arguments_: readonly string[]): void {
     const kind = argumentValue(options, "--kind");
     if (kind === undefined) printUsage();
     process.stdout.write(`${JSON.stringify(blankReviewAssessment(kind))}\n`);
-    return;
-  }
-  if (action === "policy-hash") {
-    const host = argumentValue(options, "--host");
-    const owner = argumentValue(options, "--owner");
-    const repo = argumentValue(options, "--repo");
-    const baseRef = argumentValue(options, "--base-ref");
-    if (!host || !owner || !repo || !baseRef) printUsage();
-    const target = {
-      host: patternString(host, HOST_PATTERN, "GitHub host"),
-      owner: patternString(owner, OWNER_PATTERN, "repository owner"),
-      repo: patternString(repo, REPO_PATTERN, "repository name"),
-      base_ref: nonemptyString(baseRef, "base ref"),
-    };
-    process.stdout.write(`${JSON.stringify({
-      required_policy_sha256: readLiveRequiredPolicyHash(
-        process.env.REVIEW_PUBLICATION_GH_BIN ?? "gh",
-        target,
-      ),
-    })}\n`);
     return;
   }
   if (action === "checks") {

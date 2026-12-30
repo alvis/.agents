@@ -664,7 +664,7 @@ interface WatchParams {
 }
 
 /**
- * polls until the evaluator exits or GitHub stays unreachable; the first poll also reads the required checks, so a transient failure there is retried like any other
+ * polls until the evaluator exits or GitHub stays unreachable; only green and ready waits need merge rules
  * @param params - the PR, stop condition, reader, interval, and state path
  * @returns the exit code
  */
@@ -676,8 +676,8 @@ async function watch(params: WatchParams): Promise<number> {
     try {
       const snapshot = await reader.snapshot();
       if (evaluator === null) {
-        const required = await reader.required(snapshot.base);
-        log(`watching #${pr} until ${until}; required checks: ${[...required].sort().join(", ") || "none set, so every CI check gates"}`);
+        const required = await reader.fetchRequiredChecks(snapshot.base, until);
+        log(`watching #${pr} until ${until} with ${[...required].sort().join(", ") || "observed CI checks"}`);
         evaluator = new Evaluator({ pr, until, required, memory, probe: reader });
       }
       const outcome = await evaluator.poll(snapshot);
@@ -905,9 +905,11 @@ export class GitHubReader implements Probe {
   /**
    * required check names from rulesets, so a required check that has not started counts as pending instead of green by omission
    * @param base - the PR's base branch
+   * @param until - change notifications track observed checks independently of merge rules
    * @returns the names
    */
-  async required(base: string): Promise<Set<string>> {
+  async fetchRequiredChecks(base: string, until: Until): Promise<Set<string>> {
+    if (until === "any-change") return new Set();
     const branch = encodeBranch(base);
     const names = new Set<string>();
     try {
