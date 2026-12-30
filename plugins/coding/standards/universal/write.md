@@ -38,7 +38,7 @@
 
 ### Scalability (GEN-SCAL)
 
-- **GEN-SCAL-01**: Use profiling evidence before introducing optimization complexity.
+- **GEN-SCAL-01**: Follow the [performance rounds](rules/gen-scal-01.md) to measure each candidate, decide what to keep, and know when to stop.
 - **GEN-SCAL-02**: Choose data structures and boundaries that avoid predictable bottlenecks.
 - **GEN-SCAL-03**: For complex changes, perform a deliberate "what am I missing" pass before finalizing; a risk it surfaces becomes work only after passing `GEN-SAFE-04`.
 
@@ -124,6 +124,6 @@ Before introducing a new pattern, inspect nearby code and match the established 
 6. If adding or removing runtime validation, apply the provenance, independent-invalidation, and exact-producer-test decision contract (`GEN-SAFE-03`).
 7. If adding or requesting failure handling, classify the failure and estimate a race's occurrence first (`GEN-SAFE-04`).
 8. If changing style/patterns, align with current architecture (`GEN-CONS-01`).
-9. If optimizing, provide profiling evidence (`GEN-SCAL-01`).
+9. If optimizing, report each round's measurements and decision (`GEN-SCAL-01`).
 10. For complex changes, run "what am I missing" check (`GEN-SCAL-03`).
 11. If replacing a declarative default with a conditional, revert to the declarative form (`GEN-CONS-04`).
