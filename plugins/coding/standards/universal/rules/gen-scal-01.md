@@ -1,16 +1,16 @@
-# GEN-SCAL-01: Profile Before Optimizing
+# GEN-SCAL-01: Measure Each Optimization
 
 ## Intent
 
-Use profiling evidence before introducing optimization complexity. Do not optimize prematurely; measure first and optimize only where evidence shows a bottleneck.
+Profile first. Optimize only a measured bottleneck.
 
-## Fix
+## Performance rounds
 
-```typescript
-// ✅ GOOD: profile-driven optimization
-const profile = benchmark("invoice-build", () => buildInvoiceSummary(params));
-if (profile.p95MS > 150) optimizeInvoiceSummary();
-```
+1. Before implementing each candidate, measure the current implementation on a representative workload. After implementation, repeat the measurement with the same metric, inputs, and conditions. Record both values and the relative improvement. Each candidate counts as one round, regardless of how many times you run the benchmark.
+2. Require at least 1% improvement to justify added maintenance cost. If the measurements fail to show that gain, remove any complexity the candidate added before proceeding.
+3. To bound time spent on diminishing returns, stop after three consecutive rounds without that gain. Report the results and ask the user for direction or recommend closing the work. Wait for their decision before trying another candidate.
+
+With a 100 ms p95 baseline, 99 ms meets the threshold and resets the count. A cache that achieves 99.5 ms saves only 0.5%, so remove it and count a miss.
 
 ## Avoid Premature Caching
 

@@ -20,7 +20,7 @@ This standard enforces requirements beyond common team conventions:
 | Wrapper functions often tolerated       | **Zero wrapper tolerance unless value is added**                   |
 | Defensive runtime checks added routinely | **Runtime checks require a trust boundary or an invariant that supported execution realistically invalidates** |
 | Every possible edge case handled | **Only realistic failures are handled; a race needs an occurrence estimate under `GEN-SAFE-04`** |
-| Optimize while implementing             | **Profile first, optimize second**                                 |
+| Optimize while implementing | **[Measured gains](rules/gen-scal-01.md) must justify added complexity and continued work** |
 | Mixed style tolerated                   | **Must match established project patterns**                        |
 | New package added when convenient       | **Native runtime API, then existing helper, then dependency tree, transitive included (declared in the importing package's manifest before import), before any new package; one library per job** |
 | Provider plan or tier encoded as a constant, default, or environment variable | **Provider plans never appear in the codebase; an integration assumes full capability, and only configuration narrows it** |
