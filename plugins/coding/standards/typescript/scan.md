@@ -4,7 +4,7 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 
 > **During linting**: Only apply a rule's fix if it is a mechanical correction — formatting, naming, documentation, casing, import ordering, or field/function reordering. If the fix would add new logic, change control flow, introduce runtime validation, or alter program behavior, report the violation without fixing it.
 
-> **Scanner-backed rules**: `TYP-CORE-03`, `TYP-CORE-05`, `TYP-IMPT-03`, `TYP-IMPT-07`, `TYP-IMPT-08`, `TYP-MODL-04`, and `TYP-TYPE-08` have advisory mechanical scanner support (`plugins/coding/scripts/scanners/`). The scanner surfaces candidates only — always re-verify each hit against the rule guide before flagging. A confirmed `TYP-IMPT-08` import path is a hard violation in JavaScript or TypeScript.
+> **Scanner-backed rules**: `TYP-CORE-03`, `TYP-CORE-05`, `TYP-IMPT-03`, `TYP-IMPT-07`, `TYP-IMPT-08`, `TYP-MODL-04`, and `TYP-TYPE-08` have advisory mechanical scanner support (`plugins/coding/scripts/scanners/`). The scanner surfaces candidates only — always re-verify each hit against the rule guide before flagging or dismissing it. A confirmed `TYP-IMPT-08` import path is a hard violation in JavaScript or TypeScript.
 
 `TYP-TYPE-09` requires the package-wide `coding:scripts/analyze-typescript.ts` scan described in `coding:skills/lint/SKILL.md`, outside per-file batches. It uses Bun auto-resolution for `ts-morph@28`; allow registry access on a cold cache. Loading or parse failures leave analysis incomplete. Extraction proposals are advisory and separate from violations; review [the rule](rules/typ-type-09.md) and ask at scan completion before creating a shared type.
 
@@ -14,7 +14,7 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 - DO NOT use `any` [`TYP-CORE-02`]
 - DO NOT use type-escape casts in production/runtime paths, such as `as unknown as` or `as never` [`TYP-CORE-03`]
 - DO NOT add suppression comments without approval [`TYP-CORE-04`] (→ `GEN-SAFE-01`)
-- DO NOT use `let` unless reassignment is required; every `let` is review-worthy and must justify its mutability [`TYP-CORE-05`]
+- DO NOT use `let` where a `const` form exists, such as to carry a value out of a `try`, `if` or loop; every `let` must justify its mutability [`TYP-CORE-05`]
 - DO NOT use non-American spelling in code symbols [`TYP-CORE-06`] (→ `GEN-CONS-02`)
 - DO NOT use deprecated JS patterns in TypeScript code [`TYP-CORE-07`]
 - DO NOT place imports out of category order (node: built-in → third-party → project subpath/alias/relative; type imports follow the same order), such as `import x from "#a"; import fs from "fs"` [`TYP-IMPT-01`]
