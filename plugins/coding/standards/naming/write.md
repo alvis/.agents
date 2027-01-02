@@ -16,7 +16,7 @@
 
 ### Core Naming (NAM-CORE)
 
-- **NAM-CORE-01**: Names communicate domain intent at point-of-use; prefer explicit subject + role/action over placeholders.
+- **NAM-CORE-01**: Names communicate domain intent at point-of-use; prefer explicit subject + role/action over placeholders. An idempotency key is `idempotencyKey`; a key made only for cache lookup is `cacheKey`.
 - **NAM-CORE-02**: Canonical casing by symbol type: `camelCase` for functions/variables, `PascalCase` for types/classes, `UPPER_SNAKE_CASE` for exported global constants.
 - **NAM-CORE-03**: Use the [canonical abbreviation allowlist](rules/nam-core-03.md); names must remain meaningful in context.
 - **NAM-CORE-04**: Durations and measured values include unit suffixes (`retryDelayMS`, `intervalS`, `sizeBytes`); a time unit is written `NS`, `US`, `MS`, `S`, `M` (minutes), `H`, `D` or `W`, in lower case in snake_case, never `Seconds` or `Ms`. `ttl` and `timeout` are settled as seconds and take a suffix only in another unit (`timeoutMS`). Every point in time, including a calendar date, takes one of these forms: past participle + `At` for a time recorded when the event happens (`createdAt`, `canceledAt`), verb + `s` + `At` for an event set ahead (`expiresAt`, `trialEndsAt`), or action or state + `Until` for the end of a wait or state, after which the next event may come later (`deferUntil`, `validUntil`). An adjective state counts as planned (`dueAt`), and a recurring schedule pairs `next<Noun>At` with `last<PastParticiple>At` (`nextSyncAt`, `lastSyncedAt`). Bare-verb (`expireAt`) and noun (`trialEnd`) forms are not allowed.
