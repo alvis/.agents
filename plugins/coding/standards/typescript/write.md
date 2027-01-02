@@ -8,7 +8,7 @@
 - Separate code and type imports; never mix in one statement
 - Default exports only for documented external or runtime contracts; otherwise use named exports and imports
 - Top-level symbol ordering: imports, re-exports, types, constants, classes, functions
-- `const` by default; `let` only when reassignment is unavoidable
+- `const` wherever a `const` form exists; `let` only where none does
 
 ## Core Rules Summary
 
@@ -18,7 +18,7 @@
 - **TYP-CORE-02**: `any` is forbidden. Use specific types, `unknown`, generics, or discriminated unions.
 - **TYP-CORE-03**: No type-escape casts (`as unknown as`, `as never`) in production/runtime paths.
 - **TYP-CORE-04**: `@ts-ignore`, `@ts-expect-error`, and lint suppression comments require explicit user approval and a root-cause note. (→ `GEN-SAFE-01`)
-- **TYP-CORE-05**: Use `const` unless reassignment is unavoidable.
+- **TYP-CORE-05**: Use `const` wherever a `const` form exists.
 - **TYP-CORE-06**: Use American spelling for identifiers and documentation in code. (→ `GEN-CONS-02`)
 - **TYP-CORE-07**: Use modern language patterns; avoid deprecated constructs like `var`.
 
