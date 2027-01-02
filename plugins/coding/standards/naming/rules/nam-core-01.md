@@ -36,6 +36,18 @@ const onOrderStatusChange = (status: OrderStatus) => refreshDashboard(status);
 | Configs | `*Config` suffix | `DatabaseConfig`, `ServerConfig`, `AuthConfig` |
 | Test-double types and interfaces | `Mock*` encouraged under [TST-MOCK-13](../../testing/rules/tst-mock-13.md) | `MockClient`, `MockRepository` |
 
+### Idempotency and Cache Keys
+
+The key by which a repeated request does nothing twice and gives the same result MUST be named `idempotencyKey`, never `requestKey`. A key made only to look something up in a cache MUST be named `cacheKey`.
+
+```typescript
+// ❌ BAD
+await createOrder({ requestKey, items });
+
+// ✅ GOOD
+await createOrder({ idempotencyKey, items });
+```
+
 ### Disallowed Placeholders
 
 | Disallowed | Use Instead |

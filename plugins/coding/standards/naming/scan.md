@@ -8,7 +8,7 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 
 ## Quick Scan
 
-- DO NOT use vague names without context [`NAM-CORE-01`]
+- DO NOT use vague names without context, or other names for `idempotencyKey` and `cacheKey` [`NAM-CORE-01`]
 - DO NOT use symbol casing that does not match symbol type [`NAM-CORE-02`]
 - DO NOT use non-allowlisted abbreviations [`NAM-CORE-03`]
 - DO NOT omit units from durations and measured values, spell a time unit other than `NS`, `US`, `MS`, `S`, `M`, `H`, `D` or `W` (lower case in snake_case), add `S` to `ttl` or `timeout`, which are settled as seconds, leave them bare in another unit, or name a point in time outside the allowed forms: `<pastParticiple>At` (recorded), `<verb>sAt` or `<adjective>At` (planned), `<actionOrState>Until` (end of a wait or state), and `next<Noun>At` with `last<PastParticiple>At` (recurring) [`NAM-CORE-04`]
@@ -28,7 +28,7 @@ Any single violation blocks submission by default. Protocol: `essential:directio
 
 | Rule ID | Violation | Bad Examples |
 |---|---|---|
-| `NAM-CORE-01` | Name is vague without context | `const data = value`; `data` |
+| `NAM-CORE-01` | Name is vague without context | `const data = value`; `data`; `requestKey` |
 | `NAM-CORE-02` | Casing does not match symbol type | `const User_Name = "x"`; `user_service` |
 | `NAM-CORE-03` | Non-allowlisted abbreviation used | `const usr = getUser()`; `gUsr()` |
 | `NAM-CORE-04` | Unit missing from a duration or measured value; time unit not in its short form; `ttl` or `timeout` with an `S` suffix, or bare in another unit than seconds; point in time not in an allowed `*At` or `*Until` form | `const delay = 5000`; `delayMs`; `intervalSeconds`; `retentionDays`; `timeoutS`; `expireAt`; `trialEnd`; `renewalDate`; `startTime` |
